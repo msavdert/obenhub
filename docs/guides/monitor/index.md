@@ -14,6 +14,9 @@ database needs and how to see that it works. Then one page per kind of target:
 - [PostgreSQL on Kubernetes](kubernetes.md): a StatefulSet with the stock image
   or a CloudNativePG Cluster, the Collector as two Helm releases, and what
   `mise run deploy:k8s-test` proves.
+- [A managed service](managed.md): PostgreSQL run by a cloud provider
+  (Supabase and Aiven free tiers), the Collector as a container on a machine
+  with network reach, and what `mise run deploy:managed-test` proves.
 - [An Oracle database](oracle.md): the monitoring users, the Collector with the
   Oracle packs as a container, and what `mise run deploy:oracle-test` proves.
   Step 2 below is PostgreSQL's; that page has its own.
@@ -24,6 +27,8 @@ runs, the VM page what
 [`deploy/test/vm-test.sh`](https://github.com/msavdert/obenhub/blob/main/deploy/test/vm-test.sh)
 runs, the Kubernetes page what
 [`deploy/test/k8s-test.sh`](https://github.com/msavdert/obenhub/blob/main/deploy/test/k8s-test.sh)
+runs, the managed-service page what
+[`deploy/test/managed-test.sh`](https://github.com/msavdert/obenhub/blob/main/deploy/test/managed-test.sh)
 runs, the Oracle page what
 [`deploy/test/oracle-test.sh`](https://github.com/msavdert/obenhub/blob/main/deploy/test/oracle-test.sh)
 runs. Each step names the evidence for it; where it goes beyond the tests, the
@@ -48,8 +53,8 @@ To see an alert fire first, do the [quick start](../quick-start.md).
   machine, and 4318 (the gateway, on all interfaces by default). They are
   variables in `deploy/compose/.env` (`OBENHUB_*_PORT`, `OBENHUB_BIND`,
   `OBENHUB_GATEWAY_BIND`); the tests move them to `INSTALL_TEST_PORT_BASE`
-  (61000), `VM_TEST_PORT_BASE` (61100), `K8S_TEST_PORT_BASE` (61200) and
-  `ORACLE_TEST_PORT_BASE` (61300) and up.
+  (61000), `VM_TEST_PORT_BASE` (61100), `K8S_TEST_PORT_BASE` (61200),
+  `ORACLE_TEST_PORT_BASE` (61300) and `MANAGED_TEST_PORT_BASE` (61400) and up.
 
 ## 1. The backend
 
@@ -118,7 +123,7 @@ without it.
 
 | Change | Required or optional | Without it | Source |
 | --- | --- | --- | --- |
-| Role `otel_monitor` with `pg_monitor`, `pg_use_reserved_connections` when that role exists (PostgreSQL 16 and later) and `statement_timeout` 5 s, from the script of step 2 | Required | No monitoring login, and no read access to the statistics views the queries use. Without `pg_use_reserved_connections` monitoring stops when the application has used up `max_connections`; without the setting a monitoring query is not bounded to 5 s | `packs/postgresql/monitoring-role.sql` lines 12-14 (role and password), 16-17 (`pg_monitor`: read-only access to the statistics views and functions), 18-23 (reserved connection slots; the role does not exist on 15), 24-25 (5 s) |
+| Role `otel_monitor` with `pg_monitor`, `pg_use_reserved_connections` when that role exists (PostgreSQL 16 and later) and the caller may grant it, and `statement_timeout` 5 s, from the script of step 2 | Required | No monitoring login, and no read access to the statistics views the queries use. Without `pg_use_reserved_connections` monitoring stops when the application has used up `max_connections`; without the setting a monitoring query is not bounded to 5 s | `packs/postgresql/monitoring-role.sql` lines 12-14 (role and password), 16-17 (`pg_monitor`: read-only access to the statistics views and functions), 18-28 (reserved connection slots; the role does not exist on 15, and the administrator of a managed service may lack the right to grant it), 29-30 (5 s) |
 | A `pg_hba.conf` entry that lets `otel_monitor` connect from the Collector's address, and a `listen_addresses` that includes the interface the Collector reaches | Required, unless an existing rule and listen address already admit it | The server refuses the connection. The test changes neither: the stock `postgres` image appends `host all all all <password_encryption>` to `pg_hba.conf` on first start and sets `listen_addresses = '*'` | PostgreSQL 18 docs: [auth-pg-hba-conf](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html) (`host` records match TCP/IP connections; remote connections need `listen_addresses`) and [runtime-config-connection](https://www.postgresql.org/docs/18/runtime-config-connection.html) (default `localhost`). Image: `postgres:18.7`, function `pg_setup_hba_conf` in `/usr/local/bin/docker-entrypoint.sh` and line 60 of `/usr/share/postgresql/18/postgresql.conf.sample` (read 2026-11-26) |
 | `pg_stat_statements` in `shared_preload_libraries` (a server restart) and `CREATE EXTENSION pg_stat_statements` in database `postgres` | Optional | The `postgresql.statement.*` metrics (`execution_time`, `call`, `temp_block_written`, `deallocation`) are not emitted: the statement query returns no rows, without an error | `packs/postgresql/queries.yaml` lines 266-314 (comment: guard and why), 325-332 (guard), 337-340 (metrics); `packs/postgresql/otelcol.yaml` line 34 (the database the query list connects to) |
 | `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, as in the test. Metrics are not affected | `packs/postgresql/otelcol.yaml` lines 69-93 (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example` line 37 (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |

@@ -18,8 +18,13 @@ GRANT pg_monitor TO otel_monitor;
 -- the reserved connection slots: monitoring keeps working when the application
 -- has used up max_connections (the connections-exhausted scenario)
 -- (the role exists from PostgreSQL 16; on 15 there is nothing to grant, found by
--- scripts/test-pack-sql.py)
+-- scripts/test-pack-sql.py). Granted only when the caller may grant it: a
+-- superuser always may; the administrator of a managed service may not
+-- (Supabase's postgres has no ADMIN option on it, measured 2026-11-28 by
+-- deploy/test/managed-test.sh), and the GRANT would fail there. The CASE keeps
+-- pg_has_role() from running when the role does not exist (it raises then).
 SELECT 'GRANT pg_use_reserved_connections TO otel_monitor'
-WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_use_reserved_connections') \gexec
+WHERE CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_use_reserved_connections')
+  THEN pg_has_role(current_user, 'pg_use_reserved_connections', 'MEMBER WITH ADMIN OPTION') ELSE false END \gexec
 -- bounds every monitoring query to 5 s
 ALTER ROLE otel_monitor SET statement_timeout = '5s';
