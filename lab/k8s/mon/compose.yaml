@@ -60,6 +60,18 @@ services:
       - ../../../packs/collector/rules.yml:/etc/vmalert/pack/collector.yml:ro
       - ../../../packs/postgresql/rules.yml:/etc/vmalert/pack/postgresql.yml:ro
 
+  # LogsQL rules of the postgresql pack (log-rules.yml) against VictoriaLogs; the
+  # pack directory is mounted, so a checkout that replaces the file is seen
+  vmalert-logs:
+    extends:
+      file: ../../mon/compose.base.yaml
+      service: vmalert-logs
+    container_name: obenhub-k8s-vmalert-logs
+    ports:
+      - "127.0.0.1:48881:8880"
+    volumes:
+      - ../../../packs/postgresql:/etc/vmalert/logs/postgresql:ro
+
   alertmanager:
     extends:
       file: ../../mon/compose.base.yaml

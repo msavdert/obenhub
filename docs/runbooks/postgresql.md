@@ -1,6 +1,6 @@
 # PostgreSQL pack runbook
 
-One section for each alert of `packs/postgresql/rules.yml` that a lab scenario fires; the other alerts are only in the [generated reference](../reference/postgresql-pack-alerts.md). Each section gives what the alert means, the query or command to run first with the file it comes from, and the scenarios that fire it (scripts in `lab/<lab>/scenarios/`) with the latest passing run, named by its `suite` field in `lab/<lab>/results/runs.jsonl`.
+One section for each alert of `packs/postgresql/rules.yml` and `log-rules.yml` that a lab scenario fires; the other alerts are only in the [generated reference](../reference/postgresql-pack-alerts.md). Each section gives what the alert means, the query or command to run first with the file it comes from, and the scenarios that fire it (scripts in `lab/<lab>/scenarios/`) with the latest passing run, named by its `suite` field in `lab/<lab>/results/runs.jsonl`.
 
 Query several sections use, the slot query of `packs/postgresql/queries.yaml` with the columns unaggregated:
 
@@ -458,3 +458,19 @@ The slot query of `packs/postgresql/queries.yaml` (`unconfirmed_wal`).
 Seen in the lab:
 
 - slice1: `subscription-disabled` (suite `slice1-20261118T134118Z-37e22f2`)
+
+## PostgresAuthenticationFailures
+
+More than 10 failed logins on one instance in 5 minutes: FATAL server log lines with SQLSTATE 28P01 (wrong password, or a role that does not exist) or 28000 (no `pg_hba.conf` entry, a rejected role). A client holds a wrong credential, or someone is guessing one. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [PostgresAuthenticationFailures](../reference/postgresql-pack-alerts.md#postgresauthenticationfailures).
+
+Look first: The failed attempts in VictoriaLogs (Grafana, Explore, the VictoriaLogs data source), per user, database and client address.
+
+```text
+_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (user, dbname, remote_host, state_code) count() attempts
+```
+
+The filter of the rule in `packs/postgresql/log-rules.yml`, grouped by the jsonlog fields that name the client (`user_name`, `database_name` and `connection_from` on CloudNativePG, as a FATAL record of the k8s lab in VictoriaLogs names them, pg-1, 2026-11-27). One user from one address that keeps failing is a client with a stale password: fix the client, not the server. Many users, or one address trying many, is guessing: block the address in `pg_hba.conf` or the firewall. A 28000 for the replication user from a member's own address is a cluster manager whose replication connection `pg_hba.conf` does not allow.
+
+Seen in the lab:
+
+- slice1: `auth-failures` (suite `none yet`)

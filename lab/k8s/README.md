@@ -28,7 +28,7 @@ Compose project on the box (`obenhub-k8s`).
   ([kind known issues][kind-ki]); `up.sh` stops without changing sysctls if
   they are lower.
 - Free ports on 127.0.0.1 (VictoriaMetrics 48428, VictoriaLogs 49428, vmalert
-  48880, Alertmanager 49093, Grafana 43000) and 44317 on the `kind` network's
+  48880, vmalert-logs 48881, Alertmanager 49093, Grafana 43000) and 44317 on the `kind` network's
   gateway address (see Monitoring).
 - The backend services extend `lab/mon/compose.base.yaml`; the Alertmanager
   config and Grafana provisioning are the shared ones in `lab/mon/`.
@@ -57,7 +57,7 @@ kind cluster                                   box (Compose project obenhub-k8s)
 
 - Backend (`mon/`): the images and flags of `lab/pgha/mon`. Ports on
   127.0.0.1: VictoriaMetrics 48428, VictoriaLogs 49428, vmalert 48880,
-  Alertmanager 49093, Grafana 43000. The gateway listens on the IPv4 gateway
+  vmalert-logs 48881 (`packs/postgresql/log-rules.yml`), Alertmanager 49093, Grafana 43000. The gateway listens on the IPv4 gateway
   of the `kind` Docker network (`172.16.9.1` on the last run), port 44317,
   which `up.sh` reads with `docker network inspect` into `mon/.env`
   (gitignored). The traffic stays on this box's bridge, so it is plain OTLP/HTTP

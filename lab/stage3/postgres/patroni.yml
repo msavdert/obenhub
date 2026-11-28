@@ -35,6 +35,12 @@ bootstrap:
       use_slots: true
       pg_hba:
         - local all all trust
+        # Patroni's replica checks (timeline, LSN) open a replication connection;
+        # "all" does not match replication, and over TCP to 127.0.0.1 it was
+        # refused (about 50 FATAL 28000 per replica per 5 m, seen by
+        # PostgresAuthenticationFailures). It uses the local socket instead
+        # (use_unix_socket_repl below), as pgha does.
+        - local replication replicator trust
         - host replication replicator 10.216.0.0/24 scram-sha-256
         - host all postgres 10.216.0.0/24 scram-sha-256
         - host all postgres all reject
@@ -74,6 +80,7 @@ postgresql:
   basebackup:
     - checkpoint: fast
   use_unix_socket: true
+  use_unix_socket_repl: true
   authentication:
     replication:
       username: replicator

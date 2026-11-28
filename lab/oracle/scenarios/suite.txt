@@ -9,4 +9,5 @@ blocking-session
 archiver-stuck
 backup-failed
 fsfo-failover
+alert-log-internal-error
 control

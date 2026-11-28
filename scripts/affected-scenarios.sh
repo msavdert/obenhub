@@ -17,13 +17,13 @@
 #     (a line-1 #! is kept; a # line inside a heredoc counts as
 #     a comment; every #! line is kept), a .toml file with the
 #     same JSON (Python 3.11+ tomllib), same file mode
-#   alert rules: packs/*/rules.yml (nothing when the lab     control (if in suite.txt) plus the
-#     does not use the pack) and YAML under lab/*/vmalert/ or    suite scenarios whose script text
-#     lab/*/mon/vmalert/; per alert name the rule objects        (symlinks resolved, BASE or HEAD)
-#     without annotations, with their group's other keys,        has the name as a word; ALL when
-#     are compared; a name that differs (added, removed,         the name is a word in the lab's
-#     expr, for, labels, group) is a changed alert               lib.sh or lib-*.sh or in
-#                                                                lab/scenarios/*.sh. Annotation-only
+#   alert rules: packs/*/rules.yml and packs/*/log-rules.yml  control (if in suite.txt) plus the
+#     (nothing when the lab does not use the pack) and YAML      suite scenarios whose script text
+#     under lab/*/vmalert/ or lab/*/mon/vmalert/; per alert      (symlinks resolved, BASE or HEAD)
+#     name the rule objects without annotations, with their      has the name as a word; ALL when
+#     group's other keys, are compared; a name that differs      the name is a word in the lab's
+#     (added, removed, expr, for, labels, group) is a changed    lib.sh or lib-*.sh or in
+#     alert                                                      lab/scenarios/*.sh. Annotation-only
 #                                                                changes: control (if in suite.txt)
 #   anything else in a rule file (recording rules, groups        ALL
 #     without alerts, top-level keys), or a rule file yq
@@ -52,9 +52,10 @@
 # of the directory, a script that reads the queries). Only lab/<lab> is
 # searched; changes under lab/mon and lab/scripts are ALL themselves.
 # An alerting config file is one whose bytes the lab's config_sha256 hashes
-# (lib-core.sh config_hash): the lab's vmalert YAML, packs/<p>/rules.yml of a
-# pack the lab uses, lab/mon/alertmanager.yml. Every change to one maps at least
-# to control: it changes config_sha256, and check-evidence.sh counts a targeted
+# (lib-core.sh config_hash): the lab's vmalert YAML, packs/<p>/rules.yml and
+# packs/<p>/log-rules.yml of a pack the lab uses, lab/mon/alertmanager.yml.
+# Every change to one maps at least to control: it changes config_sha256, and
+# check-evidence.sh counts a targeted
 # suite with a new hash only when control is in it.
 # Accepted residual risk: a new alert, or a widened one (lower threshold), maps
 # only to control and the scenarios that name it; a scenario that now fires it
@@ -273,12 +274,12 @@ prepare_texts() {
 
 # alert_config FILE: FILE is one of the alerting config files whose bytes the
 # lab's config_sha256 hashes (lib-core.sh config_hash: the lab's vmalert YAML,
-# the rules.yml of a pack it uses, lab/mon/alertmanager.yml)
+# the rules.yml and log-rules.yml of a pack it uses, lab/mon/alertmanager.yml)
 alert_config() {
   local p
   case "$1" in
     packs/*/tests/* | lab/*/vmalert/tests/*) return 1 ;;
-    packs/*/rules.yml) p=${1#packs/}; uses "${p%%/*}" ;;
+    packs/*/rules.yml | packs/*/log-rules.yml) p=${1#packs/}; uses "${p%%/*}" ;;
     lab/*/vmalert/*.yml | lab/*/vmalert/*.yaml | lab/mon/alertmanager.yml) return 0 ;;
     *) return 1 ;;
   esac
@@ -376,7 +377,7 @@ for f in "${changed[@]}"; do
       if uses "$p"; then panels=1; out "$f" "PANELS (lab uses pack $p)"; else out "$f" "nothing (lab does not use pack $p)"; fi
       ;;
     lab/*/grafana/* | lab/*/mon/*/dashboards/*) panels=1; out "$f" PANELS ;;
-    packs/*/rules.yml)
+    packs/*/rules.yml | packs/*/log-rules.yml)
       p=${f#packs/}
       p=${p%%/*}
       if uses "$p"; then alert_file "$f"; else out "$f" "nothing (lab does not use pack $p)"; fi

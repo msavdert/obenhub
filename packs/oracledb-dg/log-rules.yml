@@ -1,0 +1,36 @@
+# Oracle Data Guard pack log rules: LogsQL, evaluated by the second vmalert of
+# the Oracle lab (vmalert-logs, lab/mon/compose.base.yaml) against
+# VictoriaLogs. How a vlogs group works, and why there is no unit test:
+# packs/postgresql/log-rules.yml.
+# The records are the text alert log of each database of the pair, read by the
+# Collector on its VM (lab/oracle/files/otelcol-db.yaml): the first ORA- code
+# of an entry is db.response.status_code, padded to five digits (ORA-600
+# becomes ORA-00600); later codes of the same entry stay in the body only.
+# Identity (ADR 0006, decision 7): obenhub.cluster.name and
+# service.instance.id (the db_unique_name), the same pair the metric rules of
+# this pack use.
+groups:
+  - name: oracledb-dg-logs
+    type: vlogs
+    interval: 1m
+    rules:
+      # ORA-00600 (internal error) and ORA-07445 (exception: a process died on
+      # a signal) mean the database hit a code path it did not expect: a bug,
+      # a corrupt block or memory, often with an incident and a trace file.
+      # Assumption, not read in an Oracle document for this rule: Oracle
+      # Support asks for each of them to be looked at, with the first argument
+      # of the error identifying the cause. Any one entry within 15 minutes
+      # fires, with no hold: they are rare (none in the lab's alert logs in the
+      # 7 days to 2026-11-28) and one is already worth a look. Critical: the
+      # cause can be corruption or a crashed background process, and only the
+      # trace file says which; it resolves by itself 15 minutes after the last
+      # entry, so it does not stay up after the fact. The code label keeps
+      # ORA-00600 and ORA-07445 apart.
+      - alert: OracleInternalError
+        expr: '_time:15m service.name:=oracledb db.response.status_code:in("ORA-00600", "ORA-07445") | stats by (obenhub.cluster.name, service.instance.id, db.response.status_code) count() entries'
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ (index $labels "db.response.status_code") }} in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} in the last 15 minutes)'
+          description: "The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinternalerror

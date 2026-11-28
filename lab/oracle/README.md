@@ -306,6 +306,7 @@ Only the gateway listens on the LAN, the rest on `127.0.0.1`:
 | VictoriaMetrics | 58428 |
 | VictoriaLogs | 59428 |
 | vmalert | 58880 |
+| vmalert-logs (LogsQL rules, `packs/oracledb-dg/log-rules.yml`) | 58881 |
 | Alertmanager | 59093 |
 | Grafana | 53000 |
 
@@ -350,6 +351,7 @@ mise run lab:oracle:scenario blocking-session    # one session of PDB19 waits fo
 mise run lab:oracle:scenario archiver-stuck     # recovery area limit of the CDB19 primary lowered under its usage until ARCH fails (ORA-19809), then restored
 mise run lab:oracle:scenario backup-failed      # one RMAN archived log job of the CDB19 primary fails (nonexistent backup piece directory), then one succeeds
 mise run lab:oracle:scenario fsfo-failover     # SHUTDOWN ABORT of the CDB19 primary, the observer fails over to CDB19_STBY, then reinstate and switchover back
+mise run lab:oracle:scenario alert-log-internal-error # a synthetic ORA-00600 line in the CDB19 alert log (dbms_system.ksdwrt); resolves by itself after 15 min
 mise run lab:oracle:scenario backup-stale       # LONG, not in the suite: the archived log backup cron line is paused until OracleBackupStale fires (about 5 h), then restored
 mise run lab:oracle:scenarios                 # the list in scenarios/suite.txt as one suite
 ```

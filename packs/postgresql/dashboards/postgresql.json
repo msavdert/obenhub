@@ -3078,6 +3078,56 @@
       ]
     },
     {
+      "id": 217,
+      "title": "Failed logins per 5 minutes (server log)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (service.instance.id) count() failures",
+          "refId": "A",
+          "queryType": "statsRange",
+          "step": "5m",
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "drawStyle": "bars"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "FATAL server log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry), counted per instance of the selected cluster in 5-minute buckets: the filter of PostgresAuthenticationFailures (packs/postgresql/log-rules.yml), which fires above 10 in a sliding 5 minutes. The PostgreSQL jsonlog names the code state_code, CloudNativePG sql_state_code."
+    },
+    {
       "id": 9,
       "title": "PostgreSQL ERROR and FATAL (server log)",
       "type": "logs",
@@ -3087,7 +3137,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 73,
+        "y": 81,
         "w": 24,
         "h": 9
       },
@@ -3124,7 +3174,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 82,
+        "y": 90,
         "w": 24,
         "h": 9
       },

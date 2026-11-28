@@ -23,6 +23,10 @@ VM=${VM:-http://127.0.0.1:18428}
 VMALERT=${VMALERT:-http://127.0.0.1:18880}
 VMALERT_C=obenhub-slice1-vmalert
 AM_C=obenhub-slice1-alertmanager
+# the second vmalert: the LogsQL rules of the postgresql pack against VictoriaLogs
+VMALERT_LOGS=${VMALERT_LOGS:-http://127.0.0.1:18881}
+VMALERT_LOGS_C=obenhub-slice1-vmalert-logs
+LOG_CONFIG_FILES=("$LAB_DIR/../../packs/postgresql/log-rules.yml")
 PRIMARY=obenhub-slice1-pg-primary
 STANDBY=obenhub-slice1-pg-standby
 SUBSCRIBER=obenhub-slice1-pg-subscriber

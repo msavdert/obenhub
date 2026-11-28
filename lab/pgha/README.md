@@ -50,7 +50,8 @@ The backend services extend `lab/mon/compose.base.yaml`; the Alertmanager
 config and Grafana provisioning are the shared ones in `lab/mon/`.
 
 Backend ports, all on 127.0.0.1 except the gateway: VictoriaMetrics 38428,
-VictoriaLogs 39428, vmalert 38880, Alertmanager 39093, Grafana 33000.
+VictoriaLogs 39428, vmalert 38880, vmalert-logs 38881 (the LogsQL rules of
+`packs/postgresql/log-rules.yml`), Alertmanager 39093, Grafana 33000.
 
 ## What each node's Collector reads
 

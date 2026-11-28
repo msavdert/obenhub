@@ -12,7 +12,9 @@ must be exactly `- alert: Name` (a bare name, no quotes, no trailing comment,
 the first key of its list item); annotation values must be one line (a block
 scalar or a continuation line is an error).
 
-Two tiers of one alert (one name, two severities) are two entries here.
+Two tiers of one alert (one name, two severities) are two entries here. A
+pack's alerts come from its rules.yml (MetricsQL, vmalert) and its
+log-rules.yml (LogsQL, vmalert-logs), read the same way.
 """
 
 import re
@@ -152,13 +154,29 @@ def units(path):
     return found
 
 
+RULE_FILES = ("rules.yml", "log-rules.yml")
+
+
 def packs_with_rules():
-    return sorted(p.parent.name for p in (ROOT / "packs").glob("*/rules.yml"))
+    return sorted({p.parent.name for name in RULE_FILES for p in (ROOT / "packs").glob(f"*/{name}")})
 
 
 def pack_alerts():
-    """{pack: [alert, ...]} for every pack with a rules.yml, in file order."""
-    return {p: parse_rules(ROOT / "packs" / p / "rules.yml") for p in packs_with_rules()}
+    """{pack: [alert, ...]} for every pack with a rules.yml or a log-rules.yml, in file order.
+
+    log-rules.yml holds the LogsQL rules that vmalert-logs evaluates against
+    VictoriaLogs (lab/mon/compose.base.yaml); its alerts follow the metric
+    alerts of rules.yml and carry `file` set to that name, like every alert.
+    """
+    found = {}
+    for p in packs_with_rules():
+        alerts = []
+        for name in RULE_FILES:
+            path = ROOT / "packs" / p / name
+            if path.exists():
+                alerts += [dict(a, file=name) for a in parse_rules(path)]
+        found[p] = alerts
+    return found
 
 
 def lab_alert_files():

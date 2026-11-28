@@ -31,6 +31,10 @@ AM=${AM:-http://127.0.0.1:59093}
 VMALERT=${VMALERT:-http://127.0.0.1:58880}
 VMALERT_C=obenhub-oracle-vmalert
 AM_C=obenhub-oracle-alertmanager
+# the second vmalert: the LogsQL rules of the oracledb-dg pack against VictoriaLogs
+VMALERT_LOGS=${VMALERT_LOGS:-http://127.0.0.1:58881}
+VMALERT_LOGS_C=obenhub-oracle-vmalert-logs
+LOG_CONFIG_FILES=("$LAB_DIR/../../packs/oracledb-dg/log-rules.yml")
 VM=${VM:-http://127.0.0.1:58428}
 NODES=("$PRIMARY_SID" "$STANDBY_SID")
 ETCD_MEMBERS=()

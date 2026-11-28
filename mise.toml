@@ -65,8 +65,12 @@ description = "docker compose config -q on every tracked compose file, with dumm
 run = "scripts/lint-compose.sh"
 
 [tasks."lint:config-files"]
-description = "each lab's config_hash reads the same rule files in the repository and in vmalert (CONFIG_FILES vs VMALERT_LOADED_CAT through the Compose mounts); needs docker"
+description = "each lab's config_hash reads the same rule files in the repository and in vmalert and vmalert-logs (CONFIG_FILES vs VMALERT_LOADED_CAT, LOG_CONFIG_FILES vs VMALERT_LOGS_LOADED_CAT, through the Compose mounts); needs docker"
 run = "python3 -I scripts/check-config-files.py"
+
+[tasks."lint:log-rules"]
+description = "vmalert -dryRun -rule.defaultRuleType=vlogs on every packs/*/log-rules.yml (LogsQL syntax, stats pipe, templates; vmalert-tool unittest takes no logs) and every group type: vlogs; needs docker"
+run = "scripts/check-log-rules.sh"
 
 [tasks."lint:otelcol"]
 description = "otelcol-contrib validate on every tracked Collector config and pack fragment, and lab blocks must match the pack fragments (pgha template rendered); needs docker"
@@ -294,6 +298,7 @@ depends = [
   "lint:python",
   "lint:compose",
   "lint:config-files",
+  "lint:log-rules",
   "lint:otelcol",
   "lint:deploy-pins",
   "lab:guard-test",

@@ -51,6 +51,10 @@ VMALERT=${VMALERT:-http://127.0.0.1:48880}
 VM=${VM:-http://127.0.0.1:48428}
 VMALERT_C=obenhub-k8s-vmalert
 AM_C=obenhub-k8s-alertmanager
+# the second vmalert: the LogsQL rules of the postgresql pack against VictoriaLogs
+VMALERT_LOGS=${VMALERT_LOGS:-http://127.0.0.1:48881}
+VMALERT_LOGS_C=obenhub-k8s-vmalert-logs
+LOG_CONFIG_FILES=("$LAB_DIR/../../packs/postgresql/log-rules.yml")
 NODES=(pg-1 pg-2 pg-3)
 ETCD_MEMBERS=()
 # Same files, same order as the containers read them (inventory, then

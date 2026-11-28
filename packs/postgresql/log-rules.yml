@@ -1,0 +1,53 @@
+# PostgreSQL pack log rules: LogsQL, evaluated by the second vmalert of each
+# PostgreSQL lab (vmalert-logs, lab/mon/compose.base.yaml) against
+# VictoriaLogs, not against VictoriaMetrics. The VictoriaLogs documentation
+# recommends a separate vmalert for logs (https://docs.victoriametrics.com/victorialogs/vmalert/,
+# read 2026-11-28): a group of `type: vlogs` (vmalert-logs also runs with
+# -rule.defaultRuleType=vlogs), an expression with a `stats` pipe, the
+# datasource URL pointing at VictoriaLogs. vmalert appends `_time:<group
+# interval>` to an expression without a time filter; the rule below sets its
+# own window (_time:5m), so it can be evaluated every minute over 5 minutes
+# (the same page: a custom time filter rules out backfilling, which the labs
+# do not use). The `by (...)` fields of the stats pipe become the alert's
+# labels; vmalert turns their dots into underscores towards Alertmanager like
+# for the metric rules (lab/mon/alertmanager.yml).
+# Identity (ADR 0006, decision 7): obenhub.cluster.name and
+# service.instance.id, the resource attributes of the Collector's log pipeline
+# (packs/postgresql/otelcol.yaml, logs/obenhub-postgresql; the CloudNativePG
+# pods' logs carry the same pair, lab/k8s). vmalert-tool unittest feeds
+# metric series only (https://docs.victoriametrics.com/victoriametrics/vmalert-tool/,
+# read 2026-11-28: input_series are time series), so these rules have no unit
+# test; mise run lint:log-rules validates them with vmalert -dryRun, and the
+# slice1 scenario auth-failures fires them.
+groups:
+  - name: postgresql-logs
+    type: vlogs
+    interval: 1m
+    rules:
+      # Failed logins: FATAL server log lines with SQLSTATE 28P01
+      # (invalid_password: a wrong password, and also a role that does not
+      # exist, which PostgreSQL reports the same way under password
+      # authentication) or 28000 (invalid_authorization_specification: no
+      # pg_hba.conf entry, a rejected role). Codes from the PostgreSQL 18
+      # documentation, Appendix A (not re-read for this rule). The PostgreSQL
+      # jsonlog names the code state_code (slice1, stage3, pgha, read in their
+      # VictoriaLogs 2026-11-28); the CloudNativePG instance manager names it
+      # sql_state_code (k8s, same day), so both are read.
+      # More than 10 in 5 minutes on one instance: a person who mistypes a
+      # password a few times stays below it, a client retrying with a stale
+      # password (a connection pool retries within seconds) or a password
+      # guesser goes above it. Lab baseline, 7 days to 2026-11-28: slice1 1,
+      # pgha 0, k8s 0; stage3 about 50 per 5 minutes on each replica from
+      # Patroni's own replication connection over 127.0.0.1, which pg_hba
+      # rejects (a real misconfiguration this rule finds, reported 2026-11-28
+      # and not fixed here).
+      # A warning: nothing is broken for other clients, but someone holds a
+      # wrong credential or is guessing one.
+      - alert: PostgresAuthenticationFailures
+        expr: '_time:5m service.name:=postgresql error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10'
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} failed logins on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
+          description: "More than 10 FATAL log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry) on one instance in 5 minutes: a client holds a wrong credential, or someone is guessing one. The server log names the user, database and client address of each attempt."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresauthenticationfailures

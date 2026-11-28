@@ -1,6 +1,6 @@
 # Oracle Data Guard pack runbook
 
-One section for each alert of `packs/oracledb-dg/rules.yml` that a lab scenario fires; the other alerts are only in the [generated reference](../reference/oracledb-dg-pack-alerts.md). Each section gives what the alert means, the query or command to run first with the file it comes from, and the scenarios that fire it (scripts in `lab/<lab>/scenarios/`) with the latest passing run, named by its `suite` field in `lab/<lab>/results/runs.jsonl`.
+One section for each alert of `packs/oracledb-dg/rules.yml` and `log-rules.yml` that a lab scenario fires; the other alerts are only in the [generated reference](../reference/oracledb-dg-pack-alerts.md). Each section gives what the alert means, the query or command to run first with the file it comes from, and the scenarios that fire it (scripts in `lab/<lab>/scenarios/`) with the latest passing run, named by its `suite` field in `lab/<lab>/results/runs.jsonl`.
 
 Command several sections use:
 
@@ -215,3 +215,19 @@ The lock-wait query of `packs/oracledb-dg/queries-primary.yaml`, listing session
 Seen in the lab:
 
 - oracle: `blocking-session` (suite `oracle-20261119T153131Z-4ac9423`)
+
+## OracleInternalError
+
+The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes; the alert resolves by itself 15 minutes after the last such entry. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [OracleInternalError](../reference/oracledb-dg-pack-alerts.md#oracleinternalerror).
+
+Look first: The entry in VictoriaLogs (Grafana, the Oracle dashboard's alert-log panel, or Explore), then the trace file and incident it names.
+
+```text
+_time:1h service.name:=oracledb service.instance.id:=<db_unique_name> db.response.status_code:in("ORA-00600", "ORA-07445")
+```
+
+The filter of the rule in `packs/oracledb-dg/log-rules.yml`. On the database host, as the oracle user, `adrci` with `show incident` lists the incidents the error raised; the first argument in brackets of the ORA-00600 or ORA-07445 line is what Oracle Support asks for. An entry with the text `synthetic obenhub test` was written by the lab scenario, not by the database.
+
+Seen in the lab:
+
+- oracle: `alert-log-internal-error` (suite `none yet`)

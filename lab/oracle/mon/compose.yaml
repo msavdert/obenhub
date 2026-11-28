@@ -63,6 +63,18 @@ services:
       - ../../../packs/oracledb-dg/rules.yml:/etc/vmalert/pack/oracledb-dg.yml:ro
       - ../../../packs/oracledb-backup/rules.yml:/etc/vmalert/pack/oracledb-backup.yml:ro
 
+  # LogsQL rules of the oracledb-dg pack (log-rules.yml) against VictoriaLogs; the
+  # pack directory is mounted, so a checkout that replaces the file is seen
+  vmalert-logs:
+    extends:
+      file: ../../mon/compose.base.yaml
+      service: vmalert-logs
+    container_name: obenhub-oracle-vmalert-logs
+    ports:
+      - "127.0.0.1:58881:8880"
+    volumes:
+      - ../../../packs/oracledb-dg:/etc/vmalert/logs/oracledb-dg:ro
+
   alertmanager:
     extends:
       file: ../../mon/compose.base.yaml

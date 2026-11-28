@@ -19,6 +19,10 @@ AM=${AM:-http://127.0.0.1:29093}
 VMALERT=${VMALERT:-http://127.0.0.1:28880}
 VMALERT_C=obenhub-stage3-vmalert
 AM_C=obenhub-stage3-alertmanager
+# the second vmalert: the LogsQL rules of the postgresql pack against VictoriaLogs
+VMALERT_LOGS=${VMALERT_LOGS:-http://127.0.0.1:28881}
+VMALERT_LOGS_C=obenhub-stage3-vmalert-logs
+LOG_CONFIG_FILES=("$LAB_DIR/../../packs/postgresql/log-rules.yml")
 VM=${VM:-http://127.0.0.1:28428}
 NODES=(pg-1 pg-2 pg-3)
 ETCD_MEMBERS=(etcd-1 etcd-2 etcd-3)
