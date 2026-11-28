@@ -29,6 +29,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresLogicalSubscriptionNotStreaming | `obenhub.postgresql.apply_errors.limit` |  | 2 | `{error}` | at or above the limit |
 | PostgresLogicalSlotStalled | `obenhub.postgresql.logical_slot_inactive_age.limit` |  | 900 | `s` | above the limit |
 | PostgresLogicalSlotStalled | `obenhub.postgresql.logical_slot_unconfirmed_wal.limit` |  | 4294967296 | `By` | above the limit |
+| PostgresSequenceNearExhaustion | `obenhub.postgresql.sequence_utilization.limit` |  | 0.75 | `1` | above the limit |
 
 ## PostgresTargetAbsent
 
@@ -516,6 +517,17 @@ Tables of the database have the storage parameter autovacuum_enabled set to fals
 
 ```text
 last_over_time(postgresql.autovacuum.disabled_table.count[10m]) > 0
+```
+
+## PostgresSequenceNearExhaustion
+
+A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused.
+
+**warning**, for 5m
+
+```text
+last_over_time(postgresql.sequence.highest_utilization[10m])
+  > on() group_left() (obenhub.postgresql.sequence_utilization.limit or on() vector(0.75))
 ```
 
 ## PostgresSlowCollectionIntervalTooLong

@@ -1,0 +1,113 @@
+# Tests for PostgresSequenceNearExhaustion (group postgresql-slow,
+# postgresql.sequence.highest_utilization of queries-slow.yaml). The series is
+# collected every 5 minutes, so every test series has 5 minutes between samples
+# (one point of `interval: 5m`); the group is evaluated every minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: fires after one collection above 0.75 plus the 5 m hold; 0.75 itself, a lower value and a clean database do not; resolves after the next sample below
+    interval: 5m
+    input_series:
+      # 0.8 from the sample at 10m to the one at 30m, 0.1 from 35m (the scenario's revert)
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '0 0 0.8 0.8 0.8 0.8 0.8 0.1x20'
+      # exactly the default limit: not above it
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-subscriber",postgresql.database.name="app"}'
+        values: '0.75x30'
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="sales"}'
+        values: '0.5x30'
+    alert_rule_test:
+      - eval_time: 12m   # above since the sample at 10m, 2 m into the hold
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts: []
+      - eval_time: 16m   # the 5 m hold has elapsed; only database app of pg-primary
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: 'A sequence in app on pg-primary has used 80% of its range'
+              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
+      - eval_time: 36m   # the sample at 35m is 0.1: last_over_time returns it and the alert is resolved
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts: []
+
+  - name: a lab limit replaces the default; no series (no readable sequence) never fires
+    interval: 5m
+    input_series:
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '0.6x10'
+      - series: 'obenhub.postgresql.sequence_utilization.limit{obenhub.cluster.name="slice1"}'
+        values: '0.5x10'
+      # the blind spot is a separate series; without a utilization series nothing fires
+      - series: 'postgresql.sequence.unreadable.count{obenhub.cluster.name="slice1",service.instance.id="pg-subscriber",postgresql.database.name="app"}'
+        values: '3x10'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: 'A sequence in app on pg-primary has used 60% of its range'
+              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
+
+  - name: a series that stops is held by last_over_time for 10 m after its last sample, not longer
+    interval: 5m
+    input_series:
+      # the last sample, 0.9, is at 15m; nothing after it
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '0.9x3'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: 'A sequence in app on pg-primary has used 90% of its range'
+              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
+      - eval_time: 30m   # the window of the last sample (15m) ended at 25m
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts: []
+
+  - name: one missed slow-tier sample (7 minutes between samples) neither resets the hold nor resolves the alert ([10m] window)
+    interval: 1m
+    input_series:
+      # samples at 0m, 7m, 12m and 17m: the one due at 5m is late by two minutes
+      - series: 'postgresql.sequence.highest_utilization{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '0.8 _x6 0.8 _x4 0.8 _x4 0.8'
+    alert_rule_test:
+      - eval_time: 6m   # 6 minutes after the only sample so far: still held, the 5 m hold has elapsed
+        groupname: postgresql-slow
+        alertname: PostgresSequenceNearExhaustion
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: 'A sequence in app on pg-primary has used 80% of its range'
+              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion

@@ -38,6 +38,7 @@
 # unit obenhub.postgresql.apply_errors.limit {error}
 # unit obenhub.postgresql.logical_slot_inactive_age.limit s
 # unit obenhub.postgresql.logical_slot_unconfirmed_wal.limit By
+# unit obenhub.postgresql.sequence_utilization.limit 1
 groups:
   - name: postgresql
     interval: 15s
@@ -937,6 +938,31 @@ groups:
           summary: '{{ $value | printf "%.0f" }} table(s) in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} have autovacuum disabled'
           description: "Tables of the database have the storage parameter autovacuum_enabled set to false, so autovacuum cleans them only to prevent transaction ID wraparound. Find them with pg_class.reloptions and re-enable it (ALTER TABLE ... RESET (autovacuum_enabled)) unless it is deliberate."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresautovacuumtabledisabled
+
+      # A sequence of the database has used more than 75 % of its usable range
+      # (postgresql.sequence.highest_utilization: up to its max_value, or its
+      # owning integer column type's maximum when lower; queries-slow.yaml).
+      # Past the end nextval fails and every insert that draws from it fails
+      # with it. 75 % is a choice, not taken from a source: the quarter left
+      # of an integer sequence is about 537 million values, six days at a
+      # thousand inserts a second and two months at a hundred, time to plan
+      # the change of the column to bigint (a table rewrite). Warning only: nothing
+      # fails yet. A sequence's value only grows until someone resets it, so
+      # one collection is enough; held 5 m (one interval) as PostgresAutovacuumOff,
+      # so a reading that is reset before the next collection does not fire.
+      # No row (no alert) for a database whose sequences the monitoring role
+      # cannot read: postgresql.sequence.unreadable.count shows that.
+      - alert: PostgresSequenceNearExhaustion
+        expr: |
+          last_over_time(postgresql.sequence.highest_utilization[10m])
+            > on() group_left() (obenhub.postgresql.sequence_utilization.limit or on() vector(0.75))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A sequence in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} has used {{ $value | humanizePercentage }} of its range'
+          description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
 
       # The slow tier of a database is collected less often than the rules
       # above assume: the analogue of PostgresCollectionIntervalTooLong for

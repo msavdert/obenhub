@@ -116,6 +116,31 @@ Collector step. The statements carry the password; the labs silence statement
 logging and `pg_stat_statements` for that session, the test does not (the
 file's header says so).
 
+Sequence values need one more grant, and you choose which. The slow tier's
+sequence query reads `pg_sequences.last_value`, which is NULL unless the role
+has SELECT or USAGE on the sequence (PostgreSQL 15 to 19 docs,
+[view-pg-sequences](https://www.postgresql.org/docs/18/view-pg-sequences.html));
+`pg_monitor` gives neither. Without a grant the query returns no rows, without
+an error, and `PostgresSequenceNearExhaustion` cannot fire;
+`postgresql.sequence.unreadable.count` counts the sequences it does not see.
+
+- (a) Add `-v read_all_data=on` to the command above. It grants
+  `pg_read_all_data`: read access to every table, view and sequence of every
+  database, the data included
+  ([predefined-roles](https://www.postgresql.org/docs/18/predefined-roles.html)).
+  One grant, nothing to maintain, and a monitoring password that can read all
+  your data. The labs use it. Off unless asked for.
+- (b) Run `packs/postgresql/monitoring-role-sequences.sql` with psql in each
+  database the slow tier reads: SELECT on the existing sequences the calling
+  role owns or may grant on (it skips the others instead of failing on them),
+  plus default privileges for the sequences it creates later. Default
+  privileges are per creating role and per database
+  ([sql-alterdefaultprivileges](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html)),
+  so run it again as every other role that owns or creates sequences, and in
+  every database you add to the slow tier; a sequence it misses shows up in
+  the unreadable count. Where (a) cannot be granted, as on Aiven, this is the
+  option that works ([managed services](managed.md)).
+
 ## What changes on the database
 
 Everything the monitoring needs from the database you run, and what is lost
@@ -125,6 +150,7 @@ without it.
 | --- | --- | --- | --- |
 | Role `otel_monitor` with `pg_monitor`, `pg_use_reserved_connections` when that role exists (PostgreSQL 16 and later) and the caller may grant it, and `statement_timeout` 5 s, from the script of step 2 | Required | No monitoring login, and no read access to the statistics views the queries use. Without `pg_use_reserved_connections` monitoring stops when the application has used up `max_connections`; without the setting a monitoring query is not bounded to 5 s | `packs/postgresql/monitoring-role.sql` lines 12-14 (role and password), 16-17 (`pg_monitor`: read-only access to the statistics views and functions), 18-28 (reserved connection slots; the role does not exist on 15, and the administrator of a managed service may lack the right to grant it), 29-30 (5 s) |
 | A `pg_hba.conf` entry that lets `otel_monitor` connect from the Collector's address, and a `listen_addresses` that includes the interface the Collector reaches | Required, unless an existing rule and listen address already admit it | The server refuses the connection. The test changes neither: the stock `postgres` image appends `host all all all <password_encryption>` to `pg_hba.conf` on first start and sets `listen_addresses = '*'` | PostgreSQL 18 docs: [auth-pg-hba-conf](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html) (`host` records match TCP/IP connections; remote connections need `listen_addresses`) and [runtime-config-connection](https://www.postgresql.org/docs/18/runtime-config-connection.html) (default `localhost`). Image: `postgres:18.7`, function `pg_setup_hba_conf` in `/usr/local/bin/docker-entrypoint.sh` and line 60 of `/usr/share/postgresql/18/postgresql.conf.sample` (read 2026-11-26) |
+| Read access to the sequences: `pg_read_all_data` (option a, `-v read_all_data=on`) or SELECT on each sequence (option b, `monitoring-role-sequences.sql`), see step 2 | Optional | `postgresql.sequence.highest_utilization` is not emitted for a database whose sequences the role cannot read, so `PostgresSequenceNearExhaustion` cannot fire there; `postgresql.sequence.unreadable.count` counts them | `packs/postgresql/monitoring-role.sql` lines 32-53 (the two options; the opt-in grant); `packs/postgresql/monitoring-role-sequences.sql`; `packs/postgresql/queries-slow.yaml`, the two sequence queries (comment: privilege and what is skipped) |
 | `pg_stat_statements` in `shared_preload_libraries` (a server restart) and `CREATE EXTENSION pg_stat_statements` in database `postgres` | Optional | The `postgresql.statement.*` metrics (`execution_time`, `call`, `temp_block_written`, `deallocation`) are not emitted: the statement query returns no rows, without an error | `packs/postgresql/queries.yaml` lines 266-314 (comment: guard and why), 325-332 (guard), 337-340 (metrics); `packs/postgresql/otelcol.yaml` line 34 (the database the query list connects to) |
 | `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, as in the test. Metrics are not affected | `packs/postgresql/otelcol.yaml` lines 69-93 (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example` line 37 (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |
 | Network: Collector to the PostgreSQL port (5432 by default), Collector to the gateway on 4318 with the client certificate `tls.sh` wrote | Required | No metrics reach the database or the backend. The gateway rejects a client without a certificate that the CA signed | `deploy/compose/otelcol-gateway.yaml` lines 19-25 (port 4318, `client_ca_file` makes the server require and verify a client certificate); `deploy/compose/tls.sh` lines 1-9 (what it writes; client certificate for every host Collector); `deploy/compose/compose.yaml` line 31 (published port, default bind `0.0.0.0`) |

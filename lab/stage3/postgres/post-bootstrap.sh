@@ -16,6 +16,8 @@ psql -X -v ON_ERROR_STOP=1 "$1" <<'SQL'
 SET log_min_duration_statement = -1;
 SET log_statement = 'none';
 SET log_min_error_statement = panic;
+-- option (a) of the role script: pg_read_all_data, for the sequence query
+\set read_all_data on
 \ir /etc/patroni/monitoring-role.sql
 CREATE ROLE app WITH LOGIN PASSWORD :'app_pw';
 CREATE DATABASE app OWNER app;

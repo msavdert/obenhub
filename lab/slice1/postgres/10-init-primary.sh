@@ -19,6 +19,8 @@ SET log_min_duration_statement = -1;
 SET log_statement = 'none';
 SET log_min_error_statement = panic;
 CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD :'repl_pw';
+-- option (a) of the role script: pg_read_all_data, for the sequence query
+\set read_all_data on
 \ir /opt/obenhub/monitoring-role.sql
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 SELECT pg_create_physical_replication_slot('standby1');

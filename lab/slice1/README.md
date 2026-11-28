@@ -72,6 +72,11 @@ fires, zero monitoring-role errors in the server log). Notable details:
   the WAL rate is under an hour while the slot is still reserved;
   `PostgresReplicationSlotNearLoss` fires, and `PostgresPhysicalSlotInactive`
   with it.
+- `sequence-near-exhaustion` creates a table in database `app` with an
+  integer identity column whose sequence is set to 80 % of the integer range;
+  `PostgresSequenceNearExhaustion` fires. The lab's monitoring role holds
+  `pg_read_all_data` (option a of `packs/postgresql/monitoring-role.sql`,
+  granted at initdb), without which the sequence value is not readable.
 - `archiver-failing` removes all access to the repository directory that
   holds the archived WAL (`chmod 000`) and switches WAL segments; both
   archiving alerts fire. Only the primary archives, with pgBackRest
