@@ -349,6 +349,105 @@ def check_slot_safe_wal(fleet, queries, majors):
     return errors
 
 
+ROLE_LIMITED_SQL = packsql.REPO / "packs/postgresql/monitoring-role-limited.sql"
+# the unguarded grant monitoring-role.sql had before the managed-service guide
+# (G1d): a regression check must fail with it
+OLD_RESERVED_GRANT = (
+    "SELECT 'GRANT pg_use_reserved_connections TO otel_monitor'\n"
+    "WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_use_reserved_connections') \\gexec\n"
+)
+ROLE_CHECK_ROLES = ["pg_monitor", "pg_read_all_stats", "pg_use_reserved_connections"]
+
+
+def check_role_scripts(fleet, majors):
+    """The role scripts as a non-superuser administrator (G1d), on majors 16 and later.
+
+    A managed service's administrator has CREATEROLE and the ADMIN option on some
+    predefined roles only (Supabase: pg_monitor, not pg_use_reserved_connections;
+    Aiven: pg_read_all_stats only, measured 2026-11-28). In one transaction that is
+    rolled back, as postgres: create such an administrator, drop the fleet's
+    otel_monitor, SET ROLE to the administrator, run the script, RESET ROLE and read
+    which predefined roles otel_monitor holds. Cases: monitoring-role.sql succeeds
+    and grants pg_monitor without pg_use_reserved_connections; the same file with the
+    old unguarded grant fails (so this check catches the regression);
+    monitoring-role-limited.sql grants what each administrator may grant.
+    Returns the list of mismatch lines.
+    """
+    role_sql = packsql.ROLE_SQL.read_text(encoding="utf-8")
+    guarded = re.search(r"SELECT 'GRANT pg_use_reserved_connections TO otel_monitor'\n.*?\\gexec\n", role_sql, re.S)
+    if not guarded:
+        return ["role scripts: the pg_use_reserved_connections grant was not found in monitoring-role.sql"]
+    old_sql = role_sql.replace(guarded.group(0), OLD_RESERVED_GRANT)
+    limited_sql = ROLE_LIMITED_SQL.read_text(encoding="utf-8")
+    # name, script, roles the administrator holds WITH ADMIN OPTION, expect success, roles otel_monitor must
+    # hold (pg_has_role USAGE counts inherited roles: pg_monitor brings pg_read_all_stats)
+    cases = [
+        (
+            "monitoring-role.sql, admin on pg_monitor",
+            role_sql,
+            ["pg_monitor"],
+            True,
+            {"pg_monitor", "pg_read_all_stats"},
+        ),
+        ("old unguarded grant, admin on pg_monitor", old_sql, ["pg_monitor"], False, None),
+        (
+            "monitoring-role-limited.sql, admin on pg_monitor",
+            limited_sql,
+            ["pg_monitor"],
+            True,
+            {"pg_monitor", "pg_read_all_stats"},
+        ),
+        (
+            "monitoring-role-limited.sql, admin on pg_read_all_stats",
+            limited_sql,
+            ["pg_read_all_stats"],
+            True,
+            {"pg_read_all_stats"},
+        ),
+    ]
+    held_sql = (
+        "SELECT 'RESULT', coalesce(string_agg(r, ',' ORDER BY r), '') FROM unnest(ARRAY["
+        + ", ".join(f"'{r}'" for r in ROLE_CHECK_ROLES)
+        + "]) r WHERE pg_has_role('otel_monitor', r, 'USAGE');\n"
+    )
+
+    def one(major):
+        out = []
+        for name, script, admin_of, want_ok, want_held in cases:
+            sql = (
+                "BEGIN;\nCREATE ROLE rt_admin CREATEROLE;\n"
+                + "".join(f"GRANT {r} TO rt_admin WITH ADMIN OPTION;\n" for r in admin_of)
+                + "DROP ROLE otel_monitor;\nSET ROLE rt_admin;\n"
+                + script
+                + "\nRESET ROLE;\n"
+                + held_sql
+                + "ROLLBACK;\n"
+            )
+            p = fleet.psql(
+                major, sql, role="postgres", extra=["-c", r"\getenv mon_pw OTEL_MONITOR_PASSWORD"], tuples=True
+            )
+            if not want_ok:
+                if p.returncode == 0 or "pg_use_reserved_connections" not in p.stderr:
+                    out.append(f"role scripts on {major}: {name}: want the GRANT to fail, got exit {p.returncode}")
+                continue
+            if p.returncode != 0:
+                out.append(f"role scripts on {major}: {name}: {p.stderr.strip()[-200:]}")
+                continue
+            res = [ln.split("\t", 1)[1] for ln in p.stdout.split("\n") if ln.startswith("RESULT\t")]
+            held = set(filter(None, res[0].split(","))) if res else None
+            if held != want_held:
+                out.append(f"role scripts on {major}: {name}: otel_monitor holds {held}, want {want_held}")
+        return out
+
+    errors = []
+    big = [m for m in majors if m >= 16]
+    with ThreadPoolExecutor(max(len(big), 1)) as ex:
+        for res in ex.map(one, big):
+            errors += res
+    print(f"role scripts as a non-superuser administrator: {len(big)} majors, {len(cases)} cases")
+    return errors
+
+
 def main():
     queries = packsql.read_queries()
     images = packsql.read_images()
@@ -389,6 +488,7 @@ def main():
             check_extension_paths(fleet, fleet_np, queries, majors)
             + check_slow_values(fleet, queries, majors)
             + check_slot_safe_wal(fleet, queries, majors)
+            + check_role_scripts(fleet, majors)
         )
 
     mismatches = 0

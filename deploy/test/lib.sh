@@ -324,6 +324,7 @@ assert_panels() {
   local -A legit_empty=(
     ["Replication slots: WAL retained"]="a plain server has no replication slot"
     ["Replication slots: active and inactive time"]="a plain server has no replication slot"
+    ["Replication slots: projected time to loss"]="a plain server has no replication slot"
   )
   local -A category=()
   local panels_out="$tmp/panels.txt" envf="$cdir/.env" line status title t c d i n accounted
