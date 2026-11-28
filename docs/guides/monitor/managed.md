@@ -117,7 +117,8 @@ The role `postgres` holds the ADMIN option on `pg_monitor` (measured), so
 `packs/postgresql/monitoring-role.sql` runs as in step 2 of the index. It
 does not hold ADMIN on `pg_use_reserved_connections`, so the script skips that
 grant there (lines 18-28; `reserved_connections` is 0 on the project anyway,
-measured). Two Supabase specifics:
+measured). `postgres` may grant `pg_read_all_data` (measured 2026-11-28), so
+option (a) for the sequence query (step 2 of the index) works there. Two Supabase specifics:
 
 - Connect through the Supavisor session pooler: host from the project's
   connection settings (`GET /v1/projects/<ref>/config/database/pooler`,
@@ -149,7 +150,12 @@ The administrator `avnadmin` has `CREATEROLE` but no ADMIN option on
 `pg_read_all_stats` only (measured). `monitoring-role.sql` stops at `GRANT
 pg_monitor` there, so the test runs
 `packs/postgresql/monitoring-role-limited.sql`, which grants each member of
-`pg_monitor` that the caller may grant and prints what the role holds. Two
+`pg_monitor` that the caller may grant and prints what the role holds.
+`avnadmin` cannot grant `pg_read_all_data` either (measured 2026-11-28), so
+option (a) for the sequence query (step 2 of the index) is not available.
+Option (b), `packs/postgresql/monitoring-role-sequences.sql`, is expected to
+work for the sequences `avnadmin` owns, which includes those it creates; it
+was not run on Aiven. Two
 Aiven specifics:
 
 - The service has no database `postgres` (measured: `defaultdb`, `_aiven`,

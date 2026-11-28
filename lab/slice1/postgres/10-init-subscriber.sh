@@ -13,6 +13,8 @@ SET pg_stat_statements.track = 'none';
 SET log_min_duration_statement = -1;
 SET log_statement = 'none';
 SET log_min_error_statement = panic;
+-- option (a) of the role script: pg_read_all_data, for the sequence query
+\set read_all_data on
 \ir /opt/obenhub/monitoring-role.sql
 CREATE DATABASE app;
 SQL

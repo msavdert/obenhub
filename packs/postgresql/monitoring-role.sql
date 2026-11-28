@@ -28,3 +28,26 @@ WHERE CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_use_reserved_
   THEN pg_has_role(current_user, 'pg_use_reserved_connections', 'MEMBER WITH ADMIN OPTION') ELSE false END \gexec
 -- bounds every monitoring query to 5 s
 ALTER ROLE otel_monitor SET statement_timeout = '5s';
+
+-- Sequence values (postgresql.sequence.highest_utilization, queries-slow.yaml)
+-- need SELECT or USAGE on each sequence; pg_monitor gives neither (PostgreSQL
+-- 15 to 19 docs, view-pg-sequences: last_value reads as NULL without them).
+-- Without a grant the sequence query returns no rows and
+-- postgresql.sequence.unreadable.count counts what is not seen. Two options,
+-- the operator chooses (docs/guides/monitor/index.md):
+-- (a) pg_read_all_data: read access to every table, view and sequence of every
+--     database, data included (docs, predefined-roles). Opt-in only: run this
+--     script with `-v read_all_data=on`. The GRANT is not guarded: it fails
+--     where the caller may not grant the role (Aiven's avnadmin, measured
+--     2026-11-28), so an asked-for grant is never skipped silently. The labs
+--     use this option.
+-- (b) SELECT on the sequences only: packs/postgresql/monitoring-role-sequences.sql,
+--     run in every database the slow tier reads and again as every role that
+--     owns or creates sequences there (default privileges are per creator).
+\if :{?read_all_data}
+\else
+\set read_all_data off
+\endif
+\if :read_all_data
+GRANT pg_read_all_data TO otel_monitor;
+\endif

@@ -261,6 +261,40 @@ Seen in the lab:
 
 - slice1: `autovacuum-off` (suite `slice1-20261125T023101Z-c8f22bd`)
 
+## PostgresSequenceNearExhaustion
+
+A sequence of a database has used more than 75 % of its range (`obenhub.postgresql.sequence_utilization.limit`); the range ends at the sequence's `max_value` or at the maximum of the integer column that owns it, whichever is lower. Past the end `nextval` fails, and so does every insert that needs it. Reference: [PostgresSequenceNearExhaustion](../reference/postgresql-pack-alerts.md#postgressequencenearexhaustion).
+
+Look first: The panel "Sequences the monitoring role cannot read": sequences counted there are not in the alert (no grant, no value), so a 0 there means the alert saw every sequence.
+
+Look first: In the database named in the alert, on the primary, as a role that can read the sequences.
+
+```sql
+SELECT q.schemaname, q.sequencename, a.attrelid::regclass AS owning_table, a.attname AS owning_column,
+       format_type(a.atttypid, NULL) AS column_type, q.data_type, q.last_value, q.max_value,
+       CASE WHEN x.span <= 0 THEN 1 ELSE round((q.last_value::numeric - q.min_value) / x.span, 4) END AS used
+FROM pg_sequences q
+JOIN pg_namespace n ON n.nspname = q.schemaname
+JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = q.sequencename
+LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = c.oid
+  AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0 AND d.deptype IN ('a', 'i')
+LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+LEFT JOIN pg_type t ON t.oid = a.atttypid
+CROSS JOIN LATERAL (
+  SELECT least(q.max_value::numeric,
+    CASE format_type(coalesce(nullif(t.typbasetype, 0), t.oid), NULL)
+      WHEN 'smallint' THEN 32767 WHEN 'integer' THEN 2147483647 END) - q.min_value AS span
+) x
+WHERE q.increment_by > 0
+ORDER BY used DESC NULLS LAST LIMIT 10;
+```
+
+The ascending case of the sequence query of `packs/postgresql/queries-slow.yaml` per sequence (a descending sequence is counted from its `max_value` down; this listing leaves it out). A sequence whose `owning_column` is `integer` and `data_type` `bigint` ends at the column's maximum, not its own. Change the column to `bigint` (`ALTER TABLE ... ALTER COLUMN ... TYPE bigint` rewrites the table under an exclusive lock; plan it) and, if the sequence is `integer`, `ALTER SEQUENCE ... AS bigint`. A sequence whose values may be reused can be reset with `ALTER SEQUENCE ... RESTART`.
+
+Seen in the lab:
+
+- slice1: `sequence-near-exhaustion` (suite `none yet`)
+
 ## PostgresCheckpointsRequested
 
 More than 3 requested checkpoints in 5 minutes on a primary. Usually WAL reached `max_wal_size` before `checkpoint_timeout`, but `CHECKPOINT`, `CREATE DATABASE`, base backups, promotion and shutdown also request one (the scenario pauses pgBackRest backups for that reason). Reference: [PostgresCheckpointsRequested](../reference/postgresql-pack-alerts.md#postgrescheckpointsrequested).

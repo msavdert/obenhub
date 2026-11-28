@@ -98,7 +98,8 @@ kind cluster                                   box (Compose project obenhub-k8s)
   carries the metrics' identity (`service.instance.id` = pod). The
   Collectors' own logs are excluded.
 - Role: a CloudNativePG managed role `otel_monitor` (`pg_monitor`,
-  `pg_use_reserved_connections`) with a random password in the Secret
+  `pg_use_reserved_connections`, and `pg_read_all_data` for the sequence
+  query, option (a) of `packs/postgresql/monitoring-role.sql`) with a random password in the Secret
   `pg-otel-monitor`, which `up.sh` creates once and copies to `obenhub-otel`.
   The pod address is probably not in the server certificate (unverified; the
   [CloudNativePG 1.30 certificates page](https://cloudnative-pg.io/docs/1.30/certificates)

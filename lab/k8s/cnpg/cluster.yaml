@@ -52,5 +52,7 @@ spec:
         inRoles:
           - pg_monitor
           - pg_use_reserved_connections
+          # option (a) of monitoring-role.sql, for the sequence query
+          - pg_read_all_data
         passwordSecret:
           name: pg-otel-monitor

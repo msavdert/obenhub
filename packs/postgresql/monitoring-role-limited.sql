@@ -31,3 +31,8 @@ SELECT r AS predefined_role, pg_has_role('otel_monitor', r, 'USAGE') AS held
 FROM unnest(ARRAY['pg_monitor', 'pg_read_all_settings', 'pg_read_all_stats', 'pg_stat_scan_tables',
                   'pg_use_reserved_connections']) AS r
 WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+
+-- Sequence values: this script grants no read access to them. Where the caller
+-- may not grant pg_read_all_data (Aiven's avnadmin, measured 2026-11-28),
+-- option (b) of monitoring-role.sql is the one left (not run on Aiven):
+-- packs/postgresql/monitoring-role-sequences.sql.

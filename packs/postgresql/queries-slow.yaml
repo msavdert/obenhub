@@ -118,3 +118,97 @@
   metrics:
     - {metric_name: postgresql.autovacuum.enabled, value_column: autovacuum_enabled, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: "1", description: "1 when the autovacuum setting is on (not reported on a standby)"}
     - {metric_name: postgresql.track_counts.enabled, value_column: track_counts_enabled, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: "1", description: "1 when the track_counts setting is on, which autovacuum needs (not reported on a standby)"}
+# Sequence exhaustion (roadmap F5): the highest share of its usable range that
+# any sequence of the connected database has used, one value per database.
+# Sources read 2026-11-28: PostgreSQL 15 to 19 docs, "pg_sequences"
+# (view-pg-sequences: last_value is NULL when the sequence has not been read
+# from yet, when the current user has neither USAGE nor SELECT on it, or when
+# it is unlogged on a standby), "CREATE SEQUENCE" (sql-createsequence:
+# nextval fails past max_value, or below min_value for a descending one,
+# unless CYCLE; OWNED BY ties a sequence to a column), "pg_depend"
+# (catalog-pg-depend: deptype 'a' auto and 'i' internal) and "Numeric Types"
+# (datatype-numeric: the ranges of smallint, integer and bigint). That serial
+# and OWNED BY record 'a' and an identity column 'i', from the sequence to the
+# column, is not stated there; scripts/test-pack-sql.py checks it on every
+# major (a narrower owning column must cap the share).
+# The usable range ends at the sequence's max_value or, when the sequence is
+# owned by an integer column, at that column type's maximum, whichever is
+# lower: a bigint sequence that feeds an integer column (OWNED BY, or a serial
+# whose column was narrowed) fails at the column's 2147483647 long before its
+# own max_value. A domain over an integer type counts as that type (one level
+# of typbasetype). A sequence without an owning column, or owned by a column
+# of another type, ends at its max_value. Ascending: (last_value - min_value)
+# / (end - min_value). Descending (increment_by < 0), mirrored: the range
+# ends at the greater of min_value and the column type's minimum, and the
+# share is (max_value - last_value) / (max_value - end). A sequence with CYCLE
+# is counted like the others: it wraps instead of failing, which on a unique
+# column fails all the same. Arithmetic in numeric, so bigint bounds do not
+# overflow. A range of no width (span <= 0: min_value at or above the owning
+# column's maximum, or the mirror for a descending one) reads 1, exhausted,
+# whatever the value. The share can exceed 1 when the sequence has already
+# passed its column's maximum (not tested).
+# Privilege (owner decision 2026-11-28): reading a value needs SELECT or USAGE
+# on the sequence, which pg_monitor does not give. A sequence whose value is
+# not readable is skipped (has_sequence_privilege, the condition the view
+# applies); one never read from (NULL last_value, readable) is skipped too.
+# No row when the database has sequences and none is readable, so a role
+# without the grant reports no value instead of a false 0, as the
+# pg_stat_statements guard does; postgresql.sequence.unreadable.count below
+# shows the blind spot. A database without sequences reports 0. The grant is
+# pg_read_all_data or SELECT per sequence (monitoring-role.sql, end of file;
+# monitoring-role-sequences.sql). Primary only (HAVING, as above): a standby
+# would repeat the primary's values. The sequence's name is not an attribute
+# (ADR 0009, decision 1: one row per database); the runbook lists the top
+# sequences. Cost: one row per sequence of the database, a catalog join.
+# pg-min: 15
+- sql: |
+    WITH s AS (
+      SELECT
+        q.last_value::numeric AS v,
+        q.min_value::numeric AS mn,
+        q.max_value::numeric AS mx,
+        q.increment_by > 0 AS up,
+        has_sequence_privilege(c.oid, 'SELECT,USAGE') AS readable,
+        CASE coalesce(nullif(t.typbasetype, 0), t.oid)
+          WHEN 'int2'::regtype THEN 32767 WHEN 'int4'::regtype THEN 2147483647
+          WHEN 'int8'::regtype THEN 9223372036854775807 END::numeric AS col_max,
+        CASE coalesce(nullif(t.typbasetype, 0), t.oid)
+          WHEN 'int2'::regtype THEN -32768 WHEN 'int4'::regtype THEN -2147483648
+          WHEN 'int8'::regtype THEN -9223372036854775808 END::numeric AS col_min
+      FROM pg_sequences q
+      JOIN pg_namespace n ON n.nspname = q.schemaname
+      JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = q.sequencename
+      LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = c.oid
+        AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0 AND d.deptype IN ('a', 'i')
+      LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+      LEFT JOIN pg_type t ON t.oid = a.atttypid
+    )
+    , r AS (
+      SELECT readable, v, mn, mx, up,
+        CASE WHEN up THEN least(mx, col_max) - mn ELSE mx - greatest(mn, col_min) END AS span
+      FROM s
+    )
+    SELECT
+      current_database() AS "postgresql.database.name",
+      coalesce(max(CASE WHEN span <= 0 THEN 1
+        WHEN up THEN (v - mn) / span
+        ELSE (mx - v) / span END) FILTER (WHERE readable), 0)::float8 AS sequence_highest_utilization
+    FROM r
+    HAVING NOT pg_is_in_recovery() AND (count(*) = 0 OR bool_or(readable))
+  metrics:
+    - {metric_name: postgresql.sequence.highest_utilization, value_column: sequence_highest_utilization, attribute_columns: ["postgresql.database.name"], value_type: double, data_type: gauge, unit: "1", description: "Highest share of its usable range (up to its max_value, or its owning integer column type's maximum when lower) that any readable sequence of the database has used; one value per database, no row when no sequence is readable (not reported on a standby)"}
+# Sequences of the connected database whose value the monitoring role cannot
+# read (no SELECT or USAGE on them, pg_read_all_data not held): the part of
+# the database postgresql.sequence.highest_utilization does not see. Sources
+# and conditions as above; other sessions' temporary sequences are left out,
+# as pg_sequences leaves them out.
+# pg-min: 15
+- sql: |
+    SELECT
+      current_database() AS "postgresql.database.name",
+      count(*) FILTER (WHERE NOT has_sequence_privilege(c.oid, 'SELECT,USAGE'))::int AS sequence_unreadable
+    FROM pg_class c
+    WHERE c.relkind = 'S' AND NOT pg_is_other_temp_schema(c.relnamespace)
+    HAVING NOT pg_is_in_recovery()
+  metrics:
+    - {metric_name: postgresql.sequence.unreadable.count, value_column: sequence_unreadable, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{sequence}', description: "Sequences of the database whose value the monitoring role cannot read (no SELECT or USAGE on them); they are left out of postgresql.sequence.highest_utilization (not reported on a standby)"}

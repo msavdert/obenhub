@@ -1890,7 +1890,7 @@
     {
       "id": 210,
       "type": "row",
-      "title": "Autovacuum (slow tier, every 5 minutes; labs: slice1, stage3, pgha, k8s)",
+      "title": "Slow tier: autovacuum and sequences (every 5 minutes; labs: slice1, stage3, pgha, k8s)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
@@ -2056,6 +2056,104 @@
             }
           },
           "description": "1 when the setting is on; PostgresAutovacuumOff fires when either is 0 for 5 minutes. Slow tier: collected every 5 minutes, so the panel reads last_over_time over 10 minutes (two collections) and the line is a step; one series per database the slow-tier receiver reads (packs/postgresql/README.md, Slow tier); no series on a standby."
+        },
+        {
+          "id": 215,
+          "title": "Sequences: highest share of the range used",
+          "type": "timeseries",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 78,
+            "w": 16,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-metrics-datasource",
+                "uid": "vm"
+              },
+              "expr": "last_over_time(postgresql.sequence.highest_utilization{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[10m])",
+              "refId": "A",
+              "range": true,
+              "instant": false,
+              "legendFormat": "{{postgresql.database.name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "description": "The highest share of its range that any sequence of the database has used: up to the sequence's max_value, or the maximum of the integer column that owns it when lower (queries-slow.yaml). PostgresSequenceNearExhaustion fires above 0.75 for 5 minutes. No series for a database whose sequences the monitoring role cannot read (see the panel next to it); 0 for a database without sequences. The runbook lists the sequences behind the value. Slow tier: collected every 5 minutes, so the panel reads last_over_time over 10 minutes (two collections) and the line is a step; one series per database the slow-tier receiver reads (packs/postgresql/README.md, Slow tier); no series on a standby."
+        },
+        {
+          "id": 216,
+          "title": "Sequences the monitoring role cannot read",
+          "type": "timeseries",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 78,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-metrics-datasource",
+                "uid": "vm"
+              },
+              "expr": "last_over_time(postgresql.sequence.unreadable.count{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[10m])",
+              "refId": "A",
+              "range": true,
+              "instant": false,
+              "legendFormat": "{{postgresql.database.name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "description": "Sequences of the database without SELECT or USAGE for the monitoring role (and pg_read_all_data not held); they are left out of the share on the left. Above 0, grant the role read access (packs/postgresql/monitoring-role.sql, end of file: pg_read_all_data, or monitoring-role-sequences.sql). Slow tier: collected every 5 minutes, so the panel reads last_over_time over 10 minutes (two collections) and the line is a step; one series per database the slow-tier receiver reads (packs/postgresql/README.md, Slow tier); no series on a standby."
         }
       ]
     },
