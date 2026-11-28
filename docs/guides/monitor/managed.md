@@ -32,7 +32,11 @@ dead-man cadence and the panels of the PostgreSQL dashboard, with the panels
 that cannot have data on that provider accepted empty for the cause the table
 below names.
 
-Evidence: EVIDENCE-PENDING. Each run appends a line with
+Evidence: both providers passed on commit `76dd85f` on 2026-11-28
+(`deploy/results/runs.jsonl`): Supabase in 1154 s with 25 panels with data,
+3 accepted empty, no Collector error and 52 `postgresql.` metric names;
+Aiven in 1155 s with 20 panels with data, 4 accepted empty, 69 Collector
+errors (all `pg_ls_archive_statusdir`, 42501) and 37 names. Each run appends a line with
 `"test": "managed-test"` and `"provider"` to `deploy/results/runs.jsonl`; the
 fields to read are `pass`, `duration_seconds`, `settle_seconds`,
 `pg_version`, `panels_ok`, `panels_empty_accepted` with

@@ -249,7 +249,7 @@ labs keep a backend each so their scenarios do not see each other;
 `deploy/compose` is the single backend (it already provisions the host,
 postgresql, patroni, cnpg and oracledb-dg dashboards).
 
-- [ ] G1 One guide, "Monitor what you already run", with one page per
+- [x] G1 One guide, "Monitor what you already run", with one page per
       target kind: VM or bare metal (today's `docs/guides/monitor/vm.md`),
       a PostgreSQL container, PostgreSQL on Kubernetes (Helm values in
       `deploy/helm/`, a plain StatefulSet and CloudNativePG) and a managed
@@ -262,10 +262,10 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       Criterion: each page is followed by a test against a target built
       without this repository's lab files (a stock `postgres` image, a
       StatefulSet on kind, the Stage 5 free service), all reporting into
-      one `deploy/compose` backend. Open: the managed-service page (G1d),
-      which waits for the Stage 5 provider; the VM, container and
-      Kubernetes pages run (`deploy:vm-test`, `deploy:install-test`,
-      `deploy:k8s-test`)
+      one `deploy/compose` backend. All four pages run
+      (`deploy:vm-test`, `deploy:install-test`, `deploy:k8s-test`,
+      `deploy:managed-test` on the Supabase and Aiven free services,
+      2026-11-28, commit `76dd85f`)
 - [ ] G2 Oracle from empty VMs: scripts under `lab/oracle/build/` that take
       three blank Oracle Linux 9 VMs to what `lab/oracle/README.md` lists
       today (19c home, `CDB19` and `CDB19B`, physical standbys by RMAN
