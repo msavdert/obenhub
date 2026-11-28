@@ -40,6 +40,13 @@
 #                  order (default: inventory.yml, then pack/*.yml)
 #   CRASH_RESTARTS initial value of the optional crash_restarts field, a JSON
 #                  value (e.g. null); the field is omitted when unset
+#   VMALERT_LOGS VMALERT_LOGS_C   URL and container of the lab's second
+#                  vmalert (vmalert-logs: LogsQL rules against VictoriaLogs,
+#                  lab/mon/compose.base.yaml); unset = the lab has none
+#   LOG_CONFIG_FILES  array: the log rule files it reads (packs/<p>/log-rules.yml),
+#                  in the order it reads them; hashed after CONFIG_FILES
+#   VMALERT_LOGS_LOADED_CAT  shell command run in that container that prints
+#                  them (default: cat /etc/vmalert/logs/*/log-rules.yml)
 # and defines these functions (before or after, they are called at run time)
 #   ptl ARGS...        patronictl on the first node that answers
 #   psql_n NODE ARGS.. psql as superuser on the node's local socket
@@ -66,6 +73,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
 
 VMALERT_LOADED_CAT=${VMALERT_LOADED_CAT:-cat /etc/vmalert/inventory.yml /etc/vmalert/pack/*.yml}
+VMALERT_LOGS_LOADED_CAT=${VMALERT_LOGS_LOADED_CAT:-cat /etc/vmalert/logs/*/log-rules.yml}
 DETECT_TIMEOUT=${DETECT_TIMEOUT:-600}
 # optional cap in seconds from the injection for the whole detection phase (all EXPECT entries together); empty = only the per-alert DETECT_TIMEOUT
 DETECT_DEADLINE=${DETECT_DEADLINE:-}
@@ -181,22 +189,28 @@ wait_until() { # TIMEOUT description command...
 # inode when an edit replaces the file, so the reload can succeed on stale
 # content: compare what the containers read with the repository, and record
 # that hash at reload time rather than at the end of the scenario.
-vmalert_metric() { curl -fsS "$VMALERT/metrics" | awk -v m="$1" '$1==m {print $2}'; }
-vmalert_reload_done() { [ "$(vmalert_metric vmalert_config_last_reload_total)" -gt "$1" ] 2>/dev/null; }
-reload_config() {
-  local n e
-  curl -fsS -X POST "$AM/-/reload" >/dev/null || { PRE_ERR="Alertmanager reload failed"; return 1; }
-  n=$(vmalert_metric vmalert_config_last_reload_total) && [ -n "$n" ] || { PRE_ERR="vmalert metrics unreadable"; return 1; }
-  e=$(vmalert_metric vmalert_config_last_reload_errors_total) && [ -n "$e" ] || { PRE_ERR="vmalert metrics unreadable"; return 1; }
-  curl -fsS -X POST "$VMALERT/-/reload" >/dev/null || { PRE_ERR="vmalert reload request failed"; return 1; }
-  wait_until 30 "vmalert reload" vmalert_reload_done "$n" || { PRE_ERR="vmalert did not reload"; return 1; }
+# vmalert_metric NAME [URL]: a metric of the vmalert at URL (default $VMALERT)
+vmalert_metric() { curl -fsS "${2:-$VMALERT}/metrics" | awk -v m="$1" '$1==m {print $2}'; }
+vmalert_reload_done() { [ "$(vmalert_metric vmalert_config_last_reload_total "$2")" -gt "$1" ] 2>/dev/null; }
+# reload_vmalert URL NAME: reload one vmalert and check it accepted its rule
+# files (sets PRE_ERR, returns 1)
+reload_vmalert() {
+  local u=$1 name=$2 n e e2 ok
+  n=$(vmalert_metric vmalert_config_last_reload_total "$u") && [ -n "$n" ] || { PRE_ERR="$name metrics unreadable"; return 1; }
+  e=$(vmalert_metric vmalert_config_last_reload_errors_total "$u") && [ -n "$e" ] || { PRE_ERR="$name metrics unreadable"; return 1; }
+  curl -fsS -X POST "$u/-/reload" >/dev/null || { PRE_ERR="$name reload request failed"; return 1; }
+  wait_until 30 "$name reload" vmalert_reload_done "$n" "$u" || { PRE_ERR="$name did not reload"; return 1; }
   sleep 1
-  local e2 ok
-  e2=$(vmalert_metric vmalert_config_last_reload_errors_total) && ok=$(vmalert_metric vmalert_config_last_reload_successful) \
-    && [ -n "$e2" ] && [ -n "$ok" ] || { PRE_ERR="vmalert metrics unreadable after reload"; return 1; }
-  [ "$e2" = "$e" ] && [ "$ok" = 1 ] || { PRE_ERR="vmalert rejected the rule files"; return 1; }
+  e2=$(vmalert_metric vmalert_config_last_reload_errors_total "$u") && ok=$(vmalert_metric vmalert_config_last_reload_successful "$u") \
+    && [ -n "$e2" ] && [ -n "$ok" ] || { PRE_ERR="$name metrics unreadable after reload"; return 1; }
+  [ "$e2" = "$e" ] && [ "$ok" = 1 ] || { PRE_ERR="$name rejected the rule files"; return 1; }
+}
+reload_config() {
+  curl -fsS -X POST "$AM/-/reload" >/dev/null || { PRE_ERR="Alertmanager reload failed"; return 1; }
+  reload_vmalert "$VMALERT" vmalert || return 1
+  if [ -n "${VMALERT_LOGS_C:-}" ]; then reload_vmalert "${VMALERT_LOGS:?VMALERT_LOGS_C is set without VMALERT_LOGS}" vmalert-logs || return 1; fi
   CONFIG_HASH=$(loaded_config_hash) && [ -n "$CONFIG_HASH" ] || { CONFIG_HASH=""; PRE_ERR="cannot read the alerting config inside the containers"; return 1; }
-  [ "$CONFIG_HASH" = "$(config_hash)" ] || { PRE_ERR="containers read a different alerting config than the repository (recreate vmalert and alertmanager)"; return 1; }
+  [ "$CONFIG_HASH" = "$(config_hash)" ] || { PRE_ERR="containers read a different alerting config than the repository (recreate vmalert, vmalert-logs and alertmanager)"; return 1; }
 }
 
 # What runs is what the files declare: running_images (adapter, optional)
@@ -362,17 +376,20 @@ pg_log_records_check() {
 # lab/*/results/), hash of the alerting configuration
 config_hash() {
   ( export LC_ALL=C
-    cat "${CONFIG_FILES[@]}" 2>/dev/null | sha256sum | cut -c1-12 )
+    cat "${CONFIG_FILES[@]}" ${LOG_CONFIG_FILES[@]+"${LOG_CONFIG_FILES[@]}"} 2>/dev/null | sha256sum | cut -c1-12 )
 }
 # The same files as the containers see them, in the same order (the vmalert
 # pack files sort by name, the order each adapter's CONFIG_FILES lists them in;
-# VMALERT_LOADED_CAT says where the container reads them). No output and status 1
-# when a container cannot be read.
+# VMALERT_LOADED_CAT says where the container reads them), then the log rule
+# files as vmalert-logs reads them (VMALERT_LOGS_LOADED_CAT), when the lab has
+# one. No output and status 1 when a container cannot be read.
 loaded_config_hash() {
   local h
   h=$( ( set -o pipefail
     { docker exec "$VMALERT_C" sh -c "export LC_ALL=C; $VMALERT_LOADED_CAT" \
-        && docker exec "$AM_C" cat /etc/alertmanager/alertmanager.yml; } | sha256sum | cut -c1-12 ) 2>/dev/null ) || return 1
+        && docker exec "$AM_C" cat /etc/alertmanager/alertmanager.yml \
+        && { [ -z "${VMALERT_LOGS_C:-}" ] || docker exec "$VMALERT_LOGS_C" sh -c "export LC_ALL=C; $VMALERT_LOGS_LOADED_CAT"; }; } \
+        | sha256sum | cut -c1-12 ) 2>/dev/null ) || return 1
   printf '%s\n' "$h"
 }
 

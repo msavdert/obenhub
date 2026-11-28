@@ -46,7 +46,9 @@ access to `apt.postgresql.org`.
   [packs/pgbackrest](../../packs/pgbackrest).
 - An expected-target inventory the heartbeat is checked against; PgBouncer's
   heartbeat is the `SHOW LISTS` row `databases`.
-- VictoriaMetrics, VictoriaLogs, vmalert, Alertmanager with a webhook sink
+- VictoriaMetrics, VictoriaLogs, vmalert, vmalert-logs (the LogsQL rule of
+  `packs/postgresql/log-rules.yml` against VictoriaLogs, 127.0.0.1:18881),
+  Alertmanager with a webhook sink
   that proves delivery, an always-firing Watchdog alert the sink must keep
   receiving, and one Grafana dashboard as code (replication, slots,
   subscription state, error counters, PgBouncer pools). `mise run
@@ -54,9 +56,11 @@ access to `apt.postgresql.org`.
 
 ## Scenarios
 
-Each alert rule has `vmalert-tool unittest` tests and is fired by one
-scenario in `scenarios/`; `control` is the no-fault run (only the Watchdog
-fires, zero monitoring-role errors in the server log). Notable details:
+Each metric alert rule has `vmalert-tool unittest` tests (the log rule has
+none: vmalert-tool takes no log input; `mise run lint:log-rules` checks its
+syntax) and is fired by one scenario in `scenarios/`; `control` is the
+no-fault run (only the Watchdog fires, zero monitoring-role errors in the
+server log). Notable details:
 
 - `connections-exhausted` sets `reserved_connections` and grants
   `pg_use_reserved_connections` to the monitoring role so it can still

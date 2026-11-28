@@ -50,6 +50,12 @@ thresholds are recorded by the lab, the defaults are in the rules.
 `OracleTargetAbsent` reads `obenhub.expected_target` from the lab's
 inventory (`lab/oracle/mon/vmalert/inventory.yml`).
 
+`log-rules.yml` holds one LogsQL rule, `OracleInternalError` (ORA-00600 or
+ORA-07445 in the alert log, which the Collector on each database VM ships to
+VictoriaLogs), evaluated by the lab's vmalert-logs
+(`lab/mon/compose.base.yaml`; no unit test, vmalert-tool takes no log input;
+`mise run lint:log-rules` checks the syntax; scenario `alert-log-internal-error`).
+
 `OracleListenerUnreachable` reads `tcpcheck.status` from the `tcpcheck`
 receiver (alpha, contrib v0.164.0), configured in
 `lab/oracle/files/otelcol-obs.yaml`, not from this pack's queries. It is a TCP

@@ -6,7 +6,7 @@ check-alert-docs.py     enforce everything
 check-alert-docs.py --allow-missing-runbooks
     print, but do not fail on, scenario-fired alerts whose docs/runbooks/<pack>.md section is missing
 
-An alert in packs/*/rules.yml must have the annotations `description` and
+An alert in packs/*/rules.yml or packs/*/log-rules.yml must have the annotations `description` and
 `runbook_url` (every tier of one alertname the same description and URL).
 The URL is `<site_url>runbooks/<pack>/#<anchor>` when a lab scenario waits for
 the alert (an EXPECT entry, scripts/packalerts.py), else
@@ -102,7 +102,7 @@ def main():
         run_anchors = {slug(h) for h in headings(runbook)} if runbook.exists() else set()
         for name, tiers in by_name.items():
             known.add(name)
-            where = f"packs/{pack}/rules.yml:{tiers[0]['line']} {name}"
+            where = f"packs/{pack}/{tiers[0]['file']}:{tiers[0]['line']} {name}"
             for key in ("description", "runbook_url"):
                 if not all(t["annotations"].get(key) for t in tiers):
                     errors.append(f"{where}: no {key} annotation")
@@ -131,7 +131,9 @@ def main():
         names = {a["name"] for a in packs.get(pack, [])}
         for h in headings(page):
             if h not in names:
-                errors.append(f"{page.relative_to(ROOT)}: section ## {h} is no alert of packs/{pack}/rules.yml")
+                errors.append(
+                    f"{page.relative_to(ROOT)}: section ## {h} is no alert of packs/{pack}/rules.yml or log-rules.yml"
+                )
             elif h not in fired:
                 errors.append(
                     f"{page.relative_to(ROOT)}: section ## {h}: no scenario fires this alert, its entry is docs/reference/{pack}-pack-alerts.md"

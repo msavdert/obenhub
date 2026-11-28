@@ -14,6 +14,12 @@ PostgreSQL 18 support since 4.0.7) comes from the PGDG package in the
 Docker with Compose, and `mise install` for the tools. `mise run lab:stage3:up` starts
 the lab and generates its `.env` with random passwords; `mise run lab:stage3:down`
 stops it. Do not run it together with a slice1 suite: both use the host lock.
+The pg_hba line `local replication replicator trust` in `postgres/patroni.yml`
+sits under `bootstrap.dcs`, so Patroni applies it only when it bootstraps a new
+cluster: a stage3 lab started before that line was added needs `mise run
+lab:stage3:down` and `up` (`use_unix_socket_repl` next to it is read at
+Patroni's start), otherwise the replicas log FATAL 28000 and
+PostgresAuthenticationFailures fires.
 
 ## What runs
 
@@ -29,9 +35,11 @@ stops it. Do not run it together with a slice1 suite: both use the host lock.
 - The Collector config `otelcol/config.yaml` is rendered from
   `otelcol/config.yaml.tmpl` (`scripts/gen-otelcol.sh`; `mise run
   lab:stage3:otelcol-check` fails when the two disagree): edit the template.
-- Each scenario reloads vmalert and Alertmanager first, checks the reload
-  counters and records the hash of the rule and Alertmanager files as the
-  containers read them; a mismatch with the repository fails the run.
+- Each scenario reloads vmalert, vmalert-logs (the LogsQL rule of
+  `packs/postgresql/log-rules.yml`, 127.0.0.1:28881) and Alertmanager first,
+  checks the reload counters and records the hash of the rule and
+  Alertmanager files as the containers read them; a mismatch with the
+  repository fails the run.
 
 ## Scenario notes
 

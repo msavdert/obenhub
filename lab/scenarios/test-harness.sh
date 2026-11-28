@@ -16,6 +16,10 @@
 #     gap and for a first sample after the revert, fails the revert on a
 #     timeout, a pending alert or a dead backend, does not wait after a failure
 #     or an abort; its expression and limit equal the rule's
+#   - reload and loaded config (the real reload_config, not the fake lab's
+#     stub): both vmalert and vmalert-logs are reloaded and a rejection of
+#     either fails, the repository and the loaded hash both cover the log rule
+#     files, stale log rules in vmalert-logs fail the reload
 # HARNESS_DIR (default: this directory) names the directory with lib-core.sh,
 # guard.sh and run-suite.sh to test, to run the test against an older copy;
 # SLOW_TIER_LIB names the lib-slow-tier.sh to test (default: slice 1's).
@@ -64,6 +68,12 @@ mkdir -p "$work/bin" "$work/running" "$work/declared"
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
+  exec\ *) # a fake container C has its /etc under $WORK/ctr/C/etc
+    root=$WORK/ctr/$2
+    [ -d "$root" ] || exit 1
+    shift 2; args=()
+    for a in "$@"; do args+=("${a//\/etc\//$root/etc/}"); done
+    exec "${args[@]}" ;;
   "ps -q") for a in "$@"; do case "$a" in label=com.docker.compose.service=*) echo "cid-${a##*=}" ;; esac; done ;;
   "inspect -f") cat "$WORK/running/${4#cid-}" ;;
   "image inspect") cat "$WORK/declared/$5" ;;
@@ -279,6 +289,87 @@ rule_expr=$(awk '/- alert: PostgresSlowCollectionIntervalTooLong$/ {f=1} f && /^
 lib_expr=$(sed -n "s/^SLOW_TIER_SPACING='\(.*\)'\$/\1/p" "$SLOW_TIER_LIB")
 lib_limit=$(sed -n 's/^SLOW_TIER_LIMIT=\([0-9]*\)$/\1/p' "$SLOW_TIER_LIB")
 check "the helper's spacing expression and limit are the rule's expr (rule: $rule_expr)" test -n "$rule_expr" -a "$rule_expr" = "$lib_expr > $lib_limit"
+
+echo "--- reload and loaded config"
+# The real reload_config, config_hash and loaded_config_hash (the fake lab
+# above stubs reload_config): fake containers vma (vmalert), am and vml
+# (vmalert-logs) served by the stub docker, and a stub curl that plays the
+# vmalert metrics and logs every request. A vmalert counts a reload per POST;
+# with $WORK/vma/<host>.reject present it counts an error instead.
+mkdir -p "$work/rbin" "$work/vma" "$work/repo" \
+  "$work/ctr/vma/etc/vmalert/pack" "$work/ctr/am/etc/alertmanager" "$work/ctr/vml/etc/vmalert/logs/postgresql"
+cat >"$work/rbin/curl" <<'EOF'
+#!/usr/bin/env bash
+m=GET url=
+for a in "$@"; do case "$a" in POST) m=POST ;; http*) url=$a ;; esac; done
+printf '%s %s\n' "$m" "$url" >>"$WORK/curl.log"
+case "$url" in */metrics) b=${url%/metrics} ;; */-/reload) b=${url%/-/reload} ;; *) exit 22 ;; esac
+f=$WORK/vma/${b#http://}
+n=$(cat "$f.n" 2>/dev/null || echo 0) e=$(cat "$f.e" 2>/dev/null || echo 0)
+if [ "$m" = POST ]; then
+  echo $((n + 1)) >"$f.n"
+  [ -e "$f.reject" ] && echo $((e + 1)) >"$f.e"
+  exit 0
+fi
+ok=1; [ -e "$f.reject" ] && ok=0
+printf 'vmalert_config_last_reload_total %s\nvmalert_config_last_reload_errors_total %s\nvmalert_config_last_reload_successful %s\n' "$n" "$e" "$ok"
+EOF
+chmod +x "$work/rbin/curl"
+cat >"$work/reload.sh" <<'EOF'
+# usage: bash reload.sh FUNCTION; LOGS=1 gives the lab a vmalert-logs
+set -u
+VL=x VM=x AM=http://am.test VMALERT=http://vma.test VMALERT_C=vma AM_C=am LAB_DIR=$WORK RESULTS=/dev/null
+CONFIG_FILES=("$WORK/repo/inventory.yml" "$WORK/repo/a.yml" "$WORK/repo/alertmanager.yml")
+if [ -n "${LOGS:-}" ]; then
+  VMALERT_LOGS=http://vml.test VMALERT_LOGS_C=vml LOG_CONFIG_FILES=("$WORK/repo/log-rules.yml")
+fi
+. "$TREE/lab/scenarios/lib-core.sh"
+sleep() { :; }
+PRE_ERR=""
+"$1"; r=$?
+[ -z "$PRE_ERR" ] || printf 'PRE_ERR %s\n' "$PRE_ERR"
+[ "$1" != reload_config ] || printf 'CONFIG_HASH %s\n' "$CONFIG_HASH"
+exit "$r"
+EOF
+rc_setup() { # fresh repo and container files, equal to each other, no reloads yet
+  rm -f "${work:?}/vma/"* "${work:?}/curl.log"
+  printf 'inv\n' >"$work/repo/inventory.yml"; printf 'pack\n' >"$work/repo/a.yml"
+  printf 'am\n' >"$work/repo/alertmanager.yml"; printf 'logrules\n' >"$work/repo/log-rules.yml"
+  cp "$work/repo/inventory.yml" "$work/ctr/vma/etc/vmalert/inventory.yml"
+  cp "$work/repo/a.yml" "$work/ctr/vma/etc/vmalert/pack/a.yml"
+  cp "$work/repo/alertmanager.yml" "$work/ctr/am/etc/alertmanager/alertmanager.yml"
+  cp "$work/repo/log-rules.yml" "$work/ctr/vml/etc/vmalert/logs/postgresql/log-rules.yml"
+}
+rc() { PATH=$work/rbin:$PATH TREE=$tree bash "$work/reload.sh" "$@" >"$work/out" 2>&1; }
+posted() { grep -qx "POST $1/-/reload" "$work/curl.log"; }
+rc_setup
+rc reload_config; rc_rc=$?
+check "a lab without vmalert-logs: reload_config passes" test "$rc_rc" -eq 0
+check "it reloads Alertmanager and vmalert, and no vmalert-logs" bash -c 'grep -qx "POST http://am.test/-/reload" "$1" && grep -qx "POST http://vma.test/-/reload" "$1" && ! grep -q vml "$1"' _ "$work/curl.log"
+h_nologs=$(sed -n 's/^CONFIG_HASH //p' "$work/out")
+rc_setup
+LOGS=1 rc reload_config; rc_rc=$?
+check "a lab with vmalert-logs and matching files: reload_config passes" test "$rc_rc" -eq 0
+check "it reloads both vmalert and vmalert-logs" bash -c 'grep -qx "POST http://vma.test/-/reload" "$1" && grep -qx "POST http://vml.test/-/reload" "$1"' _ "$work/curl.log"
+h_logs=$(sed -n 's/^CONFIG_HASH //p' "$work/out")
+check "the recorded hash covers the log rules (differs from the hash without them)" test -n "$h_logs" -a -n "$h_nologs" -a "$h_logs" != "$h_nologs"
+rc_setup
+LOGS=1 rc config_hash; a=$(cat "$work/out")
+printf 'logrules changed\n' >"$work/repo/log-rules.yml"
+LOGS=1 rc config_hash; b=$(cat "$work/out")
+check "config_hash changes when a repository log rule file changes" test -n "$a" -a "$a" != "$b"
+rc_setup
+LOGS=1 rc loaded_config_hash; a=$(cat "$work/out")
+printf 'logrules stale\n' >"$work/ctr/vml/etc/vmalert/logs/postgresql/log-rules.yml"
+LOGS=1 rc loaded_config_hash; b=$(cat "$work/out")
+check "loaded_config_hash changes when vmalert-logs reads other log rules" test -n "$a" -a "$a" != "$b"
+LOGS=1 rc reload_config; rc_rc=$?
+check "stale log rules in vmalert-logs fail reload_config" bash -c 'test "$1" -ne 0 && grep -q "PRE_ERR containers read a different alerting config" "$2"' _ "$rc_rc" "$work/out"
+rc_setup
+: >"$work/vma/vml.test.reject"
+LOGS=1 rc reload_config; rc_rc=$?
+check "vmalert-logs rejecting its rule files fails reload_config and names it" bash -c 'test "$1" -ne 0 && grep -q "PRE_ERR vmalert-logs rejected the rule files" "$2"' _ "$rc_rc" "$work/out"
+rm -f "${work:?}/vma/"*
 
 [ "$FAILED" = 0 ] && echo "all harness tests passed"
 exit "$FAILED"

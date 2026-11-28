@@ -7,6 +7,10 @@ grows with the number of relations (every 5 minutes, see "Slow tier"); `rules.ym
 where those exist). The metric list is generated:
 [docs/reference/postgresql-pack-metrics.md](../../docs/reference/postgresql-pack-metrics.md).
 Names follow [ADR 0006](../../docs/adr/0006-naming-contract.md).
+`log-rules.yml` is its one LogsQL rule, `PostgresAuthenticationFailures`
+over the server log in VictoriaLogs, evaluated by each lab's vmalert-logs
+(`lab/mon/compose.base.yaml`; no unit test, vmalert-tool takes no log input;
+`mise run lint:log-rules` checks the syntax; scenario slice1 `auth-failures`).
 `dashboards/postgresql.json` is the dashboard; slice1, pgha and k8s mount it.
 
 ## PostgreSQL version

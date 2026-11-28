@@ -55,6 +55,36 @@ services:
     networks:
       - mon
 
+  # The second vmalert: LogsQL rules (packs/<p>/log-rules.yml) against
+  # VictoriaLogs, notifying the same Alertmanager. VictoriaLogs recommends a
+  # separate vmalert for logs, with -rule.defaultRuleType=vlogs and the
+  # datasource pointing at VictoriaLogs
+  # (https://docs.victoriametrics.com/victorialogs/vmalert/, read 2026-11-28).
+  # The same image as vmalert (extends; depends_on merges, so it also waits for
+  # victoriametrics). No -remoteWrite.url: the log rules
+  # record nothing, and alert state is not restored after a restart.
+  # -rule.evalDelay: the same page says VictoriaLogs has no intentional search
+  # delay, so the 30 s default (sized for VictoriaMetrics) can be a few
+  # seconds; 10 s leaves room for the Collector's batching and the 2 s
+  # recombine flush of the Oracle alert log. A lab mounts each pack directory
+  # (not the single file: a bind-mounted file keeps the old inode after a
+  # checkout replaces it) at /etc/vmalert/logs/<pack>.
+  vmalert-logs:
+    extends:
+      service: vmalert
+    command:
+      - -datasource.url=http://victorialogs:9428
+      - -notifier.url=http://alertmanager:9093
+      - -rule.defaultRuleType=vlogs
+      - -rule=/etc/vmalert/logs/*/log-rules.yml
+      - -rule.evalDelay=10s
+      - -evaluationInterval=1m
+    depends_on:
+      victorialogs:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+
   alertmanager:
     image: prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
     restart: unless-stopped

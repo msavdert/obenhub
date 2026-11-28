@@ -25,7 +25,7 @@ printf '#!/bin/sh\nEXPECT="LabAlert"\n' >$d/a.sh
 printf 'lib\n# GammaLib and FooBar are allowed here\n' >$d/lib.sh
 # scenarios naming alerts: b and c directly, s through its symlink, l is long
 printf '#!/bin/sh\n# b\nEXPECT="AlphaDown"\n' >$d/b.sh
-printf '#!/bin/sh\n# c\n# covers Zeta\nALLOW="AlphaDown BetaHigh"\n' >$d/c.sh
+printf '#!/bin/sh\n# c\n# covers Zeta\n# and LogHit\nALLOW="AlphaDown BetaHigh"\n' >$d/c.sh
 printf '#!/bin/sh\n# FooBar only\ncat <<E\n#!/bin/sh\nE\n' >$d/j.sh
 printf '#!/bin/sh\n# l\nEXPECT="AlphaDown"\n' >$d/l.sh
 printf '#!/bin/sh\nEXPECT="BetaHigh"\n' >lab/scenarios/shared/s.sh
@@ -60,6 +60,21 @@ groups:
       - record: rec:one
         expr: sum(x)
 YML
+# LogsQL rules of the same pack (vmalert-logs), named by c
+cat >packs/p/log-rules.yml <<'YML'
+groups:
+  - name: logs
+    type: vlogs
+    interval: 1m
+    rules:
+      - alert: LogHit
+        expr: '_time:5m x:=y | stats count() n | filter n:>10'
+        labels:
+          severity: warning
+        annotations:
+          summary: hit
+YML
+echo 'groups: []' >packs/q/log-rules.yml
 echo shared2 >lab/scenarios/shared/s2.sh
 ln -s ../../scenarios/shared/s.sh $d/s.sh
 echo real >$d/impl/real.sh
@@ -221,6 +236,12 @@ case_ "rules file added" control "printf 'groups:\n - name: n\n   rules:\n    - 
 case_ "pack rules, pack not used" - "sed -i 's/expr: .*/expr: 1/' packs/q/rules.yml; printf 'groups:\n - name: g\n   rules:\n    - alert: Q\n      expr: 1\n' >packs/q/rules.yml"
 case_ "lab rule file, group moved" "a control" "sed -i 's/name: lg/name: lg2/' lab/x/vmalert/rules/r.yml"
 case_ "lab rule file, alert replaced" "a control" "printf 'groups:\n - name: g\n   rules:\n    - alert: LabNew\n      expr: 1\n' >lab/x/vmalert/rules/r.yml"
+# log rules (packs/<p>/log-rules.yml): mapped like rules.yml
+case_ "log alert expr changed" "c control" "sed -i 's/n:>10/n:>20/' packs/p/log-rules.yml"
+case_ "log alert annotation only" control "sed -i 's/summary: hit/summary: miss/' packs/p/log-rules.yml"
+case_ "log rules comment only" control "echo '# c' >>packs/p/log-rules.yml"
+case_ "log group type changed (group keys belong to its alerts)" "c control" "sed -i 's/type: vlogs/type: prometheus/' packs/p/log-rules.yml"
+case_ "log rules, pack not used" - "printf 'groups:\n - name: g\n   type: vlogs\n   rules:\n    - alert: LogQ\n      expr: x\n' >packs/q/log-rules.yml"
 case_ "inventory, recording rule" ALL "printf 'groups:\n - name: g\n   rules:\n    - record: r\n      expr: 1\n' >lab/x/mon/vmalert/inventory.yml"
 
 # shared scenarios

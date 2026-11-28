@@ -30,4 +30,5 @@ autovacuum-backlog
 autovacuum-off
 sequence-near-exhaustion
 top-query
+auth-failures
 control
