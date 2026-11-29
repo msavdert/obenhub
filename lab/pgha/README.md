@@ -51,7 +51,7 @@ config and Grafana provisioning are the shared ones in `lab/mon/`.
 
 Backend ports, all on 127.0.0.1 except the gateway: VictoriaMetrics 38428,
 VictoriaLogs 39428, vmalert 38880, vmalert-logs 38881 (the LogsQL rules of
-`packs/postgresql/log-rules.yml`), Alertmanager 39093, Grafana 33000.
+`packs/postgresql/log-rules.yml` and `packs/host/log-rules.yml`), Alertmanager 39093, Grafana 33000.
 
 ## What each node's Collector reads
 
@@ -119,6 +119,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `filesystem-filling` | `fallocate` on one replica until 7 % of `/` is available (`HostFilesystemSpaceLow`) |
 | `memory-pressure` | a resident memory hog (`obenhub-memhog`, OOM score 1000) on one replica until MemAvailable is about 6 % of MemTotal (`HostMemoryAvailableLow`) |
 | `disk-saturated` | 64 parallel `dd bs=1M oflag=direct` loops (`obenhub-disksat`, one 256 MiB file in `/var/tmp`) on one replica keep about 62 requests in flight on its disk (measured on pgha-2, 2026-11-28; inject waits for at least 20) (`HostDiskIOSaturation`, which needs 30 minutes above 10) |
+| `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |
 | `replica-not-eligible` | nftables drops tcp 5432 between one replica and the leader, 100 MB written |
 | `replay-paused` | `pg_wal_replay_pause()` on one replica, cluster paused |
 | `cluster-paused` | `patronictl pause` |

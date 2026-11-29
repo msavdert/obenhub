@@ -50,6 +50,22 @@ Seen in the lab:
 
 - pgha: `disk-saturated` (suite `pgha-20261128T040758Z-8b8aa66`)
 
+## HostOOMKill
+
+The kernel's OOM killer killed a process on the host in the last 5 minutes, either because the host ran out of memory or inside a memory cgroup (a unit with `MemoryMax`, a container). Reference: [HostOOMKill](../reference/host-pack-alerts.md#hostoomkill). A LogsQL rule (`packs/host/log-rules.yml`) on the kernel log in VictoriaLogs, so it needs the host Collector's `journald/obenhub-host-kernel` receiver.
+
+Look first: The kernel lines of the kill, which name the victim and the memory state (`<host>` is the `host.name` of the alert).
+
+```logsql
+host.name:=<host> journald._TRANSPORT:=kernel syslog.identifier:=kernel _time:1h ("Killed process" or "invoked oom-killer")
+```
+
+Form from the rule's own filter; `oom_kill` in `/proc/vmstat` counts the kills since boot. Which unit lost a process is in `systemctl show -p Result <unit>` (`oom-kill`).
+
+Seen in the lab:
+
+- pgha: `oom-kill` (suite `none yet`)
+
 ## HostRebooted
 
 The host booted less than 5 minutes ago, whatever the reason. Reference: [HostRebooted](../reference/host-pack-alerts.md#hostrebooted).

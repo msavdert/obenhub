@@ -1,0 +1,41 @@
+# Host pack log rules: LogsQL, evaluated by the second vmalert of a lab
+# (vmalert-logs, lab/mon/compose.base.yaml) against VictoriaLogs. How a log
+# rule is evaluated (type: vlogs, the `stats` pipe, the own _time window, the
+# labels from `by (...)`) is in the header of packs/postgresql/log-rules.yml.
+# Source stream: the kernel log the host Collector fragment ships
+# (packs/host/otelcol.yaml, journald/obenhub-host-kernel with dmesg: true and
+# convert_to_semantic_conventions: true). Fields as read in the pgha lab's
+# VictoriaLogs on 2026-11-29: journald._TRANSPORT:=kernel,
+# syslog.identifier:=kernel, host.name, service.instance.id; the kernel text
+# is _msg. journald._TRANSPORT:=kernel alone also holds systemd's own lines
+# (written through /dev/kmsg), hence the identifier filter: a user-space log
+# that quotes an OOM line does not fire the alert.
+groups:
+  - name: host-logs
+    type: vlogs
+    interval: 1m
+    rules:
+      # An OOM kill: the kernel's oom killer chose a victim and killed it. The
+      # message text is "Out of memory: Killed process <pid> (<comm>) ..." for
+      # a kill because the whole host ran out of memory and "Memory cgroup out
+      # of memory: Killed process ..." for a kill inside a memory cgroup (a
+      # systemd unit with MemoryMax, a container); both contain "Killed
+      # process", which the rule matches. Source: the kernel's
+      # __oom_kill_process() in mm/oom_kill.c (not read for this rule; the
+      # memory-cgroup text was seen on a pgha VM, Debian 13 kernel, in the
+      # oom-kill scenario on 2026-11-29; the host-wide text was not
+      # exercised). The kernel logs it at KERN_ERR. The stream filter keeps
+      # user-space lines quoting the text out, but root can still write a
+      # tagless line to /dev/kmsg that reads as a kernel record.
+      # One OOM kill in the last 5 minutes on a host: a process was killed
+      # without anyone asking, which is a fault whatever the victim was. A
+      # warning, not a page: whether the host is still healthy depends on the
+      # victim (a hog, a PostgreSQL backend, the Collector).
+      - alert: HostOOMKill
+        expr: '_time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel "Killed process" | stats by (host.name, service.instance.id) count() oom_kills'
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} process(es) killed by the OOM killer on {{ (index $labels "host.name") }} in the last 5 minutes'
+          description: "The kernel log of the host has a \"Killed process\" line (global \"Out of memory\" or \"Memory cgroup out of memory\") in the last 5 minutes: the kernel killed a process because memory ran out, on the host or inside a memory cgroup. The kernel log lines name the victim, its memory use and the other candidates; /proc/vmstat oom_kill counts the kills since boot."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostoomkill

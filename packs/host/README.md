@@ -1,6 +1,6 @@
 # Host pack
 
-`rules.yml` and `tests/` are the operating-system alerts; `dashboards/` holds the dashboard.
+`rules.yml` and `tests/` are the operating-system alerts; `log-rules.yml` is the one LogsQL rule (`HostOOMKill`, on the kernel log, evaluated by the labs' second vmalert; no unit test); `dashboards/` holds the dashboard.
 
 ## Thresholds
 
