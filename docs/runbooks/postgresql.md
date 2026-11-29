@@ -293,7 +293,7 @@ The ascending case of the sequence query of `packs/postgresql/queries-slow.yaml`
 
 Seen in the lab:
 
-- slice1: `sequence-near-exhaustion` (suite `none yet`)
+- slice1: `sequence-near-exhaustion` (suite `slice1-20261128T180430Z-bcbd739`)
 
 ## PostgresCheckpointsRequested
 
@@ -473,4 +473,4 @@ The filter of the rule in `packs/postgresql/log-rules.yml`, grouped by the jsonl
 
 Seen in the lab:
 
-- slice1: `auth-failures` (suite `none yet`)
+- slice1: `auth-failures` (suite `slice1-20261128T180430Z-bcbd739`)

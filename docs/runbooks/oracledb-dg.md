@@ -230,4 +230,4 @@ The filter of the rule in `packs/oracledb-dg/log-rules.yml`. On the database hos
 
 Seen in the lab:
 
-- oracle: `alert-log-internal-error` (suite `none yet`)
+- oracle: `alert-log-internal-error` (suite `oracle-20261129T034125Z-bcbd739`)
