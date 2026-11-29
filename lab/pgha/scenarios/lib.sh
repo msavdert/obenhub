@@ -25,10 +25,10 @@ AM=${AM:-http://127.0.0.1:39093}
 VMALERT=${VMALERT:-http://127.0.0.1:38880}
 VMALERT_C=obenhub-pgha-vmalert
 AM_C=obenhub-pgha-alertmanager
-# the second vmalert: the LogsQL rules of the postgresql pack against VictoriaLogs
+# the second vmalert: the LogsQL rules of the postgresql and host packs against VictoriaLogs
 VMALERT_LOGS=${VMALERT_LOGS:-http://127.0.0.1:38881}
 VMALERT_LOGS_C=obenhub-pgha-vmalert-logs
-LOG_CONFIG_FILES=("$LAB_DIR/../../packs/postgresql/log-rules.yml")
+LOG_CONFIG_FILES=("$LAB_DIR/../../packs/host/log-rules.yml" "$LAB_DIR/../../packs/postgresql/log-rules.yml")
 VM=${VM:-http://127.0.0.1:38428}
 # nodes.sh sets NODES to a "name=ip ..." string; keep it as a lookup and make
 # NODES the array of names the core expects
