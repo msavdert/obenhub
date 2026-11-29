@@ -25,3 +25,25 @@ Same file, `node_events`; the fields come from the k8sobjects receiver; run thro
 Seen in the lab:
 
 - k8s: `worker-stopped` (suite `k8s-20261118T194429Z-37e22f2`)
+
+## KubernetesContainerRestarting
+
+A container restarted three or more times in 15 minutes, for a minute: a crash loop. Reference: [KubernetesContainerRestarting](../reference/k8s-pack-alerts.md#kubernetescontainerrestarting).
+
+Look first: Why the container ended, and how often.
+
+```bash
+kubectl -n <namespace> get pod <pod> -o json | jq '.status.containerStatuses[] | select(.name == "<container>") | {restartCount, waiting: .state.waiting, exitCode: .lastState.terminated.exitCode, reason: .lastState.terminated.reason}'
+```
+
+`after_detect` in `lab/k8s/scenarios/container-crashloop.sh` reads the same fields (restart count, exit code, waiting reason).
+
+Look first: The log of the previous run of the container.
+
+```bash
+kubectl -n <namespace> logs <pod> -c <container> --previous
+```
+
+Seen in the lab:
+
+- k8s: `container-crashloop` (suite `none yet`)

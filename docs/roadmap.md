@@ -308,10 +308,12 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       second vmalert per lab, panels in both dashboards; slice1 suite
       `slice1-20261128T180430Z-bcbd739` with `auth-failures`, oracle suite
       `oracle-20261129T034125Z-bcbd739` with `alert-log-internal-error`)
-- [ ] F3 Host rules beyond filesystem, memory and reboot: disk I/O, OOM
-      kills; volume fill and restarts on Kubernetes. Disk I/O done
+- [ ] F3 Host rules beyond filesystem, memory and reboot: disk I/O done
       (`HostDiskIOSaturation`, pgha suite `pgha-20261129T002356Z-bcbd739`
-      with `disk-saturated`); OOM kills and the Kubernetes rules remain
+      with `disk-saturated`); OOM kills in `HostOOMKill` (#201); restarts
+      in `KubernetesContainerRestarting` (k8s scenario
+      `container-crashloop`); volume fill on Kubernetes is a known gap
+      below. Done when the suites of those scenarios are on `main`
 - [x] F4 The overhead measurement repeated with the current pack, after
       the `pg_stat_activity` queries (five scans every 15 s) are merged
       into one
@@ -366,6 +368,11 @@ and it is the Patroni lab that runs without the owner's VMs.
 - `PostgresTransactionIdWraparound` is unit-tested only; no scenario
   induces it (owner decision 2026-11-19: burning a billion transaction IDs
   tests the lab, and `pg_resetwal` tests `pg_resetwal`)
+- No Kubernetes volume fill rule: the kind lab's local-path volumes
+  produce no kubelet volume stats. The kubelet stats summary of the node
+  (`/stats/summary`, measured 2026-11-29) lists for the pod `pg-1` only its
+  `scratch-data` emptyDir, shm and the service account volume, no `pgdata`
+  (owner decision 2026-11-29)
 - k8s Collectors and the CloudNativePG Cluster have no resource requests or
   limits (`lab/k8s/otel`, `lab/k8s/cnpg/cluster.yaml`)
 - Split-brain alerts (`PatroniMultiplePrimaries`,

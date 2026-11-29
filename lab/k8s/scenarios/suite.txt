@@ -4,4 +4,5 @@ fenced
 replica-cut
 slot-retaining-wal
 worker-stopped
+container-crashloop
 control

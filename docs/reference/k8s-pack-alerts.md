@@ -11,3 +11,14 @@ The Ready condition of a node is not True for a minute (False, Unknown or not li
 ```text
 label_replace(k8s.node.condition_ready != 1, "service.instance.id", "$1", "k8s.node.name", "(.+)")
 ```
+
+## KubernetesContainerRestarting
+
+A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous.
+
+**warning**, for 1m
+
+```text
+increase_prometheus(max by (service.instance.id, k8s.namespace.name, k8s.pod.name, k8s.pod.uid, k8s.container.name) (k8s.container.restarts)[15m:15s]) >= 3
+and on (service.instance.id, k8s.pod.uid) count_over_time(k8s.container.restarts[1m]) > 0
+```

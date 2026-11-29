@@ -114,7 +114,8 @@ kind cluster                                   box (Compose project obenhub-k8s)
   `packs/cnpg/rules.yml` (`CNPGPrimaryChanged`, unit tests in
   `packs/cnpg/tests/`, `mise run lab:cnpg:rules-test`),
   `packs/k8s/rules.yml` (`KubernetesNodeNotReady`, from the
-  `k8s_cluster` receiver's `k8s.node.condition_ready`; `mise run
+  `k8s_cluster` receiver's `k8s.node.condition_ready`, and
+  `KubernetesContainerRestarting`, from `k8s.container.restarts`; `mise run
   lab:k8s-pack:rules-test`) and
   `mon/vmalert/inventory.yml`, which lists the five Collectors (gateway,
   cluster, one agent per worker named by the node) for `CollectorAbsent`;
@@ -136,6 +137,7 @@ lab/k8s/scenarios/fenced.sh              # fence a replica (cnpg.io/fencedInstan
 lab/k8s/scenarios/replica-cut.sh         # NetworkPolicy cuts a replica from the primary
 lab/k8s/scenarios/slot-retaining-wal.sh  # the cut replica's slot retains bounded WAL
 lab/k8s/scenarios/worker-stopped.sh      # power cut of the primary's worker node
+lab/k8s/scenarios/container-crashloop.sh # a scratch pod whose container exits at once
 ```
 
 The machinery is `lab/scenarios/lib-core.sh`, shared with slice 1, stage 3 and pgha;
@@ -174,6 +176,11 @@ client acknowledges rows.
   `CollectorAbsent`; the power cut is asynchronous-replication territory, so
   lost acknowledged rows are recorded (`writer_missing`) and fail the run only
   when one was acknowledged more than 10 s before the kill.
+- `container-crashloop`: a pod of its own in the namespace `obenhub-scenario`
+  whose container exits with code 1 at once (pinned to the first worker, image `kindest/local-path-helper` read from
+  that node's image store, never pulled);
+  expects `KubernetesContainerRestarting` for it, then deletes the
+  namespace. The PostgreSQL pods are not touched.
 - Both role changes expect `CNPGPrimaryChanged` and record old and new
   primary, timelines, the longest gap between acknowledged writes, the
   acknowledged rows (from 60 s before the fault) kept and lost, and the
