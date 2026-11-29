@@ -302,10 +302,16 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       `slice1-20261125T185820Z-2edce7c`, 31 of 31, with
       `statements-evicted`, `autovacuum-backlog`, `autovacuum-off` and
       `top-query`)
-- [ ] F2 Logs in use: every lab ships logs to VictoriaLogs and no rule or
+- [x] F2 Logs in use: every lab ships logs to VictoriaLogs and no rule or
       dashboard panel reads them. One panel and one log rule per engine
+      (`PostgresAuthenticationFailures` and `OracleInternalError` in a
+      second vmalert per lab, panels in both dashboards; slice1 suite
+      `slice1-20261128T180430Z-bcbd739` with `auth-failures`, oracle suite
+      `oracle-20261129T034125Z-bcbd739` with `alert-log-internal-error`)
 - [ ] F3 Host rules beyond filesystem, memory and reboot: disk I/O, OOM
-      kills; volume fill and restarts on Kubernetes
+      kills; volume fill and restarts on Kubernetes. Disk I/O done
+      (`HostDiskIOSaturation`, pgha suite `pgha-20261129T002356Z-bcbd739`
+      with `disk-saturated`); OOM kills and the Kubernetes rules remain
 - [x] F4 The overhead measurement repeated with the current pack, after
       the `pg_stat_activity` queries (five scans every 15 s) are merged
       into one
@@ -318,7 +324,11 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       lock-table saturation and a count of invalid indexes and unvalidated
       constraints. The sequence and invalid-index queries scale with the
       number of relations and use the slower tier F1 creates. The sequence
-      query needs a grant in the monitoring role (C2)
+      query needs a grant in the monitoring role (C2). Slot and sequence
+      done (`PostgresReplicationSlotNearLoss` with `slot-near-loss`,
+      `PostgresSequenceNearExhaustion` with `sequence-near-exhaustion`,
+      slice1 suite `slice1-20261128T180430Z-bcbd739`); lock-table
+      saturation and invalid indexes remain
 - [x] F6 A cheaper guard for the two `pg_stat_statements` queries (owner,
       2026-11-27, from the F4 measurement): they are 79-86% of the pack's
       execution time, and each runs a `pg_settings` lookup (a scan of
