@@ -1,0 +1,171 @@
+# Tests for PostgresLockTableSaturation (group postgresql, 15 s series
+# postgresql.lock_table.entry.count and .limit of queries.yaml) and
+# PostgresInvalidIndex (group postgresql-slow, postgresql.index.invalid.count
+# of queries-slow.yaml, collected every 5 minutes: 5 minutes between samples).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: lock table at 80 % or more for 2 m fires; 79 % does not; resolves when the ratio falls
+    interval: 15s
+    input_series:
+      # limit 1000; 900 (90 %) from 1m to 4m, then 100
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary"}'
+        values: '100x3 900x12 100x20'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="slice1",service.instance.id="pg-primary"}'
+        values: '1000x35'
+      # exactly 80 % fires (>=); 79 % stays quiet
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="slice1",service.instance.id="pg-standby"}'
+        values: '790x35'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="slice1",service.instance.id="pg-standby"}'
+        values: '1000x35'
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="slice1",service.instance.id="pg-subscriber"}'
+        values: '800x35'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="slice1",service.instance.id="pg-subscriber"}'
+        values: '1000x35'
+    alert_rule_test:
+      - eval_time: 2m   # above since 45 s: 75 s into the hold
+        groupname: postgresql
+        alertname: PostgresLockTableSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-subscriber, severity: warning}
+            exp_annotations:
+              summary: 'pg-subscriber shared lock table is 80% full'
+              description: &lt_desc "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              runbook_url: &lt_url https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
+      - eval_time: 3m   # the 90 % series has been above for 2 m 15 s
+        groupname: postgresql
+        alertname: PostgresLockTableSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-primary, severity: warning}
+            exp_annotations:
+              summary: 'pg-primary shared lock table is 90% full'
+              description: *lt_desc
+              runbook_url: *lt_url
+          - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-subscriber, severity: warning}
+            exp_annotations:
+              summary: 'pg-subscriber shared lock table is 80% full'
+              description: *lt_desc
+              runbook_url: *lt_url
+      - eval_time: 7m   # the ratio fell back to 10 % at 4m
+        groupname: postgresql
+        alertname: PostgresLockTableSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-subscriber, severity: warning}
+            exp_annotations:
+              summary: 'pg-subscriber shared lock table is 80% full'
+              description: *lt_desc
+              runbook_url: *lt_url
+
+  - name: a lab limit replaces the default; no limit series means no ratio and no alert
+    interval: 15s
+    input_series:
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary"}'
+        values: '600x20'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="slice1",service.instance.id="pg-primary"}'
+        values: '1000x20'
+      - series: 'obenhub.postgresql.lock_table_saturation.limit{obenhub.cluster.name="slice1"}'
+        values: '0.5x20'
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="slice1",service.instance.id="pg-standby"}'
+        values: '990x20'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: postgresql
+        alertname: PostgresLockTableSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-primary, severity: warning}
+            exp_annotations:
+              summary: 'pg-primary shared lock table is 60% full'
+              description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
+
+  - name: invalid index fires after one collection plus the 5 m hold; zero does not; resolves after the next sample of 0
+    interval: 5m
+    input_series:
+      # 1 from the sample at 10m to the one at 30m, 0 from 35m (the index dropped)
+      - series: 'postgresql.index.invalid.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '0 0 1 1 1 1 1 0x20'
+      - series: 'postgresql.index.invalid.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="sales"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 12m   # 1 since the sample at 10m, 2 m into the hold
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts: []
+      - eval_time: 16m   # the 5 m hold has elapsed; database app only
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: '1 invalid index(es) in app on pg-primary'
+              description: &ix_desc "Indexes of the database have pg_index.indisvalid false, as read at the last collection (every 5 minutes), and no CREATE INDEX or REINDEX is building them. Usually a CREATE INDEX CONCURRENTLY that failed (a duplicate in a unique index, a deadlock, a cancel): the index is not used by queries and still costs on every write. Find it with the runbook query, DROP INDEX it and build it again."
+              runbook_url: &ix_url https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresinvalidindex
+      - eval_time: 36m   # the sample at 35m is 0: last_over_time returns it and the alert is resolved
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts: []
+
+  - name: a stale slow tier holds the alert for 10 m after the last sample, then it resolves (PostgresSlowTierStalled reports the outage)
+    interval: 5m
+    input_series:
+      # the last sample, 2, is at 15m; nothing after it
+      - series: 'postgresql.index.invalid.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '2x3'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              postgresql.database.name: app
+              service.instance.id: pg-primary
+              severity: warning
+            exp_annotations:
+              summary: '2 invalid index(es) in app on pg-primary'
+              description: *ix_desc
+              runbook_url: *ix_url
+      - eval_time: 30m
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts: []
+
+  - name: unvalidated constraints are a series, never an alert
+    interval: 5m
+    input_series:
+      - series: 'postgresql.constraint.unvalidated.count{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '3x20'
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: postgresql-slow
+        alertname: PostgresInvalidIndex
+        exp_alerts: []
+
+  - name: with k8s.pod.uid on count and limit (k8s lab) the alert fires per pod; a count and a limit of different pods do not join
+    interval: 15s
+    input_series:
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="k8s",service.instance.id="pg-1",k8s.pod.uid="u1"}'
+        values: '900x20'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="k8s",service.instance.id="pg-1",k8s.pod.uid="u1"}'
+        values: '1000x20'
+      # same instance, count of pod u2 against the limit of pod u3: no match
+      - series: 'postgresql.lock_table.entry.count{obenhub.cluster.name="k8s",service.instance.id="pg-2",k8s.pod.uid="u2"}'
+        values: '990x20'
+      - series: 'postgresql.lock_table.entry.limit{obenhub.cluster.name="k8s",service.instance.id="pg-2",k8s.pod.uid="u3"}'
+        values: '1000x20'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: postgresql
+        alertname: PostgresLockTableSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: k8s, service.instance.id: pg-1, k8s.pod.uid: u1, severity: warning}
+            exp_annotations:
+              summary: 'pg-1 shared lock table is 90% full'
+              description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation

@@ -29,6 +29,8 @@ statements-evicted
 autovacuum-backlog
 autovacuum-off
 sequence-near-exhaustion
+lock-table-saturated
+index-invalid
 top-query
 auth-failures
 control

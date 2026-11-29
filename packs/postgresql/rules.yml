@@ -39,6 +39,7 @@
 # unit obenhub.postgresql.logical_slot_inactive_age.limit s
 # unit obenhub.postgresql.logical_slot_unconfirmed_wal.limit By
 # unit obenhub.postgresql.sequence_utilization.limit 1
+# unit obenhub.postgresql.lock_table_saturation.limit 1
 groups:
   - name: postgresql
     interval: 15s
@@ -398,6 +399,35 @@ groups:
           description: "A session has waited more than the limit (120 s unless the lab sets obenhub.postgresql.lock_wait_age.limit) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions
 
+      # The shared lock table is 80 % full or more (postgresql.lock_table.entry.count
+      # over postgresql.lock_table.entry.limit, queries.yaml: distinct objects
+      # locked through the table, limit max_locks_per_transaction *
+      # (max_connections + max_prepared_transactions); the formula is a lower
+      # bound of the real size, so the ratio is a little high). When the table
+      # is full no session can lock one more object and statements fail with
+      # "out of shared memory" (PostgreSQL 18 docs, runtime-config-locks,
+      # explicit-locking: advisory locks use the same pool; the error text is
+      # recalled, unverified). 80 % and 2 m are choices, not taken from a
+      # source: the table fills when one transaction locks very many objects
+      # (pg_dump of a database with many tables, a partitioned table with
+      # thousands of partitions, advisory-lock use), which takes seconds, so
+      # 20 % of headroom is the time to act; 2 m (eight evaluations) holds a
+      # transient batch of locks without waiting so long that the table is
+      # already full. Warning: the failures start at 100 %.
+      - alert: PostgresLockTableSaturation
+        expr: |
+          postgresql.lock_table.entry.count
+            / on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+          postgresql.lock_table.entry.limit
+            >= on() group_left() (obenhub.postgresql.lock_table_saturation.limit or on() vector(0.8))
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ (index $labels "service.instance.id") }} shared lock table is {{ $value | humanizePercentage }} full'
+          description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
+
       # postgresql.deadlocks is postgresqlreceiver's optional metric (enabled in
       # both labs' Collector configs) and only covers the databases listed in
       # the receiver's `databases`. last minus first sample in the window, not
@@ -684,9 +714,9 @@ groups:
       # alerts for up to an hour; that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
             unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector
@@ -963,6 +993,32 @@ groups:
           summary: 'A sequence in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} has used {{ $value | humanizePercentage }} of its range'
           description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
+
+      # An invalid index in a database read by the slow tier
+      # (postgresql.index.invalid.count, queries-slow.yaml: indisvalid false,
+      # builds in progress and partitioned parent indexes left out: an ON ONLY
+      # parent is invalid by design until its partitions' indexes are attached,
+      # ddl-partitioning). The usual cause is a failed CREATE INDEX
+      # CONCURRENTLY (or REINDEX CONCURRENTLY): the index stays, is not used by
+      # queries and still slows every write (PostgreSQL 18 docs, sql-createindex),
+      # and a failed unique build does not enforce uniqueness. Any one counts:
+      # no limit series. Held 5 m (one interval, as PostgresAutovacuumOff and
+      # PostgresSequenceNearExhaustion): a reading that is gone at the next
+      # collection (the index dropped, an in-flight build the exclusion did not
+      # cover) never fires. last_over_time over 10 m (two collections) bridges
+      # a missed sample, and a database whose slow tier stops reporting
+      # resolves this alert after 10 m while PostgresSlowTierStalled takes over
+      # at 15 m. No alert for unvalidated constraints (a NOT VALID step is
+      # deliberate); they are a dashboard panel.
+      - alert: PostgresInvalidIndex
+        expr: last_over_time(postgresql.index.invalid.count[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} invalid index(es) in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }}'
+          description: "Indexes of the database have pg_index.indisvalid false, as read at the last collection (every 5 minutes), and no CREATE INDEX or REINDEX is building them. Usually a CREATE INDEX CONCURRENTLY that failed (a duplicate in a unique index, a deadlock, a cancel): the index is not used by queries and still costs on every write. Find it with the runbook query, DROP INDEX it and build it again."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresinvalidindex
 
       # The slow tier of a database is collected less often than the rules
       # above assume: the analogue of PostgresCollectionIntervalTooLong for

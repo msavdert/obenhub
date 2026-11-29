@@ -131,23 +131,54 @@
   metrics:
     - {metric_name: postgresql.database.xid_age, value_column: xid_age, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{transaction}', description: "age(datfrozenxid) of the database, in transactions"}
     - {metric_name: postgresql.database.mxid_age, value_column: mxid_age, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{multixact}', description: "mxid_age(datminmxid) of the database, in multixacts"}
-# Sessions waiting for a lock: pg_locks rows that are not granted.
+# Sessions waiting for a lock (pg_locks rows that are not granted) and the
+# fill of the shared lock table, from one pg_locks scan.
 # pg_locks.waitstart (PostgreSQL 14+) is when the wait began; it is not
 # guaranteed to be set for every waiting row, so a NULL counts as 0
 # (PostgreSQL 18 docs, view pg_locks). pg_blocking_pids() is left out on
 # purpose: that would be one call per waiting backend, each taking the lock
 # manager partition locks, where this is one pg_locks scan (which also takes
 # them, once) per collection.
+# Lock table (roadmap F5): "The shared lock table has space for
+# max_locks_per_transaction objects (e.g., tables) per server process or
+# prepared transaction; hence, no more than this many distinct objects can be
+# locked at any one time" (PostgreSQL 18 docs, runtime-config-locks). Used =
+# the distinct lockable objects (locktype with its identifying columns) that
+# pg_locks lists with fastpath false ("True if lock was taken via fast path,
+# false if taken via main lock table", view-pg-locks): fast-path locks take no
+# entry in the table and are left out. Predicate locks (mode SIReadLock, which
+# "will show up in the pg_locks system view", transaction-iso) live in a
+# separate table sized by max_pred_locks_per_transaction (runtime-config-locks)
+# and are left out too. One object locked by several sessions, or held and
+# waited for, is one entry, hence the DISTINCT (transactionid is cast to text:
+# xid has no comparison function, and DISTINCT over it fails as soon as a
+# transaction with an xid exists). Advisory locks use the same
+# pool (explicit-locking, "Advisory Locks"). Rows of other databases count: the
+# table is shared by the server.
+# Limit = max_locks_per_transaction * (max_connections +
+# max_prepared_transactions). The docs say "per server process or prepared
+# transaction" without naming the processes; this formula counts client
+# connections and prepared transactions only, a lower bound if autovacuum
+# workers, background workers and WAL senders also count (as far as recalled
+# from the source, not read: unverified), so the ratio errs high, never low.
+# PostgreSQL 18 changed the number of fast-path slots per backend (recalled,
+# not stated in the 18 pages read: unverified); the query does not depend on
+# it, it reads the fastpath column of each row.
 # pg-min: 15
 - sql: |
     SELECT
-      count(DISTINCT pid)::int AS lock_waiting_session_count,
-      coalesce(max(extract(epoch FROM clock_timestamp() - waitstart)), 0)::float8 AS oldest_wait_age
+      count(DISTINCT pid) FILTER (WHERE NOT granted)::int AS lock_waiting_session_count,
+      coalesce(max(extract(epoch FROM clock_timestamp() - waitstart)) FILTER (WHERE NOT granted), 0)::float8 AS oldest_wait_age,
+      count(DISTINCT (locktype, database, relation, page, tuple, virtualxid, transactionid::text, classid, objid, objsubid))
+        FILTER (WHERE NOT fastpath AND mode <> 'SIReadLock')::int AS lock_table_entry_count,
+      (current_setting('max_locks_per_transaction')::bigint
+        * (current_setting('max_connections')::bigint + current_setting('max_prepared_transactions')::bigint))::bigint AS lock_table_entry_limit
     FROM pg_locks
-    WHERE NOT granted
   metrics:
     - {metric_name: postgresql.lock.waiting_session.count, value_column: lock_waiting_session_count, value_type: int, data_type: gauge, unit: '{session}', description: "Sessions waiting for a lock"}
     - {metric_name: postgresql.lock.oldest_wait_age, value_column: oldest_wait_age, value_type: double, data_type: gauge, unit: s, description: "Longest current lock wait (0 when none)"}
+    - {metric_name: postgresql.lock_table.entry.count, value_column: lock_table_entry_count, value_type: int, data_type: gauge, unit: '{lock}', description: "Distinct objects locked through the shared lock table (fast-path and predicate locks not counted)"}
+    - {metric_name: postgresql.lock_table.entry.limit, value_column: lock_table_entry_limit, value_type: int, data_type: gauge, unit: '{lock}', description: "max_locks_per_transaction * (max_connections + max_prepared_transactions): the lock table's nominal capacity"}
 # Synchronous replication. required is the number of synchronous standbys a
 # commit waits for, taken from synchronous_standby_names (PostgreSQL 18 docs,
 # runtime-config-replication): "FIRST num_sync (...)", "ANY num_sync (...)" and
