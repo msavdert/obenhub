@@ -1678,13 +1678,84 @@
       "description": "The ten wait events with the most sessions at their peak in the selected range (topk_max), sessions that are not waiting left out. Wait event names are PostgreSQL's (pg_stat_activity, wait events); the series set is bounded by that vocabulary, not by the workload."
     },
     {
+      "id": 218,
+      "title": "Lock table: entries used vs capacity",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "postgresql.lock_table.entry.count{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "entries used"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "postgresql.lock_table.entry.limit{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "capacity"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "postgresql.lock_table.entry.limit{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"} * on() group_left() (obenhub.postgresql.lock_table_saturation.limit or on() vector(0.8))",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "alert limit (80% by default)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Distinct objects locked through the shared lock table (pg_locks rows with fastpath false, predicate locks left out) against max_locks_per_transaction * (max_connections + max_prepared_transactions). The capacity is a lower bound of the real table size (queries.yaml), so the used share reads a little high. PostgresLockTableSaturation fires at 80 % for 2 minutes; at 100 % statements that need another lock fail. The line is collected every 15 seconds on every node."
+    },
+    {
       "id": 207,
       "type": "row",
       "title": "pg_stat_statements (labs with the extension: slice1)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 76,
         "w": 24,
         "h": 1
       },
@@ -1699,7 +1770,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 69,
+            "y": 77,
             "w": 6,
             "h": 8
           },
@@ -1748,7 +1819,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 69,
+            "y": 77,
             "w": 6,
             "h": 8
           },
@@ -1797,7 +1868,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 69,
+            "y": 77,
             "w": 6,
             "h": 8
           },
@@ -1846,7 +1917,7 @@
           },
           "gridPos": {
             "x": 18,
-            "y": 69,
+            "y": 77,
             "w": 6,
             "h": 8
           },
@@ -1890,11 +1961,11 @@
     {
       "id": 210,
       "type": "row",
-      "title": "Slow tier: autovacuum and sequences (every 5 minutes; labs: slice1, stage3, pgha, k8s)",
+      "title": "Slow tier: autovacuum, sequences, indexes and constraints (every 5 minutes; labs: slice1, stage3, pgha, k8s)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 77,
         "w": 24,
         "h": 1
       },
@@ -1909,7 +1980,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 70,
+            "y": 78,
             "w": 8,
             "h": 8
           },
@@ -1958,7 +2029,7 @@
           },
           "gridPos": {
             "x": 8,
-            "y": 70,
+            "y": 78,
             "w": 8,
             "h": 8
           },
@@ -2007,7 +2078,7 @@
           },
           "gridPos": {
             "x": 16,
-            "y": 70,
+            "y": 78,
             "w": 8,
             "h": 8
           },
@@ -2067,7 +2138,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 78,
+            "y": 86,
             "w": 16,
             "h": 8
           },
@@ -2116,7 +2187,7 @@
           },
           "gridPos": {
             "x": 16,
-            "y": 78,
+            "y": 86,
             "w": 8,
             "h": 8
           },
@@ -2154,6 +2225,104 @@
             }
           },
           "description": "Sequences of the database without SELECT or USAGE for the monitoring role (and pg_read_all_data not held); they are left out of the share on the left. Above 0, grant the role read access (packs/postgresql/monitoring-role.sql, end of file: pg_read_all_data, or monitoring-role-sequences.sql). Slow tier: collected every 5 minutes, so the panel reads last_over_time over 10 minutes (two collections) and the line is a step; one series per database the slow-tier receiver reads (packs/postgresql/README.md, Slow tier); no series on a standby."
+        },
+        {
+          "id": 219,
+          "title": "Invalid indexes (indisvalid false)",
+          "type": "timeseries",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 94,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-metrics-datasource",
+                "uid": "vm"
+              },
+              "expr": "last_over_time(postgresql.index.invalid.count{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[10m])",
+              "refId": "A",
+              "range": true,
+              "instant": false,
+              "legendFormat": "{{postgresql.database.name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "description": "Indexes of the database with pg_index.indisvalid false, builds in progress left out (queries-slow.yaml). Usually a failed CREATE INDEX CONCURRENTLY: not used by queries, still maintained on every write. PostgresInvalidIndex fires above 0 for 5 minutes; the runbook lists them. Slow tier: collected every 5 minutes, so the panel reads last_over_time over 10 minutes and the line is a step; one series per database the slow-tier receiver reads; no series on a standby."
+        },
+        {
+          "id": 220,
+          "title": "Unvalidated constraints (convalidated false)",
+          "type": "timeseries",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 94,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-metrics-datasource",
+                "uid": "vm"
+              },
+              "expr": "last_over_time(postgresql.constraint.unvalidated.count{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[10m])",
+              "refId": "A",
+              "range": true,
+              "instant": false,
+              "legendFormat": "{{postgresql.database.name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "description": "Constraints of the database added NOT VALID and not validated yet (pg_constraint.convalidated false, queries-slow.yaml). No alert: NOT VALID is a deliberate migration step, validated later with ALTER TABLE ... VALIDATE CONSTRAINT. A count that stays above 0 for weeks is the finding. Slow tier: collected every 5 minutes; no series on a standby."
         }
       ]
     },
@@ -2164,7 +2333,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 70,
+        "y": 78,
         "w": 24,
         "h": 1
       },
@@ -2179,7 +2348,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 70,
+            "y": 78,
             "w": 12,
             "h": 8
           },
@@ -2239,7 +2408,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 70,
+            "y": 78,
             "w": 12,
             "h": 8
           },
@@ -2299,7 +2468,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 78,
+            "y": 86,
             "w": 24,
             "h": 8
           },
@@ -2370,7 +2539,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 86,
+            "y": 94,
             "w": 12,
             "h": 8
           },
@@ -2429,7 +2598,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 71,
+        "y": 79,
         "w": 24,
         "h": 1
       },
@@ -2444,7 +2613,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 71,
+            "y": 79,
             "w": 8,
             "h": 8
           },
@@ -2504,7 +2673,7 @@
           },
           "gridPos": {
             "x": 8,
-            "y": 71,
+            "y": 79,
             "w": 8,
             "h": 8
           },
@@ -2586,7 +2755,7 @@
           },
           "gridPos": {
             "x": 16,
-            "y": 71,
+            "y": 79,
             "w": 8,
             "h": 8
           },
@@ -2646,7 +2815,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 79,
+            "y": 87,
             "w": 12,
             "h": 8
           },
@@ -2706,7 +2875,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 79,
+            "y": 87,
             "w": 12,
             "h": 8
           },
@@ -2765,7 +2934,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 72,
+        "y": 80,
         "w": 24,
         "h": 1
       },
@@ -2780,7 +2949,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 72,
+            "y": 80,
             "w": 6,
             "h": 4
           },
@@ -2842,7 +3011,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 72,
+            "y": 80,
             "w": 6,
             "h": 4
           },
@@ -2923,7 +3092,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 72,
+            "y": 80,
             "w": 6,
             "h": 4
           },
@@ -3004,7 +3173,7 @@
           },
           "gridPos": {
             "x": 18,
-            "y": 72,
+            "y": 80,
             "w": 6,
             "h": 4
           },
@@ -3087,7 +3256,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 73,
+        "y": 81,
         "w": 24,
         "h": 8
       },
@@ -3137,7 +3306,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 81,
+        "y": 89,
         "w": 24,
         "h": 9
       },
@@ -3174,7 +3343,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 90,
+        "y": 98,
         "w": 24,
         "h": 9
       },

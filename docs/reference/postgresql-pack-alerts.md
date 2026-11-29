@@ -19,6 +19,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="warning"` | 300 | `s` | above the limit |
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="critical"` | 1800 | `s` | above the limit |
 | PostgresBlockedSessions | `obenhub.postgresql.lock_wait_age.limit` |  | 120 | `s` | above the limit |
+| PostgresLockTableSaturation | `obenhub.postgresql.lock_table_saturation.limit` |  | 0.8 | `1` | at or above the limit |
 | PostgresCheckpointsRequested | `obenhub.postgresql.requested_checkpoints.limit` |  | 3 | `{checkpoint}` | above the limit |
 | PostgresPhysicalSlotInactive | `obenhub.postgresql.physical_slot_inactive_age.limit` |  | 900 | `s` | above the limit |
 | PostgresReplicationSlotRetainingWAL | `obenhub.postgresql.slot_retained_wal.limit` |  | 8589934592 | `By` | above the limit |
@@ -255,6 +256,19 @@ postgresql.lock.oldest_wait_age
 (obenhub.postgresql.lock_wait_age.limit or on() vector(120))
 ```
 
+## PostgresLockTableSaturation
+
+The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate.
+
+**warning**, for 2m
+
+```text
+postgresql.lock_table.entry.count
+  / on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+postgresql.lock_table.entry.limit
+  >= on() group_left() (obenhub.postgresql.lock_table_saturation.limit or on() vector(0.8))
+```
+
 ## PostgresDeadlocks
 
 The deadlock counter of a database rose within the last 5 minutes. PostgreSQL resolves a deadlock by aborting one session, so this is evidence, not an outage; pg_stat_database.deadlocks shows which database and the PostgreSQL log has the details.
@@ -401,9 +415,9 @@ A metric of the pack that was present in the last hour has disappeared on an ins
 **warning**, for 1m
 
 ```text
-label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
   unless on(metric, obenhub.cluster.name, service.instance.id)
-label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
   and on(obenhub.cluster.name, service.instance.id)
 present_over_time(postgresql.collection.heartbeat[2m])
 ```
@@ -528,6 +542,16 @@ A sequence of the database has used more than 75 % of its range (unless the lab 
 ```text
 last_over_time(postgresql.sequence.highest_utilization[10m])
   > on() group_left() (obenhub.postgresql.sequence_utilization.limit or on() vector(0.75))
+```
+
+## PostgresInvalidIndex
+
+Indexes of the database have pg_index.indisvalid false, as read at the last collection (every 5 minutes), and no CREATE INDEX or REINDEX is building them. Usually a CREATE INDEX CONCURRENTLY that failed (a duplicate in a unique index, a deadlock, a cancel): the index is not used by queries and still costs on every write. Find it with the runbook query, DROP INDEX it and build it again.
+
+**warning**, for 5m
+
+```text
+last_over_time(postgresql.index.invalid.count[10m]) > 0
 ```
 
 ## PostgresSlowCollectionIntervalTooLong

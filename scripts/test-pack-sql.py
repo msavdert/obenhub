@@ -14,6 +14,7 @@ any mismatch. Containers are removed by label on exit, also on a signal.
 
 import re
 import signal
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -346,6 +347,213 @@ def check_slot_safe_wal(fleet, queries, majors):
         for res in ex.map(one, majors):
             errors += res
     print(f"slot safe_wal_size and WAL counter: {len(majors)} majors, NULL for -1, finite, lost and no-reserve slots")
+    return errors
+
+
+def check_locks_indexes(fleet, queries, majors):
+    """The lock-table, invalid-index and unvalidated-constraint queries (F5c), on every major.
+
+    Lock table: the limit is max_locks_per_transaction * (max_connections +
+    max_prepared_transactions) of the server; a transaction that writes a row (its transactionid lock is one entry), holds 100
+    advisory locks and a lock on 5 tables (fast-path, not counted) raises the
+    count by exactly 101, and a second session waiting for one of those
+    advisory locks (same object, not granted) adds nothing. Invalid indexes: a
+    failed CREATE UNIQUE INDEX CONCURRENTLY counts; an index another role is
+    building (CREATE INDEX CONCURRENTLY waiting for an open writer) does not,
+    which also shows that otel_monitor (pg_monitor) sees that role's rows of
+    pg_stat_progress_create_index; after the build it is valid and the count
+    stays at the one failed index. Constraints: NOT VALID counts, VALIDATE
+    CONSTRAINT removes it. Returns the list of mismatch lines.
+    """
+    by_metric = {q["metric"]: q for q in queries}
+    lock_sql = by_metric["postgresql.lock.waiting_session.count"]["sql"]
+    idx_sql = by_metric["postgresql.index.invalid.count"]["sql"]
+    con_sql = by_metric["postgresql.constraint.unvalidated.count"]["sql"]
+
+    def one_row(major, sql, cols):
+        p = fleet.psql(major, sql, tuples=True)
+        f = p.stdout.strip().split("\t")
+        if p.returncode != 0 or len(f) != cols:
+            return None, f"{p.stdout.strip()!r} {p.stderr.strip()[-160:]}"
+        return f, ""
+
+    def bg(major, sql):
+        """Start sql in a session of its own as postgres without waiting for it."""
+        args = ["docker", "exec", "-i", "-e", "PGPASSWORD", fleet.name(major)]
+        args += [
+            "psql",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-d",
+            "postgres",
+            "-X",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-f",
+            "-",
+        ]
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**fleet.env, "PGPASSWORD": fleet.password},
+        )
+        proc.stdin.write(sql)
+        proc.stdin.close()
+        return proc
+
+    def lock_count(major):
+        f, err = one_row(major, lock_sql, 4)
+        return (int(f[2]), int(f[3])) if f else (None, err)
+
+    def until(fn, want, tries=15):
+        for _ in range(tries):
+            got = fn()
+            if got == want:
+                return got
+            time.sleep(1)
+        return got
+
+    def one(major):
+        out = []
+        p = fleet.psql(
+            major,
+            "CREATE TABLE lk1 (i int); CREATE TABLE lk2 (i int); CREATE TABLE lk3 (i int); CREATE TABLE lk4 (i int);"
+            "CREATE TABLE lk5 (i int); CREATE TABLE ixa (a int); INSERT INTO ixa VALUES (1), (1);"
+            "CREATE TABLE ixb (b int); CREATE TABLE cx (c int); INSERT INTO cx VALUES (-1)",
+            role="postgres",
+        )
+        if p.returncode != 0:
+            return [f"F5c setup on {major}: {p.stderr.strip()[-200:]}"]
+        # lock table
+        sets = (
+            fleet.psql(
+                major,
+                "SELECT current_setting('max_locks_per_transaction')::int, current_setting('max_connections')::int,"
+                "current_setting('max_prepared_transactions')::int",
+                role="postgres",
+                tuples=True,
+            )
+            .stdout.strip()
+            .split("\t")
+        )
+        want_limit = int(sets[0]) * (int(sets[1]) + int(sets[2])) if len(sets) == 3 else None
+        base, limit = lock_count(major)
+        if base is None or limit != want_limit:
+            out.append(f"lock table on {major}: base {base}, limit {limit!r}, want limit {want_limit}")
+            return out
+        holder = bg(
+            major,
+            "BEGIN; INSERT INTO lk1 VALUES (1); SELECT count(pg_advisory_xact_lock(g)) FROM generate_series(1, 100) g;"
+            "SELECT count(*) FROM lk1, lk2, lk3, lk4, lk5; SELECT pg_sleep(12); COMMIT;",
+        )
+        got = until(lambda: lock_count(major)[0], base + 101)
+        if got != base + 101:
+            out.append(
+                f"lock table on {major} (holder exit {holder.poll()}, {holder.stderr.read()[-200:] if holder.poll() is not None else ''}): an xid, 100 advisory locks and 5 fast-path table locks: count {got}, want {base + 101}"
+            )
+        waiter = bg(major, "SELECT pg_advisory_xact_lock(1); SELECT 1")
+        time.sleep(2)
+        got = lock_count(major)[0]
+        if got != base + 101:
+            out.append(
+                f"lock table on {major}: a waiter on a held advisory lock changed the count to {got}, want {base + 101}"
+            )
+        for proc in (holder, waiter):
+            proc.wait(timeout=60)
+        got = until(lambda: lock_count(major)[0], base)
+        if got != base:
+            out.append(f"lock table on {major}: after the sessions ended the count is {got}, want {base}")
+        # invalid indexes
+        f, err = one_row(major, idx_sql, 2)
+        idx0 = int(f[1]) if f else None
+        if f is None or f[0] != "postgres" or idx0 != 0:
+            out.append(f"invalid indexes on {major}: start {f} {err}, want postgres 0")
+            return out
+        p = fleet.psql(major, "CREATE UNIQUE INDEX CONCURRENTLY ixa_u ON ixa (a)", role="postgres")
+        if p.returncode == 0:
+            out.append(f"invalid indexes on {major}: the unique build on a duplicate did not fail")
+        f, err = one_row(major, idx_sql, 2)
+        if f is None or int(f[1]) != 1:
+            out.append(f"invalid indexes on {major}: after the failed build {f} {err}, want 1")
+        writer = bg(major, "BEGIN; INSERT INTO ixb VALUES (1); SELECT pg_sleep(14); COMMIT;")
+        time.sleep(2)
+        builder = bg(major, "CREATE INDEX CONCURRENTLY ixb_i ON ixb (b)")
+
+        def prog():
+            p = fleet.psql(major, "SELECT count(*) FROM pg_stat_progress_create_index", tuples=True)
+            return p.stdout.strip()
+
+        if until(prog, "1") != "1":
+            out.append(
+                f"invalid indexes on {major}: otel_monitor sees no pg_stat_progress_create_index row of the build"
+            )
+        raw = fleet.psql(major, "SELECT count(*) FROM pg_index WHERE NOT indisvalid", role="postgres", tuples=True)
+        f, err = one_row(major, idx_sql, 2)
+        if raw.stdout.strip() != "2" or f is None or int(f[1]) != 1:
+            out.append(
+                f"invalid indexes on {major}: during the build catalog {raw.stdout.strip()!r} (want 2), query {f} (want 1)"
+            )
+        for proc in (writer, builder):
+            proc.wait(timeout=60)
+        f, err = one_row(major, idx_sql, 2)
+        if f is None or int(f[1]) != 1:
+            out.append(f"invalid indexes on {major}: after the build {f} {err}, want 1 (the failed ixa_u)")
+        # partitioned parent index ON ONLY (invalid until the partition indexes are attached) is not counted,
+        # an invalid index on a leaf partition is
+        p = fleet.psql(
+            major,
+            "CREATE TABLE pt (a int) PARTITION BY RANGE (a); CREATE TABLE pt1 PARTITION OF pt FOR VALUES FROM (0) TO (10);"
+            "CREATE TABLE pt2 PARTITION OF pt FOR VALUES FROM (10) TO (20); INSERT INTO pt2 VALUES (11), (11);"
+            "CREATE INDEX pt_i ON ONLY pt (a)",
+            role="postgres",
+        )
+        if p.returncode != 0:
+            out.append(f"partitioned setup on {major}: {p.stderr.strip()[-200:]}")
+            return out
+        raw = fleet.psql(
+            major,
+            "SELECT count(*) FROM pg_index WHERE NOT indisvalid AND indexrelid = 'pt_i'::regclass",
+            role="postgres",
+            tuples=True,
+        )
+        f, err = one_row(major, idx_sql, 2)
+        if raw.stdout.strip() != "1" or f is None or int(f[1]) != 1:
+            out.append(
+                f"partitioned index on {major}: parent invalid {raw.stdout.strip()!r} (want 1), count {f} (want 1)"
+            )
+        fleet.psql(major, "CREATE UNIQUE INDEX CONCURRENTLY pt2_u ON pt2 (a)", role="postgres")
+        f, err = one_row(major, idx_sql, 2)
+        if f is None or int(f[1]) != 2:
+            out.append(f"partitioned index on {major}: invalid leaf index {f} {err}, want 2 (ixa_u and pt2_u)")
+        # constraints
+        f, err = one_row(major, con_sql, 2)
+        c0 = int(f[1]) if f else None
+        if f is None or f[0] != "postgres" or c0 != 0:
+            out.append(f"constraints on {major}: start {f} {err}, want postgres 0")
+            return out
+        p = fleet.psql(major, "ALTER TABLE cx ADD CONSTRAINT cx_ck CHECK (c > 0) NOT VALID", role="postgres")
+        f, err = one_row(major, con_sql, 2)
+        if p.returncode != 0 or f is None or int(f[1]) != 1:
+            out.append(f"constraints on {major}: NOT VALID {f} {err} {p.stderr.strip()[-120:]}, want 1")
+        fleet.psql(major, "DELETE FROM cx; ALTER TABLE cx VALIDATE CONSTRAINT cx_ck", role="postgres")
+        f, err = one_row(major, con_sql, 2)
+        if f is None or int(f[1]) != 0:
+            out.append(f"constraints on {major}: after VALIDATE {f} {err}, want 0")
+        return out
+
+    errors = []
+    with ThreadPoolExecutor(len(majors)) as ex:
+        for res in ex.map(one, majors):
+            errors += res
+    print(
+        f"lock table, invalid indexes, unvalidated constraints: {len(majors)} majors, fast-path and waiting rows, running build"
+    )
     return errors
 
 
@@ -750,6 +958,7 @@ def main():
             + check_slow_values(fleet, queries, majors)
             + check_slot_safe_wal(fleet, queries, majors)
             + check_sequences(fleet, queries, majors)
+            + check_locks_indexes(fleet, queries, majors)
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
         )

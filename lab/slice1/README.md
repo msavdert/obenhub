@@ -81,6 +81,13 @@ server log). Notable details:
   `PostgresSequenceNearExhaustion` fires. The lab's monitoring role holds
   `pg_read_all_data` (option a of `packs/postgresql/monitoring-role.sql`,
   granted at initdb), without which the sequence value is not readable.
+- `lock-table-saturated` has one session take 10500 session-level advisory
+  locks on the primary, 82 % of the shared lock table (128 * 100 entries);
+  `PostgresLockTableSaturation` fires. Advisory locks share the pool of the
+  regular locks and are never fast-path locks.
+- `index-invalid` runs `CREATE UNIQUE INDEX CONCURRENTLY` on a table with a
+  duplicate value in database `app`; the build fails and leaves an invalid
+  index, and `PostgresInvalidIndex` fires.
 - `archiver-failing` removes all access to the repository directory that
   holds the archived WAL (`chmod 000`) and switches WAL segments; both
   archiving alerts fire. Only the primary archives, with pgBackRest

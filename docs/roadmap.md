@@ -330,7 +330,11 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       done (`PostgresReplicationSlotNearLoss` with `slot-near-loss`,
       `PostgresSequenceNearExhaustion` with `sequence-near-exhaustion`,
       slice1 suite `slice1-20261128T180430Z-bcbd739`); lock-table
-      saturation and invalid indexes remain
+      saturation and invalid indexes remain. F5c implements them:
+      `PostgresLockTableSaturation` (scenario `lock-table-saturated`) and
+      `PostgresInvalidIndex` (scenario `index-invalid`), evidence pending.
+      Unvalidated constraints are a dashboard panel with no alert: `NOT
+      VALID` is a deliberate migration step, not a fault
 - [x] F6 A cheaper guard for the two `pg_stat_statements` queries (owner,
       2026-11-27, from the F4 measurement): they are 79-86% of the pack's
       execution time, and each runs a `pg_settings` lookup (a scan of

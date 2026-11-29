@@ -212,3 +212,60 @@
     HAVING NOT pg_is_in_recovery()
   metrics:
     - {metric_name: postgresql.sequence.unreadable.count, value_column: sequence_unreadable, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{sequence}', description: "Sequences of the database whose value the monitoring role cannot read (no SELECT or USAGE on them); they are left out of postgresql.sequence.highest_utilization (not reported on a standby)"}
+# Invalid indexes (roadmap F5): indexes of the connected database with
+# pg_index.indisvalid false ("False means the index is possibly incomplete: it
+# must still be modified by INSERT/UPDATE operations, but it cannot safely be
+# used for queries", PostgreSQL 18 docs, catalog-pg-index). A failed CREATE
+# INDEX CONCURRENTLY "will fail but leave behind an 'invalid' index" that is
+# "ignored for querying purposes ... however it will still consume update
+# overhead" (sql-createindex, "Building Indexes Concurrently"); a failed
+# REINDEX CONCURRENTLY leaves one too (not read: unverified).
+# An index is invalid while CREATE INDEX CONCURRENTLY builds it ("the index is
+# actually entered as an invalid index in the system catalogs in one
+# transaction, then two table scans occur", same page), so an index is left out
+# when it is the index_relid, or its table the relid, of a row of
+# pg_stat_progress_create_index of this database (progress-reporting: one row
+# for each backend that is creating indexes; index_relid is 0 during a
+# non-concurrent CREATE INDEX, which leaves no invalid index). The table match
+# also hides an earlier failed index of the same table while a build runs on it
+# (accepted: a build is short against the alert's hold). Other users' progress
+# rows need pg_read_all_stats ("allows reading all pg_stat_* views",
+# predefined-roles), part of pg_monitor; scripts/test-pack-sql.py checks it
+# with a build run by another role. System catalog indexes are counted like the
+# others. Partitioned indexes (pg_class.relkind 'I') are left out: CREATE
+# INDEX ... ON ONLY on a partitioned table "creates the new index marked as
+# invalid, preventing automatic application to existing partitions" until
+# the partitions' indexes are attached (PostgreSQL 18 docs, ddl-partitioning,
+# "Partition Maintenance"; ON ONLY in sql-createindex), a documented online
+# build, not a fault. An invalid index on a leaf partition is still counted,
+# and a parent that stays invalid is that leaf's failure or an unfinished
+# attach (accepted blind spot). Primary only (HAVING, as above). One value per
+# database.
+# pg-min: 15
+- sql: |
+    SELECT
+      current_database() AS "postgresql.database.name",
+      count(*) FILTER (WHERE NOT i.indisvalid AND c.relkind <> 'I' AND NOT EXISTS (
+        SELECT 1 FROM pg_stat_progress_create_index p
+        WHERE p.datname = current_database() AND (p.index_relid = i.indexrelid OR p.relid = i.indrelid)))::int AS index_invalid
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    HAVING NOT pg_is_in_recovery()
+  metrics:
+    - {metric_name: postgresql.index.invalid.count, value_column: index_invalid, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{index}', description: "Indexes of the database with pg_index.indisvalid false, except those a CREATE INDEX or REINDEX is building at collection time; one value per database (not reported on a standby)"}
+# Constraints added NOT VALID and not yet validated, in the connected
+# database: pg_constraint.convalidated false ("Has the constraint been
+# validated?", PostgreSQL 18 docs, catalog-pg-constraint). From 18 the column
+# conenforced exists and a NOT ENFORCED constraint is probably counted too (not
+# read: unverified). A panel only, no alert: NOT VALID is a deliberate
+# migration step (README, "Slow tier"). Domain constraints are in the catalog
+# and counted. Primary only (HAVING), one value per database.
+# pg-min: 15
+- sql: |
+    SELECT
+      current_database() AS "postgresql.database.name",
+      count(*) FILTER (WHERE NOT convalidated)::int AS constraint_unvalidated
+    FROM pg_constraint
+    HAVING NOT pg_is_in_recovery()
+  metrics:
+    - {metric_name: postgresql.constraint.unvalidated.count, value_column: constraint_unvalidated, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: gauge, unit: '{constraint}', description: "Constraints of the database with convalidated false (added NOT VALID and not validated yet); one value per database (not reported on a standby)"}

@@ -295,6 +295,45 @@ Seen in the lab:
 
 - slice1: `sequence-near-exhaustion` (suite `slice1-20261128T180430Z-bcbd739`)
 
+## PostgresLockTableSaturation
+
+The shared lock table holds at least 80 % of its capacity (`obenhub.postgresql.lock_table_saturation.limit`), `max_locks_per_transaction` * (`max_connections` + `max_prepared_transactions`), for 2 minutes. When it is full, statements that need another lock fail with out of shared memory. Reference: [PostgresLockTableSaturation](../reference/postgresql-pack-alerts.md#postgreslocktablesaturation).
+
+Look first: On the instance named in the alert.
+
+```sql
+SELECT pid, count(DISTINCT (locktype, database, relation, page, tuple, virtualxid, transactionid::text, classid, objid, objsubid)) AS objects,
+       count(*) FILTER (WHERE locktype = 'advisory') AS advisory
+FROM pg_locks
+WHERE NOT fastpath AND mode <> 'SIReadLock'
+GROUP BY pid ORDER BY objects DESC LIMIT 10;
+```
+
+The count the alert reads (`queries.yaml`, the `pg_locks` query) per session. Join `pid` to `pg_stat_activity` to see what the top session runs. Typical holders: a `pg_dump` of a database with many tables, a query over a partitioned table with thousands of partitions, and advisory-lock use. Raise `max_locks_per_transaction` (restart) if the load is legitimate.
+
+Seen in the lab:
+
+- slice1: `lock-table-saturated` (suite `none yet`)
+
+## PostgresInvalidIndex
+
+An index of a database has `pg_index.indisvalid` false and no `CREATE INDEX` or `REINDEX` is building it, as read by the slow tier every 5 minutes. Usually a `CREATE INDEX CONCURRENTLY` that failed (a duplicate in a unique build, a deadlock, a cancel): queries ignore the index but every write still maintains it. Reference: [PostgresInvalidIndex](../reference/postgresql-pack-alerts.md#postgresinvalidindex).
+
+Look first: In the database named in the alert, on the primary.
+
+```sql
+SELECT i.indexrelid::regclass AS index, i.indrelid::regclass AS table, i.indisunique, pg_size_pretty(pg_relation_size(i.indexrelid)) AS size
+FROM pg_index i
+WHERE NOT i.indisvalid
+ORDER BY pg_relation_size(i.indexrelid) DESC;
+```
+
+The indexes the alert counts, without the exclusion of running builds (check `pg_stat_progress_create_index` for those); add `AND c.relkind <> 'I'` after joining `pg_class c` on `c.oid = i.indexrelid` to leave out partitioned parent indexes, which `CREATE INDEX ... ON ONLY` leaves invalid until the partitions' indexes are attached (a documented online build, not counted). While a build runs on a table, an older failed index of that table is not counted either, and shows again when the build ends. `DROP INDEX CONCURRENTLY` the index and build it again after fixing the cause; for a unique index look for the duplicates first.
+
+Seen in the lab:
+
+- slice1: `index-invalid` (suite `none yet`)
+
 ## PostgresCheckpointsRequested
 
 More than 3 requested checkpoints in 5 minutes on a primary. Usually WAL reached `max_wal_size` before `checkpoint_timeout`, but `CHECKPOINT`, `CREATE DATABASE`, base backups, promotion and shutdown also request one (the scenario pauses pgBackRest backups for that reason). Reference: [PostgresCheckpointsRequested](../reference/postgresql-pack-alerts.md#postgrescheckpointsrequested).
