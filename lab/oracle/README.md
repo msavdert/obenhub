@@ -306,7 +306,7 @@ Only the gateway listens on the LAN, the rest on `127.0.0.1`:
 | VictoriaMetrics | 58428 |
 | VictoriaLogs | 59428 |
 | vmalert | 58880 |
-| vmalert-logs (LogsQL rules, `packs/oracledb-dg/log-rules.yml`) | 58881 |
+| vmalert-logs (LogsQL rules, `packs/oracledb-dg/log-rules.yml`, `packs/host/log-rules.yml`) | 58881 |
 | Alertmanager | 59093 |
 | Grafana | 53000 |
 
