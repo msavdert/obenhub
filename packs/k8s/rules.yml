@@ -44,3 +44,61 @@ groups:
           summary: 'Node {{ (index $labels "k8s.node.name") }} is not Ready'
           description: "The Ready condition of a node is not True for a minute (False, Unknown or not listed). Read the Ready condition with kubectl get node and the Node events (VictoriaLogs, object.regarding.kind Node)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetesnodenotready
+
+      # A container that restarted three or more times in 15 minutes: a crash
+      # loop (kubelet restarts a failing container after 10 s, 20 s, 40 s ...
+      # capped at 5 minutes, Kubernetes documentation "Pod lifecycle",
+      # restart policy; the delays are from that page, not measured here).
+      # The metric is k8s.container.restarts of the k8s_cluster receiver:
+      # a Gauge, "number of recent container restarts", unit {restart}, from the
+      # container status restartCount, which "may reset to 0" (receiver
+      # documentation.md and metadata.yaml, opentelemetry-collector-contrib
+      # v0.165.0). Series shape, read in the lab (2026-11-29, pod pg-2):
+      # container.id is a label and changes at every restart, so each restart
+      # starts a new series that begins at the new count (17, 18, 19 as
+      # consecutive series), never at 0. The rule takes the maximum over
+      # container.id first, per pod uid (one continuous series per container;
+      # a pod replaced under the same name, a StatefulSet pod, has a new uid
+      # and is a new series, so its restarts do not add to the old pod's), and
+      # applies MetricsQL increase_prometheus() to that: it needs two samples
+      # in the window, so a series first seen with a high count (the
+      # cluster Collector was down for 15 minutes, then reports a pod with
+      # restartCount 19) is not an increase, where increase() would count it
+      # from 0; a drop is a counter reset instead of a negative step.
+      # The second selector ties the expression to a live series of the same
+      # pod uid: the receiver stops emitting a deleted pod, and without it the
+      # 15 minute window would hold the alert for 15 more minutes; matching on
+      # the uid too keeps a healthy pod that replaces it under the same name
+      # (same service.instance.id, new uid) from keeping the old alert alive.
+      # Backtest, k8s suite k8s-20261129T024808Z-bcbd739 and the 7 days before
+      # it: the largest 15 minute increase of any container was 1 (every
+      # container on a node killed by worker-stopped restarts once), so no
+      # existing scenario fires it. A restart now and then is normal and
+      # silent; three in 15 minutes is not a coincidence. Hold 1m: the third
+      # restart of a crash loop comes about 70 s after the first (10 s + 20 s
+      # + 40 s back-off, assumption above) and the increase stays at 3 or more
+      # while the loop runs.
+      # The alert says that the container restarts, not why: read the
+      # container's last state (reason, exit code) and its previous log.
+      # keep_firing_for 2m: at the kubelet's back-off cap (a restart every
+      # about 315 s, cap of 300 s per the Kubernetes documentation, an
+      # assumption) three restarts fit into 15 minutes only for about 86% of
+      # the evaluations, so without it the alert would resolve and fire again
+      # every 5 minutes. The gaps are under 50 s, so 2m is margin over them. It also holds the alert for
+      # 2 minutes after the series ends. Accepted miss: a container that
+      # restarts twice every 15 minutes, and pods that are replaced instead of
+      # restarted (a new pod name or uid is a new series, so its count never
+      # grows). service.instance.id is the receiver's <namespace>.<pod>.<container>.
+      # Lab scenario: lab/k8s/scenarios/container-crashloop.sh.
+      - alert: KubernetesContainerRestarting
+        expr: |
+          increase_prometheus(max by (service.instance.id, k8s.namespace.name, k8s.pod.name, k8s.pod.uid, k8s.container.name) (k8s.container.restarts)[15m:15s]) >= 3
+          and on (service.instance.id, k8s.pod.uid) count_over_time(k8s.container.restarts[1m]) > 0
+        for: 1m
+        keep_firing_for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container {{ (index $labels "k8s.container.name") }} of pod {{ (index $labels "k8s.pod.name") }} restarted {{ $value | humanize }} times in 15 minutes'
+          description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting

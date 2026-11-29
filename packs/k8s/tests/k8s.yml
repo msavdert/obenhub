@@ -1,4 +1,4 @@
-# One test group per Kubernetes rule: KubernetesNodeNotReady. Series shapes
+# One test group per Kubernetes rule: KubernetesNodeNotReady and KubernetesContainerRestarting. Series shapes
 # follow k8s.node.condition_ready of the k8s lab (labels read 2026-11-11):
 # 1 Ready, 0 False, -1 Unknown (receiver nodes.go, contrib v0.164.0).
 rule_files:
@@ -92,4 +92,564 @@ tests:
       - eval_time: 9m
         groupname: k8s
         alertname: KubernetesNodeNotReady
+        exp_alerts: []
+
+  # KubernetesContainerRestarting. k8s.container.restarts is a gauge whose
+  # container.id label changes at every restart: each restart is a new series
+  # that starts at the new count (pg-2, lab, 2026-11-29: 17, 18, 19). Every
+  # case first runs 25 minutes at the old count (the rule uses increase_prometheus(), which
+  # needs two samples in the window: a series that starts inside it, as in the
+  # first-seen case below, is not an increase), then the restarts begin at 25m.
+  - name: a crash loop across container.id changes fires after the third restart
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="a"}'
+        values: '4x100 _x60'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="b"}'
+        values: '_x100 5x4 _x56'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="c"}'
+        values: '_x104 6x4 _x52'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="d"}'
+        values: '_x108 7x52'
+    alert_rule_test:
+      - eval_time: 26m   # two restarts (4 to 6)
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 27m   # third restart at 27m15, inside the hold
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+
+  - name: a single restart is silent
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub",k8s.pod.name="pg-2",k8s.container.name="postgres",service.instance.id="obenhub.pg-2.postgres",container.id="e"}'
+        values: '17x100 _x60'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub",k8s.pod.name="pg-2",k8s.container.name="postgres",service.instance.id="obenhub.pg-2.postgres",container.id="f"}'
+        values: '_x100 18x60'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+
+  - name: a count that drops to 0 is a reset, not a negative step
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="a"}'
+        values: '40x100 41x4 0x4 1x4 2x4 3x40'
+    alert_rule_test:
+      - eval_time: 26m   # one restart, then a reset
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 30m   # 3, not 43: the drop to 0 is a reset (the exact count after it is MetricsQL's, 3 observed)
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+
+  - name: the alert ends with the series, not 15 minutes later
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="a"}'
+        values: '4x100 _x100'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="b"}'
+        values: '_x100 5x4 _x96'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="c"}'
+        values: '_x104 6x4 _x92'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",container.id="d"}'
+        values: '_x108 7x16 _x80'
+    alert_rule_test:
+      - eval_time: 29m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 34m   # series gone since 29m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+
+  - name: a restart every 315 s (the back-off cap) keeps the alert firing
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c0"}'
+        values: '4x120 _x300'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c1"}'
+        values: '_x120 5x20 _x258'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c2"}'
+        values: '_x141 6x20 _x237'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c3"}'
+        values: '_x162 7x20 _x216'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c4"}'
+        values: '_x183 8x20 _x195'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c5"}'
+        values: '_x204 9x20 _x174'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c6"}'
+        values: '_x225 10x20 _x153'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c7"}'
+        values: '_x246 11x20 _x132'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c8"}'
+        values: '_x267 12x20 _x111'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c9"}'
+        values: '_x288 13x20 _x90'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c10"}'
+        values: '_x309 14x20 _x69'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="c11"}'
+        values: '_x330 15x20 _x48'
+    alert_rule_test:
+      - eval_time: 41m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []  # third restart at 40m45s, inside the hold
+      - eval_time: 42m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 42m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 42m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 42m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 43m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 43m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 43m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 43m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 44m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 44m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 44m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 44m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 45m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 45m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 45m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 45m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 46m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 46m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 46m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 46m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 47m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 47m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 47m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 47m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 48m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 48m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 48m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 48m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 49m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 49m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 49m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 49m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 50m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 50m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 50m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 50m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 51m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 51m15s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 51m30s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 51m45s
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 52m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 3 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+
+  - name: a series first seen with a count of 3 and flat is silent (increase() would count it from 0)
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="a"}'
+        values: '_x100 3x300'
+    alert_rule_test:
+      - eval_time: 28m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+
+  - name: a pod replaced under the same name does not add its restarts to the old pod's
+    interval: 15s
+    input_series:
+      # old pod (uid u1): 2 restarts at 25m and 29m, gone at 30m; new pod (u2) of the same name: 1 restart at 33m
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="a"}'
+        values: '0x100 1x16 2x4 _x300'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u2",container.id="b"}'
+        values: '_x121 0x9 1x300'
+    alert_rule_test:
+      - eval_time: 31m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+      - eval_time: 36m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts: []
+
+  - name: a deleted crash-looping pod resolves although a same-name pod replaces it
+    interval: 15s
+    input_series:
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u1",container.id="a"}'
+        values: '0x99 1 2 3 4x36 _x200'
+      - series: 'k8s.container.restarts{k8s.namespace.name="obenhub-scenario",k8s.pod.name="crashloop",k8s.container.name="crash",service.instance.id="obenhub-scenario.crashloop.crash",k8s.pod.uid="u2",container.id="b"}'
+        values: '_x140 0x200'
+    alert_rule_test:
+      - eval_time: 34m
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub-scenario, k8s.pod.name: crashloop, k8s.pod.uid: u1, k8s.container.name: crash, service.instance.id: obenhub-scenario.crashloop.crash}
+            exp_annotations:
+              summary: Container crash of pod crashloop restarted 4 times in 15 minutes
+              description: "A container restarted three or more times in 15 minutes (a crash loop). Read the container's last state and its previous log with kubectl describe pod and kubectl logs --previous."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/k8s/#kubernetescontainerrestarting
+      - eval_time: 39m   # 4 minutes after the last sample of u1
+        groupname: k8s
+        alertname: KubernetesContainerRestarting
         exp_alerts: []
