@@ -64,7 +64,7 @@ Form from the rule's own filter; `oom_kill` in `/proc/vmstat` counts the kills s
 
 Seen in the lab:
 
-- pgha: `oom-kill` (suite `none yet`)
+- pgha: `oom-kill` (suite `pgha-20261130T053909Z-a08712a`)
 
 ## HostRebooted
 
