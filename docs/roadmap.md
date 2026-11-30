@@ -409,9 +409,10 @@ and it is the Patroni lab that runs without the owner's VMs.
 
 ## Stage 5: cloud-managed PostgreSQL
 
-Waits until the project is mature. Cut on 2026-11-19 to one free and one
-paid provider. AWS gives managed PostgreSQL hours only to new accounts for
-twelve months
+Cut on 2026-11-19 to one free and one paid provider. The free part, the
+first two items, is current work (owner decision 2026-11-30, replacing
+"waits until the project is mature"); the paid item still waits. AWS gives
+managed PostgreSQL hours only to new accounts for twelve months
 ([RDS pricing](https://aws.amazon.com/rds/postgresql/pricing/), read
 2026-11-07), so the paid provider gets one session of a few hours:
 
@@ -419,9 +420,9 @@ twelve months
       scenarios that apply to a managed service and the control, keep the
       evidence, delete everything. A budget alert is set before the first
       paid hour
-- [ ] The script rehearsed on a free service: Aiven (free plan) or Supabase
-      (Free), chosen when it starts; not Neon, whose free plan suspends
-      after five idle minutes
+- [ ] The script rehearsed on two free services: Aiven (free plan) and
+      Supabase (Free); not Neon, whose free plan suspends after five idle
+      minutes
       ([plans](https://neon.com/docs/introduction/plans))
 - [ ] Paid, price read again on the day: AWS RDS for PostgreSQL
 
@@ -433,8 +434,10 @@ when the Collector has to use a pooled endpoint instead of a direct one.
 ## Managed Oracle
 
 Follows the Oracle first slice (ADR 0008, closed on `main` 2026-11-16);
-checked against ADR 0001 before it starts. Read
-2026-11-13; the items marked unverified are open until a run settles them.
+checked against ADR 0001 before it starts. Current work, in parallel with
+the free part of Stage 5, once G2 under Next is closed (owner decision
+2026-11-30). Read 2026-11-13; the items marked unverified are open until a
+run settles them.
 
 - [ ] Autonomous Database as a target for `oracledbreceiver`: one Always
       Free instance (two per tenancy, 20 GB, fixed compute, stopped after 7
@@ -459,8 +462,8 @@ the Free image has no Data Guard, so there is no failover lab in it.
 
 ## Homelab as a long-running target
 
-Follows phase D under Next (owner decision 2026-11-19, replacing the wait
-for the Oracle items of 2026-11-17): it is the proof that the install path
+Follows release 0.22.0 (owner decision 2026-11-30, replacing "after phase
+D" of 2026-11-19): it is the proof that the install path
 works outside the lab, with production defaults. Checked against ADR 0001
 before it starts. The owner's homelab (a three-node Talos
 cluster with two CloudNativePG clusters on PostgreSQL 18, repository
