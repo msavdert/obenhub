@@ -40,7 +40,7 @@ PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:b4bbd2e623f
 # opentelemetry-collector-<version> of open-telemetry/opentelemetry-helm-charts
 # (Chart.yaml version 0.180.0, appVersion 0.163.2, read 2026-11-22).
 # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-helm-charts extractVersion=^opentelemetry-collector-(?<version>.+)$
-OTEL_CHART_VERSION=0.180.0
+OTEL_CHART_VERSION=0.183.2
 OTEL_CHART_REPO=https://open-telemetry.github.io/opentelemetry-helm-charts
 
 # Collector contrib image: the version lab/pgha/versions.sh OTELCOL_VERSION and
