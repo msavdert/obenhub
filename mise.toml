@@ -374,6 +374,10 @@ exec lab/scenarios/run-suite.sh slice1 $(cat lab/slice1/scenarios/suite.txt)
 description = "run only the slice 1 scenarios affected by the changes since slice1's evidence (scripts/lab-affected.sh --run: the affected ones, control last; all of suite.txt when ALL; nothing when none); one suite, same guards as the full run"
 run = "exec scripts/lab-affected.sh --run slice1"
 
+[tasks."lab:managed:run"]
+description = "Stage 5, free part: the scenarios that apply to a managed PostgreSQL plus control against the free plan of a provider (lab/managed/run.sh; pass supabase or aiven after --, then optional scenario names for a targeted run); starts the service if stopped, a backend of its own on ports from 61420, tears down and powers Aiven off again; needs docker, psql, python3 and op; takes hours, appends to lab/managed/results/<provider>.jsonl"
+run = "lab/managed/run.sh"
+
 [tasks."lab:k8s:scenarios"]
 description = "run all k8s fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
 run = '''

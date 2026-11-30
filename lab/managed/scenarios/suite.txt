@@ -1,0 +1,9 @@
+sequence-near-exhaustion
+index-invalid
+idle-in-transaction
+lock-blocked
+deadlock
+snapshot-held
+physical-slot-inactive
+autovacuum-off
+control
