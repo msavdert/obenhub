@@ -157,7 +157,7 @@ services:
   # its argument. The image is multi-arch (amd64, arm64). It has no metrics
   # endpoint: the Collector queries the admin console (database pgbouncer).
   pgbouncer:
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
     container_name: obenhub-slice1-pgbouncer
     mem_limit: 64m
     restart: unless-stopped
