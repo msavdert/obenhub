@@ -351,6 +351,19 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       unprivileged cases
       (measured in `lab/overhead/results/results.md`, section "F6: one
       statement and a cheaper guard")
+- [ ] F7 Alert lead time before client impact (owner, 2026-11-30). Today
+      `runs.jsonl` records when the alert fired (`seconds_to_detect`), not
+      whether it fired before a client saw an error. In the scenarios
+      where a client eventually fails (first candidates:
+      `connections-exhausted`, `pgbouncer-client-limit`), the load client
+      records the time of its first error, and the record gets
+      `lead_seconds` (first client error minus detection; negative when
+      the alert came late). Both scenarios are in slice1. Done when a
+      targeted suite of them on slice1 records the field and
+      `scripts/check-evidence.sh` prints it per scenario without failing
+      on a negative value. Idea from the method of
+      github.com/isaactony/postgres-monitoring (no licence file found on
+      2026-11-30), read for the method only; nothing is copied.
 
 Method references for F1 and F5: github.com/dbulashev/dasha is GPL-3.0, so
 it is read for how a signal is derived and nothing is copied from it; the
