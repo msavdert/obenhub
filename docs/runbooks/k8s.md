@@ -46,4 +46,4 @@ kubectl -n <namespace> logs <pod> -c <container> --previous
 
 Seen in the lab:
 
-- k8s: `container-crashloop` (suite `none yet`)
+- k8s: `container-crashloop` (suite `k8s-20261130T081223Z-a08712a`)

@@ -313,7 +313,7 @@ The count the alert reads (`queries.yaml`, the `pg_locks` query) per session. Jo
 
 Seen in the lab:
 
-- slice1: `lock-table-saturated` (suite `none yet`)
+- slice1: `lock-table-saturated` (suite `slice1-20261129T225815Z-a08712a`)
 
 ## PostgresInvalidIndex
 
@@ -332,7 +332,7 @@ The indexes the alert counts, without the exclusion of running builds (check `pg
 
 Seen in the lab:
 
-- slice1: `index-invalid` (suite `none yet`)
+- slice1: `index-invalid` (suite `slice1-20261129T225815Z-a08712a`)
 
 ## PostgresCheckpointsRequested
 

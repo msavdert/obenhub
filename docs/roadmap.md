@@ -308,16 +308,17 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       second vmalert per lab, panels in both dashboards; slice1 suite
       `slice1-20261128T180430Z-bcbd739` with `auth-failures`, oracle suite
       `oracle-20261129T034125Z-bcbd739` with `alert-log-internal-error`)
-- [ ] F3 Host rules beyond filesystem, memory and reboot: disk I/O done
+- [x] F3 Host rules beyond filesystem, memory and reboot: disk I/O
       (`HostDiskIOSaturation`, pgha suite `pgha-20261129T002356Z-bcbd739`
-      with `disk-saturated`); OOM kills in `HostOOMKill` (#201); restarts
-      in `KubernetesContainerRestarting` (k8s scenario
-      `container-crashloop`); volume fill on Kubernetes is a known gap
-      below. Done when the suites of those scenarios are on `main`
+      with `disk-saturated`); OOM kills in `HostOOMKill` (pgha suite
+      `pgha-20261130T053909Z-a08712a` with `oom-kill`); restarts in
+      `KubernetesContainerRestarting` (k8s suite
+      `k8s-20261130T081223Z-a08712a` with `container-crashloop`); volume
+      fill on Kubernetes is a known gap below
 - [x] F4 The overhead measurement repeated with the current pack, after
       the `pg_stat_activity` queries (five scans every 15 s) are merged
       into one
-- [ ] F5 Signals taken as ideas from the dasha review (owner, 2026-11-19),
+- [x] F5 Signals taken as ideas from the dasha review (owner, 2026-11-19),
       each with a rule and a scenario, in this order: `safe_wal_size` in
       the slot query with the time until a slot is lost computed in
       MetricsQL from the WAL rate (also a candidate for the upstream slot
@@ -330,9 +331,11 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       done (`PostgresReplicationSlotNearLoss` with `slot-near-loss`,
       `PostgresSequenceNearExhaustion` with `sequence-near-exhaustion`,
       slice1 suite `slice1-20261128T180430Z-bcbd739`); lock-table
-      saturation and invalid indexes remain. F5c implements them:
-      `PostgresLockTableSaturation` (scenario `lock-table-saturated`) and
-      `PostgresInvalidIndex` (scenario `index-invalid`), evidence pending.
+      saturation and invalid indexes in `PostgresLockTableSaturation` with
+      `lock-table-saturated` and `PostgresInvalidIndex` with
+      `index-invalid` (slice1 suite `slice1-20261129T225815Z-a08712a`);
+      unvalidated constraints are a dashboard panel without a rule, see
+      the pack README.
       Unvalidated constraints are a dashboard panel with no alert: `NOT
       VALID` is a deliberate migration step, not a fault
 - [x] F6 A cheaper guard for the two `pg_stat_statements` queries (owner,
