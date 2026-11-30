@@ -6,4 +6,4 @@
 # with `docker buildx imagetools inspect victoriametrics/vmalert-tool:v1.155.0`
 # on 2026-11-12.
 # renovate: datasource=docker
-VMALERT_TOOL_IMAGE=victoriametrics/vmalert-tool:v1.156.0@sha256:5db1f962282311fe37212711fce72d55983a49a627c632feb38b318d949920fa
+VMALERT_TOOL_IMAGE=victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b

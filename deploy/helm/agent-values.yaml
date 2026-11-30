@@ -33,7 +33,7 @@
 #   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml and queries-slow.yaml
 #   configmap obenhub-pg-ca             ca.crt: the CA that signed the PostgreSQL server certificates
 #                                       (optional: not needed with OBENHUB_PG_SSLMODE=disable)
-# Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (runs on 0.180.0). Component
+# Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (runs on 0.183.2; since 0.180.0 only the kubeletstats receiver is rendered as kubelet_stats, diff read 2026-11-30). Component
 # keys: receivers kubeletstats, receiver_creator, postgresql, sql_query, file_log
 # and processors k8s_attributes in contrib v0.164.0; the chart renames filelog and
 # k8sattributes to those names itself.

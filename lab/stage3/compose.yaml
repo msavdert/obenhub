@@ -147,7 +147,7 @@ services:
   # writable. pgbench aborts when its connection is lost, so scripts/load.sh
   # starts it again in a loop.
   load:
-    image: postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: obenhub-stage3-load
     restart: unless-stopped
     mem_limit: 128m
@@ -166,7 +166,7 @@ services:
       - mon
 
   otelcol:
-    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     container_name: obenhub-stage3-otelcol
     restart: unless-stopped
     mem_limit: 384m
@@ -197,7 +197,7 @@ services:
 
   # one-shot: the Collector (uid 10001) must own its file_storage volume
   otelcol-init:
-    image: postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: obenhub-stage3-otelcol-init
     user: root
     network_mode: none

@@ -119,13 +119,13 @@ The rest of this page runs on the database host, as root, in `/tmp/obenhub-vm-te
 ## 2. The package
 
 The Collector is the version of the gateway image (the `gateway` service in
-`deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.165.0 at
+`deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.166.0 at
 the time of writing; the file is the authority). Download the package of that
 release, check it against the checksum the release publishes, and install it
 with `apt`:
 
 ```sh
-v=0.165.0
+v=0.166.0
 deb="otelcol-contrib_${v}_linux_$(dpkg --print-architecture).deb"
 url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v"
 curl -fsSLO "$url/$deb" && curl -fsSLO "$url/$deb.sha256"

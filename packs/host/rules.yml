@@ -2,8 +2,9 @@
 # receiver emits, written to be shared by the labs (mounted in lab/pgha and
 # lab/oracle). Written here, except HostDiskIOSaturation, which follows
 # node_exporter's node-mixin (source next to the rule). Metric names and attributes: opentelemetry-collector-contrib
-# receiver/hostmetricsreceiver at tag v0.165.0, the version lab/pgha/versions.sh
-# pins (filesystemscraper, memoryscraper and diskscraper metadata.yaml); the
+# receiver/hostmetricsreceiver read at tag v0.165.0 (filesystemscraper,
+# memoryscraper and diskscraper metadata.yaml; lab/pgha/versions.sh now pins
+# 0.166.0, metadata not re-read at that tag); the
 # series carry host.name and
 # service.instance.id from the Collector's resource attributes. The memory
 # metrics are off by default and are enabled in the Collector config
