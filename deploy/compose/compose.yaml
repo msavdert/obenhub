@@ -55,7 +55,7 @@ services:
       - mon
 
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    image: victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
     restart: unless-stopped
     mem_limit: 512m
     command: ["-retentionPeriod=7d", "-opentelemetry.promoteScopeMetadata=false"]
@@ -87,7 +87,7 @@ services:
   # and the user-owned inventory.yml. No *-parameters group is loaded: the
   # thresholds are the defaults written in the rule expressions (C4).
   vmalert:
-    image: victoriametrics/vmalert:v1.156.0@sha256:4fea7d1a888d4db4ff18804434ef0f3ca8eb6482e289c50d32001c2db218287c
+    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
     restart: unless-stopped
     mem_limit: 128m
     command:
