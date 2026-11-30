@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.21.0](https://github.com/msavdert/obenhub/compare/v0.20.0...v0.21.0) (2026-11-30)
+
+
+### Features
+
+* **packs:** alert on a crash-looping container on Kubernetes (F3c) ([#202](https://github.com/msavdert/obenhub/issues/202)) ([775b662](https://github.com/msavdert/obenhub/commit/775b662403b9fa54a6a0bcfde8c7cfabdc561b4a))
+* **packs:** alert on an OOM kill from the kernel log (F3b) ([#201](https://github.com/msavdert/obenhub/issues/201)) ([adb6bc7](https://github.com/msavdert/obenhub/commit/adb6bc71e3b9d110890567727456d635defb594d))
+* **packs:** alert on lock table saturation and invalid indexes (F5c) ([#206](https://github.com/msavdert/obenhub/issues/206)) ([a08712a](https://github.com/msavdert/obenhub/commit/a08712a20d7e8a3b041427a772c20d46d8742cbd))
+
 ## [0.20.0](https://github.com/msavdert/obenhub/compare/v0.19.0...v0.20.0) (2026-11-29)
 
 
