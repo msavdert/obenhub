@@ -19,7 +19,8 @@ hand and holds one section for each alert a scenario fires and for no other.
 The "Seen in the lab:" bullets of a runbook section (`- <lab>: `a`, `b` (suite
 `...`)`) are checked against the scenarios: every cited `lab/<lab>/scenarios/<name>.sh`
 must exist and have the section's alert in its EXPECT, and every per-lab
-scenario script that expects the alert must be cited. The suite ids in those
+scenario script that expects the alert must be cited (once its lab has a
+results/*.jsonl file: a citation says the scenario was seen to run). The suite ids in those
 bullets are NOT checked (they name a line of lab/<lab>/results/runs.jsonl;
 scripts/check-evidence.sh owns that evidence).
 
@@ -162,6 +163,9 @@ def main():
                     )
             for script in fired.get(alert, []):
                 parts = script.split("/")
+                # "Seen" needs a run: a lab with no evidence file yet (lab/managed before its first run) is not required
+                if not any((ROOT / "lab" / parts[1] / "results").glob("*.jsonl")):
+                    continue
                 if parts[1] != "scenarios" and f"lab/{parts[1]}/scenarios/{Path(script).stem}.sh" not in cited:
                     errors.append(
                         f"{rel}: section ## {alert}: {script} expects the alert but the section does not cite it under Seen in the lab"
