@@ -10,7 +10,7 @@
 # 1.36 node came from Renovate (#94) and is what the k8s suites ran with
 # since; renovate.json now holds kubectl minors back.
 kind = "0.33.0"
-kubectl = "1.37.2"
+kubectl = "1.37.3"
 helm = "4.3.2"
 # kubectl-cnpg, the CloudNativePG plugin (Apache-2.0), at CNPG_VERSION in
 # lab/k8s/versions.sh. lab/k8s/scripts/check-tools.sh fails when the two differ.

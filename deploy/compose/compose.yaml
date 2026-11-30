@@ -17,7 +17,7 @@ name: obenhub
 
 services:
   gateway:
-    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     restart: unless-stopped
     mem_limit: 256m
     # the keys in ./tls are 0600 owned by the user who ran tls.sh; the mounts
@@ -55,7 +55,7 @@ services:
       - mon
 
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+    image: victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
     restart: unless-stopped
     mem_limit: 512m
     command: ["-retentionPeriod=7d", "-opentelemetry.promoteScopeMetadata=false"]
@@ -72,7 +72,7 @@ services:
       - mon
 
   victorialogs:
-    image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
     restart: unless-stopped
     mem_limit: 256m
     ports:
@@ -87,7 +87,7 @@ services:
   # and the user-owned inventory.yml. No *-parameters group is loaded: the
   # thresholds are the defaults written in the rule expressions (C4).
   vmalert:
-    image: victoriametrics/vmalert:v1.156.0@sha256:4fea7d1a888d4db4ff18804434ef0f3ca8eb6482e289c50d32001c2db218287c
+    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
     restart: unless-stopped
     mem_limit: 128m
     command:
@@ -111,7 +111,7 @@ services:
       - mon
 
   alertmanager:
-    image: prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     restart: unless-stopped
     mem_limit: 128m
     command:
@@ -137,7 +137,7 @@ services:
   # is copied into this repository. Plugins are downloaded at start.
   # Anonymous access is off: log in as admin with GRAFANA_ADMIN_PASSWORD.
   grafana:
-    image: grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     restart: unless-stopped
     mem_limit: 512m
     environment:

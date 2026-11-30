@@ -1,9 +1,9 @@
 # Stage 3 node image: the stage 2 base image plus the PGDG patroni package.
 # Patroni is MIT licensed (ADR 0004). The package version is pinned.
-FROM postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 
 # renovate: datasource=deb depName=patroni
-ARG PATRONI_VERSION=4.1.5-2.pgdg13+1
+ARG PATRONI_VERSION=4.1.5-3.pgdg13+1
 
 # python3-etcd (python-etcd, MIT) is not a hard dependency of the package, but
 # patroni/dcs/etcd3.py imports it (observed: without it Patroni 4.1.5 offers
