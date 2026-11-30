@@ -63,8 +63,12 @@ Needs:
   passwordless sudo, static IP, ssh aliases of `pair.sh`): `ora-au-lab` with
   4 vCPU, 16 GB RAM, blank `sdb` (120 GB, `/u01`) and `sdc` (100 GB, `/u02`);
   `ora-dg-stby` 4 vCPU, 12 GB, `sdb` 80 GB and `sdc` 80 GB; `ora-dg-obs` 2 vCPU,
-  4 GB, `sdb` 40 GB only. `vg_main` needs free space to grow the swap volume to
-  the RAM size (at most 16 GB).
+  4 GB, `sdb` 40 GB only. Root disk 60 GB on the first two (37 GB, the
+  template's size, on `ora-dg-obs`): the build grows the `vg_main` partition
+  to the end of the disk, the swap volume to the RAM size (at most 16 GB),
+  and gives the rest to `lv_root`. `lv_root` takes all free space, so raising
+  the RAM of a built VM later blocks the swap step (nothing is left for the
+  larger swap volume).
 - the installation media in `MEDIA_DIR` on this box (default
   `~/oracle-media`, never in git): `db1933/` (19.33 gold image, its patches,
   `patches_info.json`, `autoupgrade.jar`), `db26/` (23.26.3) and `remote.sha256`
@@ -89,7 +93,8 @@ mise run lab:oracle:build -- all          # or one phase: host media homes liste
 ```
 
 What it builds: host preparation (names, packages, LVM `/u01` and `/u02`,
-swap, directories, firewall, the lab port range); one 19c home per VM and a
+root partition grown to the disk, swap, directories, firewall, the lab
+port range); one 19c home per VM and a
 26ai home on `ora-au-lab`, all from gold images; the listeners with static
 `_DGMGRL` entries; `CDB19`, `CDB19B` and `CDB26` (DBCA, archivelog, FRA
 20 GB); the primary prerequisites, RMAN duplicate to `CDB19_STBY` and

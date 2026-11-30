@@ -265,9 +265,112 @@ restorecon -R "$mnt"
 EOS
 }
 
+# The OL9 template's vg_main sits on a partition sized for a 37 GB disk. A clone with a bigger
+# root disk gets the partition and the PV grown to the disk's end (root_grow, before swap), and
+# whatever swap leaves free goes to lv_root (root_fill, after swap); lv_root takes all of it.
+# Shared by both and by swap_state's plan: rootpv reads the PV of vg_main, its disk, partition
+# number, the unpartitioned tail (tail) and the partition-minus-PV gap (psz, pvsz) in bytes. It
+# is fail closed: anything unreadable, not numeric, not one PV or not growable calls blk, which
+# the caller defines (a state script prints "block ..." and exits 0, an apply script exits 2).
+# SYSB and TESTB are overridden by test-build.sh only.
+# shellcheck disable=SC2016  # the script runs on the VM
+ROOTPV_SH='num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
+rootpv() {
+  local sb=${SYSB:-/sys/class/block} tb=${TESTB:--b} pvs_out b pk st sz o os x
+  pvs_out=$(pvs --noheadings -o pv_name -S vg_name=vg_main 2>/dev/null | tr -d " " | sed "/^\$/d") || pvs_out=
+  [ -n "$pvs_out" ] || blk "cannot read the PV of vg_main"
+  [ "$(printf "%s\n" "$pvs_out" | wc -l)" -eq 1 ] || blk "vg_main has more than one PV: [$(echo $pvs_out)]"
+  pv=$pvs_out
+  case $pv in /dev/sd?[0-9]*|/dev/vd?[0-9]*|/dev/nvme*p[0-9]*) ;; *) blk "vg_main is not on one disk partition: [$pv]" ;; esac
+  b=$(basename "$pv"); pk=$(lsblk -no PKNAME "$pv" 2>/dev/null | head -1)
+  [ -n "$pk" ] || blk "cannot find the disk of $pv"
+  disk=/dev/$pk
+  [ $tb "$disk" ] || blk "$disk is not a block device"
+  n=$(cat "$sb/$b/partition" 2>/dev/null) || n=; num "$n" || blk "cannot read the partition number of $pv"
+  st=$(cat "$sb/$b/start" 2>/dev/null) || st=; num "$st" || blk "cannot read the start of $pv"
+  sz=$(cat "$sb/$b/size" 2>/dev/null) || sz=; num "$sz" || blk "cannot read the size of $pv"
+  for x in "$sb/$pk"/*/; do
+    [ -e "${x}partition" ] || continue
+    [ "$(basename "$x")" = "$b" ] && continue
+    os=$(cat "${x}start" 2>/dev/null) || os=; num "$os" || blk "cannot read the start of $(basename "$x")"
+    [ "$os" -gt "$st" ] && blk "$(basename "$x") starts after $b, the partition cannot be grown"
+  done
+  o=$(blockdev --getsize64 "$disk" 2>/dev/null) || o=; num "$o" || blk "cannot read the size of $disk"
+  pvsz=$(pvs --noheadings --units b --nosuffix -o pv_size "$pv" 2>/dev/null | tr -d " ") || pvsz=; num "$pvsz" || blk "cannot read the size of the PV $pv"
+  tail=$(( o - (st + sz) * 512 )); psz=$(( sz * 512 ))
+}'
+root_grow_state() {
+  rqs "$1" root <<EOS
+blk() { echo "block \$*"; exit 0; }
+$ROOTPV_SH
+rootpv
+# 64 MiB of slack: alignment and LVM metadata
+if [ "\$tail" -gt 67108864 ]; then echo "todo \$disk has \$((tail / 1048576)) MiB after partition \$n"; exit 0; fi
+if [ \$((psz - pvsz)) -gt 67108864 ]; then echo "todo the PV on \$pv is smaller than its partition"; exit 0; fi
+echo done
+EOS
+}
+chk_root_grow() {
+  local s
+  s=$(root_grow_state "$1")
+  case $s in
+    done) return 0 ;;
+    todo*) WHY=${s#todo }; return 1 ;;
+    *) WHY=${s#block }; [ -n "$WHY" ] || WHY="no answer from $1"; return 2 ;;
+  esac
+}
+app_root_grow() {
+  rxs "$1" root <<EOS
+set -e
+blk() { echo "block \$*" >&2; exit 2; }
+$ROOTPV_SH
+rootpv
+# growpart exits 1 for NOCHANGE: run it only while the tail is there
+if [ "\$tail" -gt 67108864 ]; then growpart "\$disk" "\$n"; fi
+pvresize "\$pv"
+EOS
+}
+# done = no free space left in vg_main and the mounted / as big as lv_root (1 GiB of slack for
+# the XFS log): lvextend -r cut between the lv and the filesystem leaves vg_free 0 and a small /
+# shellcheck disable=SC2016
+ROOTFILL_SH='num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
+free=$(vgs --noheadings --units b --nosuffix -o vg_free vg_main 2>/dev/null | tr -d " ") || free=
+num "$free" || blk "cannot read vg_free of vg_main"'
+root_fill_state() {
+  rqs "$1" root <<EOS
+blk() { echo "block \$*"; exit 0; }
+$ROOTFILL_SH
+lvsz=\$(lvs --noheadings --units b --nosuffix -o lv_size vg_main/lv_root 2>/dev/null | tr -d " ") || lvsz=
+num "\$lvsz" || blk "cannot read the size of lv_root"
+fssz=\$(df -B1 --output=size / 2>/dev/null | tail -n 1 | tr -d " ") || fssz=
+num "\$fssz" || blk "cannot read the size of /"
+if [ "\$free" -gt 1073741824 ]; then echo "todo vg_main has \$((free / 1048576)) MiB free for lv_root"; exit 0; fi
+if [ "\$lvsz" -gt \$((fssz + 1073741824)) ]; then echo "todo / is \$((fssz / 1048576)) MiB, lv_root \$((lvsz / 1048576)) MiB"; exit 0; fi
+echo done
+EOS
+}
+chk_root_fill() {
+  local s
+  s=$(root_fill_state "$1")
+  case $s in
+    done) return 0 ;;
+    todo*) WHY=${s#todo }; return 1 ;;
+    *) WHY=${s#block }; [ -n "$WHY" ] || WHY="no answer from $1"; return 2 ;;
+  esac
+}
+app_root_fill() {
+  rxs "$1" root <<EOS
+set -e
+blk() { echo "block \$*" >&2; exit 2; }
+$ROOTFILL_SH
+# a cut inside lvextend -r leaves vg_free 0 and the filesystem small: only grow it then
+if [ "\$free" -gt 1073741824 ]; then lvextend -r -l +100%FREE /dev/vg_main/lv_root; else xfs_growfs /; fi
+EOS
+}
+
 # swap = RAM rounded up to a GiB, at most 16 GiB (Oracle's rule for 2 to 16 GB of RAM)
 swap_state() {
-  rqs "$1" root <<'EOS'
+  { printf '%s\n' 'blk() { echo "block $*"; exit 0; }' "$ROOTPV_SH"; cat <<'EOS'; } | rqs "$1" root
 gib=$(( ($(awk '/^MemTotal/ {print $2}' /proc/meminfo) + 1048575) / 1048576 ))
 [ "$gib" -gt 16 ] && gib=16
 want=$((gib * 1073741824))
@@ -286,7 +389,14 @@ if [ "$have" -ge "$want" ]; then
   echo done; exit 0
 fi
 awk '$1 !~ /^#/ && $3 == "swap"' /etc/fstab | grep -q . || { echo "block fstab has no swap line"; exit 0; }
-free=$(vgs --noheadings --units b --nosuffix -o vg_free vg_main | tr -d ' ')
+free=$(vgs --noheadings --units b --nosuffix -o vg_free vg_main 2>/dev/null | tr -d ' ') || free=
+num "$free" || blk "cannot read vg_free of vg_main"
+# root_grow runs first: in a plan, count the space it will add to vg_main, the unpartitioned
+# disk tail and the partition-minus-PV gap (a cut between the partition grow and the PV resize)
+rootpv
+# the same 64 MiB threshold as root_grow: slack it leaves alone is not counted
+[ "$tail" -gt 67108864 ] && free=$((free + tail))
+[ $((psz - pvsz)) -gt 67108864 ] && free=$((free + psz - pvsz))
 [ "$free" -ge $((want - have)) ] || { echo "block vg_main has $((free / 1048576)) MiB free, need $(((want - have) / 1048576))"; exit 0; }
 echo "todo swap is $((have / 1073741824)) GiB, RAM wants $gib GiB $gib"
 EOS
@@ -441,7 +551,9 @@ phase_host() {
       disk_select "$d"
       step "$h" "disk /$d" chk_disk app_disk
     done
+    step "$h" "root disk grown" chk_root_grow app_root_grow
     step "$h" "swap" chk_swap app_swap
+    step "$h" "lv_root fills vg_main" chk_root_fill app_root_fill
     step "$h" "directories" chk_dirs app_dirs
     step "$h" "oracle ssh key" chk_sshkeys app_sshkeys
     step "$h" "oracle profile" chk_profile app_profile

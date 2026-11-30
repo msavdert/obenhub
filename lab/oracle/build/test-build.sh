@@ -164,14 +164,19 @@ no_password_in() { # every file given
 run_build all --plan
 if grep -q "internal error" <<<"$OUT"; then bad "plan reached a changing helper: $(grep 'internal error' <<<"$OUT")"; else ok "plan reached no changing helper"; fi
 if grep -qE 'would do|BLOCKED|done' <<<"$OUT" && grep -q '^== autostart' <<<"$OUT"; then ok "plan ran every phase"; else bad "plan stopped early: $(tail -n 3 <<<"$OUT")"; fi
+# the root disk steps are wired around swap, in this order, on every host
+for h in ora-au-lab ora-dg-stby ora-dg-obs; do
+  ord=$(grep -oE "^\[$h\] (root disk grown|swap|lv_root fills vg_main):" <<<"$OUT" | sed -E 's/^\[[^]]+\] //' | tr '\n' ';')
+  if [ "$ord" = "root disk grown:;swap:;lv_root fills vg_main:;" ]; then ok "$h: root disk grown, swap, lv_root fill in order"; else bad "$h: root steps are [$ord]"; fi
+done
 # shellcheck disable=SC2016  # a regular expression, not an expansion
-deny='dnf -y|mkfs|pvcreate|vgcreate|lvcreate|lvextend|mkswap|swapoff|swapon|hostnamectl set|systemctl (enable|start|restart|reboot|daemon-reload)|firewall-cmd .*--add|netca -silent|dbca-run|autoupgrade\.jar|\| "\$1/root\.sh"|install -d|sed -i|restorecon -R|umask 077; cat >|rm -rf|chmod'
+deny='dnf -y|mkfs|pvcreate|vgcreate|lvcreate|lvextend|growpart|pvresize|mkswap|swapoff|swapon|hostnamectl set|systemctl (enable|start|restart|reboot|daemon-reload)|firewall-cmd .*--add|netca -silent|dbca-run|autoupgrade\.jar|\| "\$1/root\.sh"|install -d|sed -i|restorecon -R|umask 077; cat >|rm -rf|chmod'
 # matched against the unescaped command text (cmds.log), not the %q-escaped argv
 if grep -qE "$deny" "$FAKE_STATE/cmds.log" "$FAKE_STATE/ssh.stdin"; then
   bad "plan sent a changing command: $(grep -hE "$deny" "$FAKE_STATE/cmds.log" "$FAKE_STATE/ssh.stdin" | head -n 3)"
 else ok "plan sent no changing command ($(wc -l <"$FAKE_STATE/cmds.log") ssh calls)"; fi
 # the deny list itself must see an escaped-looking command: a self-check of the matcher
-for c in 'dnf -y install x' 'rm -rf /u01/x' 'chmod 600 /x'; do
+for c in 'dnf -y install x' 'rm -rf /u01/x' 'chmod 600 /x' 'growpart /dev/sda 4' 'pvresize /dev/sda4'; do
   if grep -qE "$deny" <<<"$c"; then ok "the deny list matches an unescaped '$c'"; else bad "the deny list does not match '$c'"; fi
 done
 if grep -q 'media .*: BLOCKED - .*does not exist on this box' <<<"$OUT"; then ok "a missing MEDIA_DIR set is BLOCKED, the plan goes on"; else bad "missing media not reported as BLOCKED"; fi
@@ -268,6 +273,143 @@ PATH="$lt/bin:$PATH" bash "$lt/script.sh" /u01/app/oracle/product/19 CDB19=/u01/
 PATH="$lt/bin:$PATH" bash "$lt/script.sh" /u01/app/oracle/product/19 CDB19=/u01/app/oracle/product/19 >>"$lt/out" 2>&1 || lrc=$?
 cnt=$(grep -c 'GLOBAL_DBNAME = CDB19_DGMGRL) (ORACLE_HOME = /u01/app/oracle/product/19) (SID_NAME = CDB19)' "$lt/net/listener.ora" || true)
 if [ "$lrc" = 0 ] && [ "$cnt" = 1 ] && grep -q reload "$lt/lsnr.log" && [ "$(grep -c 'GLOBAL_DBNAME = CDB19)' "$lt/net/listener.ora")" = 1 ]; then ok "app_listener adds the missing _DGMGRL entry once (two runs) and reloads"; else bad "listener _DGMGRL: rc $lrc, entries $cnt: $(tail -n 3 "$lt/out")"; fi
+
+# --- 5c. root grow, root fill and the swap plan, run locally against stub LVM tools and a fake sysfs ---
+# The remote scripts are rendered by calling the real functions with an rqs/rxs that keeps stdin,
+# then run with stub pvs, lsblk, blockdev, vgs, lvs, df and the changing tools (they only log).
+lv="$T/lv"
+mkdir -p "$lv/bin"
+cat >"$lv/bin/pvs" <<'X'
+#!/bin/bash
+case "$*" in
+  *pv_name*) [ -z "${PVS_FAIL:-}" ] || exit 5; printf '%b' "${PVLIST-  /dev/sda4\n}" ;;
+  *pv_size*) [ -z "${PVSZ_FAIL:-}" ] || exit 5; echo "  ${PVB:-}" ;;
+esac
+X
+cat >"$lv/bin/lsblk" <<'X'
+#!/bin/bash
+case "$*" in *PKNAME*) echo "${PKN-sda}" ;; *) echo "${SWSZ:-0}" ;; esac
+X
+cat >"$lv/bin/blockdev" <<'X'
+#!/bin/bash
+[ -z "${BLK_FAIL:-}" ] || { echo "blockdev: fail" >&2; exit 1; }
+echo "${DISKB:-}"
+X
+cat >"$lv/bin/vgs" <<'X'
+#!/bin/bash
+[ -z "${VGS_FAIL:-}" ] || exit 5
+echo "  ${FREE-0}"
+X
+cat >"$lv/bin/lvs" <<'X'
+#!/bin/bash
+echo "  ${LVSZ-}"
+X
+cat >"$lv/bin/df" <<'X'
+#!/bin/bash
+printf 'Size\n%s\n' "${FSSZ-}"
+X
+cat >"$lv/bin/blkid" <<'X'
+#!/bin/bash
+echo 1111-2222
+X
+for c in growpart pvresize lvextend xfs_growfs; do
+  # shellcheck disable=SC2016
+  printf '#!/bin/bash\necho "%s $*" >>"$CALLS"\n' "$c" >"$lv/bin/$c"
+done
+chmod +x "$lv"/bin/*
+# render NAME FUNCTION: the remote script of build.sh's FUNCTION, kept as $lv/NAME.sh (fake rqs/rxs: the first argument is NAME)
+render() {
+  (
+    # shellcheck disable=SC2329
+    rqs() { cat >"$lv/$1.sh"; }
+    # shellcheck disable=SC2329
+    rxs() { cat >"$lv/$1.sh"; }
+    # shellcheck disable=SC1090
+    . <(sed -n '/^ROOTPV_SH=/,/^# swap = RAM/p' "$here/build.sh"; sed -n '/^swap_state() {/,/^}/p' "$here/build.sh")
+    "$2" "$1"
+  )
+}
+for pair in "grow:root_grow_state" "agrow:app_root_grow" "fill:root_fill_state" "afill:app_root_fill" "swap:swap_state"; do
+  render "${pair%%:*}" "${pair##*:}"
+done
+SECT=2099200 SECS=75000000
+pend=$(((SECT + SECS) * 512))
+mksys() { # mksys [extra-partition-start]
+  rm -rf "${lv:?}/sys"
+  mkdir -p "$lv/sys/sda4" "$lv/sys/sda"
+  printf '4\n' >"$lv/sys/sda4/partition"
+  printf '%s\n' "${START:-$SECT}" >"$lv/sys/sda4/start"
+  printf '%s\n' "${SIZE:-$SECS}" >"$lv/sys/sda4/size"
+  ln -s ../sda4 "$lv/sys/sda/sda4"
+  if [ -n "${1:-}" ]; then
+    mkdir -p "$lv/sys/sda5"
+    printf '5\n' >"$lv/sys/sda5/partition"
+    printf '%s\n' "$1" >"$lv/sys/sda5/start"
+    ln -s ../sda5 "$lv/sys/sda/sda5"
+  fi
+}
+# lrun SCRIPT [VAR=value ...]: run a rendered script; prints its output, its exit code goes to $lv/rc; calls logged to $lv/calls
+lrun() {
+  local s=$1
+  shift
+  : >"$lv/calls"
+  printf '16777216 kB\n' | sed 's/^/MemTotal:       /' >"$lv/meminfo"
+  printf '/dev/mapper/vg_main-lv_swap swap swap defaults 0 0\n' >"$lv/fstab"
+  : >"$lv/swaps"
+  sed -e "s#/proc/meminfo#$lv/meminfo#g" -e "s#/etc/fstab#$lv/fstab#g" -e "s#/proc/swaps#$lv/swaps#g" "$lv/$s.sh" >"$lv/run.sh"
+  # shellcheck disable=SC2046
+  local rc=0
+  env SYSB="$lv/sys" TESTB="${TESTB--n}" CALLS="$lv/calls" PATH="$lv/bin:$PATH" "$@" bash "$lv/run.sh" 2>&1 || rc=$?
+  echo "$rc" >"$lv/rc"
+}
+# expect NAME WANT-REGEX GOT
+expect() { if [[ $3 =~ $2 ]]; then ok "$1"; else bad "$1: wanted /$2/, got [$3]"; fi; }
+gib=1073741824
+D60=$((60 * gib)) PV=$((SECS * 512))
+
+mksys
+expect "root_grow: fresh clone (23 GB tail) is todo" '^todo /dev/sda has [0-9]+ MiB after partition 4' "$(lrun grow DISKB=$D60 PVB=$PV)"
+expect "root_grow: grown partition, old PV is todo" '^todo the PV on /dev/sda4 is smaller' "$(lrun grow DISKB=$pend PVB=$((PV - 5 * gib)))"
+expect "root_grow: fully grown is done" '^done$' "$(lrun grow DISKB=$pend PVB=$PV)"
+expect "root_grow: blockdev failing is block, not done" '^block cannot read the size of /dev/sda' "$(lrun grow BLK_FAIL=1 DISKB=$pend PVB=$PV)"
+expect "root_grow: an empty pv_size is block" '^block cannot read the size of the PV' "$(lrun grow DISKB=$pend PVB=)"
+expect "root_grow: a failing pvs is block" '^block cannot read the PV' "$(lrun grow PVS_FAIL=1 PVLIST= DISKB=$pend PVB=$PV)"
+expect "root_grow: two PVs are block" '^block vg_main has more than one PV' "$(lrun grow 'PVLIST=  /dev/sda4\n  /dev/sdb1\n' DISKB=$pend PVB=$PV)"
+expect "root_grow: lsblk giving no disk is block" '^block cannot find the disk' "$(lrun grow PKN= DISKB=$pend PVB=$PV)"
+expect "root_grow: a disk that is not a block device is block" '^block /dev/nodisk-x is not a block device' "$(TESTB=-b lrun grow PKN=nodisk-x DISKB=$pend PVB=$PV)"
+mksys
+printf 'x\n' >"$lv/sys/sda4/start"
+expect "root_grow: a non-numeric sysfs start is block" '^block cannot read the start' "$(lrun grow DISKB=$pend PVB=$PV)"
+mksys $((SECT + SECS + 4096))
+expect "root_grow: a partition after ours is block" '^block sda5 starts after sda4' "$(lrun grow DISKB=$D60 PVB=$PV)"
+mksys
+
+: >"$lv/calls"
+OUT=$(lrun agrow DISKB=$D60 PVB=$PV)
+expect "app_root_grow: fresh clone runs growpart then pvresize" '^$' "$OUT"
+if [ "$(tr '\n' ';' <"$lv/calls")" = "growpart /dev/sda 4;pvresize /dev/sda4;" ]; then ok "app_root_grow: calls are growpart /dev/sda 4, pvresize /dev/sda4"; else bad "app_root_grow calls: $(tr '\n' ';' <"$lv/calls")"; fi
+lrun agrow DISKB=$pend PVB=$((PV - 5 * gib)) >/dev/null
+if [ "$(tr '\n' ';' <"$lv/calls")" = "pvresize /dev/sda4;" ]; then ok "app_root_grow: a cut after growpart only runs pvresize"; else bad "app_root_grow resume calls: $(tr '\n' ';' <"$lv/calls")"; fi
+OUT=$(lrun agrow BLK_FAIL=1 DISKB=$pend PVB=$PV)
+if [ -z "$(cat "$lv/calls")" ] && [[ $OUT == *"block cannot read the size of /dev/sda"* ]] && [ "$(cat "$lv/rc")" = 2 ]; then ok "app_root_grow: an unreadable probe blocks before any change"; else bad "app_root_grow blocked: [$OUT] calls $(cat "$lv/calls")"; fi
+
+expect "root_fill: free space in vg_main is todo" '^todo vg_main has 20480 MiB free' "$(lrun fill FREE=$((20 * gib)) LVSZ=$((40 * gib)) FSSZ=$((40 * gib)))"
+expect "root_fill: cut after lvextend, before the fs grow, is todo" '^todo / is 38912 MiB, lv_root 61440 MiB' "$(lrun fill FREE=0 LVSZ=$((60 * gib)) FSSZ=$((38 * gib)))"
+expect "root_fill: filled is done" '^done$' "$(lrun fill FREE=0 LVSZ=$((60 * gib)) FSSZ=$((60 * gib - 4194304)))"
+expect "root_fill: an unreadable vg_free is block" '^block cannot read vg_free' "$(lrun fill FREE= LVSZ=$((60 * gib)) FSSZ=$((60 * gib)))"
+expect "root_fill: an unreadable lv_size is block" '^block cannot read the size of lv_root' "$(lrun fill FREE=0 LVSZ= FSSZ=$((60 * gib)))"
+expect "root_fill: an unreadable df is block" '^block cannot read the size of /' "$(lrun fill FREE=0 LVSZ=$((60 * gib)) FSSZ=n/a)"
+lrun afill FREE=$((20 * gib)) >/dev/null
+if [ "$(tr '\n' ';' <"$lv/calls")" = "lvextend -r -l +100%FREE /dev/vg_main/lv_root;" ]; then ok "app_root_fill: free space runs lvextend -r"; else bad "app_root_fill free: $(tr '\n' ';' <"$lv/calls")"; fi
+lrun afill FREE=0 >/dev/null
+if [ "$(tr '\n' ';' <"$lv/calls")" = "xfs_growfs /;" ]; then ok "app_root_fill: no free space (a cut inside lvextend -r) runs xfs_growfs /"; else bad "app_root_fill cut: $(tr '\n' ';' <"$lv/calls")"; fi
+
+# swap plan: RAM 16 GiB, lv_swap 4 GiB, so 12 GiB must come from vg_main
+expect "swap plan: fresh clone, tail counted, is todo" '^todo swap is 4 GiB, RAM wants 16 GiB 16' "$(lrun swap SWSZ=$((4 * gib)) FREE=0 DISKB=$D60 PVB=$PV)"
+expect "swap plan: growpart done, pvresize not, is todo and not block" '^todo swap is 4 GiB' "$(lrun swap SWSZ=$((4 * gib)) FREE=0 DISKB=$pend PVB=$((PV - 20 * gib)))"
+expect "swap plan: nothing to add is block" '^block vg_main has 0 MiB free, need 12288' "$(lrun swap SWSZ=$((4 * gib)) FREE=0 DISKB=$pend PVB=$PV)"
+expect "swap plan: an unreadable disk size is block" '^block cannot read the size of /dev/sda' "$(lrun swap SWSZ=$((4 * gib)) FREE=0 BLK_FAIL=1 DISKB=$pend PVB=$PV)"
+expect "swap plan: an unreadable vg_free is block" '^block cannot read vg_free' "$(lrun swap SWSZ=$((4 * gib)) FREE= DISKB=$D60 PVB=$PV)"
 
 # --- 6. what is never in the scripts that run on a VM ---------------------------------------------------
 if grep -nE '^[^#]*export[^#]*\bPW\b' "$here"/files/*.sh; then bad "a VM script exports PW"; else ok "no VM script exports PW"; fi
