@@ -24,3 +24,4 @@ obenhub.env
 /lab/pgha/nodes.sh
 /lab/oracle/gateway.sh
 /lab/oracle/pair.sh
+/lab/oracle/build/config.sh

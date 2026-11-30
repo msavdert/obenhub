@@ -1,0 +1,19 @@
+[Unit]
+Description=Oracle listener and databases marked Y in /etc/oratab
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=oracle
+Group=oinstall
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+ExecStart=/bin/bash /home/oracle/scripts/start_all.sh
+ExecStop=/bin/bash /home/oracle/scripts/stop_all.sh
+TimeoutStartSec=600
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

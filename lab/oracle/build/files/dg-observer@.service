@@ -1,0 +1,18 @@
+# /etc/systemd/system/dg-observer@.service - Data Guard FSFO observer, one instance per broker configuration (cdb19, cdb19b)
+[Unit]
+Description=Data Guard FSFO observer for configuration %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=oracle
+Group=oinstall
+ExecStart=/bin/bash /home/oracle/scripts/observer.sh start %i
+ExecStop=/bin/bash /home/oracle/scripts/observer.sh stop %i
+TimeoutStartSec=900
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
