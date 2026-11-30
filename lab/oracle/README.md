@@ -61,9 +61,9 @@ Needs:
 
 - three fresh full clones of the cloud-init template (user `opc` with
   passwordless sudo, static IP, ssh aliases of `pair.sh`): `ora-au-lab` with
-  4 vCPU, 16 GB RAM, blank `sdb` (120 GB, `/u01`) and `sdc` (100 GB, `/u02`);
-  `ora-dg-stby` 4 vCPU, 12 GB, `sdb` 80 GB and `sdc` 80 GB; `ora-dg-obs` 2 vCPU,
-  4 GB, `sdb` 40 GB only. Root disk 60 GB on the first two (37 GB, the
+  4 vCPU, 16 GB RAM, blank Proxmox disks `scsi1` (120 GB, `/u01`) and `scsi2` (100 GB, `/u02`);
+  `ora-dg-stby` 4 vCPU, 12 GB, `scsi1` 80 GB and `scsi2` 80 GB; `ora-dg-obs` 2 vCPU,
+  4 GB, `scsi1` 40 GB only (found by `/dev/disk/by-id`, not `sdX`). Root disk 60 GB on the first two (37 GB, the
   template's size, on `ora-dg-obs`): the build grows the `vg_main` partition
   to the end of the disk, the swap volume to the RAM size (at most 16 GB),
   and gives the rest to `lv_root`. `lv_root` takes all free space, so raising

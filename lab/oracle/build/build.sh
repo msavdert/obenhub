@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Oracle lab of lab/oracle/README.md from three blank Oracle Linux 9
 # VMs (fresh clones of the cloud-init template: user opc with passwordless
-# sudo, static IP, a blank sdb and sdc, the observer only sdb), from this box
+# sudo, static IP, blank disks scsi1 and scsi2, the observer only scsi1), from this box
 # over ssh. It ends where scripts/provision.sh starts.
 #
 # Usage: build.sh <phase|all> [--plan]
@@ -192,6 +192,8 @@ chk_portrange() {
   out=$(rqs "$1" root "$PORT_RANGE" "$PORTFILE" <<'EOS'
 want=$1 f=$2
 grep -qxF "net.ipv4.ip_local_port_range = $want" "$f" 2>/dev/null || { echo "$f is missing or differs"; exit 0; }
+# /etc/sysctl.conf is applied after every sysctl.d file: an active line there wins at the next reload
+if grep -qE '^[[:space:]]*net\.ipv4\.ip_local_port_range[[:space:]]*=' /etc/sysctl.conf 2>/dev/null; then echo "/etc/sysctl.conf sets ip_local_port_range"; exit 0; fi
 [ "$(sysctl -n net.ipv4.ip_local_port_range | awk '{print $1" "$2}')" = "$want" ] || { echo "ip_local_port_range is $(sysctl -n net.ipv4.ip_local_port_range)"; exit 0; }
 echo ok
 EOS
@@ -207,6 +209,9 @@ app_portrange() {
   echo "# Lab: upstream drops SNATed TCP with source port <32768; keep ephemeral range above it (deviates from Oracle 9000-65500)"
   echo "net.ipv4.ip_local_port_range = $1"
 } > "$2"
+# the preinstall rpms also write 9000 65535 into /etc/sysctl.conf, which sysctl --system applies
+# after every sysctl.d file: comment that line out (the check reads that file too)
+sed -i --follow-symlinks -E 's/^([[:space:]]*net\.ipv4\.ip_local_port_range[[:space:]]*=.*)$/# lab: overridden by 99-zz-lab-portrange.conf: \1/' /etc/sysctl.conf
 sysctl --system >/dev/null
 EOS
 }
@@ -222,14 +227,15 @@ disk_select() { # u01|u02
 # group of that name is never touched.
 disk_state() {
   rqs "$1" root "$D_DEV" "$D_VG" "$D_LV" "$D_MNT" <<'EOS'
-dev=$1 vg=$2 lv=$3 mnt=$4
+# the configured path may be a /dev/disk/by-id link: compare and probe the kernel name it points to
+dev=$(readlink -f "$1") vg=$2 lv=$3 mnt=$4
 if findmnt -n "$mnt" >/dev/null 2>&1; then
   src=$(findmnt -n -o SOURCE "$mnt")
   if [ "$src" = "/dev/mapper/$vg-$lv" ] && grep -qE "^UUID=[^ ]+ +$mnt +xfs" /etc/fstab; then echo done
   else echo "block $mnt is mounted from $src (or has no UUID line in fstab), not from $vg/$lv"; fi
   exit 0
 fi
-[ -b "$dev" ] || { echo "block $dev is not a block device"; exit 0; }
+[ -b "$dev" ] || { echo "block $1 (resolves to [$dev]) is not a block device"; exit 0; }
 [ "$(lsblk -nro NAME "$dev" | wc -l)" = 1 ] || { echo "block $dev has partitions or holders"; exit 0; }
 [ -z "$(lsblk -nro FSTYPE "$dev")" ] || { echo "block $dev carries a filesystem signature"; exit 0; }
 [ -z "$(wipefs -n "$dev" 2>/dev/null)" ] || { echo "block $dev carries a signature (wipefs -n)"; exit 0; }
@@ -252,7 +258,7 @@ app_disk() {
   [ "$(disk_state "$1")" = todo ] || die "the disk guard of $D_DEV changed under us"
   rxs "$1" root "$D_DEV" "$D_VG" "$D_LV" "$D_MNT" <<'EOS'
 set -e
-dev=$1 vg=$2 lv=$3 mnt=$4
+dev=$(readlink -f "$1") vg=$2 lv=$3 mnt=$4
 pvcreate -y "$dev"
 vgcreate "$vg" "$dev"
 lvcreate -y -n "$lv" -l 100%FREE "$vg"

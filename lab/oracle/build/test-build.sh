@@ -411,6 +411,55 @@ expect "swap plan: nothing to add is block" '^block vg_main has 0 MiB free, need
 expect "swap plan: an unreadable disk size is block" '^block cannot read the size of /dev/sda' "$(lrun swap SWSZ=$((4 * gib)) FREE=0 BLK_FAIL=1 DISKB=$pend PVB=$PV)"
 expect "swap plan: an unreadable vg_free is block" '^block cannot read vg_free' "$(lrun swap SWSZ=$((4 * gib)) FREE= DISKB=$D60 PVB=$PV)"
 
+# --- 5d. the port range: /etc/sysctl.conf (applied after sysctl.d) is commented out and checked ----------------
+pr="$T/pr"
+mkdir -p "$pr/bin"
+for fn in chk_portrange app_portrange; do
+  sed -n "/^$fn() {/,/^}\$/p" "$here/build.sh" | sed -n "/<<'EOS'/,/^EOS/p" | sed '1d;$d' |
+    sed "s#/etc/sysctl.conf#$pr/sysctl.conf#g" >"$pr/$fn.sh"
+done
+# fake sysctl: --system applies the lab file, then sysctl.conf (the order of procps), -n prints the result
+cat >"$pr/bin/sysctl" <<SYS
+#!/bin/bash
+if [ "\$1" = --system ]; then
+  v=\$(sed -nE 's/^net.ipv4.ip_local_port_range = //p' "$pr/lab.conf" "$pr/sysctl.conf" | tail -n 1)
+  echo "\$v" >"$pr/live"
+else cat "$pr/live"; fi
+SYS
+chmod +x "$pr/bin/sysctl"
+printf '# preinstall\nnet.ipv4.ip_local_port_range = 9000 65535\nfs.aio-max-nr = 1048576\n' >"$pr/sysctl.conf"
+echo '9000 65535' >"$pr/live"
+prc() { PATH="$pr/bin:$PATH" bash "$pr/chk_portrange.sh" '32768 60999' "$pr/lab.conf"; }
+pre=$(prc)
+PATH="$pr/bin:$PATH" bash "$pr/app_portrange.sh" '32768 60999' "$pr/lab.conf"
+PATH="$pr/bin:$PATH" bash "$pr/app_portrange.sh" '32768 60999' "$pr/lab.conf"
+post=$(prc)
+if [ "$pre" != ok ] && [ "$post" = ok ] && [ "$(grep -c '^# lab: overridden' "$pr/sysctl.conf")" = 1 ] && grep -q '^fs.aio-max-nr = 1048576$' "$pr/sysctl.conf"; then ok "app_portrange comments out the sysctl.conf range once, the check then passes"; else bad "port range: pre [$pre] post [$post]: $(tr '\n' '|' <"$pr/sysctl.conf")"; fi
+echo 'net.ipv4.ip_local_port_range = 9000 65535' >>"$pr/sysctl.conf"
+if [[ $(prc) == *"sysctl.conf sets ip_local_port_range" ]]; then ok "a range re-added to sysctl.conf is todo before any reload"; else bad "re-added range not seen: [$(prc)]"; fi
+
+# --- 5e. a /dev/disk/by-id link: every disk probe gets the kernel name it points to ---------------------
+dk="$T/dk"
+mkdir -p "$dk/bin"
+sed -n '/^disk_state() {/,/^}$/p' "$here/build.sh" | sed -n "/<<'EOS'/,/^EOS/p" | sed '1d;$d' >"$dk/state.sh"
+real=$(lsblk -dnpo NAME,TYPE 2>/dev/null | awk '$2 == "disk" {print $1; exit}')
+if [ -z "$real" ]; then
+  ok "disk link test skipped: no block device on this machine"
+else
+  ln -s "$real" "$dk/by-id-link"
+  for c in lsblk wipefs pvs vgs findmnt; do
+    printf '#!/bin/bash\necho "%s $*" >>%s/args\n' "$c" "$dk" >"$dk/bin/$c"
+  done
+  # lsblk answers one line (no partitions), no fstype; findmnt says not mounted
+  printf '#!/bin/bash\necho "lsblk $*" >>%s/args\ncase "$*" in *FSTYPE*) echo ;; *) echo x ;; esac\n' "$dk" >"$dk/bin/lsblk"
+  printf '#!/bin/bash\nexit 1\n' >"$dk/bin/findmnt"
+  chmod +x "$dk"/bin/*
+  dout=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/by-id-link" vg_u01 lv_u01 /u01 2>&1)
+  if [ "$dout" = todo ] && grep -q "^lsblk .*$real\$" "$dk/args" && ! grep -q by-id-link "$dk/args"; then ok "disk_state probes the kernel name of a by-id link ($real)"; else bad "disk link: [$dout] $(tr '\n' '|' <"$dk/args")"; fi
+  dout=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/missing-link" vg_u01 lv_u01 /u01 2>&1)
+  if [[ $dout == "block $dk/missing-link (resolves to ["*"]) is not a block device" ]]; then ok "a link to nothing is BLOCKED"; else bad "missing link: [$dout]"; fi
+fi
+
 # --- 6. what is never in the scripts that run on a VM ---------------------------------------------------
 if grep -nE '^[^#]*export[^#]*\bPW\b' "$here"/files/*.sh; then bad "a VM script exports PW"; else ok "no VM script exports PW"; fi
 if grep -nE 'hostname -f' "$here/files/mkstby.sh"; then bad "mkstby.sh uses hostname -f"; else ok "mkstby.sh names the standby host from the config"; fi

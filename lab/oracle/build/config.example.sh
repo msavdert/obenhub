@@ -62,6 +62,8 @@ OP_DBA_PW_REF='op://dotfiles/obenhub-oracle-dba/password'
 
 # Data disks (blank) and the ephemeral port range workaround of the Hetzner
 # network (outbound source ports below 32768 hang).
-DATA_DISK_U01=/dev/sdb
-DATA_DISK_U02=/dev/sdc
+# By Proxmox disk slot, not sdX: the kernel's sdX order changes between boots (seen on the
+# first reboot of a clone, where the 120 GB scsi1 disk came up as sda and the root disk as sdb).
+DATA_DISK_U01=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+DATA_DISK_U02=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi2
 PORT_RANGE='32768 60999'
