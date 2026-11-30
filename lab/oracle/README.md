@@ -9,8 +9,9 @@ scenarios in `scenarios/` (below). The full suite
 
 ## Prerequisites
 
-The databases are not built from this repository (ADR 0008, Consequences).
-Copy `pair.example.sh` and `gateway.example.sh` to `pair.sh` and
+The databases of the lab that ran the suites were built by hand; the
+[Build](#build) scripts below are written from the owner's runbooks and have
+not yet been run from blank clones (roadmap G2). Copy `pair.example.sh` and `gateway.example.sh` to `pair.sh` and
 `gateway.sh` in this directory and edit them (your names and addresses;
 untracked, the scripts stop without them). The scripts expect, as `pair.sh`
 names them:
@@ -35,6 +36,87 @@ What the repository sets up, in this order, before the scenarios:
 3. `mise run lab:oracle:collector`, otelcol-contrib 0.164.0 on the three VMs
    (`OTELCOL_VERSION` in `lab/pgha/versions.sh`);
 4. `mise run lab:oracle:rman`, the RMAN jobs the backup alerts read.
+
+## Build
+
+`build/build.sh` ([build/](build)) takes three blank Oracle Linux 9 VMs to the
+state the prerequisites above describe and stops where `scripts/provision.sh`
+starts. It runs from this box over ssh; every phase reads the live state first
+and does only what is missing. A run stopped between steps, or inside one of
+the steps that are written to resume (a swap resize, the broker
+configuration, flashback on the standby, the observer units, the listener
+entries, a database DBCA finished but whose post-processing was cut), is resumed by
+running it again. These are not resumed and stop the build with BLOCKED until
+you clean up by hand: a failed or killed DBCA (files under `/u02/oradata/<SID>`
+or a running instance that is not in `/etc/oratab`), a half-made LVM setup (a
+disk with a signature, a physical volume or a volume group but no mounted
+filesystem), and a half-installed Oracle home (a directory without
+`bin/sqlplus`: `autoupgrade -clear_recovery_data`, remove it, rerun). A probe
+that gets no answer (ssh or sudo failing, an empty reply) is BLOCKED too, never
+read as "nothing there". Real `dgmgrl` output strings (`Configuration Status:`,
+`Intended State:`) are assumptions: the build has not been replayed against a
+live broker.
+
+Needs:
+
+- three fresh full clones of the cloud-init template (user `opc` with
+  passwordless sudo, static IP, ssh aliases of `pair.sh`): `ora-au-lab` with
+  4 vCPU, 16 GB RAM, blank Proxmox disks `scsi1` (120 GB, `/u01`) and `scsi2` (100 GB, `/u02`);
+  `ora-dg-stby` 4 vCPU, 12 GB, `scsi1` 80 GB and `scsi2` 80 GB; `ora-dg-obs` 2 vCPU,
+  4 GB, `scsi1` 40 GB only (found by `/dev/disk/by-id`, not `sdX`). Root disk 60 GB on the first two (37 GB, the
+  template's size, on `ora-dg-obs`): the build grows the `vg_main` partition
+  to the end of the disk, the swap volume to the RAM size (at most 16 GB),
+  and gives the rest to `lv_root`. `lv_root` takes all free space, so raising
+  the RAM of a built VM later blocks the swap step (nothing is left for the
+  larger swap volume).
+- the installation media in `MEDIA_DIR` on this box (default
+  `~/oracle-media`, never in git): `db1933/` (19.33 gold image, its patches,
+  `patches_info.json`, `autoupgrade.jar`), `db26/` (23.26.3) and `remote.sha256`
+  (`sha256sum` format, paths relative to `MEDIA_DIR`). They come from one
+  AutoUpgrade `-patch -mode download` run with My Oracle Support credentials,
+  outside the build. The build copies them to `/u01/stage/software` on the VMs,
+  checks the sha256 and runs `create_home` with `download=NO`.
+- the database admin password (SYS, SYSTEM, PDB admin, observer wallet) in
+  1Password: item `obenhub-oracle-dba`, field `password`, vault `dotfiles`
+  (`OP_DBA_PW_REF`, default `op://dotfiles/obenhub-oracle-dba/password`, in
+  `build/config.sh`). It must resolve for this box with `op read` and have 16
+  or more characters of letters, digits, `_` and `#`, a letter first (it
+  travels through `printf`, stdin and RMAN connect strings).
+  It reaches a VM on the stdin of ssh and lives there only in a shell variable:
+  not in argv, not in an environment variable, not in a file or a log.
+- `pair.sh` as above and `cp build/config.example.sh build/config.sh` (addresses,
+  memory, versions, media).
+
+```sh
+mise run lab:oracle:build -- all --plan   # read-only: per host and step "done", "would do ..." or "BLOCKED"
+mise run lab:oracle:build -- all          # or one phase: host media homes listener dbca dgprep standby broker observer autostart
+```
+
+What it builds: host preparation (names, packages, LVM `/u01` and `/u02`,
+root partition grown to the disk, swap, directories, firewall, the lab
+port range); one 19c home per VM and a
+26ai home on `ora-au-lab`, all from gold images; the listeners with static
+`_DGMGRL` entries; `CDB19`, `CDB19B` and `CDB26` (DBCA, archivelog, FRA
+20 GB); the primary prerequisites, RMAN duplicate to `CDB19_STBY` and
+`CDB19B_STBY`, one broker configuration `dgconfig` per pair in MaxAvailability
+with fast-start failover; the wallet and the two observers; `oracle-db.service`.
+
+- One 19c home, `19.0.0/dbhome_1` at 19.33, on every VM. The lab that ran the
+  suites has a second one (`dbhome_2`, `CDB19` and `CDB19_STBY` run from it)
+  and `CDB19B` on 19.32; the build puts all four 19c databases on 19.33.
+- It fails closed: it never touches a disk with a partition, a signature or a
+  physical volume; a `/u01` or `/u02` that is already mounted is accepted only
+  when it is the expected `vg_u01/lv_u01` (`vg_u02/lv_u02`) with a UUID line in
+  `fstab`, anything else is BLOCKED. It never runs DBCA for a SID in
+  `/etc/oratab` or while a DBCA runs, and never duplicates onto a standby SID
+  that is in `/etc/oratab` or has a running instance or files. A probe that
+  cannot run (ssh or sudo failing) is BLOCKED too, never read as "absent". A
+  home of another version is BLOCKED, not patched in place. After a failed
+  duplicate it prints the cleanup to run by hand.
+- Steps run one after another, DBCA detached and polled (never under a
+  timeout). `--plan` changes nothing: a changing remote call stops the program
+  in plan mode (`build/lib.sh`). `mise run lab:oracle:build:test` runs the
+  plan and some apply guards against a fake `ssh`.
 
 ## Provision
 
