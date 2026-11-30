@@ -16,4 +16,4 @@ PG_MAJOR=18
 # renovate: datasource=deb depName=postgresql-18
 PG_PACKAGE_VERSION=18.7-1.pgdg13+5
 # renovate: datasource=deb depName=patroni
-PATRONI_PACKAGE_VERSION=4.1.5-2.pgdg13+1
+PATRONI_PACKAGE_VERSION=4.1.5-3.pgdg13+1

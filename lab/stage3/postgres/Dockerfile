@@ -3,7 +3,7 @@
 FROM postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
 
 # renovate: datasource=deb depName=patroni
-ARG PATRONI_VERSION=4.1.5-2.pgdg13+1
+ARG PATRONI_VERSION=4.1.5-3.pgdg13+1
 
 # python3-etcd (python-etcd, MIT) is not a hard dependency of the package, but
 # patroni/dcs/etcd3.py imports it (observed: without it Patroni 4.1.5 offers
