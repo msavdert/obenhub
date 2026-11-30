@@ -10,6 +10,7 @@
 #     verb is recorded and asserted), an observer running outside the unit is
 #     stopped before the unit starts, a unit that is not enabled is enabled;
 #   - a state that is already done sends no changing command;
+#   - the broker check reads ORA-16532 (no configuration yet) as todo;
 #   - the listener apply script adds a missing _DGMGRL entry once (run
 #     locally on a copy of listener.ora, the heredoc cut out of build.sh).
 # Not tested here: the broker, standby, swap and DBCA apply paths (the fake has
@@ -454,11 +455,42 @@ else
   printf '#!/bin/bash\necho "lsblk $*" >>%s/args\ncase "$*" in *FSTYPE*) echo ;; *) echo x ;; esac\n' "$dk" >"$dk/bin/lsblk"
   printf '#!/bin/bash\nexit 1\n' >"$dk/bin/findmnt"
   chmod +x "$dk"/bin/*
-  dout=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/by-id-link" vg_u01 lv_u01 /u01 2>&1)
-  if [ "$dout" = todo ] && grep -q "^lsblk .*$real\$" "$dk/args" && ! grep -q by-id-link "$dk/args"; then ok "disk_state probes the kernel name of a by-id link ($real)"; else bad "disk link: [$dout] $(tr '\n' '|' <"$dk/args")"; fi
-  dout=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/missing-link" vg_u01 lv_u01 /u01 2>&1)
-  if [[ $dout == "block $dk/missing-link (resolves to ["*"]) is not a block device" ]]; then ok "a link to nothing is BLOCKED"; else bad "missing link: [$dout]"; fi
+  dres=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/by-id-link" vg_u01 lv_u01 /u01 2>&1)
+  if [ "$dres" = todo ] && grep -q "^lsblk .*$real\$" "$dk/args" && ! grep -q by-id-link "$dk/args"; then ok "disk_state probes the kernel name of a by-id link ($real)"; else bad "disk link: [$dres] $(tr '\n' '|' <"$dk/args")"; fi
+  dres=$(PATH="$dk/bin:$PATH" bash "$dk/state.sh" "$dk/missing-link" vg_u01 lv_u01 /u01 2>&1)
+  if [[ $dres == "block $dk/missing-link (resolves to ["*"]) is not a block device" ]]; then ok "a link to nothing is BLOCKED"; else bad "missing link: [$dres]"; fi
 fi
+
+# --- 5f. broker check: no configuration yet (ORA-16532, dgmgrl exits non-zero) is todo, not blocked ---------
+bk="$T/bk"
+mkdir -p "$bk"
+{
+  grep '^brk_nocfg() {.*}$' "$here/build.sh" # a one-line function: a range would read on into the next one
+  for fn in brk brk_cfg_status brk_prim_up chk_brk_create chk_brk_mode chk_brk_fsfo; do
+    sed -n "/^$fn() {/,/^}\$/p" "$here/build.sh"
+  done
+} >"$bk/fns.sh"
+# stubs: a primary that is up, and dg answering from $bk/out with exit code $bk/rc
+# shellcheck disable=SC2329,SC2034  # the stubs and globals are used by the sourced functions
+bkc() { # bkc OUTPUT RC [CHECK]: prints the return code of CHECK (default chk_brk_create)
+  printf '%s\n' "$1" >"$bk/out"
+  (
+    # shellcheck disable=SC1091
+    . "$bk/fns.sh"
+    phome() { echo /u01/app/oracle/product/19c; }
+    up() { YN=yes; }
+    dg() { cat "$bk/out"; return "$DGRC"; }
+    BP=CDB19 BS=CDB19_STBY AU=h DGRC=$2
+    r=0; "${3:-chk_brk_create}" || r=$?; echo "$r"
+  )
+}
+r16532=$(bkc $'Connected to "CDB19"\nORA-16532: Oracle Data Guard broker configuration does not exist\n\nConfiguration details cannot be determined by DGMGRL' 1)
+rssh=$(bkc 'ssh: connect to host h port 22: Connection refused' 255)
+rora=$(bkc $'Connected to "CDB19"\nORA-12514: TNS:listener does not currently know of service' 1)
+nocon=$(bkc 'ORA-16532: Oracle Data Guard broker configuration does not exist' 1)
+rmode=$(bkc $'Connected to "CDB19"\nORA-16532: Oracle Data Guard broker configuration does not exist' 1 chk_brk_mode)
+rfsfo=$(bkc $'Connected to "CDB19"\nORA-16532: Oracle Data Guard broker configuration does not exist' 1 chk_brk_fsfo)
+if [ "$r16532" = 1 ] && [ "$rssh" = 2 ] && [ "$rora" = 2 ] && [ "$nocon" = 2 ] && [ "$rmode" = 1 ] && [ "$rfsfo" = 1 ]; then ok "broker checks: ORA-16532 after Connected is todo; ssh failure, another ORA error or no Connected line is blocked"; else bad "broker check: 16532 [$r16532] ssh [$rssh] other ORA [$rora] no Connected [$nocon] mode [$rmode] fsfo [$rfsfo]"; fi
 
 # --- 6. what is never in the scripts that run on a VM ---------------------------------------------------
 if grep -nE '^[^#]*export[^#]*\bPW\b' "$here"/files/*.sh; then bad "a VM script exports PW"; else ok "no VM script exports PW"; fi

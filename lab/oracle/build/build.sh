@@ -1069,6 +1069,11 @@ brkx() {
 brk_cfg_status() {
   awk '/^Configuration Status:/ { sub(/^Configuration Status:[[:space:]]*/, ""); if ($0 == "") getline; print $1; exit }' <<<"$BRK_OUT"
 }
+# brk_nocfg: after a failed brk, 0 when dgmgrl connected and said there is no
+# configuration yet: it prints ORA-16532 and exits non-zero (seen live on 19c,
+# 2026-11-30). The checks read that as to-do (the configuration step makes it);
+# any other failure stays blocked.
+brk_nocfg() { grep -q '^Connected' <<<"$BRK_OUT" && grep -q '^ORA-16532:' <<<"$BRK_OUT"; }
 brk_ready() { # configuration SUCCESS and apply lag 0 (a failed query is "not yet": the wait is bounded)
   local c
   brk "show configuration" || return 1
@@ -1086,7 +1091,10 @@ brk_prim_up() { # 0 usable; sets WHY and returns 1 (no primary yet) or 2 (cannot
 chk_brk_create() {
   local st m
   brk_prim_up || return $?
-  brk "show configuration" || { WHY="dgmgrl on $BP gave no usable answer: $(head -c 200 <<<"$BRK_OUT")"; return 2; }
+  if ! brk "show configuration"; then
+    brk_nocfg && { WHY="no broker configuration yet (ORA-16532; brokercreate.sh creates it)"; return 1; }
+    WHY="dgmgrl on $BP gave no usable answer: $(head -c 200 <<<"$BRK_OUT")"; return 2
+  fi
   grep -qiE "^[[:space:]]*${BS}[[:space:]]+-[[:space:]]+(\(\*\)[[:space:]]+)?Physical standby" <<<"$BRK_OUT" || { WHY="no broker configuration with $BS (brokercreate.sh creates it or continues a partial one)"; return 1; }
   # done only with a positive status (a configuration whose enable failed is DISABLED)
   st=$(brk_cfg_status)
@@ -1135,7 +1143,10 @@ chk_brk_flashback() {
   local rc=0
   fb_state || return $?
   apply_on || rc=$?
-  [ "$rc" != 2 ] || { WHY="dgmgrl on $BP gave no usable answer for $BS"; return 2; }
+  if [ "$rc" = 2 ]; then
+    brk_nocfg && { WHY="no broker configuration yet"; return 1; }
+    WHY="dgmgrl on $BP gave no usable answer for $BS"; return 2
+  fi
   if [ "$FB" = YES ] && [ "$rc" = 0 ]; then return 0; fi
   if [ "$FB" = YES ]; then WHY="flashback is on on $BS but redo apply is not APPLY-ON"; else WHY="flashback is off on $BS"; fi
   return 1
@@ -1165,7 +1176,10 @@ SQL
 }
 chk_brk_mode() {
   brk_prim_up || return $?
-  brk "show configuration" || { WHY="dgmgrl on $BP gave no usable answer"; return 2; }
+  if ! brk "show configuration"; then
+    brk_nocfg && { WHY="no broker configuration yet"; return 1; }
+    WHY="dgmgrl on $BP gave no usable answer"; return 2
+  fi
   grep -qE 'Protection Mode:[[:space:]]+MaxAvailability' <<<"$BRK_OUT" && return 0
   WHY="protection mode is not MaxAvailability"
   return 1
@@ -1174,7 +1188,10 @@ app_brk_mode() { brkx "edit configuration set protection mode as maxavailability
 chk_brk_fsfo() {
   local conf
   brk_prim_up || return $?
-  brk "show configuration verbose" || { WHY="dgmgrl on $BP gave no usable answer"; return 2; }
+  if ! brk "show configuration verbose"; then
+    brk_nocfg && { WHY="no broker configuration yet"; return 1; }
+    WHY="dgmgrl on $BP gave no usable answer"; return 2
+  fi
   conf=$BRK_OUT
   brk "show fast_start failover" || { WHY="dgmgrl on $BP gave no usable answer"; return 2; }
   if grep -qE 'Fast-Start Failover:[[:space:]]+Enabled' <<<"$BRK_OUT" && grep -qE 'Threshold:[[:space:]]+30 seconds' <<<"$BRK_OUT" &&
