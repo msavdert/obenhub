@@ -27,18 +27,24 @@ inject() {
     psql_p -c "CREATE ROLE app LOGIN" >/dev/null || return 1
   fi
   printf "SET pg_stat_statements.track = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = panic;\nALTER ROLE app PASSWORD '%s';\n" "$APP_PASSWORD" | psql_p >/dev/null || return 1
-  docker exec "$PRIMARY" rm -f /tmp/app-clients.log
-  # one background psql per client; the password is read from stdin, not argv or env of docker
+  docker exec "$PRIMARY" sh -c 'rm -f /tmp/app-clients.log /tmp/app-client-errors.ts /tmp/app-client.*.err'
+  # one background psql per client; the password is read from stdin, not argv or env of docker.
+  # A rejected client writes the time it got the error (the container shares the host clock)
   printf '%s\n' "$APP_PASSWORD" | docker exec -i "$PRIMARY" sh -c '
     IFS= read -r PGPASSWORD; export PGPASSWORD
     i=0
     while [ "$i" -lt '"$CLIENTS"' ]; do
-      psql -h pg-primary -U app -X -d postgres -c "SELECT pg_sleep(1500)" >/dev/null 2>>/tmp/app-clients.log &
+      ( psql -h pg-primary -U app -X -d postgres -c "SELECT pg_sleep(1500)" >/dev/null 2>/tmp/app-client.$i.err
+        if grep -q "remaining connection slots are reserved" /tmp/app-client.$i.err; then
+          date -u +%Y-%m-%dT%H:%M:%S.%3NZ >>/tmp/app-client-errors.ts
+        fi
+        cat /tmp/app-client.$i.err >>/tmp/app-clients.log ) &
       i=$((i + 1))
     done
     wait' >/dev/null 2>&1 &
   CLIENT_PID=$!
   wait_until 60 "ordinary slots full (an attempt was rejected)" slots_full || return 1
+  client_error_at "$(docker exec "$PRIMARY" sh -c 'sort /tmp/app-client-errors.ts | head -n 1')"
   local n
   n=$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app'") || return 1
   log "app sessions open: $n"
@@ -52,6 +58,7 @@ after_detect() {
   n=$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app'") || n="?"
   log "app attempts rejected for full ordinary slots: $rejected; app sessions open: $n (capacity $CAPACITY)"
   if [ "$rejected" -lt 1 ]; then FAILS+=("no app connection attempt was rejected"); rc=1; fi
+  if [ -z "$T_CLIENT_ERROR" ]; then FAILS+=("no time recorded for the first rejected app client (F7)"); rc=1; fi
   probe=$(printf '%s\n' "$OTEL_MONITOR_PASSWORD" | docker exec -i "$PRIMARY" sh -c '
     IFS= read -r PGPASSWORD; export PGPASSWORD
     psql -h pg-primary -U otel_monitor -X -At -d postgres -c "SELECT 1"' 2>&1)

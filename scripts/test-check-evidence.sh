@@ -64,6 +64,15 @@ fixture_pgha() { cat >lab/pgha/results/runs.jsonl; }
 pair s1 "$head" $t1 | fixture
 expect "complete passing suite" 0 "suite s1 ($head) is current" --strict x
 
+# F7: lead_seconds is printed per scenario, the latest record, and a negative
+# value or a record without detection never fails the check
+{ row s1 2 "$head" false true $t1 a | jq -c '. + {first_client_error: "x", lead_seconds: -12.5}'
+  row s1 2 "$head" false true $t1 b | jq -c '. + {first_client_error: "x", lead_seconds: null}'; } | fixture
+expect "negative lead_seconds is printed and does not fail" 0 "x:   a lead_seconds -12.5 (suite s1" --strict x
+expect "lead_seconds without detection is printed as none" 0 "x:   b lead_seconds none (not detected)" --strict x
+{ pair s1 "$head" $t1; row - null "$head" false true 2099-01-01T00:00:00.000Z a | jq -c '. + {first_client_error: "x", lead_seconds: 3}'; } | fixture
+expect "the latest lead_seconds record is printed" 0 "x:   a lead_seconds 3 (suite none" --strict x
+
 row s1 2 "$head" false true $t1 a | fixture
 expect "partial suite" 1 "s1: not counted, partial (1 of 2" --strict x
 

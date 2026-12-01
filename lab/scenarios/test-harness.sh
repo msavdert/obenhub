@@ -157,6 +157,13 @@ revert() { wait_slow_tier_settled "${SETTLE_T:-4}"; }'
 mk settle_abort 'EXPECT=()
 inject() { exit 7; }
 revert() { wait_slow_tier_settled "${SETTLE_T:-4}"; }'
+mk lead_early 'EXPECT=(Foo:x)
+inject() { client_error_at "$(now_ts)"; sleep 1; client_error_at "not a time"; emit firing Foo x; }
+revert() { sleep 1; emit resolved Foo x; }'
+mk lead_after 'EXPECT=(Foo:x)
+inject() { sleep 1; emit firing Foo x; }
+after_detect() { client_error_at "$(now_ts)"; sleep 1; client_error_at "$(now_ts)"; }
+revert() { sleep 1; emit resolved Foo x; }'
 git -C "$tree" init -q
 git -C "$tree" add -A
 git -C "$tree" -c user.name=t -c user.email=t@t commit -qm init
@@ -181,6 +188,18 @@ run noop; rc=$?
 check "a running image that differs from the declared one fails the scenario" test "$rc" -ne 0
 check "the failure names the service, the running and the declared ID" rec '.pass == false and (.failure_reasons | join(" ") | test("web") and test("sha256:ccc") and test("sha256:bbb"))'
 check "the scenario did not start (no inject)" rec '.inject == null'
+
+echo "--- lead_seconds (F7)"
+reset
+run first
+check "a scenario without a client error has no lead_seconds field" rec 'has("lead_seconds") or has("first_client_error") | not'
+reset
+run lead_early; rc=$?
+check "a client error before detection: the run passes" test "$rc" -eq 0
+check "a client error before detection gives a negative lead_seconds, a bad time is ignored" rec '.lead_seconds < 0 and .first_client_error < .detected'
+reset
+run lead_after; rc=$?
+check "a client error after detection gives a lead_seconds of at least 0" rec '.lead_seconds >= 0 and .first_client_error > .detected'
 
 echo "--- suite window"
 reset

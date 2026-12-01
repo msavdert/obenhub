@@ -145,6 +145,12 @@ vl_count() {
   case "$n" in ''|*[!0-9]*) return 1 ;; esac
   printf '%s\n' "$n"
 }
+# client_error_at TS: record TS (now_ts format, read from a client's own
+# clock) as the time of the first client error, unless an earlier one is set
+client_error_at() {
+  [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$ ]] || { log "client error time not recorded: '$1'"; return 1; }
+  if [ -z "$T_CLIENT_ERROR" ] || later "$T_CLIENT_ERROR" "$1"; then T_CLIENT_ERROR=$1; fi
+}
 # extra_set KEY JSON: add a field to the record's "extra"
 extra_set() { EXTRA_JSON=$(jq -c --arg k "$1" --argjson v "$2" '(. // {}) + {($k): $v}' <<<"${EXTRA_JSON:-null}"); }
 
@@ -261,6 +267,9 @@ precondition() {
 # --- run bookkeeping -------------------------------------------------------
 SCENARIO=""
 T_START="" T_INJECT="" T_DETECT="" T_RESOLVE="" T_END="" T_REVERT=""
+# T_CLIENT_ERROR: set by a scenario whose load client fails (client_error_at);
+# the record then gets first_client_error and lead_seconds (F7)
+T_CLIENT_ERROR=""
 S_INJECT="" S_HOLD=0
 HOLD_AFTER_DETECT=${HOLD_AFTER_DETECT:-0}
 FAILS=()
@@ -396,7 +405,9 @@ loaded_config_hash() {
 write_result() {
   [ "$WRITTEN" = 1 ] && return 0
   WRITTEN=1
-  local pass=true reasons="[]" exp
+  local pass=true reasons="[]" exp lead=""
+  # lead_seconds: first client error minus detection, negative when the alert came late
+  [ -n "$T_CLIENT_ERROR" ] && [ -n "$T_DETECT" ] && lead=$(secs "$T_DETECT" "$T_CLIENT_ERROR")
   if [ "${#FAILS[@]}" -gt 0 ]; then
     pass=false
     reasons=$(printf '%s\n' "${FAILS[@]}" | jq -R . | jq -s -c .)
@@ -412,7 +423,8 @@ write_result() {
     --argjson expected "$exp" --argjson unexpected "$UNEXPECTED" \
     --argjson pass "$pass" --argjson reasons "$reasons" \
     --argjson components "$(component_versions)" --argjson running "$RUNNING_IMAGES" --arg wstart "$WINDOW_START" --arg rbr "$RESOLVED_BEFORE_REVERT" --arg extra "${EXTRA_JSON:-null}" \
-    --arg suite "$SUITE_ID" --arg ssize "${SUITE_SIZE:-}" --argjson det "$DETECTED_AT" --arg crash "$CRASH_RESTARTS" '
+    --arg suite "$SUITE_ID" --arg ssize "${SUITE_SIZE:-}" --argjson det "$DETECTED_AT" --arg crash "$CRASH_RESTARTS" \
+    --arg cerr "$T_CLIENT_ERROR" --arg lead "$lead" '
     def nz: if . == "" then null else . end;
     {scenario: $scenario, start: ($start|nz), inject: ($inject|nz), detected: ($detected|nz),
      resolved: ($resolved|nz), end: ($end|nz),
@@ -424,7 +436,8 @@ write_result() {
      pass: $pass, failure_reasons: $reasons, extra: ($extra|fromjson), images: $components,
      running_images: $running, window_start: ($wstart|nz), resolved_before_revert: ($rbr|nz|if . then (. == "true") else . end),
      suite: ($suite|nz), suite_size: ($ssize|nz|if . then tonumber else . end), detected_at: (reduce $expected[] as $e ({}; .[$e] = ($det[$e] // null)))}
-    + (if $crash == "" then {} else {crash_restarts: ($crash|fromjson)} end)' \
+    + (if $crash == "" then {} else {crash_restarts: ($crash|fromjson)} end)
+    + (if $cerr == "" then {} else {first_client_error: $cerr, lead_seconds: ($lead|nz|if . then tonumber else . end)} end)' \
     >>"$RESULTS"
   log "result appended to $RESULTS (pass=$pass)"
 }
