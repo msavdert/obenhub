@@ -28,6 +28,8 @@
 # replaces the evidence; a scenario no longer in suite.txt is dropped. A failing
 # record without a start cannot be ordered: it stays until runs.jsonl is fixed. Every later suite that does not count is
 # listed and their number is given in the verdict.
+# Records with lead_seconds (F7) are printed per scenario after the verdict,
+# the latest one each; they never change the exit status.
 # --sha: print only the evidence commit of each lab, preceded by
 # one "failed NAME" line per scenario still failing (scripts/lab-affected.sh).
 # A suite counts only if its records have a positive-integer suite_size, one
@@ -311,6 +313,12 @@ for lab in "${labs[@]}"; do
     echo "$why"
     stale=1
   fi
+  # F7: alert lead time before client impact, the latest record per scenario
+  # that has one; informational, a negative value (alert after the first
+  # client error) never fails the check
+  jq -r -s '[.[] | select(has("lead_seconds"))] | group_by(.scenario)[] | max_by(.start // "")
+    | "\(.scenario) lead_seconds \(.lead_seconds // "none (not detected)") (suite \(.suite // "none"), \(.start // "no start"))"' \
+    "$runs" 2>/dev/null | sed "s/^/$lab:   /" || true
 done
 
 [ "$broken" = 1 ] && exit 1
