@@ -99,7 +99,10 @@ port range); one 19c home per VM and a
 `_DGMGRL` entries; `CDB19`, `CDB19B` and `CDB26` (DBCA, archivelog, FRA
 20 GB); the primary prerequisites, RMAN duplicate to `CDB19_STBY` and
 `CDB19B_STBY`, one broker configuration `dgconfig` per pair in MaxAvailability
-with fast-start failover; the wallet and the two observers; `oracle-db.service`.
+with fast-start failover; the wallet and the two observers; in every home's
+`network/admin`, links to the Net files in the shared `$ORACLE_BASE/network/admin`, so an
+instance started without `TNS_ADMIN` still resolves its `LOCAL_LISTENER` and
+broker aliases; `oracle-db.service`.
 
 - One 19c home, `19.0.0/dbhome_1` at 19.33, on every VM. The lab that ran the
   suites has a second one (`dbhome_2`, `CDB19` and `CDB19_STBY` run from it)
