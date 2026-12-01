@@ -40,7 +40,7 @@ it.
 | [stage3](stage3) | Three etcd members and three PostgreSQL 18 nodes under Patroni; one Collector | Docker Compose on the host | `mise run lab:stage3:scenarios` | [results](stage3/results) |
 | [pgha](pgha) | The same Patroni cluster on three Debian VMs; a Collector per node and a gateway | Three VMs plus Compose backend on the host | `mise run lab:pgha:scenarios` | [results](pgha/results) |
 | [k8s](k8s) | CloudNativePG `Cluster` of three PostgreSQL 18 instances on kind; Collector DaemonSet and Deployment | kind on the host | `mise run lab:k8s:scenarios` | [results](k8s/results) |
-| [oracle](oracle) | Oracle 19.33 Data Guard pair `CDB19` with fast-start failover and RMAN backups; a Collector per VM and a gateway | Three Oracle VMs, databases not built from this repository, plus Compose backend on the host | `mise run lab:oracle:scenarios` | [results](oracle/results) |
+| [oracle](oracle) | Oracle 19.33 Data Guard pair `CDB19` with fast-start failover and RMAN backups; a Collector per VM and a gateway | Three blank Oracle Linux 9 VMs built by `lab/oracle/build/`, plus Compose backend on the host | `mise run lab:oracle:scenarios` | [results](oracle/results) |
 | [managed](managed) | A free managed PostgreSQL service (Supabase or Aiven) watched by a Collector container on the host; the scenarios that apply to a managed service | Provider's free plan plus Compose backend on the host | `mise run lab:managed:run -- <supabase\|aiven>` | [evidence](managed/README.md#evidence) (one file per provider, not `runs.jsonl`) |
 
 Shared parts:
