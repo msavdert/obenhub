@@ -112,6 +112,7 @@ The `snapshot_oldest_age` part of the third query of `packs/postgresql/queries.y
 
 Seen in the lab:
 
+- managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked`, `snapshot-held` (suite `slice1-20261118T134118Z-37e22f2`)
 
 ## PostgresConnectionSaturation
@@ -153,6 +154,7 @@ The idle-age query of `packs/postgresql/queries.yaml`, listing sessions instead 
 
 Seen in the lab:
 
+- managed: `idle-in-transaction` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `idle-in-transaction`, `lock-blocked`, `pgbouncer-pool-saturated` (suite `slice1-20261118T134118Z-37e22f2`)
 
 ## PostgresBlockedSessions
@@ -172,6 +174,7 @@ The first statement is the lock-wait query of `packs/postgresql/queries.yaml` pe
 
 Seen in the lab:
 
+- managed: `lock-blocked` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked` (suite `slice1-20261118T134118Z-37e22f2`)
 
 ## PostgresDeadlocks
@@ -188,6 +191,7 @@ The counter the alert reads (`postgresql.deadlocks` of the stock receiver); quer
 
 Seen in the lab:
 
+- managed: `deadlock` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `deadlock` (suite `slice1-20261118T134118Z-37e22f2`)
 
 ## PostgresStatementsEvicted
@@ -259,6 +263,7 @@ The same condition as the disabled count of `packs/postgresql/queries-slow.yaml`
 
 Seen in the lab:
 
+- managed: `autovacuum-off` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `autovacuum-off` (suite `slice1-20261125T023101Z-c8f22bd`)
 
 ## PostgresSequenceNearExhaustion
@@ -293,6 +298,7 @@ The ascending case of the sequence query of `packs/postgresql/queries-slow.yaml`
 
 Seen in the lab:
 
+- managed: `sequence-near-exhaustion` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `sequence-near-exhaustion` (suite `slice1-20261128T180430Z-bcbd739`)
 
 ## PostgresLockTableSaturation
@@ -332,6 +338,7 @@ The indexes the alert counts, without the exclusion of running builds (check `pg
 
 Seen in the lab:
 
+- managed: `index-invalid` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `index-invalid` (suite `slice1-20261129T225815Z-a08712a`)
 
 ## PostgresCheckpointsRequested
@@ -360,6 +367,7 @@ Look first: On the primary, the slot query (see the top of this page).
 Seen in the lab:
 
 - k8s: `fenced`, `replica-cut`, `slot-retaining-wal` (suite `k8s-20261118T194429Z-37e22f2`)
+- managed: `physical-slot-inactive` (suite `managed-20261201T061111Z-facb4f4`)
 - pgha: `network-partition-replica`, `synchronous-standby-cut` (suite `pgha-20261118T225346Z-e47dc14`)
 - slice1: `physical-slot-inactive`, `slot-retaining-wal`, `standby-stopped` (suite `slice1-20261118T134118Z-37e22f2`)
 - slice1: `slot-near-loss` (suite `slice1-20261128T051348Z-8b8aa66`)

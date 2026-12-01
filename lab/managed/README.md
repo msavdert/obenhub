@@ -24,7 +24,8 @@ when a port from 61420 (`MANAGED_LAB_PORT_BASE`) or the compose project
 expected target. `MANAGED_LAB_STOP_BEFORE_SCENARIOS=1` does the setup and the
 teardown without running a scenario (it skips the tree and lock checks).
 
-Prerequisites: docker, jq, curl, openssl, psql, python3, `op` (1Password CLI).
+Prerequisites: docker, jq, curl, openssl, psql, python3, setsid and flock
+(util-linux), `op` (1Password CLI).
 Credentials are `op://` references read once per run
 (`op://dotfiles/supabase-token-obenhub/{token,db-password}`,
 `op://dotfiles/aiven-token-obenhub/token`; the variables are the
@@ -67,8 +68,8 @@ Port of the slice 1 scenarios whose fault is plain SQL. The backend is
 `deploy/compose` with the pack defaults (no lab thresholds), so the scenarios
 wait for the production limits (idle in transaction 300 s, snapshot 1800 s,
 physical slot inactive 900 s, lock wait 120 s) and the whole suite takes
-hours. Timings in the scenario headers are derived from the rules, not
-measured: no scenario has run yet. `control` has no server-log checks (no
+hours: 3 h 41 min on Supabase (suite `managed-20261201T061111Z-facb4f4`),
+measured times below. `control` has no server-log checks (no
 log reaches the backend) and runs `sink_probe_check` only.
 `not-applicable.<provider>.txt` lists what a provider cannot run, with the
 measured reason; `run.sh` skips and prints it.
@@ -87,6 +88,31 @@ measured reason; `run.sh` skips and prints it.
 | top-query | not applicable: the pack has no top-query receiver | same |
 | auth-failures | not applicable: needs server log and vmalert-logs | same |
 | control | pgbench scale 4 (about 60 MB) for 10 minutes, 2 clients | same |
+
+Seconds from inject to the delivered alert and from revert to its resolution,
+from `results/<provider>.jsonl` (Supabase: suite
+`managed-20261201T061111Z-facb4f4`; Aiven: suite
+`managed-20261201T033553Z-3662f1a`, which stopped at `physical-slot-inactive`):
+
+| Scenario | Supabase detect / resolve | Aiven detect / resolve |
+| --- | --- | --- |
+| sequence-near-exhaustion | 589 / 598 | 546 / 296 |
+| index-invalid | 561 / 298 | 558 / 296 |
+| idle-in-transaction | 373 / 54 | 370 / 56 |
+| lock-blocked | 201 / 43 | 200 / 40 |
+| deadlock | 48 / 280 | 49 / 284 |
+| snapshot-held | 1867 / 42 | 1880 / 43 |
+| physical-slot-inactive | 998 / 328 | not run yet |
+| autovacuum-off | 1213 / 294 | not run yet |
+
+`control` passed on Supabase and has not run on Aiven. On both providers the
+scenario's slot is the service's only slot: dropping it makes
+`PostgresSeriesVanished` fire for the slot series, and
+`physical-slot-inactive` waits about 55 minutes for that to clear (allowed for
+slot series only). `sequence-near-exhaustion` expects
+`postgresql.sequence.unreadable.count` to equal what the admin counts: 2 on
+Supabase (`auth.refresh_tokens_id_seq`, `realtime.subscription_id_seq`), 0 on
+Aiven.
 
 Measured on 2026-11-30 with the admin role (`has_parameter_privilege`,
 `REVOKE` in a rolled-back transaction, slot creation in a rolled-back
