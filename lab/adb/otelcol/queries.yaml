@@ -1,0 +1,22 @@
+# Heartbeat and role of lab/adb: copied from packs/oracledb-dg/queries.yaml as of commit f2092c1 (its first
+# two queries, same metric names and attributes: the rules OracleCollectionIntervalTooLong,
+# OracleTargetAbsent and OracleClusterNameMissing read oracledb.collection.heartbeat,
+# OracleNoPrimary reads oracledb.database.primary and .open from V$DATABASE).
+# Only these are copied: the pack's other queries read V$ARCHIVE_DEST_STATUS and
+# V$DATAGUARD_STATS, which a managed Autonomous Database does not show to a monitoring
+# user (ORA-00942, architect's run 2026-12-01, README of this lab). scripts/check-adb-queries.py
+# (mise run check) fails when either copy differs from the pack's.
+- sql: SELECT 1 AS "heartbeat" FROM dual
+  metrics:
+    - {metric_name: oracledb.collection.heartbeat, value_column: heartbeat, value_type: int, data_type: gauge, unit: "1", description: "1 whenever the heartbeat query succeeded"}
+- sql: |
+    SELECT
+      db_unique_name AS "oracledb.database.unique_name",
+      database_role AS "oracledb.database.role",
+      open_mode AS "oracledb.database.open_mode",
+      CASE WHEN database_role = 'PRIMARY' THEN 1 ELSE 0 END AS "primary",
+      CASE WHEN open_mode LIKE 'READ %' THEN 1 ELSE 0 END AS "open"
+    FROM v$database
+  metrics:
+    - {metric_name: oracledb.database.primary, value_column: primary, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.role"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database role is PRIMARY"}
+    - {metric_name: oracledb.database.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.open_mode"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database is open (read write or read only), 0 when mounted"}
