@@ -266,15 +266,20 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       (`deploy:vm-test`, `deploy:install-test`, `deploy:k8s-test`,
       `deploy:managed-test` on the Supabase and Aiven free services,
       2026-11-28, commit `76dd85f`)
-- [ ] G2 Oracle from empty VMs: scripts under `lab/oracle/build/` that take
+- [x] G2 Oracle from empty VMs: scripts under `lab/oracle/build/` that take
       three blank Oracle Linux 9 VMs to what `lab/oracle/README.md` lists
       today (19c home, `CDB19` and `CDB19B`, physical standbys by RMAN
       duplicate, broker with fast-start failover, observers on
       `ora-dg-obs`, `CDB26`). Source: the owner's lab runbooks (OL9
       template, 19c and 26ai install via AutoUpgrade, the 19c Data Guard
-      lab of 2026-11-04/05), turned into scripts. Closes the known gap
-      below. Criterion: the VMs rebuilt from the clean snapshot by the
-      scripts alone, then the oracle full suite passes
+      lab of 2026-11-04/05), turned into scripts. Criterion: the VMs rebuilt from the clean snapshot by the
+      scripts alone, then the oracle full suite passes.
+      Done 2026-12-01: `build.sh all` built three blank clones of the OL9
+      template on 2026-11-30 (#221); the first suite failed `fsfo-failover`
+      because the build left `network/admin` of each home empty, which was
+      fixed on the VMs and in the build (#228), after which
+      `build.sh all --plan` reads 0 steps to run and
+      `oracle-20261201T173420Z-097e122` passed 13 of 13 (#230)
 - [x] G3 Oracle in the G1 guide: the monitoring user and grants of
       `lab/oracle/scripts/provision.sh` as a standalone script, the
       Collector fragment, and an install test against an Oracle the lab
@@ -404,8 +409,6 @@ and it is the Patroni lab that runs without the owner's VMs.
   (`packs/postgresql/rules.yml`)
 - Compose labs run without TLS, with `trust` authentication in stage3 and a
   Collector as root; pgha shows the hardened form
-- The Oracle databases are not built from this repository
-  (`lab/oracle/README.md`)
 
 ## Stage 5: cloud-managed PostgreSQL
 

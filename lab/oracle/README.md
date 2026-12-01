@@ -4,14 +4,13 @@ The Oracle lab of [ADR 0008](../../docs/adr/0008-oracle-lab-scope.md). What
 runs is the database side of the first slice, the `CDB19` Data Guard pair,
 its Collector configuration, the backend the Collector pushes to and the fault
 scenarios in `scenarios/` (below). The full suite
-`oracle-20261119T153131Z-4ac9423` (commit `4ac9423`) passed 12 of 12 on
-2026-11-19; its records are in [results/runs.jsonl](results/runs.jsonl).
+`oracle-20261201T173420Z-097e122` (commit `097e122`) passed 13 of 13 on
+2026-12-01; its records are in [results/runs.jsonl](results/runs.jsonl).
 
 ## Prerequisites
 
-The databases of the lab that ran the suites were built by hand; the
-[Build](#build) scripts below are written from the owner's runbooks and have
-not yet been run from blank clones (roadmap G2). Copy `pair.example.sh` and `gateway.example.sh` to `pair.sh` and
+The [Build](#build) scripts below, written from the owner's runbooks, built
+the databases of the lab from three blank clones on 2026-11-30. Copy `pair.example.sh` and `gateway.example.sh` to `pair.sh` and
 `gateway.sh` in this directory and edit them (your names and addresses;
 untracked, the scripts stop without them). The scripts expect, as `pair.sh`
 names them:
@@ -53,9 +52,10 @@ disk with a signature, a physical volume or a volume group but no mounted
 filesystem), and a half-installed Oracle home (a directory without
 `bin/sqlplus`: `autoupgrade -clear_recovery_data`, remove it, rerun). A probe
 that gets no answer (ssh or sudo failing, an empty reply) is BLOCKED too, never
-read as "nothing there". Real `dgmgrl` output strings (`Configuration Status:`,
-`Intended State:`) are assumptions: the build has not been replayed against a
-live broker.
+read as "nothing there". The build of 2026-11-30 and the plan of 2026-12-01
+ran against a live broker; whether every `dgmgrl` output string the build
+matches (`Configuration Status:`, `Intended State:`) was read there is not
+checked.
 
 Needs:
 
