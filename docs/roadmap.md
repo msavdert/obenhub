@@ -428,10 +428,11 @@ managed PostgreSQL hours only to new accounts for twelve months
 
 State on 2026-12-01: `lab/managed/run.sh` starts the free service instead of
 creating it and stops it instead of deleting it. Supabase passed the suite, 9
-of 9 (`managed-20261201T061111Z-facb4f4`). Aiven passed 6 and stopped at the
-seventh on an expectation since fixed; `physical-slot-inactive`,
-`autovacuum-off` and `control` are owed there, and the first two items stay
-open until they pass.
+of 9 (`managed-20261201T061111Z-facb4f4`). Aiven passed the same nine in two
+runs: six (`managed-20261201T033553Z-3662f1a`), then, after a scenario
+expectation was fixed, the other three (`managed-20261201T153725Z-1deb927`).
+The boxes of the first two items are the owner's to tick: the script does not
+create or delete a service, and Aiven has no single nine-scenario suite.
 
 Measured in those runs: the Supabase admin grants `pg_monitor`; on Aiven
 the monitoring role holds `pg_read_all_stats` and not `pg_monitor`

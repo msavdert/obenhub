@@ -92,7 +92,8 @@ measured reason; `run.sh` skips and prints it.
 Seconds from inject to the delivered alert and from revert to its resolution,
 from `results/<provider>.jsonl` (Supabase: suite
 `managed-20261201T061111Z-facb4f4`; Aiven: suite
-`managed-20261201T033553Z-3662f1a`, which stopped at `physical-slot-inactive`):
+`managed-20261201T033553Z-3662f1a`, which stopped at `physical-slot-inactive`,
+and `managed-20261201T153725Z-1deb927` for the last three scenarios):
 
 | Scenario | Supabase detect / resolve | Aiven detect / resolve |
 | --- | --- | --- |
@@ -102,10 +103,10 @@ from `results/<provider>.jsonl` (Supabase: suite
 | lock-blocked | 201 / 43 | 200 / 40 |
 | deadlock | 48 / 280 | 49 / 284 |
 | snapshot-held | 1867 / 42 | 1880 / 43 |
-| physical-slot-inactive | 998 / 328 | not run yet |
-| autovacuum-off | 1213 / 294 | not run yet |
+| physical-slot-inactive | 998 / 328 | 1001 / 328 |
+| autovacuum-off | 1213 / 294 | 1305 / 298 |
 
-`control` passed on Supabase and has not run on Aiven. On both providers the
+`control` passed on both. On both providers the
 scenario's slot is the service's only slot: dropping it makes
 `PostgresSeriesVanished` fire for the slot series, and
 `physical-slot-inactive` waits about 55 minutes for that to clear (allowed for
