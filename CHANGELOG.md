@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.22.0](https://github.com/msavdert/obenhub/compare/v0.21.0...v0.22.0) (2026-12-01)
+
+
+### Features
+
+* **lab:** build the Oracle lab from blank OL9 VMs (G2) ([#221](https://github.com/msavdert/obenhub/issues/221)) ([493e09b](https://github.com/msavdert/obenhub/commit/493e09b8d937fba9c71df2622d101e5ea78e86d4))
+* **lab:** scenario run against a managed PostgreSQL service (Stage 5) ([#224](https://github.com/msavdert/obenhub/issues/224)) ([3662f1a](https://github.com/msavdert/obenhub/commit/3662f1a9d14cadf4964551598a2b737ab1516236))
+
+
+### Bug fixes
+
+* **lab:** every Oracle home resolves the shared Net files ([#228](https://github.com/msavdert/obenhub/issues/228)) ([097e122](https://github.com/msavdert/obenhub/commit/097e122896881bbef442e050570be1260d3aae20))
+* **lab:** managed scenarios expect what a managed service has ([#226](https://github.com/msavdert/obenhub/issues/226)) ([facb4f4](https://github.com/msavdert/obenhub/commit/facb4f4c23f2bd95dd1ecbc8733c049698f919f5))
+
+
+### Documentation
+
+* **lab:** Aiven evidence of the managed lab complete ([#229](https://github.com/msavdert/obenhub/issues/229)) ([d1aa688](https://github.com/msavdert/obenhub/commit/d1aa688b64a564a8f738a33032d533d0df404ad2))
+* **lab:** first evidence of the managed lab (Supabase 9 of 9) ([#227](https://github.com/msavdert/obenhub/issues/227)) ([1deb927](https://github.com/msavdert/obenhub/commit/1deb927ae35d4ea254376a2d0e3e3f54a63df86d))
+* **roadmap:** F7 alert lead time before client impact ([#220](https://github.com/msavdert/obenhub/issues/220)) ([03492c2](https://github.com/msavdert/obenhub/commit/03492c232c6a7bbb41378890b4fb79b11edb9fa0))
+* **roadmap:** Stage 5 free part and Managed Oracle are current work ([#223](https://github.com/msavdert/obenhub/issues/223)) ([027573f](https://github.com/msavdert/obenhub/commit/027573f6ac688abdb61926f4a528899357407ed6))
+
 ## [0.21.0](https://github.com/msavdert/obenhub/compare/v0.20.0...v0.21.0) (2026-11-30)
 
 
