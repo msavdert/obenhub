@@ -96,6 +96,10 @@ run = "deploy/test/managed-test.sh"
 description = "install test of docs/guides/monitor/oracle.md: a container Collector against an Oracle Database Free 26ai container (deploy/test/oracle-test.sh); needs docker and 4 GiB of free memory, about 25 minutes, not part of check"
 run = "deploy/test/oracle-test.sh"
 
+[tasks."lint:adb-queries"]
+description = "the two queries lab/adb copies from packs/oracledb-dg/queries.yaml still equal the pack's (needs yq)"
+run = "python3 -I scripts/check-adb-queries.py"
+
 [tasks."lint:deploy-pins"]
 description = "images and Helm chart pinned in deploy/ equal the lab's pins (no network)"
 run = "python3 -I scripts/check-deploy-pins.py"
@@ -301,6 +305,7 @@ depends = [
   "lint:log-rules",
   "lint:otelcol",
   "lint:deploy-pins",
+  "lint:adb-queries",
   "lab:guard-test",
   "lab:harness-test",
   "lab:k8s:tools-test",
@@ -378,6 +383,10 @@ run = "exec scripts/lab-affected.sh --run slice1"
 [tasks."lab:managed:run"]
 description = "Stage 5, free part: the scenarios that apply to a managed PostgreSQL plus control against the free plan of a provider (lab/managed/run.sh; pass supabase or aiven after --, then optional scenario names for a targeted run); starts the service if stopped, a backend of its own on ports from 61420, tears down and powers Aiven off again; needs docker, psql, python3 and op; takes hours, appends to lab/managed/results/<provider>.jsonl"
 run = "lab/managed/run.sh"
+
+[tasks."lab:adb:run"]
+description = "the scenarios that apply to a managed Oracle plus control against one Oracle Autonomous Database, adb26 (26ai) or adb19 (19c), with the Collector container on this host (lab/adb/run.sh; pass the target after --, then optional scenario names for a targeted run); a backend of its own on ports from 61440 and its own lock file, creates and leaves the users OBENHUB_MON and OBENHUB_ACC; needs docker, SQLcl (sql) and op, takes about an hour, appends to lab/adb/results/<target>.jsonl, not part of check"
+run = "lab/adb/run.sh"
 
 [tasks."lab:k8s:scenarios"]
 description = "run all k8s fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"

@@ -42,6 +42,7 @@ it.
 | [k8s](k8s) | CloudNativePG `Cluster` of three PostgreSQL 18 instances on kind; Collector DaemonSet and Deployment | kind on the host | `mise run lab:k8s:scenarios` | [results](k8s/results) |
 | [oracle](oracle) | Oracle 19.33 Data Guard pair `CDB19` with fast-start failover and RMAN backups; a Collector per VM and a gateway | Three blank Oracle Linux 9 VMs built by `lab/oracle/build/`, plus Compose backend on the host | `mise run lab:oracle:scenarios` | [results](oracle/results) |
 | [managed](managed) | A free managed PostgreSQL service (Supabase or Aiven) watched by a Collector container on the host; the scenarios that apply to a managed service | Provider's free plan plus Compose backend on the host | `mise run lab:managed:run -- <supabase\|aiven>` | [evidence](managed/README.md#evidence) (one file per provider, not `runs.jsonl`) |
+| [adb](adb) | One Oracle Autonomous Database (26ai or 19c, Always Free) watched by a Collector container on the host; the scenarios that apply to a managed Oracle | OCI's managed service plus Compose backend on the host | `mise run lab:adb:run -- <adb26\|adb19>` | [evidence](adb/README.md#evidence) (one file per target, not `runs.jsonl`) |
 
 Shared parts:
 
@@ -49,7 +50,7 @@ Shared parts:
   component (postgresql, patroni, etcd, cnpg, pgbackrest, host, k8s,
   collector, oracledb-dg, oracledb-backup).
 - [scenarios/lib-core.sh](scenarios/lib-core.sh): the scenario harness used by
-  slice1, stage3, pgha, k8s, oracle and managed.
+  slice1, stage3, pgha, k8s, oracle, managed and adb.
 - [scenarios/patroni](scenarios/patroni): the Patroni scenarios stage3 and pgha
   share; each lab links them from its `scenarios/` and supplies the adapter
   functions in its `lib.sh` (`etcd_stop`, `etcd_start`, `ptl`, ...).

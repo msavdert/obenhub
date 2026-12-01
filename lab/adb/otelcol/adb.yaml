@@ -1,0 +1,73 @@
+# Collector fragment of lab/adb: one Oracle Autonomous Database, read over
+# wallet-less one-way TLS (a managed service has no OS, so no host receivers and
+# no alert log). Merged after packs/otelcol-base.yaml and
+# packs/collector/otelcol.yaml (lab/adb/run.sh). Files: /etc/otelcol-contrib/packs/
+# (the pack's queries-primary.yaml) and /etc/otelcol-contrib/lab-adb/queries.yaml.
+# Variables: ADB_LAB_MON_DSN and ADB_LAB_ACC_DSN (oracle://USER:PASSWORD@HOST:PORT/SERVICE?ssl=true),
+# ADB_LAB_HOST, ADB_LAB_PORT, ADB_LAB_INSTANCE_ID, OBENHUB_CLUSTER_NAME,
+# OBENHUB_SERVICE_NAMESPACE.
+# Why `datasource` and not endpoint + service as the pack: the receiver builds its URL
+# without options when endpoint and service are used (receiver/oracledbreceiver
+# factory.go, contrib v0.166.0), so `ssl=true` cannot be passed; go-ora then checks the
+# server certificate against the system trust store (go-ora 2.9.0).
+# Sessions held on the database: the oracledb receiver's pool plus at most 2 per
+# sql_query receiver (max_open_conn), well under the 30 of the sessions parameter.
+receivers:
+  oracledb/obenhub-adb:
+    datasource: ${env:ADB_LAB_MON_DSN}
+    collection_interval: 30s
+    # same attribute selection as packs/oracledb-dg/otelcol.yaml
+    metrics:
+      oracledb.tablespace_size.usage:
+        attributes: [tablespace_name, oracle.db.pdb]
+      oracledb.tablespace_size.limit:
+        attributes: [tablespace_name, oracle.db.pdb]
+  sql_query/obenhub-adb:
+    driver: oracle
+    max_open_conn: 2
+    datasource: ${env:ADB_LAB_ACC_DSN}
+    collection_interval: 15s
+    queries: ${file:/etc/otelcol-contrib/lab-adb/queries.yaml}
+  # two receivers, as the pack has: `queries` takes one file, and a list of two
+  # ${file:} values would be a list of lists
+  sql_query/obenhub-adb-account:
+    driver: oracle
+    max_open_conn: 2
+    datasource: ${env:ADB_LAB_ACC_DSN}
+    collection_interval: 15s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-primary.yaml}
+  tcp_check/obenhub-adb:
+    collection_interval: 15s
+    targets:
+      - endpoint: ${env:ADB_LAB_HOST}:${env:ADB_LAB_PORT}
+        dialer:
+          timeout: 5s
+
+processors:
+  memory_limiter/obenhub:
+    check_interval: 1s
+    limit_mib: 256
+  batch/obenhub: {}
+  # adb26's UNDOTBS1 is at 99.46 % of its size on a healthy database (DBA_TABLESPACE_USAGE_METRICS, 2026-12-01):
+  # the service manages undo itself, so OracleTablespaceUsageHigh is deliberately not evaluated for it (README).
+  filter/obenhub-adb:
+    error_mode: ignore
+    metrics:
+      datapoint:
+        - 'IsMatch(metric.name, "^oracledb\\.tablespace_size\\.") and attributes["tablespace_name"] == "UNDOTBS1"'
+  resource/obenhub-adb:
+    attributes:
+      - {key: service.namespace, value: "${env:OBENHUB_SERVICE_NAMESPACE}", action: upsert}
+      - {key: service.name, value: oracledb, action: upsert}
+      - {key: service.instance.id, value: "${env:ADB_LAB_INSTANCE_ID}", action: upsert}
+      - {key: server.address, value: "${env:ADB_LAB_HOST}", action: upsert}
+      - {key: server.port, value: "${env:ADB_LAB_PORT}", action: upsert}
+      - {key: db.system.name, value: oracle.db, action: upsert}
+      - {key: obenhub.cluster.name, value: "${env:OBENHUB_CLUSTER_NAME}", action: upsert}
+
+service:
+  pipelines:
+    metrics/obenhub-adb:
+      receivers: [oracledb/obenhub-adb, sql_query/obenhub-adb, sql_query/obenhub-adb-account, tcp_check/obenhub-adb]
+      processors: [memory_limiter/obenhub, filter/obenhub-adb, resource/obenhub-adb, batch/obenhub]
+      exporters: [otlp_http/obenhub]

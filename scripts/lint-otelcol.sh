@@ -55,11 +55,15 @@ failed=0
 validate() { # <label> <config file> [<second config file, merged>]
   local mount=() extra=()
   if [ -n "${3:-}" ]; then mount=(-v "$3:/c2.yaml:ro"); extra=(--config=/c2.yaml); fi
+  if [ -n "${4:-}" ]; then mount+=(-v "$4:/c3.yaml:ro"); extra+=(--config=/c3.yaml); fi
   if docker run --rm --user "$(id -u):$(id -g)" \
     "${fragenv[@]}" \
     -e OBENHUB_NODE=dummy -e OBENHUB_DB_UNIQUE_NAME=DUMMY -e OBENHUB_ALERT_LOG=/var/log/dummy.log \
     -e OTEL_MONITOR_PASSWORD=dummy -e ORA_MON_PASSWORD=dummy -e ORA_DG_PASSWORD=dummy \
     -e OBENHUB_GATEWAY_ENDPOINT=https://10.0.0.2:4318 \
+    -e ADB_LAB_MON_DSN='oracle://U:dummy@db.example:1521/svc?ssl=true' -e ADB_LAB_ACC_DSN='oracle://U:dummy@db.example:1521/svc?ssl=true' \
+    -e ADB_LAB_HOST=db.example -e ADB_LAB_PORT=1521 -e ADB_LAB_INSTANCE_ID=DUMMY \
+    -v "$PWD/lab/adb/otelcol:/etc/otelcol-contrib/lab-adb:ro" \
     -v "$2:/c.yaml:ro" \
     -v "$PWD/packs:/etc/otelcol/packs:ro" \
     -v "$PWD/packs:/etc/otelcol-contrib/packs:ro" \
@@ -79,6 +83,10 @@ while IFS= read -r f; do
     # per-VM overlays of the Oracle lab, loaded with otelcol-host.yaml
     lab/oracle/files/otelcol-db.yaml|lab/oracle/files/otelcol-obs.yaml)
       validate "$f (+ otelcol-host.yaml)" "$PWD/$f" "$PWD/lab/oracle/files/otelcol-host.yaml" ;;
+    # the ADB lab's fragment: merged as lab/adb/run.sh starts it, base, collector pack, this file (the
+    # mutual-TLS overlay run.sh adds last needs certificate files and is left out)
+    lab/adb/otelcol/adb.yaml)
+      validate "$f (+ base, collector pack)" "$PWD/packs/otelcol-base.yaml" "$PWD/packs/collector/otelcol.yaml" "$PWD/$f" ;;
     *) if grep -q '^service:' "$f"; then validate "$f" "$PWD/$f"; fi ;;
   esac
 done < <(git ls-files 'lab/*otelcol*.yaml' 'lab/*/otelcol/*.yaml')
