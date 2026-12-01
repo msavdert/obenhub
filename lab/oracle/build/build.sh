@@ -1340,8 +1340,70 @@ app_autostart() {
     rxc "$h" root "systemctl enable --now oracle-db.service" </dev/null
   fi
 }
+# Network configuration lives in $ORACLE_BASE/network/admin, which only a
+# process started with TNS_ADMIN set reads. An instance started without it
+# (a scenario's startup mount, a broker restart) could not resolve its
+# LOCAL_LISTENER alias nor the DGConnectIdentifier aliases, so it never
+# registered with the listener and the broker could not reach it: the
+# reinstate after fsfo-failover failed with ORA-16664/ORA-16653 (Oracle full
+# suite 2026-12-01). Each home's default network/admin links to the shared files.
+NET_FILES=(tnsnames.ora sqlnet.ora listener.ora)
+chk_netlinks() {
+  local out
+  out=$(rqs "$1" root "${NET_FILES[@]}" <<'EOS'
+S=/u01/app/oracle/network/admin
+[ -f $S/tnsnames.ora ] || { echo "BLOCKED no $S/tnsnames.ora yet (phase dgprep writes it)"; exit 0; }
+n=0
+for d in /u01/app/oracle/product/*/*/network/admin; do
+  [ -d "$d" ] || continue
+  n=$((n + 1))
+  [ "$(readlink -f "$d")" = "$(readlink -f $S)" ] && continue
+  for f in "$@"; do
+    [ -f "$S/$f" ] || continue
+    [ "$(readlink "$d/$f")" = "$S/$f" ] && continue
+    if { [ -e "$d/$f" ] || [ -L "$d/$f" ]; } && { [ -e "$d/$f.pre-link" ] || [ -L "$d/$f.pre-link" ]; }; then echo "BLOCKED $d/$f and $d/$f.pre-link both exist: resolve by hand"; exit 0; fi
+    echo "$d/$f is not a link to $S/$f"; exit 0
+  done
+done
+[ "$n" -gt 0 ] || { echo "BLOCKED no Oracle home with network/admin under /u01/app/oracle/product"; exit 0; }
+echo ok
+EOS
+  ) || { WHY="cannot inspect network/admin on $1"; return 2; }
+  [ "$out" = ok ] && return 0
+  [ -n "$out" ] || { WHY="network/admin check returned nothing (no marker)"; return 2; }
+  WHY=${out#BLOCKED }
+  [ "$out" = "$WHY" ] || return 2
+  return 1
+}
+app_netlinks() {
+  rxs "$1" oracle "${NET_FILES[@]}" <<'EOS'
+S=/u01/app/oracle/network/admin
+[ -f $S/tnsnames.ora ] || { echo "no $S/tnsnames.ora: run phase dgprep first"; exit 1; }
+n=0
+for d in /u01/app/oracle/product/*/*/network/admin; do
+  [ -d "$d" ] || continue
+  n=$((n + 1))
+  # a home whose network/admin already is the shared directory: linking would loop the files
+  [ "$(readlink -f "$d")" = "$(readlink -f $S)" ] && continue
+  for f in "$@"; do
+    [ -f "$S/$f" ] || continue
+    [ "$(readlink "$d/$f")" = "$S/$f" ] && continue
+    # a file or another link there would shadow the shared one: keep it aside once, never overwrite a kept one
+    if [ -e "$d/$f" ] || [ -L "$d/$f" ]; then
+      if [ -e "$d/$f.pre-link" ] || [ -L "$d/$f.pre-link" ]; then echo "$d/$f and $d/$f.pre-link both exist: resolve by hand"; exit 1; fi
+      mv "$d/$f" "$d/$f.pre-link" || exit 1
+    fi
+    ln -s "$S/$f" "$d/$f" || exit 1
+  done
+done
+[ "$n" -gt 0 ] || { echo "no Oracle home with network/admin under /u01/app/oracle/product"; exit 1; }
+exit 0
+EOS
+}
 phase_autostart() {
   local h
+  # the links first: oracle-db.service sets TNS_ADMIN itself, a restart outside it does not
+  for h in $(all_hosts); do step "$h" "network/admin links in every home" chk_netlinks app_netlinks; done
   for h in $AU $SB; do step "$h" "oracle-db.service" chk_autostart app_autostart; done
 }
 

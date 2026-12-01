@@ -275,6 +275,48 @@ PATH="$lt/bin:$PATH" bash "$lt/script.sh" /u01/app/oracle/product/19 CDB19=/u01/
 cnt=$(grep -c 'GLOBAL_DBNAME = CDB19_DGMGRL) (ORACLE_HOME = /u01/app/oracle/product/19) (SID_NAME = CDB19)' "$lt/net/listener.ora" || true)
 if [ "$lrc" = 0 ] && [ "$cnt" = 1 ] && grep -q reload "$lt/lsnr.log" && [ "$(grep -c 'GLOBAL_DBNAME = CDB19)' "$lt/net/listener.ora")" = 1 ]; then ok "app_listener adds the missing _DGMGRL entry once (two runs) and reloads"; else bad "listener _DGMGRL: rc $lrc, entries $cnt: $(tail -n 3 "$lt/out")"; fi
 
+# --- 5b2. network/admin links: the check and apply heredocs, run locally on a temp Oracle base ----------
+nt="$T/net"
+nl_render() { sed -n "/^$1() {/,/^}/p" "$here/build.sh" | sed -n "/<<'EOS'/,/^EOS/p" | sed '1d;$d' | sed "s#/u01/app/oracle#$nt#g"; }
+nl_render chk_netlinks >"$T/nl-chk.sh"
+nl_render app_netlinks >"$T/nl-app.sh"
+nl_chk() { bash "$T/nl-chk.sh" tnsnames.ora sqlnet.ora listener.ora 2>&1; }
+nl_app() { bash "$T/nl-app.sh" tnsnames.ora sqlnet.ora listener.ora >"$T/nl-out" 2>&1; }
+mkdir -p "$nt/network/admin"
+echo t >"$nt/network/admin/tnsnames.ora"
+case $(nl_chk) in "BLOCKED no Oracle home"*) ok "check without any Oracle home is BLOCKED" ;; *) bad "check without homes" "$(nl_chk)" "BLOCKED no Oracle home" ;; esac
+if nl_app; then bad "apply without any Oracle home fails" "rc 0" "rc 1"; else ok "apply without any Oracle home fails"; fi
+rm -f "$nt/network/admin/tnsnames.ora"
+mkdir -p "$nt/product/19.0.0/dbhome_1/network/admin" "$nt/product/26.0.0/dbhome_1/network/admin"
+S="$nt/network/admin" H19="$nt/product/19.0.0/dbhome_1/network/admin" H26="$nt/product/26.0.0/dbhome_1/network/admin"
+if nl_app; then bad "apply without a shared tnsnames.ora fails" "rc 0" "rc 1"; else ok "apply without a shared tnsnames.ora fails"; fi
+case $(nl_chk) in "BLOCKED no $S/tnsnames.ora"*) ok "check without a shared tnsnames.ora is BLOCKED" ;; *) bad "check without tnsnames" "$(nl_chk)" "no ... tnsnames.ora" ;; esac
+echo t >"$S/tnsnames.ora"; echo s >"$S/sqlnet.ora"
+echo mine >"$H19/sqlnet.ora"
+case $(nl_chk) in *"is not a link"*) ok "check reports a missing link" ;; *) bad "check before apply" "$(nl_chk)" "is not a link" ;; esac
+if nl_app && nl_app && [ "$(readlink "$H19/tnsnames.ora")" = "$S/tnsnames.ora" ] && [ "$(readlink "$H26/sqlnet.ora")" = "$S/sqlnet.ora" ] \
+  && [ "$(cat "$H19/sqlnet.ora.pre-link")" = mine ] && [ ! -L "$H19/listener.ora" ] && [ ! -e "$H19/listener.ora" ] && [ "$(nl_chk)" = ok ]; then
+  ok "apply links every home (twice), keeps a real file as .pre-link, skips an absent shared file, check is done"
+else bad "apply links" "$(cat "$T/nl-out"; ls -l "$H19")" "links + .pre-link"; fi
+rm -f "$H26/tnsnames.ora"
+echo other >"$H26/tnsnames.ora"; echo kept >"$H26/tnsnames.ora.pre-link"
+case $(nl_chk) in "BLOCKED "*) ok "check marks a file with an existing .pre-link as BLOCKED" ;; *) bad "check with .pre-link" "$(nl_chk)" "BLOCKED ..." ;; esac
+if nl_app; then bad "an existing .pre-link stops the apply" "rc 0" "rc 1"; else
+  if [ "$(cat "$H26/tnsnames.ora.pre-link")" = kept ] && [ "$(cat "$H26/tnsnames.ora")" = other ]; then ok "an existing .pre-link stops the apply and nothing is overwritten"; else bad "pre-link kept" "$(ls -l "$H26")" "kept + other"; fi
+fi
+rm -f "$H26/tnsnames.ora"
+case $(nl_chk) in *"$H26/tnsnames.ora is not a link"*) ok "only a .pre-link left (link removed) is repairable, not BLOCKED" ;; *) bad "pre-link only" "$(nl_chk)" "is not a link" ;; esac
+if nl_app && [ "$(readlink "$H26/tnsnames.ora")" = "$S/tnsnames.ora" ] && [ "$(cat "$H26/tnsnames.ora.pre-link")" = kept ]; then ok "apply relinks next to a kept .pre-link"; else bad "relink next to pre-link" "$(cat "$T/nl-out")" "linked"; fi
+ln -sfn /etc/hosts "$H19/sqlnet.ora.wrong" && rm -f "$H19/sqlnet.ora" && mv "$H19/sqlnet.ora.wrong" "$H19/sqlnet.ora" && rm -f "$H19/sqlnet.ora.pre-link"
+case $(nl_chk) in *"$H19/sqlnet.ora is not a link"*) ok "check reports a link that points elsewhere" ;; *) bad "wrong link" "$(nl_chk)" "is not a link" ;; esac
+nl_app
+rm -f "$H26/tnsnames.ora" "$H26/tnsnames.ora.pre-link"
+mkdir -p "$nt/product/21.0.0/dbhome_1/network"
+ln -s "$S" "$nt/product/21.0.0/dbhome_1/network/admin"
+if nl_app && [ -f "$S/tnsnames.ora" ] && [ ! -L "$S/tnsnames.ora" ] && [ "$(cat "$S/tnsnames.ora")" = t ] && [ "$(nl_chk)" = ok ]; then
+  ok "a home whose network/admin is the shared directory is left alone"
+else bad "shared-dir home" "$(cat "$T/nl-out"; ls -l "$S")" "shared files untouched"; fi
+
 # --- 5c. root grow, root fill and the swap plan, run locally against stub LVM tools and a fake sysfs ---
 # The remote scripts are rendered by calling the real functions with an rqs/rxs that keeps stdin,
 # then run with stub pvs, lsblk, blockdev, vgs, lvs, df and the changing tools (they only log).
