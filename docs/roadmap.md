@@ -423,7 +423,7 @@ managed PostgreSQL hours only to new accounts for twelve months
       scenarios that apply to a managed service and the control, keep the
       evidence, delete everything. A budget alert is set before the first
       paid hour
-- [ ] The script rehearsed on two free services: Aiven (free plan) and
+- [x] The script rehearsed on two free services: Aiven (free plan) and
       Supabase (Free); not Neon, whose free plan suspends after five idle
       minutes
       ([plans](https://neon.com/docs/introduction/plans))
@@ -434,8 +434,9 @@ creating it and stops it instead of deleting it. Supabase passed the suite, 9
 of 9 (`managed-20261201T061111Z-facb4f4`). Aiven passed the same nine in two
 runs: six (`managed-20261201T033553Z-3662f1a`), then, after a scenario
 expectation was fixed, the other three (`managed-20261201T153725Z-1deb927`).
-The boxes of the first two items are the owner's to tick: the script does not
-create or delete a service, and Aiven has no single nine-scenario suite.
+The owner ticked the rehearsal on 2026-12-01. The first item stays open: the
+script does not create or delete a service. Aiven has no single
+nine-scenario suite.
 
 Measured in those runs: the Supabase admin grants `pg_monitor`; on Aiven
 the monitoring role holds `pg_read_all_stats` and not `pg_monitor`
