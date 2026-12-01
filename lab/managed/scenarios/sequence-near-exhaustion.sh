@@ -9,6 +9,7 @@ DETECT_TIMEOUT=900
 RESOLVE_TIMEOUT=900
 TABLE=obenhub_seq_exhaust
 VALUE=1717986918   # 80 % of 2147483647, above the 0.75 default limit
+UNREADABLE=""      # sequences of the database otel_monitor cannot read, counted in inject
 sel() { vm_query "max(last_over_time($1{\"service.instance.id\"=\"$INSTANCE\",\"postgresql.database.name\"=\"$MANAGED_LAB_DB\"}[10m]))"; }
 inject() {
   local readable
@@ -17,6 +18,13 @@ inject() {
     -c "GRANT SELECT ON SEQUENCE ${TABLE}_id_seq TO otel_monitor" >/dev/null || return 1
   readable=$(psql_p -c "SELECT has_sequence_privilege('otel_monitor', pg_get_serial_sequence('$TABLE', 'id'), 'SELECT')") || return 1
   [ "$readable" = t ] || { FAILS+=("otel_monitor cannot read the sequence of $TABLE"); return 1; }
+  # A managed service has sequences of its own that the monitoring role cannot
+  # read (Supabase on 2026-12-01: auth.refresh_tokens_id_seq and
+  # realtime.subscription_id_seq). The metric must report exactly those
+  # (same filter as packs/postgresql/queries-slow.yaml).
+  UNREADABLE=$(psql_p -c "SELECT count(*) FILTER (WHERE NOT has_sequence_privilege('otel_monitor', c.oid, 'SELECT,USAGE')) FROM pg_class c WHERE c.relkind = 'S' AND NOT pg_is_other_temp_schema(c.relnamespace)") || return 1
+  case "$UNREADABLE" in '' | *[!0-9]*) FAILS+=("count of sequences otel_monitor cannot read is '$UNREADABLE', not a number"); return 1 ;; esac
+  extra_set sequences_unreadable "$UNREADABLE"
   extra_set sequence_last_value "$(psql_p -c "SELECT last_value FROM pg_sequences WHERE sequencename = '${TABLE}_id_seq'")"
 }
 after_detect() {
@@ -27,7 +35,7 @@ after_detect() {
     || { FAILS+=("postgresql.sequence.highest_utilization for database $MANAGED_LAB_DB on $INSTANCE is '${v:-none}', not about 0.8"); return 1; }
   extra_set highest_utilization "$v"
   u=$(sel postgresql.sequence.unreadable.count)
-  [ "${u:-none}" = 0 ] || FAILS+=("postgresql.sequence.unreadable.count for database $MANAGED_LAB_DB on $INSTANCE is '${u:-none}', not 0")
+  [ "${u:-none}" = "$UNREADABLE" ] || FAILS+=("postgresql.sequence.unreadable.count for database $MANAGED_LAB_DB on $INSTANCE is '${u:-none}', not $UNREADABLE (what otel_monitor cannot read, counted in inject)")
 }
 revert() {
   psql_p -c "DROP TABLE IF EXISTS $TABLE" >/dev/null
