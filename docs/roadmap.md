@@ -426,10 +426,21 @@ managed PostgreSQL hours only to new accounts for twelve months
       ([plans](https://neon.com/docs/introduction/plans))
 - [ ] Paid, price read again on the day: AWS RDS for PostgreSQL
 
-Unconfirmed until a run: whether the provider's admin role can grant
-`pg_monitor`; whether Collector polling keeps a Supabase project from being
-paused and an Aiven free service from being powered off; and what changes
-when the Collector has to use a pooled endpoint instead of a direct one.
+State on 2026-12-01: `lab/managed/run.sh` starts the free service instead of
+creating it and stops it instead of deleting it. Supabase passed the suite, 9
+of 9 (`managed-20261201T061111Z-facb4f4`). Aiven passed 6 and stopped at the
+seventh on an expectation since fixed; `physical-slot-inactive`,
+`autovacuum-off` and `control` are owed there, and the first two items stay
+open until they pass.
+
+Measured in those runs: the Supabase admin grants `pg_monitor`; on Aiven
+the monitoring role holds `pg_read_all_stats` and not `pg_monitor`
+(`monitoring-role-limited.sql`); through
+Supabase's session pooler every scenario passed, the pooler replaces the
+client's `application_name`, and failed logins through it got an address
+banned (`lab/managed/README.md`). Still unconfirmed:
+whether Collector polling keeps a Supabase project from being paused and an
+Aiven free service from being powered off.
 
 ## Managed Oracle
 
