@@ -11,6 +11,10 @@ fault scenarios and alerting; start with the
 decisions are listed in [docs/adr/README.md](docs/adr/README.md), the plans
 in [docs/roadmap.md](docs/roadmap.md).
 
+To monitor a PostgreSQL you already run (a VM, a container, Kubernetes or a
+managed service), without the labs, see the
+[monitoring guide](docs/guides/monitor/index.md).
+
 ## Development
 
 ```sh
