@@ -65,6 +65,12 @@ server log). Notable details:
 - `connections-exhausted` sets `reserved_connections` and grants
   `pg_use_reserved_connections` to the monitoring role so it can still
   connect.
+- `connections-exhausted` and `pgbouncer-client-limit` record the first
+  client error, and the run record gets `lead_seconds` (first client error
+  minus detection; negative when clients failed before the alert fired).
+  `scripts/check-evidence.sh` prints the latest value per scenario. Suite
+  `slice1-20261202T031812Z-313ceb1` measured -118.0 s and -110.6 s: clients
+  failed about two minutes before the alert.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL
