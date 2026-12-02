@@ -356,7 +356,7 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       unprivileged cases
       (measured in `lab/overhead/results/results.md`, section "F6: one
       statement and a cheaper guard")
-- [ ] F7 Alert lead time before client impact (owner, 2026-11-30). Today
+- [x] F7 Alert lead time before client impact (owner, 2026-11-30). Today
       `runs.jsonl` records when the alert fired (`seconds_to_detect`), not
       whether it fired before a client saw an error. In the scenarios
       where a client eventually fails (first candidates:
@@ -369,6 +369,20 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       on a negative value. Idea from the method of
       github.com/isaactony/postgres-monitoring (no licence file found on
       2026-11-30), read for the method only; nothing is copied.
+- [ ] F8 Lead time on a gradual approach (follow-up of F7). F7 measured
+      negative lead in both scenarios (slice1 suite
+      `slice1-20261202T031812Z-313ceb1`: `connections-exhausted` -118.0 s,
+      `pgbouncer-client-limit` -110.6 s). Both faults jump from idle to the
+      limit in one step, and `PostgresConnectionSaturation` and
+      `PgbouncerClientSaturation` hold the ratio over `[75s:15s]` with at
+      least five samples, so on a step fault the alert comes after the
+      first refusal by construction; a step fault cannot show whether the
+      85 % warning is early enough. Add a ramp mode to both scenarios
+      (clients added at a fixed rate until refused) and record
+      `lead_seconds` for the warning. Done when a targeted suite records
+      it; if the warning still comes after the first refusal, shorten the
+      window or add a refusal-based signal, with the rule change, its unit
+      tests and the affected scenarios in the same PR.
 
 Method references for F1 and F5: github.com/dbulashev/dasha is GPL-3.0, so
 it is read for how a signal is derived and nothing is copied from it; the
