@@ -165,7 +165,7 @@ The account query of `packs/oracledb-dg/queries-primary.yaml`.
 Seen in the lab:
 
 - oracle: `password-expired` (suite `oracle-20261119T153131Z-4ac9423`)
-- adb: `account-locked` (suite `adb-20261202T001145Z-e7e0551`)
+- adb: `account-locked` (suite `adb-20261202T022321Z-25a1a8d`)
 
 ## OracleProcessesSaturation
 
@@ -216,7 +216,7 @@ The lock-wait query of `packs/oracledb-dg/queries-primary.yaml`, listing session
 Seen in the lab:
 
 - oracle: `blocking-session` (suite `oracle-20261119T153131Z-4ac9423`)
-- adb: `blocking-session` (suite `adb-20261202T001145Z-e7e0551`)
+- adb: `blocking-session` (suite `adb-20261202T022321Z-25a1a8d`)
 
 ## OracleInternalError
 

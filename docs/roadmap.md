@@ -450,25 +450,38 @@ Aiven free service from being powered off.
 ## Managed Oracle
 
 Follows the Oracle first slice (ADR 0008, closed on `main` 2026-11-16);
-checked against ADR 0001 before it starts. Current work, in parallel with
-the free part of Stage 5, once G2 under Next is closed (owner decision
-2026-11-30). Read 2026-11-13; the items marked unverified are open until a
-run settles them.
+checked against ADR 0001 on 2026-12-01 (Oracle is the second engine, the
+PostgreSQL topologies and the Oracle first slice are closed). Closed on
+`main` 2026-12-02.
 
-- [ ] Autonomous Database as a target for `oracledbreceiver`: one Always
-      Free instance (two per tenancy, 20 GB, fixed compute, stopped after 7
-      idle days, may be deleted after 90 stopped days, no backups;
-      [Always Free ADB](https://docs.oracle.com/iaas/autonomous-database-shared/doc/autonomous-always-free.html)),
-      a monitoring user granted `SELECT_CATALOG_ROLE` by ADMIN, which has no
-      SYSDBA ([ADMIN roles](https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/autonomous-admin-user-roles.html)).
-      Wallet-less TLS needs mTLS set to "Not Required"
+- [x] Autonomous Database as a target for `oracledbreceiver`:
+      [lab/adb](https://github.com/msavdert/obenhub/tree/main/lab/adb) watches two Always Free instances, 26ai and 19c
+      (both free slots of the tenancy; owner decision 2026-12-01, the item
+      said one), over wallet-less TLS with mTLS "Not Required"
       ([TLS](https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/cdw-connecting-go-wallet-tls.html)).
-      Unverified: go-ora over that TLS, which `V$` views ADB lets the
-      receiver read, 20 or 30 sessions (the two Oracle pages disagree), 19c
-      or 26ai in our home region, and that it uses no A1 or block quota.
-      Fallback without OCI: the `adb-free` container (UPL-1.0, 4 CPU, 8 GiB;
-      [oracle/adb-free](https://github.com/oracle/adb-free)). Paid options
-      (Base Database, RDS for Oracle SE2) only with prices read on the day.
+      The monitoring users get `SELECT` on single views from ADMIN, not
+      `SELECT_CATALOG_ROLE` as this item first said: ADR 0008 decision 4
+      holds on an Autonomous Database (owner decision 2026-12-01). Full
+      suites on `main` at 25a1a8d passed on both targets
+      (`adb-20261202T022321Z-25a1a8d`, `adb-20261202T030429Z-25a1a8d`).
+      Settled by runs, listed with how to re-check them in
+      [lab/adb/README.md](https://github.com/msavdert/obenhub/blob/main/lab/adb/README.md#measured-on-always-free-adb):
+      go-ora over that TLS, the views the receiver can read, the `sessions`
+      parameter of 30. Settled by the OCI CLI on 2026-12-01: 19c, 23ai and
+      26ai are free-tier enabled in us-ashburn-1; the compartment of the
+      two databases holds no compute, block volume or network resource.
+      Still open:
+      - Backup state is not monitored: no RMAN view is readable and
+        `OracleBackupMissing` is silenced in the lab
+        ([Backups](https://github.com/msavdert/obenhub/blob/main/lab/adb/README.md#backups)). A source outside SQL
+        (the OCI API) is not looked at.
+      - Unverified: what happens at the 30th session (not tried), and the
+        bill: the budget showed 0.0 and no Database usage line existed yet
+        on 2026-12-02 02:12 UTC.
+      - Not tried: the `adb-free` container as a target without OCI
+        (UPL-1.0, 4 CPU, 8 GiB; [oracle/adb-free](https://github.com/oracle/adb-free)).
+      Paid options (Base Database, RDS for Oracle SE2) only with prices
+      read on the day.
 
 Dropped on 2026-11-19: oracle-database-operator on kind. Its own metrics
 are controller-runtime only
