@@ -465,6 +465,21 @@ banned (`lab/managed/README.md`). Still unconfirmed:
 whether Collector polling keeps a Supabase project from being paused and an
 Aiven free service from being powered off.
 
+## Oracle depth
+
+Owner decision 2026-12-02: Oracle becomes the most detailed engine after
+PostgreSQL. The catalogue, its sources, the licensing rule and the order
+are [ADR 0010](adr/0010-oracle-depth.md); each signal lands with a query or
+receiver metric, a rule with unit tests, a `lab/oracle` scenario and a
+runbook section. Starts after release 0.23.0, beside the homelab target.
+
+- [ ] Before the first query: read the Licensing Information User Manual's
+      feature table verbatim for the `V$*METRIC*` views (ADR 0010
+      decision 1)
+- [ ] Tier 1, outage or data loss (ten signal groups)
+- [ ] Tier 2, performance diagnosis (nine signal groups)
+- [ ] Tier 3, hygiene on a slow interval (nine signal groups)
+
 ## Managed Oracle
 
 Follows the Oracle first slice (ADR 0008, closed on `main` 2026-11-16);
