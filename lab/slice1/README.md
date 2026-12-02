@@ -79,8 +79,8 @@ server log). Notable details:
   until one is refused. The first delivery must be the warning. The record's
   extra holds `warning_latency_seconds`, from the client that took the ratio
   above 0.85 to the first delivery (approximate: the Collector's own
-  connections come and go). In smoke runs on 2026-12-02 it was 93 s and
-  116 s and the lead +96 s and +76 s: the warning comes before the first
+  connections come and go). Suite `slice1-20261202T134151Z-08c5c32` measured 106.5 s and
+  118.0 s, lead +82.7 s and +74.1 s: the warning comes before the first
   refusal when the last 15 % of the limit fills in more than about two
   minutes.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,

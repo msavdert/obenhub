@@ -369,7 +369,7 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       on a negative value. Idea from the method of
       github.com/isaactony/postgres-monitoring (no licence file found on
       2026-11-30), read for the method only; nothing is copied.
-- [ ] F8 Lead time on a gradual approach (follow-up of F7). F7 measured
+- [x] F8 Lead time on a gradual approach (follow-up of F7). F7 measured
       negative lead in both scenarios (slice1 suite
       `slice1-20261202T031812Z-313ceb1`: `connections-exhausted` -118.0 s,
       `pgbouncer-client-limit` -110.6 s). Both faults jump from idle to the
@@ -382,7 +382,11 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       `lead_seconds` for the warning. Done when a targeted suite records
       it; if the warning still comes after the first refusal, shorten the
       window or add a refusal-based signal, with the rule change, its unit
-      tests and the affected scenarios in the same PR.
+      tests and the affected scenarios in the same PR. Done with
+      `connections-ramp` and `pgbouncer-client-ramp`, suite
+      `slice1-20261202T134151Z-08c5c32`: the warning came 82.7 s and
+      74.1 s before the first refusal, 106.5 s and 118.0 s after the ratio
+      passed 0.85; no rule change.
 
 Method references for F1 and F5: github.com/dbulashev/dasha is GPL-3.0, so
 it is read for how a signal is derived and nothing is copied from it; the
@@ -544,6 +548,20 @@ and the memory, CPU and database connections the two Collector workloads
 and their queries cost on nodes with 8 GiB and a host short of CPU, next
 to the homelab's own scraping of the same instances.
 
+## 1.0
+
+Owner decision 2026-12-02. obenhub is called 1.0 when all three hold,
+each checked by running something:
+
+- [ ] The homelab target (section above) ran four consecutive weeks in
+      which every delivered alert is explained: a real fault, or a rule
+      change merged for it.
+- [ ] Someone outside the project followed a guide of
+      `docs/guides/monitor/` end to end against a database of their own;
+      what stopped them is fixed and merged.
+- [ ] `scripts/check-evidence.sh --strict --full` passes for every lab on
+      the commit that is tagged.
+
 ## Upstream PR candidates
 
 See [ADR 0003](adr/0003-receiver-strategy.md), decision 3. Each candidate is
@@ -565,6 +583,14 @@ checked against existing upstream issues before work starts.
       role and open mode refresh, PR2 retry of a failed start detection
       later; [lab evidence](https://github.com/msavdert/obenhub/blob/main/lab/oracle/results/role-refresh-2026-11-21/README.md).
       Next: the owner opens the issue and PR1
+- [ ] `postgresqlreceiver`: `top_query` ignores `pg_stat_statements_reset`.
+      The receiver keeps the last cumulative value per database, user,
+      query id and column and reports only positive differences
+      (`scraper.go`, read on contrib main 89b61464a5; v0.166.0 assumed the
+      same), so after a reset a statement emits nothing until its new
+      count passes the cached one. Seen in slice1 suite
+      `slice1-20261201T210201Z-3c0951e` (`top-query` failed; the lab works
+      around it since #237). Not yet checked against upstream issues
 - [ ] a login probe per check for Oracle (candidate, pending evidence):
       the gap and its sources are in ADR 0008 decision 7. Evidence to
       collect first: the decision 8 scenarios listener stopped, monitoring
