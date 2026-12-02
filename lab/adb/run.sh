@@ -336,6 +336,23 @@ heartbeat_wait() {
 }
 heartbeat_wait || exit 1
 
+# OracleBackupMissing (packs/oracledb-backup) is silenced for this target. It fires 30 minutes
+# after the Collector starts and it is true: the database is primary, V$RMAN_BACKUP_JOB_DETAILS
+# is not readable on an Autonomous Database (ORA-00942) and an Always Free one has no backups,
+# so no backup series can exist (README, "Backups"). The silence is this backend's only one;
+# the control scenario records the alert's state in vmalert next to it.
+silence_backup_missing() {
+  local now end
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ) end=$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)
+  jq -n -c --arg i "$INSTANCE_ID" --arg s "$now" --arg e "$end" \
+    '{matchers: [{name: "alertname", value: "OracleBackupMissing", isRegex: false}, {name: "service_instance_id", value: $i, isRegex: false}],
+      startsAt: $s, endsAt: $e, createdBy: "lab/adb/run.sh",
+      comment: "no backup can be read from an Autonomous Database: no RMAN views, no backups on Always Free (lab/adb/README.md)"}' \
+    | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "http://127.0.0.1:$p_am/api/v2/silences" | jq -e -r '.silenceID' >/dev/null
+}
+silence_backup_missing || { fail "the Alertmanager silence for OracleBackupMissing could not be created"; exit 1; }
+log "Alertmanager: OracleBackupMissing of $INSTANCE_ID silenced (no backup is readable on this target)"
+
 # the connection budget: what this setup holds on the database (README: well under the sessions parameter)
 held=$(echo "SELECT COUNT(*) FROM v\$session WHERE username IN ('OBENHUB_MON', 'OBENHUB_ACC');" | "$sqlcl" ADMIN 2>/dev/null | head -n1)
 log "connections: ${held:-unknown} sessions of OBENHUB_MON and OBENHUB_ACC (the Collector) of $sessions_limit"

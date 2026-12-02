@@ -38,5 +38,17 @@ revert() {
   bg_kill
   [ -z "$TRIED" ] || drop_scratch "$TBL" || { FAILS+=("dropping ADMIN.$TBL failed: the table is left in the database"); return 1; }
 }
-extra_checks() { sink_probe_check; }
+# backup_missing_state: what vmalert says about the silenced OracleBackupMissing of this target
+# (run.sh) at the end of the run: "firing" once the Collector is 30 minutes old, "pending" before,
+# "inactive" if the rule stopped matching. Recorded, not asserted: a targeted control run is shorter.
+backup_missing_state() {
+  curl -fsS "$VMALERT/api/v1/alerts" \
+    | jq -c --arg i "$INSTANCE" '[.data.alerts[] | select(.labels.alertname == "OracleBackupMissing" and ((.labels["service.instance.id"] // .labels.service_instance_id) == $i)) | .state] | if length == 0 then "inactive" else .[0] end'
+}
+extra_checks() {
+  local state
+  state=$(backup_missing_state) || state=
+  extra_set backup_missing_state "${state:-null}"
+  sink_probe_check
+}
 run_scenario control
