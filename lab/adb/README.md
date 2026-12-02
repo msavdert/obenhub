@@ -159,3 +159,9 @@ for a run against a cloud database that the owner may have stopped (an idle
 Always Free database is stopped after 7 days). The files are read by the owner.
 Every record carries `extra.target`, `extra.db_version` and
 `extra.sessions_limit`.
+
+Full suites on `main` at 25a1a8d, 2026-12-02, all three scenarios passed:
+`adb-20261202T022321Z-25a1a8d` (adb26) and `adb-20261202T030429Z-25a1a8d`
+(adb19). Both control rows carry `extra.backup_missing_state` "firing": the
+silenced alert fired behind the silence ([Backups](#backups)). The two suites
+before them, at e7e0551, are the ones whose control failed on that alert.
