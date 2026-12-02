@@ -70,7 +70,19 @@ server log). Notable details:
   minus detection; negative when clients failed before the alert fired).
   `scripts/check-evidence.sh` prints the latest value per scenario. Suite
   `slice1-20261202T031812Z-313ceb1` measured -118.0 s and -110.6 s: clients
-  failed about two minutes before the alert.
+  failed about two minutes before the alert. Both faults reach the limit in
+  one step, and the saturation rules hold the ratio over 75 s, so that lead
+  is negative by construction.
+- `connections-ramp` and `pgbouncer-client-ramp` are their gradual
+  counterparts (roadmap F8): clients go to 80 % of the limit at once, then
+  one at a time so that 85 % to 100 % takes `RAMP_BAND_SECONDS` (180 s),
+  until one is refused. The first delivery must be the warning. The record's
+  extra holds `warning_latency_seconds`, from the client that took the ratio
+  above 0.85 to the first delivery (approximate: the Collector's own
+  connections come and go). Suite `slice1-20261202T134151Z-08c5c32` measured 106.5 s and
+  118.0 s, lead +82.7 s and +74.1 s: the warning comes before the first
+  refusal when the last 15 % of the limit fills in more than about two
+  minutes.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL

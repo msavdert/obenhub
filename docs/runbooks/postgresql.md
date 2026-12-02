@@ -134,6 +134,7 @@ The count and the limit of the third query of `packs/postgresql/queries.yaml`; `
 Seen in the lab:
 
 - slice1: `connections-exhausted` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `connections-ramp` (suite `slice1-20261202T134151Z-08c5c32`): the warning 83 s before the first rejection
 
 ## PostgresIdleInTransaction
 

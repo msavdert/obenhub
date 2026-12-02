@@ -36,6 +36,16 @@ step says so. The reference for every file is
 [`deploy/README.md`](https://github.com/msavdert/obenhub/blob/main/deploy/README.md).
 To see an alert fire first, do the [quick start](../quick-start.md).
 
+Terms used below. A pack is a directory `packs/<component>/` with the
+Collector configuration, queries, alert rules and dashboard for one component
+(PostgreSQL, the host, PgBouncer, ...). The slow tier is the PostgreSQL pack's
+second query list, read every 5 minutes from one database, for queries whose
+cost grows with the number of tables. `Watchdog` is an alert that always fires,
+and the dead-man receiver (`deadman`) is where Alertmanager sends it: if it
+stops arriving, the alerting chain is broken. The inventory
+(`deploy/compose/inventory.yml`) lists the Collectors and databases the alerts
+expect to see, so that one which stops reporting raises an alert.
+
 ## What you need
 
 - A backend machine with Docker and the Compose plugin ([quick start, step
@@ -64,6 +74,7 @@ On the backend machine, from the repository:
 cd deploy/compose
 bash tls.sh gateway.example.net
 cp .env.example .env
+chmod 0600 .env
 sed -i \
   -e "s/^GRAFANA_ADMIN_PASSWORD=.*/GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 12)/" \
   -e "s/^OBENHUB_UID=.*/OBENHUB_UID=$(id -u)/" \
@@ -90,15 +101,25 @@ docker compose up -d --wait
 - `docker compose up -d --wait` returns when every service is healthy. In the
   test this step is the `backend: docker compose up` line.
 
-What the packs' alerts use: production defaults. No `*-parameters` group is
-loaded, so thresholds are the pack's, not the lab's shortened ones.
+What the packs' alerts use: production defaults. No `*-parameters` group (the
+lab's shortened thresholds) is loaded, so thresholds are the pack's.
+
+This backend has no second vmalert for the LogsQL rules (the labs run
+`vmalert-logs` in `lab/mon/compose.base.yaml`; `deploy/compose/compose.yaml`
+has one vmalert with `-rule=/etc/obenhub/packs/*/rules.yml` and no
+`log-rules.yml`). The alerts in the packs' `log-rules.yml` files are therefore
+never evaluated here: `HostOOMKill` (`packs/host/log-rules.yml`) and
+`PostgresAuthenticationFailures` (`packs/postgresql/log-rules.yml`), and the
+Oracle `OracleInternalError` (`packs/oracledb-dg/log-rules.yml`). The logs
+themselves reach VictoriaLogs; only these alerts are missing.
 
 ## 2. The monitoring role on your PostgreSQL
 
 The Collector logs in as `otel_monitor`. The role is created by
 `packs/postgresql/monitoring-role.sql`; the password is passed as a psql
 variable read from the environment, so it is in neither the command line nor a
-file:
+file. On a machine that holds the repository and can reach the server (on a
+VM the [VM page](vm.md) runs it on the database host instead):
 
 ```sh
 export OTEL_MONITOR_PASSWORD="$(openssl rand -hex 12)"
@@ -148,12 +169,12 @@ without it.
 
 | Change | Required or optional | Without it | Source |
 | --- | --- | --- | --- |
-| Role `otel_monitor` with `pg_monitor`, `pg_use_reserved_connections` when that role exists (PostgreSQL 16 and later) and the caller may grant it, and `statement_timeout` 5 s, from the script of step 2 | Required | No monitoring login, and no read access to the statistics views the queries use. Without `pg_use_reserved_connections` monitoring stops when the application has used up `max_connections`; without the setting a monitoring query is not bounded to 5 s | `packs/postgresql/monitoring-role.sql` lines 12-14 (role and password), 16-17 (`pg_monitor`: read-only access to the statistics views and functions), 18-28 (reserved connection slots; the role does not exist on 15, and the administrator of a managed service may lack the right to grant it), 29-30 (5 s) |
+| Role `otel_monitor` with `pg_monitor`, `pg_use_reserved_connections` when that role exists (PostgreSQL 16 and later) and the caller may grant it, and `statement_timeout` 5 s, from the script of step 2 | Required | No monitoring login, and no read access to the statistics views the queries use. Without `pg_use_reserved_connections` monitoring stops when the application has used up `max_connections`; without the setting a monitoring query is not bounded to 5 s | `packs/postgresql/monitoring-role.sql`: the `CREATE ROLE` and `ALTER ROLE ... PASSWORD` statements, the `pg_monitor` grant (read-only access to the statistics views and functions), the comment block above the `pg_use_reserved_connections` grant (the role does not exist on 15, and the administrator of a managed service may lack the right to grant it) and the `statement_timeout` line (5 s) |
 | A `pg_hba.conf` entry that lets `otel_monitor` connect from the Collector's address, and a `listen_addresses` that includes the interface the Collector reaches | Required, unless an existing rule and listen address already admit it | The server refuses the connection. The test changes neither: the stock `postgres` image appends `host all all all <password_encryption>` to `pg_hba.conf` on first start and sets `listen_addresses = '*'` | PostgreSQL 18 docs: [auth-pg-hba-conf](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html) (`host` records match TCP/IP connections; remote connections need `listen_addresses`) and [runtime-config-connection](https://www.postgresql.org/docs/18/runtime-config-connection.html) (default `localhost`). Image: `postgres:18.7`, function `pg_setup_hba_conf` in `/usr/local/bin/docker-entrypoint.sh` and line 60 of `/usr/share/postgresql/18/postgresql.conf.sample` (read 2026-11-26) |
-| Read access to the sequences: `pg_read_all_data` (option a, `-v read_all_data=on`) or SELECT on each sequence (option b, `monitoring-role-sequences.sql`), see step 2 | Optional | `postgresql.sequence.highest_utilization` is not emitted for a database whose sequences the role cannot read, so `PostgresSequenceNearExhaustion` cannot fire there; `postgresql.sequence.unreadable.count` counts them | `packs/postgresql/monitoring-role.sql` lines 32-53 (the two options; the opt-in grant); `packs/postgresql/monitoring-role-sequences.sql`; `packs/postgresql/queries-slow.yaml`, the two sequence queries (comment: privilege and what is skipped) |
-| `pg_stat_statements` in `shared_preload_libraries` (a server restart) and `CREATE EXTENSION pg_stat_statements` in database `postgres` | Optional | The `postgresql.statement.*` metrics (`execution_time`, `call`, `temp_block_written`, `deallocation`) are not emitted: the statement query returns no rows, without an error | `packs/postgresql/queries.yaml` lines 266-314 (comment: guard and why), 325-332 (guard), 337-340 (metrics); `packs/postgresql/otelcol.yaml` line 34 (the database the query list connects to) |
-| `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, as in the test. Metrics are not affected | `packs/postgresql/otelcol.yaml` lines 69-93 (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example` line 37 (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |
-| Network: Collector to the PostgreSQL port (5432 by default), Collector to the gateway on 4318 with the client certificate `tls.sh` wrote | Required | No metrics reach the database or the backend. The gateway rejects a client without a certificate that the CA signed | `deploy/compose/otelcol-gateway.yaml` lines 19-25 (port 4318, `client_ca_file` makes the server require and verify a client certificate); `deploy/compose/tls.sh` lines 1-9 (what it writes; client certificate for every host Collector); `deploy/compose/compose.yaml` line 31 (published port, default bind `0.0.0.0`) |
+| Read access to the sequences: `pg_read_all_data` (option a, `-v read_all_data=on`) or SELECT on each sequence (option b, `monitoring-role-sequences.sql`), see step 2 | Optional | `postgresql.sequence.highest_utilization` is not emitted for a database whose sequences the role cannot read, so `PostgresSequenceNearExhaustion` cannot fire there; `postgresql.sequence.unreadable.count` counts them | `packs/postgresql/monitoring-role.sql`, the comment block "Sequence values" and the `read_all_data` switch (the two options; the opt-in grant); `packs/postgresql/monitoring-role-sequences.sql`; `packs/postgresql/queries-slow.yaml`, the two sequence queries (comment: privilege and what is skipped) |
+| `pg_stat_statements` in `shared_preload_libraries` (a server restart) and `CREATE EXTENSION pg_stat_statements` in database `postgres` | Optional | The `postgresql.statement.*` metrics (`execution_time`, `call`, `temp_block_written`, `deallocation`) are not emitted: the statement query returns no rows, without an error | `packs/postgresql/queries.yaml`, the query under the comment `# pg_stat_statements: the statement totals ...` (comment: guard and why, the guard `CASE`, the four metrics); `packs/postgresql/otelcol.yaml`, `sql_query/obenhub-postgresql` (`database: postgres`, the database the query list connects to) |
+| `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, as in the test. Metrics are not affected | `packs/postgresql/otelcol.yaml`, `file_log/obenhub-postgresql` (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example`, `OBENHUB_PG_LOG_GLOB` (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |
+| Network: Collector to the PostgreSQL port (5432 by default), Collector to the gateway on 4318 with the client certificate `tls.sh` wrote | Required | No metrics reach the database or the backend. The gateway rejects a client without a certificate that the CA signed | `deploy/compose/otelcol-gateway.yaml`, the `http` protocol (port 4318, `client_ca_file` makes the server require and verify a client certificate); `deploy/compose/tls.sh`, header comment (what it writes; client certificate for every host Collector); `deploy/compose/compose.yaml`, `ports` of the gateway service (published port, default bind `0.0.0.0`) |
 
 ## 3. The Collector
 
@@ -166,9 +187,12 @@ Wait before you judge. The tests wait from the Collector's start for the
 longest `for:` among the collector, host and postgresql rules plus a 120 s margin
 that is an assumption of the tests (`settle_wait` in `deploy/test/lib.sh` reads
 the rule files; the value is `settle_seconds` in each line of
-`deploy/results/runs.jsonl`). Today that is 900 s, the `for: 15m` of
+`deploy/results/runs.jsonl`). Today that is 1800 s, the `for: 30m` of
+`HostDiskIOSaturation` (`packs/host/rules.yml`), so 1920 s. The recorded runs
+(1020 s) predate that rule (commit 8b8aa66, which the vm test's run at 8d7fa95
+does not contain; `git merge-base --is-ancestor`), when the longest was the `for: 15m` of
 `PostgresAutovacuumBacklog` and `PostgresAutovacuumTableDisabled`
-(`packs/postgresql/rules.yml`), so 1020 s; the install test's recorded line of
+(`packs/postgresql/rules.yml`); the install test's recorded line of
 2026-11-20 shows 720 s because it ran before those rules existed. Right after the start the
 `CollectorAbsent` alert for `otelcol-host-1` may fire, because the inventory
 expects a Collector that has not exported yet; the test tolerates it for the
@@ -224,12 +248,22 @@ On the backend machine (ports as in `.env`; the defaults are shown):
 
    Each panel prints `ok`, `empty` or `FAIL`. Panels are empty by design in rows
    of components only some labs run (subscription, PgBouncer, pgBackRest), in log
-   panels and in the panels that only have data during a fault scenario. On a
-   server without replication slots the two "Replication slots" panels are
-   empty too, and so are the four "Statements" panels until
-   `pg_stat_statements` is enabled (see "What changes on the database").
-   (The script needs `jq` and `curl`. The test accepts the two replication
-   slot panels; the statement panels are newer than its recorded run.)
+   panels and in the panels that only have data during a fault scenario. The four
+   "Statements" panels sit in such a row and print `empty` until
+   `pg_stat_statements` is enabled (see "What changes on the database"). On a
+   server without replication slots the three panels "Replication slots: WAL
+   retained", "Replication slots: active and inactive time" and "Replication
+   slots: projected time to loss" print `FAIL` and the script exits 1, because
+   they are in no such row (read from `scripts/check-panels.sh` and the dashboard
+   JSON, not run on a server without slots here). The tests list those three
+   titles as accepted when every query returned 0 rows (`assert_panels` in
+   `deploy/test/lib.sh`); a real `FAIL` there is a query error. (The script
+   needs `jq` and `curl`; the statement panels are newer than the tests'
+   recorded runs.)
+
+   Grafana, Alertmanager (9093) and the other ports listen on `127.0.0.1` of the
+   backend. From a workstation, `ssh -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093
+   <backend>` makes them reachable at the same ports on `127.0.0.1` there.
 
 One caveat from the test's own header: `HostFilesystemSpaceLow` fires on a
 nearly full host. That is a correct report, and it makes the test fail on such a
