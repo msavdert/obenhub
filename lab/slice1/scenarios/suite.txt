@@ -4,6 +4,7 @@ repl-cut
 replay-paused
 snapshot-held
 connections-exhausted
+connections-ramp
 permission-revoked
 logical-conflict
 subscription-disabled
@@ -12,6 +13,7 @@ pgbouncer-pool-saturated
 pgbouncer-stopped
 pgbouncer-queueing
 pgbouncer-client-limit
+pgbouncer-client-ramp
 idle-in-transaction
 lock-blocked
 deadlock

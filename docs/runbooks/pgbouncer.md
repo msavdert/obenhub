@@ -70,6 +70,7 @@ Query behind the metric: `packs/pgbouncer/queries.yaml`. Read the `used_clients`
 Seen in the lab:
 
 - slice1: `pgbouncer-client-limit` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `pgbouncer-client-ramp`, the warning before the first refusal (smoke runs only, 2026-12-02)
 
 ## PgbouncerWaitTime
 
