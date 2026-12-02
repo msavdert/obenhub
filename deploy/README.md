@@ -114,8 +114,8 @@ Everything is torn down, and a line goes to `results/runs.jsonl`.
 
 ## VM test
 
-`mise run deploy:vm-test` (docker and ssh, about 20 minutes, not part of
-`mise run check`) starts the same kind of backend in a throwaway compose
+`mise run deploy:vm-test` (docker and ssh, about 20 minutes on 2026-11-27,
+longer since the host pack's `for: 30m` rule; not part of `mise run check`) starts the same kind of backend in a throwaway compose
 project on this machine and, on an ssh target (default `pg-lab`, Debian), makes
 a PostgreSQL cluster with `pg_createcluster` and its defaults, installs the
 upstream `otelcol-contrib` `.deb` of the gateway's version after checking its

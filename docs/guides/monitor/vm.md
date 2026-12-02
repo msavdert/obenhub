@@ -23,8 +23,9 @@ systemd had not restarted the unit (`NRestarts` 0), `journalctl` held no line
 with "error" since that start (the test prints this count and records it in the
 line as `collector_log_error_lines`; it does not assert it), VictoriaLogs held 3 journal records of
 `otelcol-contrib.service`, and 37 dashboard panels had data (15 are empty by
-design, 2 replication slot panels are accepted empty because a default server has
-none). The four "Statements" panels have data because the test enables
+design, 3 replication slot panels are accepted empty because a default server has
+none; `scripts/check-panels.sh` itself prints `FAIL` for them, see
+[the index](index.md#4-what-you-should-see)). The four "Statements" panels have data because the test enables
 `pg_stat_statements`. The host dashboard has data from the real machine: the
 Collector runs on the host itself, so there is no `root_path` overlay and no
 journald stub, which the container test needs.
@@ -74,21 +75,34 @@ What the test does not exercise:
   socket. A server that listens elsewhere or has no such rule needs the entry of
   the table.
 - The role of step 2 of the index, made on Debian as the `postgres` user through
-  the local socket (port 5433 here). The test passes the password on standard
-  input, so it is in no command line; `--preserve-env` hands it to `psql`:
+  the local socket. Do it after step 1 below has copied the files: the script
+  is `packs/postgresql/monitoring-role.sql` in that copy. `<port>` is your
+  server's port (5432 unless you changed it; the test's own cluster uses 5433).
+  The test passes the password on standard input, so it is in no command line;
+  `--preserve-env` hands it to `psql`. On the database host:
 
   ```sh
+  chmod a+rx /tmp/obenhub-vm-test && chmod -R a+rX /tmp/obenhub-vm-test/packs
   export OTEL_MONITOR_PASSWORD="$(openssl rand -hex 12)"
-  sudo --preserve-env=OTEL_MONITOR_PASSWORD -u postgres psql -p 5433 -v ON_ERROR_STOP=1 -q \
+  sudo --preserve-env=OTEL_MONITOR_PASSWORD -u postgres psql -p <port> -v ON_ERROR_STOP=1 -q \
     -c '\getenv mon_pw OTEL_MONITOR_PASSWORD' -f /tmp/obenhub-vm-test/packs/postgresql/monitoring-role.sql
   ```
 
-  The file is in the copy of step 1, so the test copies the files first and makes
-  the role after; `postgres` must be able to read it. The test then logs in as
-  `otel_monitor` over `127.0.0.1:5433` with that password (`psql -h 127.0.0.1`)
-  and fails if that does not work.
+  The `postgres` user must be able to read the file: the test runs `chmod -R a+rX`
+  on its work directory before this command (`deploy/test/vm-test.sh`, `chmod -R a+rX`
+  right after the `tar` that unpacks the files). The `chmod` above is narrower, so
+  `client.key` in `tls/` stays unreadable to others (assumption: not run as
+  written). The test then logs in as `otel_monitor` over `127.0.0.1:<port>`
+  with that password (`psql -h 127.0.0.1`) and fails if that does not work.
 
-- `pg_stat_statements`, so the four "Statements" panels have data. The test does
+- `pg_stat_statements`, so the four "Statements" panels have data. On a server
+  that already preloads libraries, run `SHOW shared_preload_libraries` first and
+  keep the existing entries in the new value (`'a,pg_stat_statements'`): a later
+  setting replaces an earlier one, it does not add to it (PostgreSQL 18 docs,
+  [config-setting](https://www.postgresql.org/docs/18/config-setting.html); not
+  re-read for this page, and the order in which `postgresql.auto.conf` and the
+  included files win is unverified here: check with `SHOW shared_preload_libraries`
+  after the restart). The test does
   what the table says: a file `/etc/postgresql/18/vmtest/conf.d/obenhub.conf`
   with `shared_preload_libraries = 'pg_stat_statements'` (Debian's
   `postgresql.conf` includes `conf.d`), a restart of the cluster
@@ -103,8 +117,8 @@ What the test does not exercise:
 
 ## 1. Copy the files to the host
 
-From the checkout of the repository on the machine that holds the backend (the
-test streams them with `tar` over `ssh`; `dbhost` is your database host):
+On the backend machine, from the checkout of the repository (the
+test streams the files with `tar` over `ssh`; `dbhost` is your database host):
 
 ```sh
 ssh dbhost 'mkdir -p /tmp/obenhub-vm-test/tls'
@@ -114,7 +128,9 @@ tar -C deploy/compose/tls -cf - ca.crt client.crt client.key | ssh dbhost 'tar -
 ```
 
 The three files are named one by one: `ca.key` never leaves the backend machine.
-The rest of this page runs on the database host, as root, in `/tmp/obenhub-vm-test`.
+The rest of this page runs on the database host, as root, in `/tmp/obenhub-vm-test`,
+until step 6, which says where each command runs. Step 7 removes the copy
+again, because `client.key` is in it.
 
 ## 2. The package
 
@@ -122,9 +138,10 @@ The Collector is the version of the gateway image (the `gateway` service in
 `deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.166.0 at
 the time of writing; the file is the authority). Download the package of that
 release, check it against the checksum the release publishes, and install it
-with `apt`:
+with `apt`. On the database host:
 
 ```sh
+cd /tmp/obenhub-vm-test
 v=0.166.0
 deb="otelcol-contrib_${v}_linux_$(dpkg --print-architecture).deb"
 url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v"
@@ -163,6 +180,8 @@ from the target with `systemctl cat`):
 
 ## 3. The files of the packs
 
+On the database host:
+
 ```sh
 cd /tmp/obenhub-vm-test
 install -d /etc/otelcol-contrib/packs /etc/otelcol-contrib/tls
@@ -190,7 +209,7 @@ the service user never needs to read it (it holds the monitoring password).
 
 ## 4. The environment file
 
-Edit `/etc/otelcol-contrib/obenhub.env`. The test changes these five values
+Edit `/etc/otelcol-contrib/obenhub.env`. On the database host. The test changes the first five values below
 (with a `sed` script on standard input, so the password is in no command line)
 and keeps every other one of the example:
 
@@ -201,6 +220,20 @@ and keeps every other one of the example:
 | `OBENHUB_PG_PORT` | its port | `5433` |
 | `OBENHUB_PG_PASSWORD` | `OTEL_MONITOR_PASSWORD` of step 2 | the generated password |
 | `OBENHUB_PG_LOG_GLOB` | where your server writes jsonlog files, or a path that matches nothing | `/nonexistent/postgresql-*.json` |
+| `OBENHUB_PG_DATABASES` | a YAML list of the databases the receiver connects to: `postgres` and your application databases | `[postgres]` (the example's default, unchanged) |
+| `OBENHUB_PG_SLOW_DATABASE` | the one database the slow tier reads (every 5 minutes), the one with your tables | `postgres` (unchanged) |
+
+Leave the last two at `postgres` and the Collector watches only that database:
+the per-database metrics of the receiver, such as the ones behind
+`PostgresDeadlocks`, come from the databases listed, and the slow-tier alerts
+(`PostgresAutovacuumOff`, `PostgresAutovacuumBacklog`,
+`PostgresAutovacuumTableDisabled`, `PostgresSequenceNearExhaustion`,
+`PostgresInvalidIndex`) read the one slow database, where `postgres` usually
+holds no tables and reports zeros (`packs/postgresql/otelcol.yaml`, comments of
+`databases:` and of `sql_query/obenhub-postgresql-slow`;
+`packs/postgresql/README.md`, "Slow tier"). The slow tier reads one database per
+receiver block; a second database needs a copied block (same README). The
+test has no application database, so it leaves both unchanged.
 
 A default Debian cluster writes plain stderr lines to
 `/var/log/postgresql/postgresql-18-vmtest.log` (`log_destination` is `stderr`,
@@ -209,7 +242,7 @@ PostgreSQL log; see "What changes on the database" for what jsonlog needs.
 
 The unchanged defaults the test relies on: namespace `obenhub`, collector
 instance `otelcol-host-1`, host instance `host-1`, PostgreSQL instance `pg-1` in
-cluster `main`, user `otel_monitor`, databases `[postgres]`,
+cluster `main`, user `otel_monitor`, databases `[postgres]` (change them, see above),
 `OBENHUB_PG_SSLMODE=disable`, the journal units `[postgresql, otelcol-contrib]`
 and the storage directory `/var/lib/otelcol-contrib/obenhub`. The namespace, the
 collector instance, the PostgreSQL instance and the cluster name are the ones
@@ -219,9 +252,22 @@ alerts expect to see, so a Collector or database you add must be added there too
 (`docker compose kill -s SIGHUP vmalert` reloads it). The other variables and
 what they mean are in `packs/<pack>/README.md`, "Collector fragment".
 
+`OBENHUB_HOST_JOURNAL_UNITS` is passed unchanged to the `units:` option of the
+`journald` receiver (`packs/host/otelcol.yaml`, `journald/obenhub-host-units`).
+Debian runs a cluster as an instance of the template unit
+`postgresql@.service` (the test's cluster is `postgresql@18-vmtest`; the unit
+name comes from the cluster name). Add the unit of your cluster to the list
+(`[postgresql, postgresql@18-main, otelcol-contrib]`). `journalctl -u` does
+not match a template instance by its prefix: on systemd 255 (checked on the
+obenhub build host, 2026-12-02) `-u user` returns nothing for
+`user@1000.service`, while `-u user@1000` and `-u 'user@*'` return its
+records. That the receiver hands each entry to `journalctl --unit` is an
+assumption from the upstream receiver, not checked here, and the test reads
+only the Collector's own unit.
+
 ## 5. The unit
 
-No unit of our own: the package's takes the `--config` arguments from its
+On the database host. No unit of our own: the package's takes the `--config` arguments from its
 `OTELCOL_OPTIONS` and the obenhub variables from a drop-in. The order matters
 (the TLS overlay comes last, because it replaces the self-telemetry reader of the
 collector pack; add the `otelcol.yaml` of `pgbouncer`, `patroni`, `etcd` or
@@ -261,15 +307,19 @@ The drop-in adds to the unit, it does not replace it (a second
 
 ## 6. Start it and look
 
+On the database host:
+
 ```sh
 systemctl restart otelcol-contrib
 systemctl status otelcol-contrib
 ```
 
-Then see [what you should see](index.md#4-what-you-should-see). The test also
+Then see [what you should see](index.md#4-what-you-should-see), on the backend
+machine. The test also
 reads the unit's `NRestarts` (it must be 0), counts the lines with "error" in the journal of this start of the unit
 (`journalctl _SYSTEMD_INVOCATION_ID=...`; printed and recorded, not asserted) and
-asks VictoriaLogs for the journal records of the Collector's own unit:
+asks VictoriaLogs for the journal records of the Collector's own unit. On the
+backend machine (VictoriaLogs listens on its `127.0.0.1`):
 
 ```sh
 curl -fsS http://127.0.0.1:9428/select/logsql/query \
@@ -277,6 +327,26 @@ curl -fsS http://127.0.0.1:9428/select/logsql/query \
 ```
 
 The form is the one `lab/oracle/README.md` uses for the same field names.
+
+To open Grafana (3000) and Alertmanager (9093) of a backend without a browser,
+from your workstation (the ports are the defaults of `deploy/compose/.env`):
+
+```sh
+ssh -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093 <backend>
+```
+
+and browse `http://127.0.0.1:3000` and `http://127.0.0.1:9093`.
+
+## 7. Remove the copy
+
+On the database host, when step 6 works: the directory holds `client.key`, which
+step 3 copied to `/etc/otelcol-contrib/tls/`.
+
+```sh
+rm -rf /tmp/obenhub-vm-test
+```
+
+(The test removes it in its teardown; see below.)
 
 ## What the test cleans up and what you keep
 
@@ -302,8 +372,9 @@ Needs Docker, `jq`, `curl`, `openssl` and `ssh` on the machine that runs it, and
 an ssh target (`VM_TEST_TARGET`, default `pg-lab`) that is Debian or Ubuntu with
 passwordless `sudo`, `postgresql-18` and `postgresql-common`, and that can reach
 this machine on the gateway port at `VM_TEST_ADDR` (default `10.0.0.11`, the
-address that goes into the certificate). It takes about 20 minutes and is not
-part of `mise run check`. It appends a line with `"test": "vm-test"` to
+address that goes into the certificate). It took about 20 minutes on 2026-11-27, before the host pack's
+`for: 30m` rule raised the settle to 1920 s, so expect more than 35 minutes now
+(not measured); it is not part of `mise run check`. It appends a line with `"test": "vm-test"` to
 `deploy/results/runs.jsonl` and prints a final `vm-test: PASS in <n>s, ...` line;
 set `VM_TEST_EVIDENCE=0` to skip the line. Before it changes anything on the
 target it checks, read-only, and refuses (exit 2, no line) when the target
