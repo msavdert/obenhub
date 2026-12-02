@@ -96,7 +96,7 @@ a scenario waits for the production limits.
 | --- | --- | --- |
 | account-locked | `ALTER USER OBENHUB_MON ACCOUNT LOCK` as `ADMIN`, then unlock | OracleMonitoringAccountNotOpen |
 | blocking-session | a held row lock and a second session waiting for it | OracleBlockedSessions |
-| control | no fault, 600 s of inserts from one session | none but Watchdog |
+| control | no fault, 600 s of inserts from one session | none but Watchdog, with OracleBackupMissing silenced (below) |
 
 Not run: the Data Guard, observer, archiver and RMAN scenarios of
 [oracle](../oracle) (nothing of them is reachable on a managed database),
@@ -134,6 +134,21 @@ tablespace `UNDOTBS1`: the Collector drops its `tablespace_size` points
 healthy database (2026-12-01), the service manages undo itself, and the rule would fire at
 once. On adb19 the undo tablespace is `UNDO_8` at 7 % (auditor's run 2026-12-01), so the
 filter matches nothing there.
+
+## Backups
+
+`OracleBackupMissing` ([oracledb-backup](../../packs/oracledb-backup)) fires for
+an Autonomous Database 30 minutes after the Collector starts, and it is right:
+the database reports itself primary and no backup series exists. None can
+exist: `V$RMAN_BACKUP_JOB_DETAILS` is not readable (ORA-00942, table above), and
+an Always Free database has no backups
+([Always Free ADB](https://docs.oracle.com/iaas/autonomous-database-shared/doc/autonomous-always-free.html),
+read 2026-11-13). The first full suites showed it: control failed on both
+targets with this alert delivered (suites `adb-20261202T001145Z-e7e0551` and
+`adb-20261202T005621Z-e7e0551`; the rows are kept). `run.sh` therefore creates
+one Alertmanager silence for this alert and target (owner decision 2026-12-02),
+and control records the alert's state in vmalert as `extra.backup_missing_state`.
+Backup state of a managed Oracle is not monitored by this lab.
 
 ## Evidence
 
