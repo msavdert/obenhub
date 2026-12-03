@@ -186,7 +186,7 @@ On a host that changes to or from daylight saving time, an instance started in t
 
 Seen in the lab:
 
-- oracle: `standby-restart` (no suite yet; assumption: listed here after the targeted suite)
+- oracle: `standby-restart` (suite `oracle-20261203T144630Z-60aabc1`)
 
 ## OraclePrimaryNotOpenReadWrite
 
@@ -205,7 +205,7 @@ Do not: restart or close the primary to clear it: with fast-start failover enabl
 
 Seen in the lab:
 
-- oracle: `primary-restricted` (no suite yet; assumption: listed here after the targeted suite)
+- oracle: `primary-restricted` (suite `oracle-20261203T144630Z-60aabc1`)
 
 The read-only branch is unit test only: opening the lab primary read only means closing it, and fast-start failover would fail over.
 
