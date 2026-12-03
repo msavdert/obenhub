@@ -10,6 +10,7 @@ archiver-stuck
 backup-failed
 primary-restricted
 standby-restart
+primary-no-force-logging
 fsfo-failover
 alert-log-internal-error
 control

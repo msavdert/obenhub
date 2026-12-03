@@ -28,6 +28,28 @@
   metrics:
     - {metric_name: oracledb.database.primary, value_column: primary, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.role"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database role is PRIMARY"}
     - {metric_name: oracledb.database.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.open_mode"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database is open (read write or read only), 0 when mounted"}
+# Redo protection of the primary (ADR 0010 tier 1, group 2): a query of its
+# own on V$DATABASE, so that the primary/open query above stays identical to
+# its copy in lab/adb (scripts/check-adb-queries.py). Source: Oracle Database
+# 19c Database Reference, V$DATABASE
+# (https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-DATABASE.html,
+# read 2026-12-03; the 26ai page has the same values). LOG_MODE is
+# NOARCHIVELOG, ARCHIVELOG or MANUAL; FORCE_LOGGING is NO, YES, STANDBY
+# NOLOGGING FOR LOAD PERFORMANCE or STANDBY NOLOGGING FOR DATA AVAILABILITY.
+# MANUAL and both STANDBY NOLOGGING modes map to 0 and so fire the alerts, on
+# purpose: none of them is full force logging, or automatic archiving, on a
+# Data Guard primary. Values read on the lab pair CDB19 and CDB19_STBY on
+# 2026-12-03: ARCHIVELOG and YES on both.
+# Read on both roles; the rules use it for the primary only.
+- sql: |
+    SELECT
+      db_unique_name AS "oracledb.database.unique_name",
+      CASE WHEN log_mode = 'ARCHIVELOG' THEN 1 ELSE 0 END AS "archivelog",
+      CASE WHEN force_logging = 'YES' THEN 1 ELSE 0 END AS "force_logging"
+    FROM v$database
+  metrics:
+    - {metric_name: oracledb.archivelog.enabled, value_column: archivelog, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when V$DATABASE.LOG_MODE is ARCHIVELOG, 0 for NOARCHIVELOG and MANUAL"}
+    - {metric_name: oracledb.force_logging.enabled, value_column: force_logging, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when V$DATABASE.FORCE_LOGGING is YES, 0 for any other value (NO or a STANDBY NOLOGGING mode)"}
 # Instance uptime and login restriction (ADR 0010 tier 1, group 1). V$INSTANCE
 # is readable on a mounted standby (SYSDG, assumed; checked on the lab, see
 # lab/oracle/scenarios/standby-restart.sh). The uptime is computed in the

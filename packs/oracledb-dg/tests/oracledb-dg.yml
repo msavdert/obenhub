@@ -4013,6 +4013,351 @@ tests:
         alertname: OraclePrimaryNotOpenReadWrite
         exp_alerts: []
 
+  # --- redo protection of the primary (ADR 0010 tier 1, group 2).
+  # oracledb.archivelog.enabled and oracledb.force_logging.enabled come from
+  # the V$DATABASE redo-protection query of queries.yaml (15 s, both databases). Archivelog
+  # off is unit test only (the lab cannot induce it); force logging off is
+  # the scenario primary-no-force-logging. No lab run fed these tests: the
+  # shapes follow the query.
+
+  - name: "redo protection: steady state (archivelog and force logging on, both databases) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
+  - name: "redo protection: archivelog off on the primary fires after 2 minutes (critical) and resolves when it is on; force logging stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x8 0x32 1x80'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Primary CDB19 is not in ARCHIVELOG mode"
+              description: "The Data Guard primary is not in ARCHIVELOG mode (V$DATABASE.LOG_MODE is NOARCHIVELOG or MANUAL) for 2 minutes. Data Guard requires the primary in ARCHIVELOG mode (unverified: not re-read). Check V$DATABASE.LOG_MODE; changing it needs a restart into MOUNT."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleprimaryarchivelogoff
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+
+  - name: "redo protection: force logging off on the primary fires after 2 minutes (warning) and resolves when it is on; archivelog stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x8 0x32 1x80'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: "Primary CDB19 is not in FORCE LOGGING mode"
+              description: "The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGING is not YES: NO or a STANDBY NOLOGGING mode) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Check V$DATABASE.FORCE_LOGGING and run ALTER DATABASE FORCE LOGGING unless the pair intentionally runs without it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimaryforceloggingoff
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
+  - name: "redo protection: 75 seconds with archivelog and force logging off is quiet (pins the 2 minute hold: a 1 minute hold fires)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x8 0x6 1x106'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x8 0x6 1x106'
+    alert_rule_test:
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
+  - name: "redo protection: a standby with archivelog and force logging 0 (same value as the firing primary case) is quiet while the primary is on"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
+  - name: "redo protection: both off on the primary and the standby fire for the primary only"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Primary CDB19 is not in ARCHIVELOG mode"
+              description: "The Data Guard primary is not in ARCHIVELOG mode (V$DATABASE.LOG_MODE is NOARCHIVELOG or MANUAL) for 2 minutes. Data Guard requires the primary in ARCHIVELOG mode (unverified: not re-read). Check V$DATABASE.LOG_MODE; changing it needs a restart into MOUNT."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleprimaryarchivelogoff
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: "Primary CDB19 is not in FORCE LOGGING mode"
+              description: "The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGING is not YES: NO or a STANDBY NOLOGGING mode) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Check V$DATABASE.FORCE_LOGGING and run ALTER DATABASE FORCE LOGGING unless the pair intentionally runs without it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimaryforceloggingoff
+
+  - name: "redo protection: after a switchover the alert follows the role, not the database (CDB19_STBY becomes primary with archivelog off, CDB19 is the standby with 0)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x20 0x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x20 1x100'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x20 0x100'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, severity: critical}
+            exp_annotations:
+              summary: "Primary CDB19_STBY is not in ARCHIVELOG mode"
+              description: "The Data Guard primary is not in ARCHIVELOG mode (V$DATABASE.LOG_MODE is NOARCHIVELOG or MANUAL) for 2 minutes. Data Guard requires the primary in ARCHIVELOG mode (unverified: not re-read). Check V$DATABASE.LOG_MODE; changing it needs a restart into MOUNT."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleprimaryarchivelogoff
+
+  - name: "redo protection: after a switchover the alert follows the role, not the database (CDB19_STBY becomes primary with force logging off, CDB19 is the standby with 0)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x20 0x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x20 1x100'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x20 0x100'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, severity: warning}
+            exp_annotations:
+              summary: "Primary CDB19_STBY is not in FORCE LOGGING mode"
+              description: "The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGING is not YES: NO or a STANDBY NOLOGGING mode) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Check V$DATABASE.FORCE_LOGGING and run ALTER DATABASE FORCE LOGGING unless the pair intentionally runs without it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimaryforceloggingoff
+
+  - name: "redo protection: a standby of another cluster with the same service.instance.id and a 0 is quiet while the primary of cdb19 is on (pins the cluster label of the join)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="other",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="other",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="other",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
+  - name: "redo protection: a database that reports 0 with no role series (no primary known) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.archivelog.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.force_logging.enabled{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryArchivelogOff
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryForceLoggingOff
+        exp_alerts: []
+
   # --- a target without a cluster (ADR 0006, decision 7) --------------------
   - name: a heartbeat without obenhub.cluster.name fires OracleClusterNameMissing after 5 m
     interval: 15s
