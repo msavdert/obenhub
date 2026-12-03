@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.23.0](https://github.com/msavdert/obenhub/compare/v0.22.0...v0.23.0) (2026-12-03)
+
+
+### Features
+
+* **lab:** Autonomous Database as an oracledb receiver target (lab/adb) ([#235](https://github.com/msavdert/obenhub/issues/235)) ([e7e0551](https://github.com/msavdert/obenhub/commit/e7e055121fdb650b0fc45847bad4e82d69bb2d3b))
+* **lab:** gradual ramp scenarios for connection and client saturation (F8) ([#240](https://github.com/msavdert/obenhub/issues/240)) ([08c5c32](https://github.com/msavdert/obenhub/commit/08c5c325f4def4b18b50f27376e600e4833cb4bd))
+* **lab:** record alert lead time before client impact (F7) ([#234](https://github.com/msavdert/obenhub/issues/234)) ([3c0951e](https://github.com/msavdert/obenhub/commit/3c0951e375fe1ce6d9dc5968618dbd935db6b00c))
+
+
+### Bug fixes
+
+* **lab:** give the top-query marker a per-run query id ([#237](https://github.com/msavdert/obenhub/issues/237)) ([313ceb1](https://github.com/msavdert/obenhub/commit/313ceb1a9d7870aa285cbce4e324831c767db20a))
+* **lab:** silence OracleBackupMissing in the ADB lab and keep the first evidence ([#236](https://github.com/msavdert/obenhub/issues/236)) ([25a1a8d](https://github.com/msavdert/obenhub/commit/25a1a8dcf23c01d24f88d5b94ff41ef93081b4ee))
+
+
+### Documentation
+
+* **adr:** 0010 Oracle depth, the signal catalogue and its order ([#243](https://github.com/msavdert/obenhub/issues/243)) ([b77d193](https://github.com/msavdert/obenhub/commit/b77d1933f7c4f179bf7b237fee5dbb3f2aa2ae7f))
+* F8 evidence on slice1, the 1.0 criterion and an upstream candidate ([#241](https://github.com/msavdert/obenhub/issues/241)) ([2b23785](https://github.com/msavdert/obenhub/commit/2b2378533f1b4a8d4e99073a694c1225f558c989))
+* **guides:** fix the VM guide where a newcomer stopped ([#242](https://github.com/msavdert/obenhub/issues/242)) ([26aa36c](https://github.com/msavdert/obenhub/commit/26aa36c300bf666f00374f4e60240d9f15436f23))
+* **lab:** ADB evidence on main and the Managed Oracle item closed ([#238](https://github.com/msavdert/obenhub/issues/238)) ([b95de55](https://github.com/msavdert/obenhub/commit/b95de559d0655b688fc6daadb5eae4a0ed0f625d))
+* **lab:** close G2, the Oracle lab is built from this repository ([#231](https://github.com/msavdert/obenhub/issues/231)) ([e32ee5c](https://github.com/msavdert/obenhub/commit/e32ee5ca0f15415ff9dca937e111ab620c05fdef))
+* **lab:** F7 evidence on slice1 and F8 for lead time on a gradual approach ([#239](https://github.com/msavdert/obenhub/issues/239)) ([d328976](https://github.com/msavdert/obenhub/commit/d32897656de93b7b469224313a5575bce78de769))
+* **roadmap:** tick the Stage 5 rehearsal on Aiven and Supabase ([#232](https://github.com/msavdert/obenhub/issues/232)) ([7cde33e](https://github.com/msavdert/obenhub/commit/7cde33e92fb6da330c0ff17d2880a0f684d3c42f))
+
 ## [0.22.0](https://github.com/msavdert/obenhub/compare/v0.21.0...v0.22.0) (2026-12-01)
 
 
