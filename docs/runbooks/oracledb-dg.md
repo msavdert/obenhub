@@ -167,6 +167,48 @@ Seen in the lab:
 - oracle: `password-expired` (suite `oracle-20261119T153131Z-4ac9423`)
 - adb: `account-locked` (suite `adb-20261202T022321Z-25a1a8d`)
 
+## OracleInstanceRestarted
+
+The instance of a database, primary or standby, has been up for less than 5 minutes (`oracledb.instance.age`, SYSDATE minus `V$INSTANCE.STARTUP_TIME`). It resolves by itself 5 minutes after the start. It says that a restart happened, not why. Reference: [OracleInstanceRestarted](../reference/oracledb-dg-pack-alerts.md#oracleinstancerestarted).
+
+Look first: On the host of the database.
+
+```sql
+SELECT instance_name, startup_time, status, logins FROM v$instance;
+SELECT db_unique_name, database_role, open_mode FROM v$database;
+```
+
+`STARTUP_TIME`, `STATUS` and `LOGINS` are columns of `V$INSTANCE` (Oracle Database 19c Database Reference, `V$INSTANCE`). Then the alert log of the instance around the start time (`V$DIAG_ALERT_EXT` or the file under the diagnostic destination) for the reason (SHUTDOWN, a crash with an ORA-00600 or ORA-07445 trace, or a broker action after a role change), and `dgmgrl -silent / 'show configuration'` (see the top of this page) for the pair: a restarted standby has to resume redo apply (`OracleStandbyApplyStopped`).
+
+Do not: restart the instance again to "check", or open a restarted standby read write. After a role change by the observer this alert is expected for the old primary.
+
+On a host that changes to or from daylight saving time, an instance started in the hour before a fall-back gives a false alert, and a restart in the 5 minutes before a spring-forward is missed: the age is a difference of two local `DATE` values.
+
+Seen in the lab:
+
+- oracle: `standby-restart` (no suite yet; assumption: listed here after the targeted suite)
+
+## OraclePrimaryNotOpenReadWrite
+
+The primary is open, but read only or with logins `RESTRICTED` (`V$INSTANCE.LOGINS`), for 2 minutes: sessions without the `RESTRICTED SESSION` privilege are refused or cannot write. A mounted primary is not this alert but `OracleNoPrimary`. Reference: [OraclePrimaryNotOpenReadWrite](../reference/oracledb-dg-pack-alerts.md#oracleprimarynotopenreadwrite).
+
+Look first: On the primary.
+
+```sql
+SELECT d.db_unique_name, d.database_role, d.open_mode, i.logins, i.status
+FROM v$database d CROSS JOIN v$instance i;
+```
+
+`OPEN_MODE` of `V$DATABASE` and `LOGINS` of `V$INSTANCE` (Oracle Database 19c Database Reference). `LOGINS = RESTRICTED` comes from `ALTER SYSTEM ENABLE RESTRICTED SESSION` or `STARTUP RESTRICT`; `ALTER SYSTEM DISABLE RESTRICTED SESSION` lifts it and does not close or restart anything. Find who set it (the change in the alert log, or `V$SESSION` for the session holding a maintenance job) before lifting it. Read only on a primary: check the broker (`show configuration`) and the alert log for a failed open or a manual `ALTER DATABASE OPEN READ ONLY`.
+
+Do not: restart or close the primary to clear it: with fast-start failover enabled a primary outage makes the observer fail over.
+
+Seen in the lab:
+
+- oracle: `primary-restricted` (no suite yet; assumption: listed here after the targeted suite)
+
+The read-only branch is unit test only: opening the lab primary read only means closing it, and fast-start failover would fail over.
+
 ## OracleProcessesSaturation
 
 Process slots in use are above 85 % of the `PROCESSES` parameter (critical at 95 %); at the limit a new dedicated server process cannot start. Reference: [OracleProcessesSaturation](../reference/oracledb-dg-pack-alerts.md#oracleprocessessaturation).

@@ -3673,6 +3673,346 @@ tests:
         alertname: OracleBlockedSessions
         exp_alerts: []
 
+  # --- instance restart and primary not open read write (ADR 0010 tier 1,
+  # group 1). oracledb.instance.age and oracledb.instance.restricted
+  # come from the instance query of queries.yaml (15 s, both databases). A
+  # restart is an age that starts again at a small value; the alert holds
+  # until the age reaches 300 s (20 samples after the restart). No lab run
+  # fed these tests: the shapes follow the query and the scenarios
+  # standby-restart and primary-restricted.
+
+  - name: "instance restart: steady state is quiet for both alerts"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "instance restart: a standby restart at 2m45 fires with its labels at the first collection and resolves once the age passes 300 s (7m40s); 7m30s still fires and 7m45s is quiet, which pins the threshold"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x10 5+15x110'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m15s
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Oracle instance CDB19_STBY started 20s ago"
+              description: "The instance of this database has been up for less than 5 minutes: it was restarted (planned, crash or a broker action). It resolves by itself 5 minutes after the start. Check the alert log of the instance for the shutdown reason and that the database is back in its role."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinstancerestarted
+      - eval_time: 7m30s
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Oracle instance CDB19_STBY started 4m 50s ago"
+              description: "The instance of this database has been up for less than 5 minutes: it was restarted (planned, crash or a broker action). It resolves by itself 5 minutes after the start. Check the alert log of the instance for the shutdown reason and that the database is back in its role."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinstancerestarted
+      - eval_time: 7m45s
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "instance restart: a primary restart (series absent while down) fires with its labels"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x10 _x8 5+15x102'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m15s
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Oracle instance CDB19 started 20s ago"
+              description: "The instance of this database has been up for less than 5 minutes: it was restarted (planned, crash or a broker action). It resolves by itself 5 minutes after the start. Check the alert log of the instance for the shutdown reason and that the database is back in its role."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinstancerestarted
+      - eval_time: 21m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+
+  - name: "instance restart: a Collector restart (no samples for a minute, age goes on) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x10 _x4 100075+15x106'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x10 _x4 200075+15x106'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleInstanceRestarted
+        exp_alerts: []
+
+  - name: "primary not read write: a primary open read only fires after 2 minutes, resolves when it is read write"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ ONLY"}'
+        values: '_x8 1x32'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x8 _x32 1x80'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Primary CDB19 is open but not READ WRITE or has restricted logins"
+              description: "The primary database is open read only, or its instance accepts only users with RESTRICTED SESSION (V$INSTANCE.LOGINS = RESTRICTED), for 2 minutes. Applications are refused or cannot write. Check V$DATABASE.OPEN_MODE and V$INSTANCE.LOGINS, and who set the restriction."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimarynotopenreadwrite
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "primary not read write: restricted logins on the primary fire after 2 minutes and resolve when disabled"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x24 0x88'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 1m45s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Primary CDB19 is open but not READ WRITE or has restricted logins"
+              description: "The primary database is open read only, or its instance accepts only users with RESTRICTED SESSION (V$INSTANCE.LOGINS = RESTRICTED), for 2 minutes. Applications are refused or cannot write. Check V$DATABASE.OPEN_MODE and V$INSTANCE.LOGINS, and who set the restriction."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimarynotopenreadwrite
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "primary not read write: restricted logins for one minute do not fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '100000+15x120'
+      - series: 'oracledb.instance.age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '200000+15x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x4 0x108'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "primary not read write: a mounted primary (role PRIMARY, open 0) is OracleNoPrimary's, quiet here even when restricted and with the standby open read only (pins the per-database inner join)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ ONLY WITH APPLY"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
+  - name: "primary not read write: a standby open read only with apply, even with restricted logins, is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ ONLY WITH APPLY"}'
+        values: '1x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePrimaryNotOpenReadWrite
+        exp_alerts: []
+
   # --- a target without a cluster (ADR 0006, decision 7) --------------------
   - name: a heartbeat without obenhub.cluster.name fires OracleClusterNameMissing after 5 m
     interval: 15s

@@ -28,6 +28,27 @@
   metrics:
     - {metric_name: oracledb.database.primary, value_column: primary, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.role"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database role is PRIMARY"}
     - {metric_name: oracledb.database.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.database.open_mode"], value_type: int, data_type: gauge, unit: "1", description: "1 when the database is open (read write or read only), 0 when mounted"}
+# Instance uptime and login restriction (ADR 0010 tier 1, group 1). V$INSTANCE
+# is readable on a mounted standby (SYSDG, assumed; checked on the lab, see
+# lab/oracle/scenarios/standby-restart.sh). The uptime is computed in the
+# database: SYSDATE and V$INSTANCE.STARTUP_TIME are both DATE values in the
+# database host's local time, so a fixed offset cancels out. A daylight
+# saving change on the host does not: after a fall-back the age reads one
+# hour short (an instance started in the hour before it fires
+# OracleInstanceRestarted), after a spring-forward one hour long (a restart
+# in the 5 minutes before it is missed). The lab hosts run in UTC.
+# V$INSTANCE.LOGINS is ALLOWED or RESTRICTED (ALTER SYSTEM ENABLE RESTRICTED
+# SESSION, or STARTUP RESTRICT); source: Oracle Database 19c Database
+# Reference, V$INSTANCE.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      ROUND((SYSDATE - i.startup_time) * 86400) AS "age",
+      CASE WHEN i.logins = 'RESTRICTED' THEN 1 ELSE 0 END AS "restricted"
+    FROM v$instance i CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.instance.age, value_column: age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Age of the instance in seconds, the time since it started (SYSDATE minus V$INSTANCE.STARTUP_TIME)"}
+    - {metric_name: oracledb.instance.restricted, value_column: restricted, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when V$INSTANCE.LOGINS is RESTRICTED (only users with RESTRICTED SESSION may connect), 0 when ALLOWED"}
 # PROTECTION_LEVEL falls below PROTECTION_MODE when the configuration cannot
 # keep the configured mode (for example MAXIMUM AVAILABILITY with the
 # standby unreachable).
