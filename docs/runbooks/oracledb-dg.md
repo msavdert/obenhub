@@ -209,6 +209,26 @@ Seen in the lab:
 
 The read-only branch is unit test only: opening the lab primary read only means closing it, and fast-start failover would fail over.
 
+## OraclePrimaryForceLoggingOff
+
+Force logging is off on the primary (`V$DATABASE.FORCE_LOGGING` is not `YES`) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Values other than `YES` (`NO`, `STANDBY NOLOGGING FOR LOAD PERFORMANCE`, `STANDBY NOLOGGING FOR DATA AVAILABILITY`) all fire it, on purpose. Reference: [OraclePrimaryForceLoggingOff](../reference/oracledb-dg-pack-alerts.md#oracleprimaryforceloggingoff).
+
+Look first: On the primary.
+
+```sql
+SELECT db_unique_name, database_role, log_mode, force_logging FROM v$database;
+```
+
+`LOG_MODE` and `FORCE_LOGGING` are columns of `V$DATABASE` (Oracle Database 19c Database Reference). `ALTER DATABASE FORCE LOGGING` turns it on; find out first who turned it off and whether the pair is meant to run without it.
+
+Do not: restart the primary to clear it; the statement runs with the database open (unverified: not re-read).
+
+Related, `OraclePrimaryArchivelogOff` (critical, same `for`): the primary's `LOG_MODE` is not `ARCHIVELOG` (`NOARCHIVELOG` or `MANUAL`; Data Guard requires `ARCHIVELOG` on the primary, unverified: not re-read). It has no section of its own because the lab cannot induce it (it needs the primary closed and mounted, which fast-start failover treats as a failure: reasoning, not run); it is unit test only, see its [reference entry](../reference/oracledb-dg-pack-alerts.md#oracleprimaryarchivelogoff). The fix is `SHUTDOWN IMMEDIATE`, `STARTUP MOUNT`, `ALTER DATABASE ARCHIVELOG`, `ALTER DATABASE OPEN` in a planned window (unverified in this lab), then a check of the broker configuration (`show configuration`).
+
+Seen in the lab:
+
+- oracle: `primary-no-force-logging` (no suite yet; assumption: listed here after the targeted suite)
+
 ## OracleProcessesSaturation
 
 Process slots in use are above 85 % of the `PROCESSES` parameter (critical at 95 %); at the limit a new dedicated server process cannot start. Reference: [OracleProcessesSaturation](../reference/oracledb-dg-pack-alerts.md#oracleprocessessaturation).

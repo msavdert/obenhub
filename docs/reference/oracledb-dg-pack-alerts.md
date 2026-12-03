@@ -270,6 +270,30 @@ The primary database is open read only, or its instance accepts only users with 
 )
 ```
 
+## OraclePrimaryArchivelogOff
+
+The Data Guard primary is not in ARCHIVELOG mode (V$DATABASE.LOG_MODE is NOARCHIVELOG or MANUAL) for 2 minutes. Data Guard requires the primary in ARCHIVELOG mode (unverified: not re-read). Check V$DATABASE.LOG_MODE; changing it needs a restart into MOUNT.
+
+**critical**, for 2m
+
+```text
+(max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.archivelog.enabled[30s])) == 0)
+  and on(service.instance.id, obenhub.cluster.name)
+(max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+```
+
+## OraclePrimaryForceLoggingOff
+
+The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGING is not YES: NO or a STANDBY NOLOGGING mode) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Check V$DATABASE.FORCE_LOGGING and run ALTER DATABASE FORCE LOGGING unless the pair intentionally runs without it.
+
+**warning**, for 2m
+
+```text
+(max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.force_logging.enabled[30s])) == 0)
+  and on(service.instance.id, obenhub.cluster.name)
+(max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+```
+
 ## OracleProcessesSaturation
 
 Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes.
