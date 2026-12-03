@@ -519,6 +519,86 @@ groups:
           description: "A project monitoring account (C##OBENHUB_*) is not OPEN in DBA_USERS (expired, in grace or locked) for a minute; an expired password stops only new logins, so collection can continue until the next reconnect. Check DBA_USERS for the status and reset the account."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclemonitoringaccountnotopen
 
+      # An instance that started less than 5 minutes ago, primary or standby:
+      # oracledb.instance.age (queries.yaml, SYSDATE minus
+      # V$INSTANCE.STARTUP_TIME, seconds). The alert follows the instance age,
+      # so it fires from the first collection after the restart and resolves 5
+      # minutes after the start by itself; a restart is an event, not a state
+      # to hold, so there is no `for`. A restart of the Collector does not fire
+      # it (the age of the database goes on); a database that is down reports
+      # nothing, which OracleTargetAbsent covers. Any restart counts, planned
+      # or not: it is how a crash and restart of an instance that was never
+      # seen down (the collection interval is 15 s, a quick restart can fall
+      # between two collections) still shows. Threshold: 300 s, assumed, not
+      # tuned; it only has to outlast the delay to the first sample. Measured
+      # (standby-restart smoke runs of 2026-12-03, 15 min threshold then): the
+      # restart took 35 to 40 s, the first sample read an age of about 15 to 20
+      # s and the alert was delivered 91 to 95 s after the start of the
+      # restart; with 300 s, one smoke run, 112 s. The 30s window only bridges
+      # one missed collection. Hosts that change to and from daylight saving
+      # time get a false alert or a missed restart in the hour around the
+      # change (queries.yaml).
+      # Expected, not a fault, in lab runs that restart instances: the
+      # fsfo-failover scenario (the old primary is started and the broker
+      # restarts instances in the switchover; assumption, not yet seen in a
+      # run) allows it and waits up to 600 s for it to clear. A pair built less than 5 minutes ago fires it as well.
+      # Scenario: standby-restart (lab/oracle).
+      - alert: OracleInstanceRestarted
+        expr: last_over_time(oracledb.instance.age[30s]) < 300
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} started {{ $value | humanizeDuration }} ago'
+          description: "The instance of this database has been up for less than 5 minutes: it was restarted (planned, crash or a broker action). It resolves by itself 5 minutes after the start. Check the alert log of the instance for the shutdown reason and that the database is back in its role."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinstancerestarted
+
+      # ADR 0010 asks for an open mode that is not READ WRITE on a primary,
+      # "or changed": a change of the primary away from READ WRITE is this
+      # alert, a change of role is OraclePrimaryChanged, and a change of a
+      # standby's open mode (MOUNTED or READ ONLY WITH APPLY) is no outage and
+      # has no alert. The read-only branch is unit test only: opening the
+      # primary read only means closing it, and the lab's fast-start failover
+      # would fail over (scenario primary-restricted covers the logins branch).
+      # The PRIMARY is open but not for everybody: open read only, or logins
+      # RESTRICTED (V$INSTANCE.LOGINS, oracledb.instance.restricted),
+      # so that sessions without RESTRICTED SESSION are refused, for 2 minutes.
+      # Disjoint from OracleNoPrimary by construction: the rule requires the
+      # primary to report oracledb.database.open 1, and OracleNoPrimary fires
+      # when no primary reports open 1 (a mounted primary reports 0 and is
+      # that alert). A mounted old primary after a failover (role PRIMARY, open
+      # 0) is therefore quiet here. The 30s windows read only samples of the
+      # last two collections, so a series that lingers after a change does
+      # not count.
+      # Quiet at steady state (READ WRITE, ALLOWED), for a standby (role
+      # PHYSICAL STANDBY, whatever its open mode), and for a primary that
+      # restarts (mounted samples are open 0).
+      # Scenario: primary-restricted (lab/oracle; ENABLE RESTRICTED SESSION,
+      # the instance is not closed, so no failover is triggered).
+      - alert: OraclePrimaryNotOpenReadWrite
+        expr: |
+          (
+            max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (
+              last_over_time(oracledb.database.open{oracledb.database.open_mode!="READ WRITE"}[30s]) == 1
+            )
+              or
+            max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (
+              last_over_time(oracledb.instance.restricted[30s]) == 1
+            )
+          )
+            and on(service.instance.id, obenhub.cluster.name)
+          (
+            (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+              and on(service.instance.id, obenhub.cluster.name)
+            (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.open[30s])) == 1)
+          )
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Primary {{ (index $labels "service.instance.id") }} is open but not READ WRITE or has restricted logins'
+          description: "The primary database is open read only, or its instance accepts only users with RESTRICTED SESSION (V$INSTANCE.LOGINS = RESTRICTED), for 2 minutes. Applications are refused or cannot write. Check V$DATABASE.OPEN_MODE and V$INSTANCE.LOGINS, and who set the restriction."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimarynotopenreadwrite
+
       # Instance process slots in use against the PROCESSES parameter:
       # oracledb.processes.usage / oracledb.processes.limit from the oracledb
       # receiver (V$RESOURCE_LIMIT, 30s collection, account C##OBENHUB_MON;

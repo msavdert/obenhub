@@ -8,6 +8,8 @@ tablespace-full
 blocking-session
 archiver-stuck
 backup-failed
+primary-restricted
+standby-restart
 fsfo-failover
 alert-log-internal-error
 control

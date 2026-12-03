@@ -236,6 +236,40 @@ A project monitoring account (C##OBENHUB_*) is not OPEN in DBA_USERS (expired, i
 last_over_time(oracledb.user.open[30s]) == 0
 ```
 
+## OracleInstanceRestarted
+
+The instance of this database has been up for less than 5 minutes: it was restarted (planned, crash or a broker action). It resolves by itself 5 minutes after the start. Check the alert log of the instance for the shutdown reason and that the database is back in its role.
+
+**warning**, no hold time
+
+```text
+last_over_time(oracledb.instance.age[30s]) < 300
+```
+
+## OraclePrimaryNotOpenReadWrite
+
+The primary database is open read only, or its instance accepts only users with RESTRICTED SESSION (V$INSTANCE.LOGINS = RESTRICTED), for 2 minutes. Applications are refused or cannot write. Check V$DATABASE.OPEN_MODE and V$INSTANCE.LOGINS, and who set the restriction.
+
+**critical**, for 2m
+
+```text
+(
+  max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (
+    last_over_time(oracledb.database.open{oracledb.database.open_mode!="READ WRITE"}[30s]) == 1
+  )
+    or
+  max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (
+    last_over_time(oracledb.instance.restricted[30s]) == 1
+  )
+)
+  and on(service.instance.id, obenhub.cluster.name)
+(
+  (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+    and on(service.instance.id, obenhub.cluster.name)
+  (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.open[30s])) == 1)
+)
+```
+
 ## OracleProcessesSaturation
 
 Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes.
