@@ -39,17 +39,30 @@ Licensing. The Licensing Information User Manuals of 19c and 26 name ASH
 `DBA_HIST_UNDOSTAT` and `DBA_HIST_SNAPSHOT`) and `DBMS_WORKLOAD_REPOSITORY`
 as Diagnostics Pack, `V$SQL_MONITOR` and `V$SQL_PLAN_MONITOR` as Tuning
 Pack, and `ENABLE_DDL_LOGGING=TRUE` as Lifecycle Management Pack; Unified
-Auditing needs no pack. The manuals were read through summaries, not
-verbatim, and their feature table was not checked for the metric views
-(`V$SYSMETRIC`, `V$WAITCLASSMETRIC`, `V$EVENTMETRIC`).
+Auditing needs no pack. The manuals were first read through summaries.
+On 2026-12-02 the text of both was searched verbatim: the 19c PDF
+(E94254-63, 22 January 2026), the 26ai PDF (G43241-06) and the live 26ai
+HTML page
+([Licensing-Information](https://docs.oracle.com/en/database/oracle/oracle-database/26/dblic/Licensing-Information.html)).
+The only `V$` views they name are `V$ACTIVE_SESSION_HISTORY` (Diagnostics
+Pack), `V$SQL_MONITOR` and `V$SQL_PLAN_MONITOR` (Tuning Pack). No
+`V$*METRIC*` view is named, either directly or through a wildcard. The
+Diagnostics Pack row does list generic features: "Performance monitoring
+and diagnostics", "Metric and Alert/Event history". The same row also
+says that "direct access to the underlying data" of the pack needs the
+licence. The manuals do not say whether those features cover the metric
+views.
 
 ## Decision
 
-1. **No pack views, and no metric views until checked.** ADR 0008 decision 6
-   stands. In addition, `V$*METRIC*` views are not used until the manual's
-   feature table has been read verbatim; rates come from deltas of
-   cumulative views (`V$SYSSTAT`, `V$SYSTEM_EVENT`, `V$SYSTEM_WAIT_CLASS`,
-   `V$EVENT_HISTOGRAM`), which the backend turns into rates anyway.
+1. **No pack views; cumulative views before metric views.** ADR 0008
+   decision 6 stands. Rates come from deltas of cumulative views
+   (`V$SYSSTAT`, `V$SYSTEM_EVENT`, `V$SYSTEM_WAIT_CLASS`,
+   `V$EVENT_HISTOGRAM`), which the backend turns into rates anyway. The
+   verbatim check of 2026-12-02 (Context) found no `V$*METRIC*` view among
+   the pack features. A new query still reads a metric view only where no
+   cumulative view gives the signal, and that query names the reason. This
+   rule keeps the generic pack wording out of the lab.
 2. **Upstream first** (ADR 0003): a signal that an off-by-default
    `oracledbreceiver` metric or event provides is enabled there before a
    custom query is written; a gap found on the way is an upstream candidate.

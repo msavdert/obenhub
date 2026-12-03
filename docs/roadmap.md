@@ -473,9 +473,10 @@ are [ADR 0010](adr/0010-oracle-depth.md); each signal lands with a query or
 receiver metric, a rule with unit tests, a `lab/oracle` scenario and a
 runbook section. Starts after release 0.23.0, beside the homelab target.
 
-- [ ] Before the first query: read the Licensing Information User Manual's
+- [x] Before the first query: read the Licensing Information User Manual's
       feature table verbatim for the `V$*METRIC*` views (ADR 0010
-      decision 1)
+      decision 1). Neither the 19c nor the 26ai manual names one
+      (2026-12-02).
 - [ ] Tier 1, outage or data loss (ten signal groups)
 - [ ] Tier 2, performance diagnosis (nine signal groups)
 - [ ] Tier 3, hygiene on a slow interval (nine signal groups)
