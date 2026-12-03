@@ -4358,6 +4358,529 @@ tests:
         alertname: OraclePrimaryForceLoggingOff
         exp_alerts: []
 
+  # --- recovery and corruption signals (ADR 0010 tier 1, group 3).
+  # oracledb.recover_file.count and oracledb.data_failure.count (queries.yaml,
+  # primary only: no series from a standby), oracledb.block_corruption.count
+  # (queries.yaml, both roles) and oracledb.diag_incident.* (queries-primary.yaml,
+  # primary only). Unit tests only, except OracleBlockCorruption, which has the
+  # design-only scenario primary-corrupt-block. No lab run fed these tests: the
+  # shapes follow the queries.
+
+  - name: "datafile recovery: steady state (count 0 on the primary, no series from the standby) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+
+  - name: "datafile recovery: 3 files at 2m fire after 2 minutes (critical) and resolve when the count is 0 again; 2m45s is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 3x32 0x80'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Database CDB19 has datafiles needing media recovery"
+              description: "V$RECOVER_FILE lists one or more datafiles that need media recovery on the primary, for 2 minutes. The data in them is not available until they are recovered. Check V$RECOVER_FILE (file, ERROR, CHANGE#) and the alert log; recover the file with RMAN or SQL*Plus RECOVER."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafileneedsrecovery
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+
+  - name: "datafile recovery: one file is enough (threshold above 0)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x112'
+    alert_rule_test:
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Database CDB19 has datafiles needing media recovery"
+              description: "V$RECOVER_FILE lists one or more datafiles that need media recovery on the primary, for 2 minutes. The data in them is not available until they are recovered. Check V$RECOVER_FILE (file, ERROR, CHANGE#) and the alert log; recover the file with RMAN or SQL*Plus RECOVER."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafileneedsrecovery
+
+  - name: "datafile recovery: 75 seconds with a file needing recovery is quiet (pins the 2 minute hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 3x6 0x106'
+    alert_rule_test:
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+
+  - name: "datafile recovery: after a switchover the series of the new primary (CDB19_STBY) fires and the old primary, now a standby with no series, is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x20 0x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x20 1x100'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '_x20 2x100'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, severity: critical}
+            exp_annotations:
+              summary: "Database CDB19_STBY has datafiles needing media recovery"
+              description: "V$RECOVER_FILE lists one or more datafiles that need media recovery on the primary, for 2 minutes. The data in them is not available until they are recovered. Check V$RECOVER_FILE (file, ERROR, CHANGE#) and the alert log; recover the file with RMAN or SQL*Plus RECOVER."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafileneedsrecovery
+
+  - name: "data failure: steady state (count 0 on the primary, no series from the standby) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.data_failure.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+
+  - name: "data failure: 14 open failures fire after 5 minutes (warning) and resolve when they are closed; 4m45s is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.data_failure.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 14x60 0x52'
+    alert_rule_test:
+      - eval_time: 4m45s
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      - eval_time: 7m30s
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 has open data failures"
+              description: "V$IR_FAILURE lists one or more failures with status OPEN on the primary, for 5 minutes. They stay open until repaired or closed. Check V$IR_FAILURE (description, priority, time detected) or RMAN LIST FAILURE, and the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafailureopen
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+
+  - name: "data failure: 4 minutes with an open failure is quiet (pins the 5 minute hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.data_failure.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x16 0x96'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      # the failure is open from 2m15s to 6m15s (axn is n+1 samples): a 4 minute hold fires at 6m15s, the 5 minute hold would need 7m15s
+      - eval_time: 6m15s
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      - eval_time: 5m30s
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+
+  - name: "data failure: one open failure is enough (threshold above 0)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.data_failure.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 7m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 has open data failures"
+              description: "V$IR_FAILURE lists one or more failures with status OPEN on the primary, for 5 minutes. They stay open until repaired or closed. Check V$IR_FAILURE (description, priority, time detected) or RMAN LIST FAILURE, and the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafailureopen
+
+  - name: "block corruption: steady state (0 on both databases) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+
+  - name: "block corruption: 1 block on the primary fires after 2 minutes (critical) and resolves when the row is gone; 2m45s is quiet and the standby stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x32 0x80'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: "Database CDB19 has corrupt blocks"
+              description: "V$DATABASE_BLOCK_CORRUPTION lists corrupt blocks on this database, for 2 minutes. The rows come from RMAN reads (backup, validate). Check the view (file, block, type), find the segment, and repair with RMAN RECOVER ... BLOCK or restore, from a backup or the standby."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockcorruption
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+
+  - name: "block corruption: a corrupt block on the standby fires for the standby (read on both roles, no role join)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x8 100x112'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+      - eval_time: 4m15s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, service.instance.id: CDB19_STBY, severity: critical}
+            exp_annotations:
+              summary: "Database CDB19_STBY has corrupt blocks"
+              description: "V$DATABASE_BLOCK_CORRUPTION lists corrupt blocks on this database, for 2 minutes. The rows come from RMAN reads (backup, validate). Check the view (file, block, type), find the segment, and repair with RMAN RECOVER ... BLOCK or restore, from a backup or the standby."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockcorruption
+
+  # The range window of last_over_time (30s) pins how fast a vanished series
+  # resolves: the Collector stops sending (a primary closed, a query that
+  # returns no row) and the alert has to resolve within a minute, not stay for
+  # the 5 minutes of the default lookback. Series: 0 for 2m, 1 for 7m30s (long
+  # enough for the 5 minute hold), then no samples. At 11m, 1m45s after the last
+  # sample, a [5m] window would still fire all three.
+  - name: "recovery signals: a vanished series resolves within a minute (pins the 30s window of the three alerts)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.recover_file.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x30 _x82'
+      - series: 'oracledb.data_failure.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x30 _x82'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x30 _x82'
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleDatafileNeedsRecovery
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleDataFailureOpen
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+
+  - name: "block corruption: 75 seconds with a corrupt block is quiet (pins the 2 minute hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x8 1x6 0x106'
+      - series: 'oracledb.block_corruption.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleBlockCorruption
+        exp_alerts: []
+
+  - name: "diag incident: steady state (age -1, none) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="none"}'
+        values: '-1x120'
+      - series: 'oracledb.diag_incident.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+
+  - name: "diag incident: an incident of 20 s age fires at the first collection with its error, no hold; it still fires at an age of 890 s and is quiet at 905 s"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-00600"}'
+        values: '-1x7 20+15x70'
+    alert_rule_test:
+      - eval_time: 1m45s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-00600, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-00600 20s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 16m30s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-00600, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-00600 14m 50s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 16m45s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+
+  - name: "diag incident: age 899 fires and age 900 is quiet (pins the 900 s window), age 0 fires (pins >= 0), -1 is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-00600"}'
+        values: '-1x3 0x3 -1x3 880+1x40'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-00600, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-00600 0s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 2m15s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+      - eval_time: 7m45s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-00600, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-00600 14m 59s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+
+  - name: "diag incident: an ORA-07445 incident fires with its own error label"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-07445"}'
+        values: '5+15x60 -1x60'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-07445, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-07445 1m 5s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+
+  - name: "diag incident: an incident that is 10 hours old when the Collector first reports it is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-00600"}'
+        values: '36000+15x120'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts: []
+
+  - name: "diag incident: a second incident of another error replaces the first series (only the new error fires)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-00600"}'
+        values: '20+15x20 _x100'
+      - series: 'oracledb.diag_incident.newest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.diag_incident.error="ORA-07445"}'
+        values: '_x20 20+15x100'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-00600, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-00600 1m 20s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+      - eval_time: 6m15s
+        groupname: oracledb-dg
+        alertname: OracleDiagIncidentNew
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.diag_incident.error: ORA-07445, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Database CDB19 recorded a diagnostic incident ORA-07445 1m 35s ago"
+              description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+
   # --- a target without a cluster (ADR 0006, decision 7) --------------------
   - name: a heartbeat without obenhub.cluster.name fires OracleClusterNameMissing after 5 m
     interval: 15s

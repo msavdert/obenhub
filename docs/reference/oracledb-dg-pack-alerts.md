@@ -294,6 +294,46 @@ The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGI
 (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
 ```
 
+## OracleDatafileNeedsRecovery
+
+V$RECOVER_FILE lists one or more datafiles that need media recovery on the primary, for 2 minutes. The data in them is not available until they are recovered. Check V$RECOVER_FILE (file, ERROR, CHANGE#) and the alert log; recover the file with RMAN or SQL*Plus RECOVER.
+
+**critical**, for 2m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.recover_file.count[30s])) > 0
+```
+
+## OracleDataFailureOpen
+
+V$IR_FAILURE lists one or more failures with status OPEN on the primary, for 5 minutes. They stay open until repaired or closed. Check V$IR_FAILURE (description, priority, time detected) or RMAN LIST FAILURE, and the alert log.
+
+**warning**, for 5m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.data_failure.count[30s])) > 0
+```
+
+## OracleBlockCorruption
+
+V$DATABASE_BLOCK_CORRUPTION lists corrupt blocks on this database, for 2 minutes. The rows come from RMAN reads (backup, validate). Check the view (file, block, type), find the segment, and repair with RMAN RECOVER ... BLOCK or restore, from a backup or the standby.
+
+**critical**, for 2m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.block_corruption.count[30s])) > 0
+```
+
+## OracleDiagIncidentNew
+
+A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log.
+
+**warning**, no hold time
+
+```text
+(last_over_time(oracledb.diag_incident.newest_age[30s]) >= 0) and (last_over_time(oracledb.diag_incident.newest_age[30s]) < 900)
+```
+
 ## OracleProcessesSaturation
 
 Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes.

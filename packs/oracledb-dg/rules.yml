@@ -655,6 +655,109 @@ groups:
           description: "The Data Guard primary is not in full FORCE LOGGING mode (V$DATABASE.FORCE_LOGGING is not YES: NO or a STANDBY NOLOGGING mode) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Check V$DATABASE.FORCE_LOGGING and run ALTER DATABASE FORCE LOGGING unless the pair intentionally runs without it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimaryforceloggingoff
 
+      # ADR 0010 tier 1, group 3: recovery and corruption signals (queries.yaml
+      # and queries-primary.yaml). Role handling: the recover-file and data
+      # failure queries return no row on a standby or on a database that is
+      # not open (a mounted standby shows its PDB$SEED datafiles and old
+      # redo-member failures on a healthy pair, read 2026-12-03; a promoted
+      # standby carries those failures, which the query skips when they
+      # predate the instance start, queries.yaml), so those two rules need no
+      # role join; the
+      # corruption count is read on both roles and fires on either, a corrupt
+      # block on a standby is a fault of that copy; the incident query is
+      # primary only (V$DIAG_INCIDENT fails on a mounted standby).
+      #
+      # Datafiles needing media recovery (V$RECOVER_FILE rows, oracledb.recover_file.count,
+      # primary only). Critical: the file is not usable until it is recovered
+      # (an offline datafile, or one restored and not yet recovered); the
+      # database may stay open when the file is not in SYSTEM, so this is not
+      # covered by OraclePrimaryNotOpenReadWrite. `for: 2m` (assumed, not
+      # tuned) lets a DBA's restore and RECOVER command, and a missed
+      # collection, pass. Unit test only; a scenario that takes a datafile
+      # of a lab tablespace offline (ALTER DATABASE DATAFILE ... OFFLINE needs
+      # recovery on ONLINE, unverified: not read) is a proposal, not built.
+      - alert: OracleDatafileNeedsRecovery
+        expr: max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.recover_file.count[30s])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Database {{ (index $labels "service.instance.id") }} has datafiles needing media recovery'
+          description: "V$RECOVER_FILE lists one or more datafiles that need media recovery on the primary, for 2 minutes. The data in them is not available until they are recovered. Check V$RECOVER_FILE (file, ERROR, CHANGE#) and the alert log; recover the file with RMAN or SQL*Plus RECOVER."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafileneedsrecovery
+
+      # Open data failures (V$IR_FAILURE rows with STATUS OPEN,
+      # oracledb.data_failure.count, primary only), the failures the Data
+      # Recovery Advisor lists. Warning: a failure is a fault found by the
+      # database (a lost redo log member, a corrupt file) that may or may not
+      # stop work; the critical consequences have their own alerts (datafile
+      # recovery, corruption, primary open mode). A failure stays OPEN until it is repaired or
+      # closed (the 14 rows on the lab standby date from 2026-11-30), so the
+      # alert does not clear by itself. `for: 5m` (assumed, not tuned): a
+      # failure is not a flap, the hold only skips a failure that the
+      # database closes itself after a re-check (unverified: not read).
+      # Unit test only, but see the corruption scenario, which is expected to
+      # create one (unverified: a lab run records it).
+      - alert: OracleDataFailureOpen
+        expr: max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.data_failure.count[30s])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Database {{ (index $labels "service.instance.id") }} has open data failures'
+          description: "V$IR_FAILURE lists one or more failures with status OPEN on the primary, for 5 minutes. They stay open until repaired or closed. Check V$IR_FAILURE (description, priority, time detected) or RMAN LIST FAILURE, and the alert log."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafailureopen
+
+      # Corrupt blocks (V$DATABASE_BLOCK_CORRUPTION, oracledb.block_corruption.count
+      # = blocks in the ranges, read on both roles). Critical: the data of
+      # those blocks is lost until they are repaired. The view is filled by
+      # RMAN reads, not by every read of a block (unverified: not read), so
+      # this alert is as current as the last RMAN backup or validate: the
+      # lab's archived log backup does not read datafiles, only the daily
+      # level backup does (lab/oracle/files/rman-backup.sh, assumption from the
+      # backup pack, not re-read). Rows leave when the blocks are repaired
+      # (unverified), so the alert is a state. `for: 2m` (assumed, not tuned):
+      # a corruption is no flap; the hold bridges a missed collection.
+      # Standby: fires too; no auto block media recovery in the lab (the
+      # standby is MOUNTED, not open for read, so no Active Data Guard).
+      # Scenario: primary-corrupt-block (lab/oracle, not in suite.txt until reviewed).
+      - alert: OracleBlockCorruption
+        expr: max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.block_corruption.count[30s])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Database {{ (index $labels "service.instance.id") }} has corrupt blocks'
+          description: "V$DATABASE_BLOCK_CORRUPTION lists corrupt blocks on this database, for 2 minutes. The rows come from RMAN reads (backup, validate). Check the view (file, block, type), find the segment, and repair with RMAN RECOVER ... BLOCK or restore, from a backup or the standby."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockcorruption
+
+      # New diagnostic incident (oracledb.diag_incident.newest_age,
+      # V$DIAG_INCIDENT, primary only): ORA-00600, ORA-07445 and the other
+      # errors that make the database write an incident. An event, as
+      # OracleInstanceRestarted is: it fires from the first collection after
+      # the incident and resolves 15 minutes after it by itself, no `for`;
+      # an incident that the Collector did not see (down at the time) is
+      # still seen while it is under 15 minutes old. Warning: an incident
+      # is one failed call, the instance normally goes on. 900 s:
+      # assumed, not tuned; long enough to outlast a missed collection and to
+      # be seen by an operator, short enough not to hide the next incident.
+      # The receiver that reads it stays pointed at the VM that was primary
+      # when the Collector started (queries-primary.yaml), so after a
+      # failover the series ends until the Collector is restarted. -1 is no
+      # incident. The
+      # error of the incident is the label oracledb.diag_incident.error.
+      # Unit test only: no safe trigger is known (a synthetic ORA-00600 line
+      # in the alert log creates no incident, reasoning, and OracleInternalError
+      # covers the log line).
+      - alert: OracleDiagIncidentNew
+        expr: (last_over_time(oracledb.diag_incident.newest_age[30s]) >= 0) and (last_over_time(oracledb.diag_incident.newest_age[30s]) < 900)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Database {{ (index $labels "service.instance.id") }} recorded a diagnostic incident {{ (index $labels "oracledb.diag_incident.error") }} {{ $value | humanizeDuration }} ago'
+          description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
+
       # Instance process slots in use against the PROCESSES parameter:
       # oracledb.processes.usage / oracledb.processes.limit from the oracledb
       # receiver (V$RESOURCE_LIMIT, 30s collection, account C##OBENHUB_MON;

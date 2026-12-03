@@ -229,6 +229,24 @@ Seen in the lab:
 
 - oracle: `primary-no-force-logging` (suite `oracle-20261203T170916Z-863e42c`)
 
+## OracleBlockCorruption
+
+`V$DATABASE_BLOCK_CORRUPTION` lists corrupt blocks (`oracledb.block_corruption.count`, the blocks in its ranges) on a primary or a standby for 2 minutes. The rows come from RMAN reads (backup, `VALIDATE`), so the alert is as current as the last such read (unverified: which other operations fill the view). Reference: [OracleBlockCorruption](../reference/oracledb-dg-pack-alerts.md#oracleblockcorruption).
+
+Look first: On the database that fires.
+
+```sql
+SELECT file#, block#, blocks, corruption_type FROM v$database_block_corruption;
+```
+
+Columns and the `CORRUPTION_TYPE` values are from the Oracle Database 19c Database Reference, `V$DATABASE_BLOCK_CORRUPTION`. The segment that owns a block is found with `DBA_EXTENTS` (file id, block between `block_id` and `block_id + blocks - 1`); repair with RMAN `RECOVER CORRUPTION LIST` or `RECOVER DATAFILE ... BLOCK ...` from a backup (unverified for this lab: not run). Automatic block media recovery from the standby needs a standby that is open (Active Data Guard); the lab standby is mounted, so it does not repair here (reasoning).
+
+Do not: drop the object to clear the alert before the cause (storage) is known, and do not run `RECOVER` on a datafile of the primary without a backup you have tested.
+
+Seen in the lab:
+
+- oracle: `primary-corrupt-block` (design only: not run, not in a suite; assumption: listed here after its first run)
+
 ## OracleProcessesSaturation
 
 Process slots in use are above 85 % of the `PROCESSES` parameter (critical at 95 %); at the limit a new dedicated server process cannot start. Reference: [OracleProcessesSaturation](../reference/oracledb-dg-pack-alerts.md#oracleprocessessaturation).

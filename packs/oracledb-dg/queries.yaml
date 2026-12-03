@@ -50,6 +50,70 @@
   metrics:
     - {metric_name: oracledb.archivelog.enabled, value_column: archivelog, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when V$DATABASE.LOG_MODE is ARCHIVELOG, 0 for NOARCHIVELOG and MANUAL"}
     - {metric_name: oracledb.force_logging.enabled, value_column: force_logging, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when V$DATABASE.FORCE_LOGGING is YES, 0 for any other value (NO or a STANDBY NOLOGGING mode)"}
+# Datafiles needing recovery and open data failures (ADR 0010 tier 1, group
+# 3). Sources: Oracle Database 19c Database Reference, V$RECOVER_FILE ("the
+# status of files needing media recovery", one row per file, CON_ID the
+# container; https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-RECOVER_FILE.html,
+# read 2026-12-03). V$IR_FAILURE has no page in the 19c Database Reference
+# (the URL answers 404, 2026-12-03); its columns were read from the lab
+# (FAILURE_ID, PARENT_ID, CHILD_COUNT, CLASS_NAME, TIME_DETECTED, MODIFIED,
+# DESCRIPTION, IMPACTS, PRIORITY, STATUS, CON_ID) and STATUS OPEN on every row
+# seen. That CLOSED is the other value, and that PRIORITY is CRITICAL, HIGH or
+# LOW, is unverified (from memory of the Data Recovery Advisor, not read). The
+# failures were recorded without an RMAN or Data Recovery Advisor command of
+# ours: the lab standby holds 14 OPEN rows from 2026-11-30 (online redo log
+# members and groups unavailable, class PERSISTENT_DATA, priority HIGH),
+# found by the database itself (read 2026-12-03).
+# Primary only, in the SQL: the mounted standby serves both views, and there
+# V$RECOVER_FILE lists the three PDB$SEED datafiles (CON_ID 2, ONLINE_STATUS
+# ONLINE, no ERROR) and V$IR_FAILURE the 14 rows above, with the standby
+# working normally (read 2026-12-03). A count read there would fire on a
+# healthy pair, so a standby returns no row (as the backup pack does) and the
+# rules need no role join; after a failover the new primary reports. The role
+# alone is not enough: a promoted standby carries the 14 old OPEN rows and an
+# old primary that was started to MOUNT still reads role PRIMARY, so the row
+# is returned only for a database that is PRIMARY and open (OPEN_MODE READ
+# WRITE or READ ONLY, LIKE 'READ %'), and failures are counted only when
+# TIME_DETECTED is later than V$INSTANCE.STARTUP_TIME. ASSUMPTION: that a
+# failure detected before the instance started belongs to an earlier life of
+# the database (the old primary's, on a promoted standby) is reasoning; no
+# Oracle 19c Database Reference text that says so was read, V$IR_FAILURE has
+# no page there (above), and the datatype of TIME_DETECTED (DATE or
+# TIMESTAMP) is unverified. A promoted standby that was not restarted and
+# detects a failure of its own after the promotion is counted, which is the
+# intent. Both
+# readable by SYSDG without a grant on 19.33, primary and standby (read
+# 2026-12-03). Neither view is a Diagnostics or Tuning Pack view (ADR 0010,
+# Context: the licence text names only V$ACTIVE_SESSION_HISTORY,
+# V$SQL_MONITOR and V$SQL_PLAN_MONITOR).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      (SELECT COUNT(*) FROM v$recover_file) AS "recover_files",
+      (SELECT COUNT(*) FROM v$ir_failure f
+        WHERE f.status = 'OPEN' AND f.time_detected > (SELECT i.startup_time FROM v$instance i)) AS "open_failures"
+    FROM v$database d
+    WHERE d.database_role = 'PRIMARY' AND d.open_mode LIKE 'READ %'
+  metrics:
+    - {metric_name: oracledb.recover_file.count, value_column: recover_files, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{file}", description: "Datafiles needing media recovery (rows of V$RECOVER_FILE, all containers), primary only"}
+    - {metric_name: oracledb.data_failure.count, value_column: open_failures, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{failure}", description: "Data failures with status OPEN (rows of V$IR_FAILURE, all containers), primary only"}
+# Corrupt blocks known to the controlfile (V$DATABASE_BLOCK_CORRUPTION,
+# "database blocks that were corrupted after the last backup"; BLOCKS is the
+# number of corrupt blocks in a row's range starting at BLOCK#; 19c Database
+# Reference, read 2026-12-03). Which operations fill it is not in that page:
+# the lab run of the corruption scenario records it (unverified until then;
+# from memory, RMAN BACKUP, VALIDATE and RECOVER ... CORRUPTION LIST). Rows
+# leave it when the blocks are repaired (unverified: not read). Read on both
+# roles: a corrupt block on a standby is a fault of that copy, and the view
+# returned 0 rows on both lab databases (read 2026-12-03). The sum, not the
+# row count, so a range of 100 blocks is 100.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      (SELECT NVL(SUM(blocks), 0) FROM v$database_block_corruption) AS "corrupt_blocks"
+    FROM v$database d
+  metrics:
+    - {metric_name: oracledb.block_corruption.count, value_column: corrupt_blocks, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{block}", description: "Blocks in the ranges of V$DATABASE_BLOCK_CORRUPTION (all containers), 0 when none"}
 # Instance uptime and login restriction (ADR 0010 tier 1, group 1). V$INSTANCE
 # is readable on a mounted standby (SYSDG, assumed; checked on the lab, see
 # lab/oracle/scenarios/standby-restart.sh). The uptime is computed in the
