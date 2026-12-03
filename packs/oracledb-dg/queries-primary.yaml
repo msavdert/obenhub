@@ -75,3 +75,42 @@
     FROM v$database d
   metrics:
     - {metric_name: oracledb.lock.oldest_wait_age, value_column: oldest_wait_age, attribute_columns: ["oracledb.database.unique_name"], value_type: double, data_type: gauge, unit: s, description: "Longest current wait of a session for a lock held by another session (V$SESSION, wait class Application, all containers), 0 when none"}
+# Diagnostic incidents (ADR 0010 tier 1, group 3): V$DIAG_INCIDENT, "incident
+# records present in the Automatic Diagnostic Repository (ADR) for the current
+# container (PDB)"; CREATE_TIME is TIMESTAMP(9) WITH TIME ZONE, ERROR_FACILITY
+# and ERROR_NUMBER name the error (19c Database Reference, read 2026-12-03).
+# From the CDB root this is the root's incidents; whether the incidents of a
+# PDB show there is unverified (the page says the current container). An
+# ORA-00600 or ORA-07445 creates an incident (unverified: not read; the lab's
+# alert-log-internal-error writes only a log line and creates none, and the
+# view held 0 rows on the lab primary on 2026-12-03). It is in this file
+# because a mounted standby answers it with ORA-01219 (read 2026-12-03, as
+# for DBA_USERS above); SYSDG reads it on the open primary without a grant.
+# Not a pack view (ADR 0010, Context).
+# Why an age and not a count to alert on: a count falls when ADR purges old
+# incidents, so a rise cannot be told from a purge plus a new incident in the
+# same window; the age of the newest incident is computed in the database, so
+# no clock of the Collector or the backend is involved, and it is stateless,
+# as oracledb.instance.age is. -1 when there is no incident (a value
+# the sql_query receiver can carry; a NULL is not relied on). The count is
+# kept for the dashboard. Incident status is not filtered: a closed or purged
+# incident still happened. The error of the newest incident is a label
+# (ORA-00600, ORA-07445, ...) so that a rule names it; its series changes with the
+# newest incident, as oracledb.user.status does. A NULL error number reads 00000, a NULL facility
+# unknown, and a number of six digits or more is not truncated (the
+# expression was not run against the lab database: unverified until the
+# collector loads it).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      (SELECT COUNT(*) FROM v$diag_incident) AS "incidents",
+      NVL((SELECT EXTRACT(DAY FROM a.age) * 86400 + EXTRACT(HOUR FROM a.age) * 3600
+          + EXTRACT(MINUTE FROM a.age) * 60 + TRUNC(EXTRACT(SECOND FROM a.age))
+        FROM (SELECT SYSTIMESTAMP - MAX(create_time) AS age FROM v$diag_incident) a), -1) AS "newest_age",
+      NVL((SELECT MAX(e.error) KEEP (DENSE_RANK LAST ORDER BY e.create_time)
+        FROM (SELECT create_time, NVL(error_facility, 'unknown') || '-' || CASE WHEN NVL(error_number, 0) < 100000 THEN TO_CHAR(NVL(error_number, 0), 'FM00000') ELSE TO_CHAR(error_number) END AS error
+          FROM v$diag_incident) e), 'none') AS "oracledb.diag_incident.error"
+    FROM v$database d
+  metrics:
+    - {metric_name: oracledb.diag_incident.count, value_column: incidents, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{incident}", description: "Rows of V$DIAG_INCIDENT (diagnostic incidents of the root container still in the ADR), primary only"}
+    - {metric_name: oracledb.diag_incident.newest_age, value_column: newest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.diag_incident.error"], value_type: int, data_type: gauge, unit: s, description: "Seconds since the newest row of V$DIAG_INCIDENT was created, -1 when there is none; the label is its ERROR_FACILITY-ERROR_NUMBER, none when there is no incident"}
