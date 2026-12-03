@@ -227,7 +227,7 @@ Related, `OraclePrimaryArchivelogOff` (critical, same `for`): the primary's `LOG
 
 Seen in the lab:
 
-- oracle: `primary-no-force-logging` (no suite yet; assumption: listed here after the targeted suite)
+- oracle: `primary-no-force-logging` (suite `oracle-20261203T170916Z-863e42c`)
 
 ## OracleProcessesSaturation
 
