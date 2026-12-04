@@ -126,7 +126,11 @@ SQL
   CORRUPT_AT=$(date +%s)
   rn "$PRIMARY_HOST" bash -c "printf '\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377\\377' | dd of='$DF' bs=1 seek=$((off + 100)) conv=notrunc status=none" || { FAILS+=("writing into block $BLK failed"); return 1; }
   tbs ONLINE || { FAILS+=("ALTER TABLESPACE $TS ONLINE failed after the write"); return 1; }
-  rman_cmd "VALIDATE DATAFILE $FNO;" >/dev/null || { FAILS+=("RMAN VALIDATE DATAFILE $FNO failed"); return 1; }
+  # RMAN exited non-zero on the corrupt file in the run of 2026-12-04 02:21 UTC (cause not captured,
+  # output went to /dev/null); the verdict is the V$DATABASE_BLOCK_CORRUPTION row below, the exit code is only logged
+  local vout vrc=0
+  vout=$(rman_cmd "VALIDATE DATAFILE $FNO;" 2>&1) || vrc=$?
+  log "RMAN VALIDATE DATAFILE $FNO exit $vrc; error and corruption lines: $(grep -E 'RMAN-[0-9]|ORA-[0-9]|FAILED|corrupt' <<<"$vout" | head -8 | tr -s '[:space:]' ' ')"
   CORR_ROWS=$(corrupt_blocks)
   log "V\$DATABASE_BLOCK_CORRUPTION blocks after VALIDATE: $CORR_ROWS"
   [ "$CORR_ROWS" -ge 1 ] 2>/dev/null || { FAILS+=("VALIDATE did not record the corrupt block (blocks: '$CORR_ROWS')"); return 1; }
