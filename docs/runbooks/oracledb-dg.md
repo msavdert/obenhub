@@ -245,7 +245,7 @@ Do not: drop the object to clear the alert before the cause (storage) is known, 
 
 Seen in the lab:
 
-- oracle: `primary-corrupt-block` (design only: not run, not in a suite; assumption: listed here after its first run)
+- oracle: `primary-corrupt-block` (run started `2026-12-04T02:40:18.812Z`, no suite): `RMAN VALIDATE DATAFILE` exits 5 and prints `validate found one or more corrupt blocks`, `V$DATABASE_BLOCK_CORRUPTION` holds 1 block, the alert fires 188 s after the write and resolves 85 s after the revert; the same VALIDATE opens 2 data failures (`V$IR_FAILURE`) and no ADR incident.
 
 ## OracleProcessesSaturation
 
