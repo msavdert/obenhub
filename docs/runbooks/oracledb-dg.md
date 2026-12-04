@@ -266,7 +266,7 @@ Do not: set `PASSWORD_LIFE_TIME UNLIMITED` on the `DEFAULT` profile to silence t
 
 Seen in the lab:
 
-- oracle: `account-expiring` (trial runs only, 2026-12-04, not in `runs.jsonl`; assumption: listed here after its first suite run)
+- oracle: `account-expiring` (suite `oracle-20261204T051638Z-ffb81eb`; detected 662.1 s after the inject, the 10 minute hold included)
 
 ## OracleApplicationAccountNotOpen
 
@@ -280,13 +280,13 @@ FROM cdb_users u JOIN v$containers c ON c.con_id = u.con_id
 WHERE u.oracle_maintained = 'N' AND u.account_status <> 'OPEN';
 ```
 
-For a lockout, find the source of the failed logins (the listener log and the application's connection settings) before unlocking; `ALTER USER ... ACCOUNT UNLOCK` clears `LOCKED`, and `LOCKED(TIMED)` clears by itself when `PASSWORD_LOCK_TIME` elapses (Database Reference). In the lab two failed logins (ORA-01017 each) against `FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1` gave `LOCKED(TIMED)` with `LOCK_DATE` set (CDB19 19.33, scenario `account-locked`, trial run 2026-12-04 before its suite).
+For a lockout, find the source of the failed logins (the listener log and the application's connection settings) before unlocking; `ALTER USER ... ACCOUNT UNLOCK` clears `LOCKED`, and `LOCKED(TIMED)` clears by itself when `PASSWORD_LOCK_TIME` elapses (Database Reference). In the lab two failed logins (ORA-01017 each) against `FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1` gave `LOCKED(TIMED)` with `LOCK_DATE` set (CDB19 19.33, scenario `account-locked`, trial run 2026-12-04 and suite `oracle-20261204T051638Z-ffb81eb`).
 
 Do not: unlock the account before the source of the failed logins is stopped, it is locked again within the same attempts.
 
 Seen in the lab:
 
-- oracle: `account-locked` (trial run only, 2026-12-04, not in `runs.jsonl`; assumption: listed here after its first suite run)
+- oracle: `account-locked` (suite `oracle-20261204T051638Z-ffb81eb`; `LOCKED(TIMED)` after two ORA-01017 logins, detected 358.1 s after the inject)
 
 ## OracleProcessesSaturation
 
