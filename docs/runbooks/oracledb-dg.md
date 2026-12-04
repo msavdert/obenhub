@@ -332,7 +332,7 @@ In this lab `TRANSACTIONS` and `DML_LOCKS` are `UNLIMITED` (`V$RESOURCE_LIMIT`, 
 
 Seen in the lab:
 
-- oracle: `enqueue-locks-exhausted` (trial run 2026-12-04 from a worktree, no suite, not in `runs.jsonl`): 5827 `DBMS_LOCK` locks taken in 11 s moved `enqueue_locks` from 52 to 5878 of 6060 and `enqueue_resources` from 38 to 5865; the critical alert (`resource=enqueue_locks`, no other resource) was delivered 136.6 s after the inject and resolved 103.4 s after the revert; the `sessions`, `transactions` and `dml_locks` branches are unit tests only
+- oracle: `enqueue-locks-exhausted` (suite `oracle-20261204T175409Z-2e8777e`): 5829 `DBMS_LOCK` locks taken in 4 s moved `enqueue_locks` from 50 to 5879 of 6060 and `enqueue_resources` from 37 to 5866; the critical alert (`resource=enqueue_locks`, no other resource) was detected 138.8 s after the inject and resolved 117.6 s after the revert; the `sessions`, `transactions` and `dml_locks` branches are unit tests only
 
 ## OracleTablespaceUsageHigh
 
