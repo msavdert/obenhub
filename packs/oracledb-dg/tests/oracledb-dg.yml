@@ -3288,6 +3288,326 @@ tests:
               description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
+  # OracleResourceLimitSaturation. oracledb.{sessions,transactions,enqueue_locks,
+  # dml_locks}.usage and .limit come from the oracledb receiver (30s
+  # collection). Lab values (read 2026-12-04): sessions 63 of 504, transactions
+  # 0 of -1, enqueue_locks 50 of 6060, dml_locks 0 of -1 (UNLIMITED is -1 after
+  # the receiver, scraper.go v0.164.0 and v0.166.0). Only enqueue_locks is reached by a lab
+  # scenario; the sessions, transactions and dml_locks cases are unit tests
+  # only. Labels are reduced to the ones the rule keeps. The window of the rule
+  # is 90s, three points of 30s; the resource is a label of the alert.
+
+  - name: "resources: a healthy instance (lab values, two unlimited) is quiet"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '63x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '504x40'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '0x40'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '50x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x40'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '0x40'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+    alert_rule_test:
+      - eval_time: 19m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+
+  # All four resources at the limit from the start: the critical tier is up once the window of 90s holds three points (1m).
+  - name: "resources: each of the four at its limit fires critical with its resource label"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '504x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '504x40'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '554x40'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '554x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x40'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '2216x40'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '2216x40'
+    alert_rule_test:
+      - eval_time: 45s
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: dml_locks, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its dml_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: sessions, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its sessions limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: transactions, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its transactions limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+  # 0.90 of each limit: warning for each resource, never critical.
+  - name: "resources: each of the four at 0.90 fires warning with its resource label"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '450x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '500x40'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '900x40'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '1000x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '5454x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x40'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '1800x40'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '2000x40'
+    alert_rule_test:
+      - eval_time: 45s
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: dml_locks, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses more than 85% of its dml_locks limit'
+              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses more than 85% of its enqueue_locks limit'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: sessions, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses more than 85% of its sessions limit'
+              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: transactions, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses more than 85% of its transactions limit'
+              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+  # UNLIMITED is a limit of -1 after the receiver; a limit of 0 is treated alike. Usage far above any real ratio must not fire.
+  - name: "resources: an UNLIMITED (-1) or zero limit never fires, whatever the usage"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '5000x40'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '5000x40'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="zero"}'
+        values: '100x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="zero"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+
+  # 851/1000 is warning, 850/1000 = 0.85 exactly is neither tier, 949/1000 is warning, 950/1000 = 0.95 exactly belongs to critical, one resource per instance.
+  - name: "resources: tier boundaries, 0.85 stays quiet, above it warning, 0.95 is critical"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="a-850"}'
+        values: '850x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="a-850"}'
+        values: '1000x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="b-851"}'
+        values: '851x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="b-851"}'
+        values: '1000x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="c-949"}'
+        values: '949x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="c-949"}'
+        values: '1000x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="d-950"}'
+        values: '950x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="d-950"}'
+        values: '1000x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: b-851, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance b-851 uses more than 85% of its enqueue_locks limit'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: c-949, severity: warning}
+            exp_annotations:
+              summary: 'Oracle instance c-949 uses more than 85% of its enqueue_locks limit'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: d-950, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance d-950 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+  - name: "resources: one collection at the limit does not fire"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '50x5 6060 50x38'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x44'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+
+  # enqueue_locks at the limit from 2m30 to 6m45 (usage 6060 of 6060, then back to 50): critical from 4m, gone from 8m.
+  - name: "resources: enqueue_locks reaches the limit and is released, critical fires and resolves"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '50x5 6060x9 50x30'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x44'
+    alert_rule_test:
+      - eval_time: 3m45s
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+      - eval_time: 7m45s
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+
+  - name: "resources: only the resource at the limit fires, the others of the instance stay quiet"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '63x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '504x40'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6000x40'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x40'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '0x40'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '0x40'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '-1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+  # Two series of one instance (an extra label, as a second Collector or a changed oracle.db.role
+  # would add): the max by side keeps the one at the limit, so the alert fires; a min by would read 50.
+  - name: "resources: two usage series of one instance, the higher one counts"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracle.db.role="PRIMARY"}'
+        values: '6060x20'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracle.db.role="PHYSICAL STANDBY"}'
+        values: '50x20'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19"}'
+        values: '6060x20'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
+
+            exp_annotations:
+              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+  - name: "resources: an instance with no limit series, or no usage series, is quiet"
+    interval: 30s
+    input_series:
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="only-usage"}'
+        values: '504x40'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="only-limit"}'
+        values: '504x40'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleResourceLimitSaturation
+        exp_alerts: []
+
   # OracleTablespaceUsageHigh. oracledb.tablespace_size.* come from the
   # oracledb receiver (30s collection), in bytes; the lab Collector adds
   # oracle.db.pdb (CDB$ROOT for the root). Labels are reduced to the ones the

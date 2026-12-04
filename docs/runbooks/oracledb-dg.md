@@ -304,6 +304,36 @@ Seen in the lab:
 
 - oracle: `processes-exhausted` (suite `oracle-20261119T153131Z-4ac9423`)
 
+## OracleResourceLimitSaturation
+
+One of four `V$RESOURCE_LIMIT` resources, named by the `resource` label (`sessions`, `transactions`, `enqueue_locks`, `dml_locks`), is above 85 % of its limit (critical at 95 %). A resource whose limit is `UNLIMITED` never fires; `PROCESSES` has its own alert, [OracleProcessesSaturation](#oracleprocessessaturation). At the limit the next request for the resource fails: `ORA-00018` (sessions), `ORA-01574` (transactions), `ORA-00053` (enqueue locks), `ORA-00055` (DML locks); the texts are those of `$ORACLE_HOME/rdbms/mesg/oraus.msg` of 19.33 on the lab, and that `ORA-00053` is the error of the `enqueue_locks` row is inferred from the names, not seen. Reference: [OracleResourceLimitSaturation](../reference/oracledb-dg-pack-alerts.md#oracleresourcelimitsaturation).
+
+Look first: On the primary, from the root.
+
+```sql
+SELECT resource_name, current_utilization, max_utilization, limit_value
+FROM v$resource_limit
+WHERE resource_name IN ('sessions', 'transactions', 'enqueue_locks', 'dml_locks');
+
+SELECT NVL(machine, 'unknown') AS machine,
+       CASE WHEN type = 'BACKGROUND' THEN '(background)' ELSE NVL(program, 'unknown') END AS program,
+       type, COUNT(*) AS sessions
+FROM v$session
+GROUP BY NVL(machine, 'unknown'),
+         CASE WHEN type = 'BACKGROUND' THEN '(background)' ELSE NVL(program, 'unknown') END, type
+ORDER BY sessions DESC FETCH FIRST 10 ROWS ONLY;
+```
+
+The first query is the alert's source (the stock oracledb receiver, not a pack query). The second groups as the pack's `oracledb.session.count` does (`packs/oracledb-dg/queries-primary.yaml`, top 10 by session count, background sessions one row per machine; the pack breaks ties by machine, program and type). A client that is not among the ten has no series, so a missing series is not a zero count. For `enqueue_locks`, `V$LOCK` names the lock types and holders (`SELECT type, COUNT(*) FROM v$lock GROUP BY type ORDER BY 2 DESC`); the lab scenario holds `UL` locks (`DBMS_LOCK`).
+
+Do not: raise `SESSIONS`, `TRANSACTIONS`, `DML_LOCKS` or `ENQUEUES` before the holder is named; they size memory structures, some need a restart, and a leaking client fills the larger limit too. Do not read a lock on a table as an enqueue lock: a table lock (`TM`) counts in `dml_locks`, not in `enqueue_locks` (measured on the lab, 500 locked tables moved `dml_locks` by 500 and `enqueue_locks` by 1).
+
+In this lab `TRANSACTIONS` and `DML_LOCKS` are `UNLIMITED` (`V$RESOURCE_LIMIT`, read 2026-12-04; the receiver reports the limit as -1, `scraper.go` at v0.164.0 and v0.166.0) and `SESSIONS` (504) cannot be reached with dedicated servers before `PROCESSES` (320), so the `sessions`, `transactions` and `dml_locks` branches are unit tests only. Only `enqueue_locks` (limit 6060) has a scenario.
+
+Seen in the lab:
+
+- oracle: `enqueue-locks-exhausted` (trial run 2026-12-04 from a worktree, no suite, not in `runs.jsonl`): 5827 `DBMS_LOCK` locks taken in 11 s moved `enqueue_locks` from 52 to 5878 of 6060 and `enqueue_resources` from 38 to 5865; the critical alert (`resource=enqueue_locks`, no other resource) was delivered 136.6 s after the inject and resolved 103.4 s after the revert; the `sessions`, `transactions` and `dml_locks` branches are unit tests only
+
 ## OracleTablespaceUsageHigh
 
 A tablespace is above 85 % of its limit (critical at 95 %). Reference: [OracleTablespaceUsageHigh](../reference/oracledb-dg-pack-alerts.md#oracletablespaceusagehigh).

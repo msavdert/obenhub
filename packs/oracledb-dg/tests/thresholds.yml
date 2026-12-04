@@ -44,6 +44,34 @@ tests:
         values: '951x160'
       - series: 'oracledb.processes.limit{obenhub.cluster.name="c1",service.instance.id="oracleprocessessaturation-c-hi"}'
         values: '1000x160'
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-hi"}'
+        values: '851x160'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-hi"}'
+        values: '1000x160'
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-lo"}'
+        values: '850x160'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-lo"}'
+        values: '1000x160'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-top"}'
+        values: '949x160'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-top"}'
+        values: '1000x160'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-lo"}'
+        values: '950x160'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-lo"}'
+        values: '1000x160'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-hi"}'
+        values: '951x160'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-hi"}'
+        values: '1000x160'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-unlimited"}'
+        values: '1000x160'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-unlimited"}'
+        values: '-1x160'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-zero-limit"}'
+        values: '1000x160'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-zero-limit"}'
+        values: '0x160'
       - series: 'oracledb.tablespace_size.usage{obenhub.cluster.name="c1",service.instance.id="oracletablespaceusagehigh-w-hi",tablespace_name="USERS",oracle.db.pdb="PDB19"}'
         values: '851x160'
       - series: 'oracledb.tablespace_size.limit{obenhub.cluster.name="c1",service.instance.id="oracletablespaceusagehigh-w-hi",tablespace_name="USERS",oracle.db.pdb="PDB19"}'
@@ -90,6 +118,17 @@ tests:
           - labels: 'ALERTS{alertname="OracleProcessesSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="oracleprocessessaturation-c-lo", severity="critical"}'
             value: 1
           - labels: 'ALERTS{alertname="OracleProcessesSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="oracleprocessessaturation-c-hi", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceLimitSaturation", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="sessions", service.instance.id="oracleresourcelimitsaturation-w-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="enqueue_locks", service.instance.id="oracleresourcelimitsaturation-w-top", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="dml_locks", service.instance.id="oracleresourcelimitsaturation-c-lo", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="transactions", service.instance.id="oracleresourcelimitsaturation-c-hi", severity="critical"}'
             value: 1
       - expr: ALERTS{alertname="OracleTablespaceUsageHigh", alertstate="firing"}
         eval_time: 10m
@@ -148,6 +187,26 @@ tests:
         values: '0.91x160'
       - series: 'obenhub.oracledb.tablespace_ratio.limit{severity="critical"}'
         values: '0.985x160'
+      - series: 'obenhub.oracledb.resource_ratio.limit{severity="warning"}'
+        values: '0.91x160'
+      - series: 'obenhub.oracledb.resource_ratio.limit{severity="critical"}'
+        values: '0.985x160'
+      - series: 'oracledb.sessions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-mid"}'
+        values: '900x160'
+      - series: 'oracledb.sessions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-mid"}'
+        values: '1000x160'
+      - series: 'oracledb.enqueue_locks.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-top"}'
+        values: '920x160'
+      - series: 'oracledb.enqueue_locks.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-w-top"}'
+        values: '1000x160'
+      - series: 'oracledb.dml_locks.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-mid"}'
+        values: '980x160'
+      - series: 'oracledb.dml_locks.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-mid"}'
+        values: '1000x160'
+      - series: 'oracledb.transactions.usage{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-top"}'
+        values: '990x160'
+      - series: 'oracledb.transactions.limit{obenhub.cluster.name="c1",service.instance.id="oracleresourcelimitsaturation-c-top"}'
+        values: '1000x160'
       - series: 'oracledb.tablespace_size.usage{obenhub.cluster.name="c1",service.instance.id="oracletablespaceusagehigh-w-mid",tablespace_name="USERS",oracle.db.pdb="PDB19"}'
         values: '900x160'
       - series: 'oracledb.tablespace_size.limit{obenhub.cluster.name="c1",service.instance.id="oracletablespaceusagehigh-w-mid",tablespace_name="USERS",oracle.db.pdb="PDB19"}'
@@ -188,6 +247,15 @@ tests:
           - labels: 'ALERTS{alertname="OracleProcessesSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="oracleprocessessaturation-c-mid", severity="warning"}'
             value: 1
           - labels: 'ALERTS{alertname="OracleProcessesSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="oracleprocessessaturation-c-top", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceLimitSaturation", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="enqueue_locks", service.instance.id="oracleresourcelimitsaturation-w-top", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="dml_locks", service.instance.id="oracleresourcelimitsaturation-c-mid", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceLimitSaturation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", resource="transactions", service.instance.id="oracleresourcelimitsaturation-c-top", severity="critical"}'
             value: 1
       - expr: ALERTS{alertname="OracleTablespaceUsageHigh", alertstate="firing"}
         eval_time: 10m

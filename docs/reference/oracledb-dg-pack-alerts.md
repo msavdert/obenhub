@@ -12,6 +12,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleStandbyDataStale | `obenhub.oracledb.standby_data_age.limit` |  | 300 | `s` | above the limit |
 | OracleProcessesSaturation | `obenhub.oracledb.processes_ratio.limit` | `severity="warning"` | 0.85 | `1` | above the limit |
 | OracleProcessesSaturation | `obenhub.oracledb.processes_ratio.limit` | `severity="critical"` | 0.95 | `1` | at or above the limit |
+| OracleResourceLimitSaturation | `obenhub.oracledb.resource_ratio.limit` | `severity="warning"` | 0.85 | `1` | above the limit |
+| OracleResourceLimitSaturation | `obenhub.oracledb.resource_ratio.limit` | `severity="critical"` | 0.95 | `1` | at or above the limit |
 | OracleTablespaceUsageHigh | `obenhub.oracledb.tablespace_ratio.limit` | `severity="warning"` | 0.85 | `1` | above the limit |
 | OracleTablespaceUsageHigh | `obenhub.oracledb.tablespace_ratio.limit` | `severity="critical"` | 0.95 | `1` | at or above the limit |
 | OracleBlockedSessions | `obenhub.oracledb.lock_wait_age.limit` |  | 120 | `s` | above the limit |
@@ -387,6 +389,50 @@ WITH (
   n = count_over_time(r[90s:30s])
 )
 (x >= on() group_left() (obenhub.oracledb.processes_ratio.limit{severity="critical"} or on() vector(0.95)))
+  and (n >= 3)
+```
+
+## OracleResourceLimitSaturation
+
+A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.
+
+**warning**, no hold time
+
+```text
+WITH (
+  ratio(u, l) = max by (service.instance.id, obenhub.cluster.name) (u)
+    / on(service.instance.id, obenhub.cluster.name)
+  (max by (service.instance.id, obenhub.cluster.name) (l) > 0),
+  r = label_set(ratio(oracledb.sessions.usage, oracledb.sessions.limit), "resource", "sessions")
+    or label_set(ratio(oracledb.transactions.usage, oracledb.transactions.limit), "resource", "transactions")
+    or label_set(ratio(oracledb.enqueue_locks.usage, oracledb.enqueue_locks.limit), "resource", "enqueue_locks")
+    or label_set(ratio(oracledb.dml_locks.usage, oracledb.dml_locks.limit), "resource", "dml_locks"),
+  x = min_over_time(r[90s:30s]),
+  n = count_over_time(r[90s:30s])
+)
+(
+  (x > on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="warning"} or on() vector(0.85)))
+    unless
+  (x >= on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="critical"} or on() vector(0.95)))
+)
+  and (n >= 3)
+```
+
+**critical**, no hold time
+
+```text
+WITH (
+  ratio(u, l) = max by (service.instance.id, obenhub.cluster.name) (u)
+    / on(service.instance.id, obenhub.cluster.name)
+  (max by (service.instance.id, obenhub.cluster.name) (l) > 0),
+  r = label_set(ratio(oracledb.sessions.usage, oracledb.sessions.limit), "resource", "sessions")
+    or label_set(ratio(oracledb.transactions.usage, oracledb.transactions.limit), "resource", "transactions")
+    or label_set(ratio(oracledb.enqueue_locks.usage, oracledb.enqueue_locks.limit), "resource", "enqueue_locks")
+    or label_set(ratio(oracledb.dml_locks.usage, oracledb.dml_locks.limit), "resource", "dml_locks"),
+  x = min_over_time(r[90s:30s]),
+  n = count_over_time(r[90s:30s])
+)
+(x >= on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="critical"} or on() vector(0.95)))
   and (n >= 3)
 ```
 

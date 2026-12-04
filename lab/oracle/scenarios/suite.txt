@@ -15,4 +15,5 @@ fsfo-failover
 alert-log-internal-error
 account-expiring
 account-locked
+enqueue-locks-exhausted
 control
