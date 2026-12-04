@@ -12,7 +12,7 @@ contrib v0.164.0).
 `queries-primary.yaml` holds the queries that only the primary can answer
 (the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
 and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the
-diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve). One receiver that connects to the primary only reads
+diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; and the top 10 clients by session count from `V$SESSION`). One receiver that connects to the primary only reads
 it (`sql_query/primary_account`, `lab/oracle/files/otelcol-obs.yaml`).
 
 ## Oracle version
@@ -44,7 +44,7 @@ and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
-`rules.yml` holds 32 rules, 30 alert names (group `oracledb-dg`; `OracleProcessesSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
+`rules.yml` holds 34 rules, 31 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`). Each rule comment names the lab/oracle
 scenario that exercised it, or says that none has; the lab values of the
 thresholds are recorded by the lab, the defaults are in the rules.
@@ -68,6 +68,8 @@ account is not seen by them while the pool lives (scenario `password-expired`).
 
 `OracleProcessesSaturation` reads `oracledb.processes.usage` and `oracledb.processes.limit` of the `oracledb` receiver (30 s), which keeps working at the limit through its pooled session while new logins fail (scenario `processes-exhausted`).
 
+`OracleResourceLimitSaturation` reads the `usage` and `limit` series of four more `V$RESOURCE_LIMIT` resources of the `oracledb` receiver (30 s): `sessions`, `transactions`, `enqueue_locks` and `dml_locks`, one alert per resource (label `resource`). A limit of -1 (`UNLIMITED` after the receiver) never fires. In the lab `transactions` and `dml_locks` are unlimited and `sessions` cannot be reached before `PROCESSES`, so only `enqueue_locks` has a scenario (`enqueue-locks-exhausted`); the other three are unit tested. `oracledb.session.count` (`queries-primary.yaml`, top 10 clients by machine and program) names the client that holds the sessions.
+
 `OracleTablespaceUsageHigh` reads `oracledb.tablespace_size.usage` and `oracledb.tablespace_size.limit` of the `oracledb` receiver (30 s), enabled by default upstream; the limit is the size a tablespace can grow to with autoextend. The lab Collector adds `oracle.db.pdb` to both metrics, otherwise a tablespace of the root and of a PDB with the same name are averaged into one series (scenario `tablespace-full`).
 
 `OracleBlockedSessions` reads `oracledb.lock.oldest_wait_age` from `queries-primary.yaml`, the longest wait of a session for a lock held by another session (`V$SESSION`, wait class Application, read at the CDB root); oracledbreceiver has no metric for it (`metadata.yaml` at contrib v0.164.0). One warning tier, lab threshold 30 s (scenario `blocking-session`).
@@ -77,7 +79,7 @@ account is not seen by them while the pool lives (scenario `password-expired`).
 The rules assume the `sql_query` receivers at 15 s (`lab/oracle/files/otelcol-obs.yaml`):
 the `[30s]` latest-value windows and the `[45s:15s]` subquery hold at least
 two collections. Two sources are slower and have their own windows:
-the `oracledb` receiver (`OracleProcessesSaturation`, `OracleTablespaceUsageHigh`)
+the `oracledb` receiver (`OracleProcessesSaturation`, `OracleResourceLimitSaturation`, `OracleTablespaceUsageHigh`)
 runs at 30 s and reads `[90s:30s]`, three collections; the RMAN backup
 queries run at 60 s and are read as instant values
 ([packs/oracledb-backup](../oracledb-backup/README.md)). A window holds at least two

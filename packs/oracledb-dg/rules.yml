@@ -17,6 +17,7 @@
 # unit obenhub.oracledb.standby_lag.limit s
 # unit obenhub.oracledb.standby_data_age.limit s
 # unit obenhub.oracledb.processes_ratio.limit 1
+# unit obenhub.oracledb.resource_ratio.limit 1
 # unit obenhub.oracledb.tablespace_ratio.limit 1
 # unit obenhub.oracledb.lock_wait_age.limit s
 #
@@ -894,6 +895,99 @@ groups:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
           description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
+
+      # Resource limits other than PROCESSES: oracledb.{sessions,transactions,
+      # enqueue_locks,dml_locks}.usage / .limit of the oracledb receiver
+      # (V$RESOURCE_LIMIT, 30s collection, account C##OBENHUB_MON; the series
+      # are listed in packs/oracledb-dg/upstream-receiver-metrics.txt). One
+      # alert per resource, named by the label `resource` that label_set adds
+      # to each ratio before the four are joined with `or` (they differ in that
+      # label, so `or` keeps all four). The tiers, the window arithmetic and the
+      # thresholds are those of OracleProcessesSaturation above (read its
+      # comment): W' = 90s, three 30s points, critical at or above 0.95,
+      # warning above 0.85 and below 0.95, assumed, not tuned to Oracle; each
+      # side is max by (service.instance.id, obenhub.cluster.name). The
+      # thresholds are overridable per severity by the lab series
+      # obenhub.oracledb.resource_ratio.limit{severity=...}, for all four
+      # resources at once (no per-resource override: assumption, kept simple).
+      # UNLIMITED: V$RESOURCE_LIMIT shows LIMIT_VALUE as the text ' UNLIMITED'
+      # (read on CDB19 19.33, 2026-12-04, for transactions, dml_locks and
+      # enqueue_resources) and the receiver turns it into -1
+      # (receiver/oracledbreceiver/scraper.go, systemResourceLimitsSQL, line 210 at
+      # both v0.164.0 and v0.166.0, the Collector the lab runs: CASE WHEN
+      # TRIM(LIMIT_VALUE) LIKE 'UNLIMITED' THEN '-1'). The limit is
+      # filtered with `> 0`, so a limit of -1 or 0 removes the ratio and the
+      # resource never fires. In this lab TRANSACTIONS and DML_LOCKS are
+      # UNLIMITED, so only SESSIONS (504) and ENQUEUE_LOCKS (6060) can reach a
+      # ceiling, and SESSIONS cannot be approached with dedicated servers before
+      # PROCESSES (320) is exhausted: each session holds a process, so the
+      # processes ceiling (OracleProcessesSaturation) is hit at 63% of the
+      # sessions limit. The sessions, transactions and dml_locks branches are
+      # therefore unit tested only; the scenario enqueue-locks-exhausted
+      # reaches the enqueue_locks one, with DBMS_LOCK user locks (a TM lock of
+      # LOCK TABLE counts in dml_locks, not in enqueue_locks: measured on CDB19
+      # 2026-12-04, 500 locked tables moved dml_locks by 500 and enqueue_locks
+      # by 1; 500 DBMS_LOCK locks moved enqueue_locks and enqueue_resources
+      # by 500 each).
+      # At the ceiling (error text from $ORACLE_HOME/rdbms/mesg/oraus.msg of
+      # 19.33, read on the lab): sessions ORA-00018 (maximum number of sessions
+      # exceeded, raise SESSIONS), transactions ORA-01574 (raise TRANSACTIONS),
+      # dml_locks ORA-00055 (raise DML_LOCKS), enqueue_locks ORA-00053 (maximum
+      # number of enqueues exceeded, raise ENQUEUES; that this is the error of
+      # the enqueue_locks row of V$RESOURCE_LIMIT is inferred from the names,
+      # not seen: the lab never reached the ceiling). Which client holds the
+      # sessions is oracledb.session.count (queries-primary.yaml, top 10 by
+      # machine and program).
+      # A mounted standby reports no resource series in the lab (as for
+      # processes), so only primaries are evaluated.
+      # Scenario: enqueue-locks-exhausted (lab/oracle), for enqueue_locks.
+      - alert: OracleResourceLimitSaturation
+        expr: |
+          WITH (
+            ratio(u, l) = max by (service.instance.id, obenhub.cluster.name) (u)
+              / on(service.instance.id, obenhub.cluster.name)
+            (max by (service.instance.id, obenhub.cluster.name) (l) > 0),
+            r = label_set(ratio(oracledb.sessions.usage, oracledb.sessions.limit), "resource", "sessions")
+              or label_set(ratio(oracledb.transactions.usage, oracledb.transactions.limit), "resource", "transactions")
+              or label_set(ratio(oracledb.enqueue_locks.usage, oracledb.enqueue_locks.limit), "resource", "enqueue_locks")
+              or label_set(ratio(oracledb.dml_locks.usage, oracledb.dml_locks.limit), "resource", "dml_locks"),
+            x = min_over_time(r[90s:30s]),
+            n = count_over_time(r[90s:30s])
+          )
+          (
+            (x > on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="warning"} or on() vector(0.85)))
+              unless
+            (x >= on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="critical"} or on() vector(0.95)))
+          )
+            and (n >= 3)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses more than 85% of its {{ (index $labels "resource") }} limit'
+          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
+
+      - alert: OracleResourceLimitSaturation
+        expr: |
+          WITH (
+            ratio(u, l) = max by (service.instance.id, obenhub.cluster.name) (u)
+              / on(service.instance.id, obenhub.cluster.name)
+            (max by (service.instance.id, obenhub.cluster.name) (l) > 0),
+            r = label_set(ratio(oracledb.sessions.usage, oracledb.sessions.limit), "resource", "sessions")
+              or label_set(ratio(oracledb.transactions.usage, oracledb.transactions.limit), "resource", "transactions")
+              or label_set(ratio(oracledb.enqueue_locks.usage, oracledb.enqueue_locks.limit), "resource", "enqueue_locks")
+              or label_set(ratio(oracledb.dml_locks.usage, oracledb.dml_locks.limit), "resource", "dml_locks"),
+            x = min_over_time(r[90s:30s]),
+            n = count_over_time(r[90s:30s])
+          )
+          (x >= on() group_left() (obenhub.oracledb.resource_ratio.limit{severity="critical"} or on() vector(0.95)))
+            and (n >= 3)
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses 95% or more of its {{ (index $labels "resource") }} limit: the next request for it fails'
+          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
       # oracledb.tablespace_size.usage / oracledb.tablespace_size.limit from
       # the oracledb receiver (DBA/CDB_TABLESPACE_USAGE_METRICS, 30s

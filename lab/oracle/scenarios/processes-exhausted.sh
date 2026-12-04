@@ -234,8 +234,15 @@ revert() {
   return "$rc"
 }
 
+# top_sessions START END: the series of oracledb.session.count (top 10 clients by machine and program, packs/oracledb-dg/queries-primary.yaml) in the window as a record: the client with the highest count and the highest USER one (a record, not an assertion; the holders are bequeath sqlplus sessions on ora-au-lab)
+top_sessions() {
+  curl -fsS "$VM/api/v1/export" --data-urlencode "match[]=oracledb.session.count{service.instance.id=\"$PRIMARY_SID\"}" --data-urlencode "start=$1" --data-urlencode "end=$2" \
+    | jq -s -c '[.[] | {machine: .metric["oracledb.session.machine"], program: .metric["oracledb.session.program"], type: .metric["oracledb.session.type"], max_count: (.values | max), samples: (.values | length)}]
+        | sort_by(-.max_count) as $s | {series: ($s | length), top: ($s[0] // null), top_user: ([$s[] | select(.type == "USER")][0] // null)}'
+}
+
 extra_checks() {
-  local a=$EXHAUSTED_AT b=$STOP_AT sess proc lim cpu hb hbs tc err peak pwin tcv
+  local a=$EXHAUSTED_AT b=$STOP_AT sess proc lim cpu hb hbs tc err peak pwin tcv topsess
   [ -n "$a" ] && [ -n "$b" ] || return 0
   # the oracledb receiver (C##OBENHUB_MON, 30 s)
   sess=$(series_stats "oracledb.sessions.usage{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b" 30) || sess=null
@@ -251,9 +258,10 @@ extra_checks() {
   hbs=$(series_stats "oracledb.collection.heartbeat{service.instance.id=\"$STANDBY_SID\"}" "$a" "$b" 15) || hbs=null
   tc=$(series_stats "tcpcheck.status{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b" 15) || tc=null
   err=$(collector_errors "$a" "$b") || err=null
+  topsess=$(top_sessions "$a" "$b") || topsess=null
   EXTRA_JSON=$(jq -n -c --argjson a "$a" --argjson b "$b" --argjson s0 "$START_AT" --argjson sess "${sess:-null}" --argjson proc "${proc:-null}" \
     --argjson lim "${lim:-null}" --argjson cpu "${cpu:-null}" --argjson peak "${peak:-null}" --argjson pwin "${pwin:-null}" --argjson tcv "${tcv:-null}" --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" \
-    --argjson tc "${tc:-null}" --argjson err "${err:-null}" --argjson alertlog "${ALERT_CODES:-null}" --argjson refill "${REFILL:-null}" \
+    --argjson tc "${tc:-null}" --argjson err "${err:-null}" --argjson alertlog "${ALERT_CODES:-null}" --argjson refill "${REFILL:-null}" --argjson topsess "${topsess:-null}" \
     --argjson started "${RAMP_STARTED:-null}" --argjson alive "${RAMP_ALIVE:-null}" --argjson mem1 "${MEM_BEFORE_KB:-null}" --argjson mem2 "${MEM_RAMP_KB:-null}" \
     --argjson limit "${LIMIT:-null}" --argjson base "${BASE_PROCS:-null}" --argjson maxh "${MAXH:-null}" --argjson crit "$SEV_CRIT" \
     --arg reason "$RAMP_REASON" --arg code "$RAMP_CODE" --arg util "$RAMP_UTIL" --arg procs_after "$PROCS_AFTER" \
@@ -268,6 +276,7 @@ extra_checks() {
       fresh_login_listener_as_mon: {right_after_ramp: $l1, after_alert: $l2, after_stop: $l3},
       fresh_login_bequeath_sysdba: {right_after_ramp: $b1, after_alert: $b2, after_stop: $b3},
       alert_log_code_mentions_ramp_to_revert: $alertlog, critical_delivered: $crit,
+      session_count_by_client_exhausted_window: $topsess,
       other_instances: {before: $o1, after: $o2}}')
   log "extra: $EXTRA_JSON"
 }

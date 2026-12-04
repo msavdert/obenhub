@@ -183,3 +183,66 @@
       AND u.username NOT LIKE 'OBENHUB\_%' ESCAPE '\'
   metrics:
     - {metric_name: oracledb.application_user.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.user.status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the account status of an application account (not Oracle-maintained, not a project monitoring account; CDB_USERS, every open container) is OPEN, 0 when it is expired, in grace or locked"}
+# Sessions by client, top 10 (ADR 0010 tier 1, group 5): names the client that
+# leaks sessions when OracleResourceLimitSaturation (rules.yml) fires for
+# sessions or processes. V$RESOURCE_LIMIT, which the alert reads, says how many
+# are used; this says who holds them. V$SESSION is read from the CDB root and
+# lists the sessions of every container (the same view and reading as
+# oracledb.lock.oldest_wait_age above); C##OBENHUB_DG as SYSDG reads it without
+# a grant (read live on CDB19, 2026-12-04), so none is added (ADR 0008
+# decision 4). MACHINE, PROGRAM and TYPE are columns of V$SESSION; TYPE is USER
+# or BACKGROUND (19c Database Reference, V$SESSION, as cited above).
+# Why top 10 and no more: the series count is machines x programs x type and
+# the client side is unbounded (a connection pool or a batch job on a new host
+# is a new series), so the query ranks by session count (ROW_NUMBER over the
+# groups, ties broken by machine, program, type so the same rows win each
+# collection) and keeps ten: at most 10 series per database, whatever the
+# clients do. A client outside the top 10 has no series: its series ENDS
+# (staleness) rather than reading 0, so a missing series is not a zero count
+# and a client that drops out of the ranking is not a client that closed its
+# sessions. The ranking is by count, so the biggest holder, the one the alert
+# is looking for, is always in.
+# Background sessions: every background process is a session of its own with a
+# distinct program ("oracle@host (PMON)"), so grouped by program they would
+# be about 60 groups of one and tie with real clients at the bottom of the
+# ranking. They are grouped as one program, "(background)", one row per
+# machine; the USER rows keep their program. A NULL machine or program (a
+# session that has not finished connecting; unverified whether one is seen) is
+# read as "unknown". Not collapsed (assumption, not read live): job queue or
+# parallel slaves that report TYPE USER with a per-process program
+# ("oracle@host (J001)") are groups of one; at the bottom of the ranking they
+# can enter and leave the top ten between collections, so short series there
+# are expected and say nothing about a client.
+# Metric name: oracledb.session.count is not in the oracledb receiver's list
+# (packs/oracledb-dg/upstream-receiver-metrics.txt, which has
+# oracledb.sessions.usage and .limit, and oracledb.session.average,
+# .wait.time, .waits); the attributes follow oracledb.user.* above, project
+# names under the receiver's namespace (ADR 0006 decision 3).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      t.machine AS "oracledb.session.machine",
+      t.program AS "oracledb.session.program",
+      t.type AS "oracledb.session.type",
+      t.sessions AS "sessions"
+    FROM (
+      SELECT
+        g.machine, g.program, g.type, g.sessions,
+        ROW_NUMBER() OVER (ORDER BY g.sessions DESC, g.machine, g.program, g.type) AS rn
+      FROM (
+        SELECT
+          NVL(s.machine, 'unknown') AS machine,
+          CASE WHEN s.type = 'BACKGROUND' THEN '(background)' ELSE NVL(s.program, 'unknown') END AS program,
+          s.type AS type,
+          COUNT(*) AS sessions
+        FROM v$session s
+        GROUP BY
+          NVL(s.machine, 'unknown'),
+          CASE WHEN s.type = 'BACKGROUND' THEN '(background)' ELSE NVL(s.program, 'unknown') END,
+          s.type
+      ) g
+    ) t
+    CROSS JOIN v$database d
+    WHERE t.rn <= 10
+  metrics:
+    - {metric_name: oracledb.session.count, value_column: sessions, attribute_columns: ["oracledb.database.unique_name", "oracledb.session.machine", "oracledb.session.program", "oracledb.session.type"], value_type: int, data_type: gauge, unit: "{session}", description: "Sessions of one client (machine, program, type) in V$SESSION, all containers; only the 10 clients with the most sessions have a series, background sessions are one program per machine"}
