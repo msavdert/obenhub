@@ -51,7 +51,7 @@ EOF"; }
 # the block of the first row and the file numbers, read once the table exists
 locate_block() {
   local out
-  out=$(in_pdb <<<"SELECT DBMS_ROWID.ROWID_BLOCK_NUMBER(MIN(rowid)) || ' ' || (SELECT file# FROM v\$datafile WHERE name = '$DF') FROM $OWNER.$TBL;" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+  out=$(in_pdb <<<"SELECT DBMS_ROWID.ROWID_BLOCK_NUMBER(r) || ' ' || (SELECT file# FROM v\$datafile WHERE name = '$DF') FROM (SELECT MIN(rowid) r FROM $OWNER.$TBL);" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
   read -r BLK FNO <<<"$out"
   [[ $BLK =~ ^[0-9]+$ && $FNO =~ ^[0-9]+$ ]]
 }
