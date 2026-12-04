@@ -4917,3 +4917,237 @@ tests:
         groupname: oracledb-dg
         alertname: OracleClusterNameMissing
         exp_alerts: []
+
+  # --- accounts that expire or are not open (ADR 0010 tier 1, group 4).
+  # oracledb.user.expiry_remaining and oracledb.application_user.open
+  # (queries-primary.yaml, primary only, one series per container, account and
+  # status). Scenarios account-expiring and account-locked run the same rules
+  # in the lab; the shapes of the series follow the queries.
+
+  - name: "account expiry: far, absent, past and monitoring-account steady state are quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="PDBADMIN",oracledb.user.status="OPEN"}'
+        values: '15266427x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_PAST",oracledb.user.status="EXPIRED"}'
+        values: '-3600x120'
+
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+
+  - name: "account expiry: 6 days left fires after the 10 minute hold (warning), a monitoring account too, and resolves once the date has passed"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '518400x80 -15x40'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="C##OBENHUB_MON",oracledb.user.status="OPEN"}'
+        values: '86400x120'
+
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+      - eval_time: 10m45s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 6d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+
+  - name: "account expiry: the window is below 7 days and above 0 (pins both bounds: 604800 and 0 are quiet, 604799 fires)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_WEEK",oracledb.user.status="OPEN"}'
+        values: '604800x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_ZERO",oracledb.user.status="EXPIRED"}'
+        values: '0x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_IN",oracledb.user.status="OPEN"}'
+        values: '604799x120'
+
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_EDGE_IN", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_EDGE_IN in PDB19 on CDB19 expires in 6d 23h 59m 59s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+
+  - name: "account expiry: a vanished series resolves within a minute (pins the 30s window)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '3600x48 _x72'
+
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 1h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+      - eval_time: 12m30s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+
+  - name: "application accounts: steady state (OPEN, LOCKED by an administrator) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="PDBADMIN",oracledb.user.status="OPEN"}'
+        values: '1x120'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_RETIRED",oracledb.user.status="LOCKED"}'
+        values: '0x120'
+
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: EXPIRED, EXPIRED(GRACE), LOCKED(TIMED), EXPIRED & LOCKED(TIMED) and EXPIRED(GRACE) & LOCKED(TIMED) each fire after the 5 minute hold (warning), LOCKED, EXPIRED & LOCKED and EXPIRED(GRACE) & LOCKED do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_A",oracledb.user.status="EXPIRED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_B",oracledb.user.status="EXPIRED(GRACE)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_C",oracledb.user.status="EXPIRED & LOCKED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="LAB_D",oracledb.user.status="LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_E",oracledb.user.status="LOCKED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_F",oracledb.user.status="EXPIRED & LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_G",oracledb.user.status="EXPIRED(GRACE) & LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_H",oracledb.user.status="EXPIRED(GRACE) & LOCKED"}'
+        values: '0x60'
+
+    alert_rule_test:
+      - eval_time: 4m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_A", oracledb.user.status: "EXPIRED", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_A in PDB19 on CDB19 is EXPIRED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_B", oracledb.user.status: "EXPIRED(GRACE)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_B in PDB19 on CDB19 is EXPIRED(GRACE)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_D", oracledb.user.status: "LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_D in CDB$ROOT on CDB19 is LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_F", oracledb.user.status: "EXPIRED & LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_F in PDB19 on CDB19 is EXPIRED & LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_G", oracledb.user.status: "EXPIRED(GRACE) & LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_G in PDB19 on CDB19 is EXPIRED(GRACE) & LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+
+  - name: "application accounts: a lockout fires for the container that holds it, then resolves when the account is open again"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_LOCKED",oracledb.user.status="OPEN"}'
+        values: '1x8 _x32 1x40'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_LOCKED",oracledb.user.status="LOCKED(TIMED)"}'
+        values: '_x8 0x32'
+
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 7m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_LOCKED", oracledb.user.status: "LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_APP_LOCKED in PDB19 on CDB19 is LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: 4 minutes with a closed status is quiet (pins the 5 minute hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '1x8 _x16 1x96'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="EXPIRED"}'
+        values: '_x8 0x16'
+
+    alert_rule_test:
+      - eval_time: 6m15s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: a vanished series resolves within a minute (pins the 30s window)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="EXPIRED"}'
+        values: '0x40 _x80'
+
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "EXPIRED", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_APP_EXPIRING in PDB19 on CDB19 is EXPIRED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+      - eval_time: 11m30s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []

@@ -13,4 +13,6 @@ standby-restart
 primary-no-force-logging
 fsfo-failover
 alert-log-internal-error
+account-expiring
+account-locked
 control

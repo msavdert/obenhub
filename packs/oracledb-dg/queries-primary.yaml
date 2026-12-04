@@ -114,3 +114,72 @@
   metrics:
     - {metric_name: oracledb.diag_incident.count, value_column: incidents, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{incident}", description: "Rows of V$DIAG_INCIDENT (diagnostic incidents of the root container still in the ADR), primary only"}
     - {metric_name: oracledb.diag_incident.newest_age, value_column: newest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.diag_incident.error"], value_type: int, data_type: gauge, unit: s, description: "Seconds since the newest row of V$DIAG_INCIDENT was created, -1 when there is none; the label is its ERROR_FACILITY-ERROR_NUMBER, none when there is no incident"}
+# Accounts that expire or are not open, in every open container (ADR 0010
+# tier 1, group 4). Why: an application account whose password reaches
+# PASSWORD_LIFE_TIME, or that a failed-login lockout locks, stops its
+# application at the next login; ORA-28001 once stopped the archive's
+# monitoring. oracledb.user.open above covers only the project's own accounts
+# in the root; these two read every account that Oracle does not maintain,
+# in the root and in each PDB.
+# Source (Oracle Database 19c Database Reference, DBA_USERS,
+# https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_USERS.html,
+# fetched 2026-12-04 UTC): ORACLE_MAINTAINED is "whether the user was created,
+# and is maintained, by Oracle-supplied scripts (such as catalog.sql or
+# catproc.sql)", Y for those; EXPIRY_DATE is a DATE, "Date of expiration of
+# the account"; ACCOUNT_STATUS is OPEN, EXPIRED, EXPIRED(GRACE), LOCKED (ALTER
+# USER ... ACCOUNT LOCK, or failed logins over FAILED_LOGIN_ATTEMPTS with
+# PASSWORD_LOCK_TIME UNLIMITED), LOCKED(TIMED) (failed logins over the limit,
+# PASSWORD_LOCK_TIME not yet elapsed) or a combination such as
+# EXPIRED & LOCKED. CDB_USERS (the page for it is not in the 19c Reference
+# under that URL, 404 on 2026-12-04): that it holds the DBA_USERS columns for
+# every open container with CON_ID is the usual CDB_* convention, unverified in
+# the Reference; the lab read below shows it.
+# Lab read, 2026-12-04 UTC, as C##OBENHUB_DG AS SYSDG through the listener:
+# CDB_USERS joined to V$CONTAINERS lists CDB$ROOT and PDB19 rows, so SYSDG
+# needs no grant for it (ADR 0008 decision 4: none added).
+# A container that is not open (a mounted PDB) shows no rows (reasoning,
+# unverified). An account whose EXPIRY_DATE is NULL has no row in the first
+# query; the value is negative once the date has passed.
+# Seconds are computed in the database (EXPIRY_DATE minus SYSDATE, both in the
+# time zone of the database server), so no clock of the Collector is involved;
+# rounded to whole seconds.
+# oracledb.container.name has no counterpart in the pack or in the receiver
+# (grep 2026-12-04); ADR 0006 decision 3, project name under the receiver's
+# namespace. Primary only, like the account query above: CDB_USERS fails on a
+# mounted standby as DBA_USERS does (ORA-01219, that failure was read for
+# DBA_USERS; CDB_USERS on the standby was not run: unverified).
+# The metric name oracledb.user.expiry_remaining ends in neither age nor
+# count: ADR 0006 gives no rule for a time until an event, so this is a
+# choice (assumption), unit s.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      u.username AS "oracledb.user.name",
+      u.account_status AS "oracledb.user.status",
+      ROUND((u.expiry_date - SYSDATE) * 86400) AS "expiry_remaining"
+    FROM cdb_users u
+    JOIN v$containers c ON c.con_id = u.con_id
+    CROSS JOIN v$database d
+    WHERE u.oracle_maintained = 'N' AND u.expiry_date IS NOT NULL
+  metrics:
+    - {metric_name: oracledb.user.expiry_remaining, value_column: expiry_remaining, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.user.status"], value_type: int, data_type: gauge, unit: s, description: "Seconds until EXPIRY_DATE of an account that Oracle does not maintain (CDB_USERS, every open container), negative once past; no series for an account without an expiry date"}
+# Application accounts: every non-maintained account that is not a project
+# monitoring account (those stay with oracledb.user.open). The patterns are
+# the ones of oracledb.user.open. The status label lingers until staleness
+# after a change, as there.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      u.username AS "oracledb.user.name",
+      u.account_status AS "oracledb.user.status",
+      CASE WHEN u.account_status = 'OPEN' THEN 1 ELSE 0 END AS "open"
+    FROM cdb_users u
+    JOIN v$containers c ON c.con_id = u.con_id
+    CROSS JOIN v$database d
+    WHERE u.oracle_maintained = 'N'
+      AND u.username NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+      AND u.username NOT LIKE 'OBENHUB\_%' ESCAPE '\'
+  metrics:
+    - {metric_name: oracledb.application_user.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.user.status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the account status of an application account (not Oracle-maintained, not a project monitoring account; CDB_USERS, every open container) is OPEN, 0 when it is expired, in grace or locked"}

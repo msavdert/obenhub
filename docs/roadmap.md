@@ -425,6 +425,10 @@ and it is the Patroni lab that runs without the owner's VMs.
 - Dropping the last replication slot or subscription on purpose fires
   `PostgresSeriesVanished` for up to an hour
   (`packs/postgresql/rules.yml`)
+- `PDBADMIN` of `PDB19` (lab/oracle) has the `DEFAULT` profile and expires
+  on 2027-05-29 (read 2026-12-04): from 2027-05-22 `OracleAccountExpiringSoon`
+  fires for it and the scenario pre-flight refuses every Oracle scenario
+  until its password or profile is changed
 - Compose labs run without TLS, with `trust` authentication in stage3 and a
   Collector as root; pgha shows the hardened form
 

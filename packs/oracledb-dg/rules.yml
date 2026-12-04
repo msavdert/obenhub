@@ -758,6 +758,75 @@ groups:
           description: "A new incident was created in the ADR of the primary less than 15 minutes ago (V$DIAG_INCIDENT; the error is the label oracledb.diag_incident.error, for example ORA-00600 or ORA-07445). It resolves by itself 15 minutes after the incident. Look up the incident with ADRCI (show incident), read the trace file it names, and check the alert log."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclediagincidentnew
 
+      # ADR 0010 tier 1, group 4: accounts that expire or are not open, in
+      # every open container (queries-primary.yaml: oracledb.user.expiry_remaining
+      # and oracledb.application_user.open, read from CDB_USERS through the
+      # SYSDG session of C##OBENHUB_DG, primary only; the series ends when the
+      # receiver's primary is gone, as for the other primary-only queries).
+      #
+      # An account whose password expires within 7 days (604800 s), monitoring
+      # accounts included. Warning: nothing is stopped yet; the password has
+      # to be changed (or the profile's PASSWORD_LIFE_TIME) before the date.
+      # Once the date has passed the value is negative and this alert resolves;
+      # OracleMonitoringAccountNotOpen and OracleApplicationAccountNotOpen take
+      # over from the status (unverified: whether ACCOUNT_STATUS turns EXPIRED
+      # when the date passes or only at the next login, and whether EXPIRY_DATE
+      # moves to the end of the grace period, so a gap between the two alerts
+      # is possible; not run in the lab). `for: 10m` (assumed, not tuned): the state is
+      # days long, the hold only skips a collection error. 7 days: the ADR
+      # item's threshold. The 30s window lets a vanished series resolve within a
+      # minute. The project's monitoring accounts have no PASSWORD_LIFE_TIME in
+      # the lab (lab/oracle/scripts/provision.sh), so this fires for them only
+      # in a database that sets one. PDBADMIN of PDB19 expires on 2027-05-29
+      # with the DEFAULT profile (read 2026-12-04): a real finding, out of the
+      # window today and not changed by the lab.
+      # Scenario: account-expiring (lab/oracle).
+      - alert: OracleAccountExpiringSoon
+        expr: (last_over_time(oracledb.user.expiry_remaining[30s]) > 0) and (last_over_time(oracledb.user.expiry_remaining[30s]) < 604800)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Account {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on {{ (index $labels "service.instance.id") }} expires in {{ $value | humanizeDuration }}'
+          description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+
+      # An application account (not Oracle-maintained, not C##OBENHUB_* or
+      # OBENHUB_*) whose ACCOUNT_STATUS contains EXPIRED (EXPIRED, EXPIRED(GRACE),
+      # EXPIRED & LOCKED, ...) or is LOCKED(TIMED), the failed-login lockout
+      # with a PASSWORD_LOCK_TIME that has not elapsed (Oracle Database 19c
+      # Database Reference, DBA_USERS, ACCOUNT_STATUS, fetched 2026-12-04).
+      # Decision: plain LOCKED is NOT matched, it is a deliberate
+      # administrative state (ALTER USER ... ACCOUNT LOCK is how a DBA
+      # retires an account). Consequence, per the same page: a lockout by
+      # failed logins in a profile with PASSWORD_LOCK_TIME UNLIMITED also reads
+      # LOCKED and is invisible to this alert. An administratively locked
+      # account whose password has also expired (EXPIRED & LOCKED, a retired
+      # account) is not matched either, by the same decision; EXPIRED alone,
+      # in grace, or with LOCKED(TIMED) is. RE2 has no lookahead, hence the
+      # two selectors joined with `or`. The failed-login status value
+      # LOCKED(TIMED) is as documented and was seen in the account-locked
+      # trial run of 2026-12-04 (two ORA-01017 logins, CDB19 19.33). The project's own
+      # accounts stay with OracleMonitoringAccountNotOpen. Warning, `for: 5m`
+      # (assumed, not tuned): the status is held, not a flap; the hold skips a
+      # collection error. Oracle clears LOCKED(TIMED) by itself when
+      # PASSWORD_LOCK_TIME elapses, which resolves the alert. The regular
+      # expression uses character classes instead of escaped brackets.
+      # Scenario: account-locked (lab/oracle).
+      # The status is a label: when it changes while the account stays not
+      # open (EXPIRED(GRACE) to EXPIRED), the firing alert resolves and the
+      # new one waits out its own hold, a gap of about 5 minutes (unit test
+      # by the round-2 audit, accepted).
+      - alert: OracleApplicationAccountNotOpen
+        expr: (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*LOCKED[(]TIMED[)].*"}[30s]) == 0) or (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*EXPIRED.*",oracledb.user.status!~".*LOCKED.*"}[30s]) == 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Application account {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on {{ (index $labels "service.instance.id") }} is {{ (index $labels "oracledb.user.status") }}'
+          description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+
       # Instance process slots in use against the PROCESSES parameter:
       # oracledb.processes.usage / oracledb.processes.limit from the oracledb
       # receiver (V$RESOURCE_LIMIT, 30s collection, account C##OBENHUB_MON;
