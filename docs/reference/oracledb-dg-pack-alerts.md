@@ -334,6 +334,26 @@ A new incident was created in the ADR of the primary less than 15 minutes ago (V
 (last_over_time(oracledb.diag_incident.newest_age[30s]) >= 0) and (last_over_time(oracledb.diag_incident.newest_age[30s]) < 900)
 ```
 
+## OracleAccountExpiringSoon
+
+The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then.
+
+**warning**, for 10m
+
+```text
+(last_over_time(oracledb.user.expiry_remaining[30s]) > 0) and (last_over_time(oracledb.user.expiry_remaining[30s]) < 604800)
+```
+
+## OracleApplicationAccountNotOpen
+
+An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins.
+
+**warning**, for 5m
+
+```text
+(last_over_time(oracledb.application_user.open{oracledb.user.status=~".*LOCKED[(]TIMED[)].*"}[30s]) == 0) or (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*EXPIRED.*",oracledb.user.status!~".*LOCKED.*"}[30s]) == 0)
+```
+
 ## OracleProcessesSaturation
 
 Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes.

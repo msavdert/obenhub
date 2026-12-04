@@ -10,7 +10,8 @@ name equals an `oracledbreceiver` metric (`upstream-receiver-metrics.txt`,
 contrib v0.164.0).
 
 `queries-primary.yaml` holds the queries that only the primary can answer
-(the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS` and the
+(the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
+and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the
 diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve). One receiver that connects to the primary only reads
 it (`sql_query/primary_account`, `lab/oracle/files/otelcol-obs.yaml`).
 
@@ -43,7 +44,7 @@ and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
-`rules.yml` holds 30 rules, 28 alert names (group `oracledb-dg`; `OracleProcessesSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
+`rules.yml` holds 32 rules, 30 alert names (group `oracledb-dg`; `OracleProcessesSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`). Each rule comment names the lab/oracle
 scenario that exercised it, or says that none has; the lab values of the
 thresholds are recorded by the lab, the defaults are in the rules.

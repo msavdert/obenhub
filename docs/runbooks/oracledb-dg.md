@@ -247,6 +247,47 @@ Seen in the lab:
 
 - oracle: `primary-corrupt-block` (run started `2026-12-04T02:40:18.812Z`, no suite): `RMAN VALIDATE DATAFILE` exits 5 and prints `validate found one or more corrupt blocks`, `V$DATABASE_BLOCK_CORRUPTION` holds 1 block, the alert fires 188 s after the write and resolves 85 s after the revert; the same VALIDATE opens 2 data failures (`V$IR_FAILURE`) and no ADR incident.
 
+## OracleAccountExpiringSoon
+
+An account that Oracle does not maintain (monitoring accounts included, any open container) has a password that expires within 7 days (`oracledb.user.expiry_remaining`, `EXPIRY_DATE` minus `SYSDATE`, from `CDB_USERS`). After the date and its grace period (`PASSWORD_GRACE_TIME` of the profile) a login has to change the password first, so an application behind it usually stops (unverified: from memory, not run in the lab). Reference: [OracleAccountExpiringSoon](../reference/oracledb-dg-pack-alerts.md#oracleaccountexpiringsoon).
+
+Look first: On the primary, from the root.
+
+```sql
+SELECT c.name AS container, u.username, u.account_status, u.expiry_date, u.profile
+FROM cdb_users u JOIN v$containers c ON c.con_id = u.con_id
+WHERE u.oracle_maintained = 'N' AND u.expiry_date IS NOT NULL
+ORDER BY u.expiry_date;
+```
+
+`ORACLE_MAINTAINED`, `EXPIRY_DATE` and `ACCOUNT_STATUS` are from the Oracle Database 19c Database Reference, `DBA_USERS` (`CDB_USERS` is read from the root with the same columns plus `CON_ID`, read in the lab as `SYSDG`; the Reference page for `CDB_USERS` was not found on 2026-12-04). The date comes from the `PASSWORD_LIFE_TIME` of the account's profile (`DBA_PROFILES`, resource `PASSWORD_LIFE_TIME`). Changing the password with `ALTER USER ... IDENTIFIED BY` starts a new period.
+
+Do not: set `PASSWORD_LIFE_TIME UNLIMITED` on the `DEFAULT` profile to silence the alert; it changes every account that uses it, in the container where it runs.
+
+Seen in the lab:
+
+- oracle: `account-expiring` (trial runs only, 2026-12-04, not in `runs.jsonl`; assumption: listed here after its first suite run)
+
+## OracleApplicationAccountNotOpen
+
+An application account (not Oracle-maintained, not `C##OBENHUB_*` or `OBENHUB_*`) is expired, in grace or locked by failed logins (`oracledb.application_user.open` 0 with status containing `EXPIRED`, or `LOCKED(TIMED)`). A plain `LOCKED` is not reported, nor `EXPIRED & LOCKED` (an administratively locked account whose password has also expired): it is a deliberate administrative state, and a lockout by failed logins in a profile with `PASSWORD_LOCK_TIME UNLIMITED` reads `LOCKED` too, so it is not seen either (Database Reference, `DBA_USERS`, `ACCOUNT_STATUS`). Reference: [OracleApplicationAccountNotOpen](../reference/oracledb-dg-pack-alerts.md#oracleapplicationaccountnotopen).
+
+Look first: On the primary, from the root.
+
+```sql
+SELECT c.name AS container, u.username, u.account_status, u.lock_date, u.expiry_date, u.profile
+FROM cdb_users u JOIN v$containers c ON c.con_id = u.con_id
+WHERE u.oracle_maintained = 'N' AND u.account_status <> 'OPEN';
+```
+
+For a lockout, find the source of the failed logins (the listener log and the application's connection settings) before unlocking; `ALTER USER ... ACCOUNT UNLOCK` clears `LOCKED`, and `LOCKED(TIMED)` clears by itself when `PASSWORD_LOCK_TIME` elapses (Database Reference). In the lab two failed logins (ORA-01017 each) against `FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1` gave `LOCKED(TIMED)` with `LOCK_DATE` set (CDB19 19.33, scenario `account-locked`, trial run 2026-12-04 before its suite).
+
+Do not: unlock the account before the source of the failed logins is stopped, it is locked again within the same attempts.
+
+Seen in the lab:
+
+- oracle: `account-locked` (trial run only, 2026-12-04, not in `runs.jsonl`; assumption: listed here after its first suite run)
+
 ## OracleProcessesSaturation
 
 Process slots in use are above 85 % of the `PROCESSES` parameter (critical at 95 %); at the limit a new dedicated server process cannot start. Reference: [OracleProcessesSaturation](../reference/oracledb-dg-pack-alerts.md#oracleprocessessaturation).
