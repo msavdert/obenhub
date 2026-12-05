@@ -18,6 +18,7 @@ inject() {
 revert() {
   stop_generator
   retry dg "$PRIMARY_SID" "edit database $STANDBY_SID set state='APPLY-ON'" || { FAILS+=("APPLY-ON failed three times: $STANDBY_SID may be left in APPLY-OFF"); return 1; }
-  wait_until 600 "apply running and lag back to at most 10 s" healthy_pair
+  wait_until 600 "apply running and lag back to at most 10 s" healthy_pair || { checkpoint_redo; return 1; }
+  checkpoint_redo
 }
 run_scenario apply-stopped

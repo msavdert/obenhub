@@ -17,6 +17,7 @@ inject() {
 revert() {
   stop_generator
   retry dg "$PRIMARY_SID" "edit database $PRIMARY_SID set state='TRANSPORT-ON'" || { FAILS+=("TRANSPORT-ON failed three times: $PRIMARY_SID may be left in TRANSPORT-OFF"); return 1; }
-  wait_until 900 "pair healthy, protection level restored, fast-start failover SYNCHRONIZED" restored
+  wait_until 900 "pair healthy, protection level restored, fast-start failover SYNCHRONIZED" restored || { checkpoint_redo; return 1; }
+  checkpoint_redo
 }
 run_scenario transport-cut
