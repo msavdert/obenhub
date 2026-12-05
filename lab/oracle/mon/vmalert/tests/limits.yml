@@ -61,3 +61,54 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.lock_wait_age.limit'
             value: 30
+      - expr: obenhub.oracledb.transaction_age.limit{severity="warning"}
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.transaction_age.limit{severity="warning"}'
+            value: 60
+      - expr: obenhub.oracledb.transaction_age.limit{severity="critical"}
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.transaction_age.limit{severity="critical"}'
+            value: 180
+      - expr: obenhub.oracledb.active_call_age.limit{severity="warning"}
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.active_call_age.limit{severity="warning"}'
+            value: 60
+      - expr: obenhub.oracledb.active_call_age.limit{severity="critical"}
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.active_call_age.limit{severity="critical"}'
+            value: 180
+
+  - name: oracle lab values - a transaction and a call of 61 s fire as warning, 181 s as critical, 60 s does not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-A",oracledb.container.name="PDB19"}'
+        values: '61x40'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.container.name="PDB19"}'
+        values: '60x40'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-C",oracledb.container.name="PDB19"}'
+        values: '181x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-A",oracledb.container.name="PDB19"}'
+        values: '61x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.container.name="PDB19"}'
+        values: '60x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19-C",oracledb.container.name="PDB19"}'
+        values: '181x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleLongTransaction", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-C", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleLongActiveCall", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-C", severity="critical"}'
+            value: 1

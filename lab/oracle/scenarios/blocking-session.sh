@@ -8,7 +8,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("OracleBlockedSessions:$PRIMARY_SID")
-ALLOW=()
+# the lab limits of OracleLongTransaction and OracleLongActiveCall are 60 s and 180 s (inventory.yml, ADR 0010 group 7): the blocker's transaction stays open and the waiter's call stays running for minutes, so they may fire as a consequence (reasoning, this scenario was not run again after the two alerts were added: unverified)
+ALLOW=("OracleLongTransaction:$PRIMARY_SID" "OracleLongActiveCall:$PRIMARY_SID")
 DETECT_DEADLINE=300
 HOLD_AFTER_DETECT=30
 

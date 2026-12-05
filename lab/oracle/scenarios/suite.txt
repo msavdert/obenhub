@@ -18,4 +18,6 @@ account-locked
 enqueue-locks-exhausted
 temp-exhausted
 undo-exhausted
+long-transaction
+long-active-call
 control

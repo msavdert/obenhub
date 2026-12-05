@@ -437,6 +437,53 @@ Seen in the lab:
 - oracle: `blocking-session` (suite `oracle-20261119T153131Z-4ac9423`)
 - adb: `blocking-session` (suite `adb-20261202T022321Z-25a1a8d`)
 
+## OracleLongTransaction
+
+The oldest open transaction of a container is older than its limit (1800 s warning and 3600 s critical unless the lab sets `obenhub.oracledb.transaction_age.limit`; the defaults are choices of this project, not from a source). The alert names the container, not the session. An open transaction holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); it is the cause of `OracleBlockedSessions` for whoever waits on its rows and of undo growth. `oracledb.transaction.oldest_age` (`packs/oracledb-dg/queries-primary.yaml`) is `SYSDATE` minus `V$TRANSACTION.START_DATE` of the oldest transaction per open container, 0 when none; the only exclusions are the transactions of RMAN and Data Pump sessions. Reference: [OracleLongTransaction](../reference/oracledb-dg-pack-alerts.md#oraclelongtransaction).
+
+Look first: On the primary, from the CDB root (`CON_ID` is the container).
+
+```sql
+SELECT t.con_id, s.sid, s.serial#, s.username, s.machine, s.program, s.status, s.last_call_et,
+       t.start_time, t.used_ublk, t.used_urec, s.sql_id, s.prev_sql_id
+FROM v$transaction t
+LEFT JOIN v$session s ON s.taddr = t.addr AND s.con_id = t.con_id
+ORDER BY t.start_date;
+```
+
+`STATUS` INACTIVE with a large `LAST_CALL_ET` is a session that did its work and never committed (an application that forgot, a tool with autocommit off): the alert is for that case. `STATUS` ACTIVE is a transaction that is still working; `OracleLongActiveCall` may fire as well. `SQL_ID` is the running statement, `PREV_SQL_ID` the last one (read the text in `V$SQL`). A row with no session is a transaction whose session is gone and is being rolled back (reasoning, not seen in the lab); `USED_UBLK` falling between two reads says so. Distributed (XA, two-phase) transactions are counted like any other (not tried).
+
+Do not: kill the session before reading `USED_UBLK` and `USED_UREC`. Killing rolls the transaction back, and the rollback of a large one can take about as long as the work took (a rule of thumb, not sourced: unverified); whether a killed session lingers while that rollback runs was not tried. Ask the owner to commit or roll back when it is an application.
+
+Seen in the lab:
+
+- oracle: `long-transaction` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one PDB19 session inserted a row and stayed idle (INACTIVE, `SQL*Net message from client`); with the lab limits 60 s and 180 s the warning was delivered 133 s and the critical 268 s after the transaction opened, `OracleLongActiveCall` did not fire, and the alert resolved 115.9 s after the session was stopped
+
+## OracleLongActiveCall
+
+A user session has been inside one call for longer than the limit (3600 s warning and 14400 s critical unless the lab sets `obenhub.oracledb.active_call_age.limit`; the defaults are choices of this project, not from a source). `oracledb.call.oldest_active_age` (`packs/oracledb-dg/queries-primary.yaml`) is the highest `LAST_CALL_ET` of a `V$SESSION` row with `TYPE` USER and `STATUS` ACTIVE per open container, 0 when none. Left out: background sessions, RMAN and Data Pump sessions, Oracle's automated maintenance tasks (`ACTION` like `ORA$AT_%`, run by the scheduler as SYS in the maintenance window; measured 2026-12-05 in `V$SESSION` for a manual run: `MODULE` DBMS_SCHEDULER, `ACTION` ORA$AT_OS_MANUAL_101; for the scheduled runs the `ACTION` is inferred from their job names ORA$AT_OS_OPT_SY_* in `CDB_SCHEDULER_JOB_RUN_DETAILS`, 75 to 90 s long, not seen in `V$SESSION`; an application scheduler job is still counted), the project's own receivers (`SYSDG` and `C##OBENHUB_*`), and a session that is waiting in the Idle wait class right now, such as `DBMS_SESSION.SLEEP` (`PL/SQL lock timer`): that call is asleep, not working. A session that waits for a lock or for space counts. The SQL_ID is not a label. Reference: [OracleLongActiveCall](../reference/oracledb-dg-pack-alerts.md#oraclelongactivecall).
+
+Look first: On the primary, from the CDB root.
+
+```sql
+SELECT s.con_id, s.sid, s.serial#, s.username, s.machine, s.program, s.module, s.last_call_et,
+       s.state, s.wait_class, s.event, s.sql_id, s.blocking_session, t.used_ublk
+FROM v$session s
+LEFT JOIN v$transaction t ON t.addr = s.taddr AND t.con_id = s.con_id
+WHERE s.type = 'USER' AND s.status = 'ACTIVE'
+ORDER BY s.last_call_et DESC;
+
+SELECT sql_id, elapsed_time / 1000000 AS elapsed_s, cpu_time / 1000000 AS cpu_s, sql_text FROM v$sql WHERE sql_id = '<sql_id>';
+```
+
+`WAIT_CLASS` keeps the class of the last wait when `STATE` is not WAITING (lab read: a running RMAN channel showed `WAITED SHORT TIME` with `System I/O`, and a CPU loop showed `WAITED SHORT TIME` with the Idle class of its login), so read `STATE` with it. A long call that is a batch job doing what it should is not a fault: compare with what it ran yesterday before acting.
+
+Do not: kill a session that has `USED_UBLK` above a few thousand blocks without reading the table above first (the rollback may take as long as the call has run, unverified), and do not read the age as CPU time: the session may be waiting on I/O or a lock.
+
+Seen in the lab:
+
+- oracle: `long-active-call` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one PDB19 session ran a CPU loop as a single call, with an RMAN `sql` command running the same loop for 200 s beside it; with the lab limits 60 s and 180 s the warning was delivered 133 s and the critical 253 s after the call started, `OracleLongTransaction` did not fire, the RMAN session (ACTIVE in the root, `LAST_CALL_ET` sampled up to 200 s) kept `oracledb.call.oldest_active_age` of `CDB$ROOT` at 0 and no alert carried that container, and the alert resolved 68.9 s after the sessions were stopped
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes; the alert resolves by itself 15 minutes after the last such entry. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [OracleInternalError](../reference/oracledb-dg-pack-alerts.md#oracleinternalerror).

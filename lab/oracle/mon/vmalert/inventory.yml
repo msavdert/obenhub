@@ -56,3 +56,16 @@ groups:
         expr: vector(60)
       - record: obenhub.oracledb.lock_wait_age.limit
         expr: vector(30)
+      # Long transactions and calls (ADR 0010 tier 1 group 7): 60 s warning and 180 s critical, so a
+      # scenario holds a session for about 4 minutes. A session that is open for 60 s in a quiet lab is
+      # the scenario's own; RMAN, Data Pump and the project sessions are left out by the queries.
+      # Scenarios that hold sessions open for minutes (blocking-session, temp-exhausted,
+      # undo-exhausted) list the alerts in ALLOW.
+      - record: obenhub.oracledb.transaction_age.limit
+        expr: label_set(vector(60), "severity", "warning")
+      - record: obenhub.oracledb.transaction_age.limit
+        expr: label_set(vector(180), "severity", "critical")
+      - record: obenhub.oracledb.active_call_age.limit
+        expr: label_set(vector(60), "severity", "warning")
+      - record: obenhub.oracledb.active_call_age.limit
+        expr: label_set(vector(180), "severity", "critical")

@@ -17,6 +17,10 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleTablespaceUsageHigh | `obenhub.oracledb.tablespace_ratio.limit` | `severity="warning"` | 0.85 | `1` | above the limit |
 | OracleTablespaceUsageHigh | `obenhub.oracledb.tablespace_ratio.limit` | `severity="critical"` | 0.95 | `1` | at or above the limit |
 | OracleBlockedSessions | `obenhub.oracledb.lock_wait_age.limit` |  | 120 | `s` | above the limit |
+| OracleLongTransaction | `obenhub.oracledb.transaction_age.limit` | `severity="warning"` | 1800 | `s` | above the limit |
+| OracleLongTransaction | `obenhub.oracledb.transaction_age.limit` | `severity="critical"` | 3600 | `s` | above the limit |
+| OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="warning"` | 3600 | `s` | above the limit |
+| OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="critical"` | 14400 | `s` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -496,6 +500,70 @@ A statement in resumable mode hit a space allocation error (ORA-01653 table or i
 
 ```text
 last_over_time(oracledb.resumable.suspended[30s]) > 0
+```
+
+## OracleLongTransaction
+
+The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container.
+
+**warning**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (oracledb.transaction.oldest_age),
+  x = min_over_time(r[45s:15s]),
+  n = count_over_time(r[45s:15s])
+)
+(
+  (x > on() group_left() (obenhub.oracledb.transaction_age.limit{severity="warning"} or on() vector(1800)))
+    unless
+  (x > on() group_left() (obenhub.oracledb.transaction_age.limit{severity="critical"} or on() vector(3600)))
+)
+  and (n >= 3)
+```
+
+**critical**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (oracledb.transaction.oldest_age),
+  x = min_over_time(r[45s:15s]),
+  n = count_over_time(r[45s:15s])
+)
+(x > on() group_left() (obenhub.oracledb.transaction_age.limit{severity="critical"} or on() vector(3600)))
+  and (n >= 3)
+```
+
+## OracleLongActiveCall
+
+A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID.
+
+**warning**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (oracledb.call.oldest_active_age),
+  x = min_over_time(r[45s:15s]),
+  n = count_over_time(r[45s:15s])
+)
+(
+  (x > on() group_left() (obenhub.oracledb.active_call_age.limit{severity="warning"} or on() vector(3600)))
+    unless
+  (x > on() group_left() (obenhub.oracledb.active_call_age.limit{severity="critical"} or on() vector(14400)))
+)
+  and (n >= 3)
+```
+
+**critical**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (oracledb.call.oldest_active_age),
+  x = min_over_time(r[45s:15s]),
+  n = count_over_time(r[45s:15s])
+)
+(x > on() group_left() (obenhub.oracledb.active_call_age.limit{severity="critical"} or on() vector(14400)))
+  and (n >= 3)
 ```
 
 ## OracleInternalError

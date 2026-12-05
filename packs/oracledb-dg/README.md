@@ -12,7 +12,7 @@ contrib v0.164.0).
 `queries-primary.yaml` holds the queries that only the primary can answer
 (the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
 and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the
-diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; the top 10 clients by session count from `V$SESSION`, suspended resumable statements per container from `CDB_RESUMABLE`, and the top 10 temporary-space consumers from `V$TEMPSEG_USAGE`). One receiver that connects to the primary only reads
+diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; the top 10 clients by session count from `V$SESSION`, suspended resumable statements per container from `CDB_RESUMABLE`, the top 10 temporary-space consumers from `V$TEMPSEG_USAGE`, and the oldest open transaction and the longest active call per container from `V$TRANSACTION` and `V$SESSION`). One receiver that connects to the primary only reads
 it (`sql_query/primary_account`, `lab/oracle/files/otelcol-obs.yaml`).
 
 ## Oracle version
@@ -44,7 +44,7 @@ and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
-`rules.yml` holds 35 rules, 32 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
+`rules.yml` holds 39 rules, 34 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation`, `OracleTablespaceUsageHigh`, `OracleLongTransaction` and `OracleLongActiveCall` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`). Each rule comment names the lab/oracle
 scenario that exercised it, or says that none has; the lab values of the
 thresholds are recorded by the lab, the defaults are in the rules.
@@ -76,6 +76,8 @@ account is not seen by them while the pool lives (scenario `password-expired`).
 `OracleTablespaceUsageHigh` reads `oracledb.tablespace_size.usage` and `oracledb.tablespace_size.limit` of the `oracledb` receiver (30 s), enabled by default upstream; the limit is the size a tablespace can grow to with autoextend. The lab Collector adds `oracle.db.pdb` to both metrics, otherwise a tablespace of the root and of a PDB with the same name are averaged into one series (scenario `tablespace-full`).
 
 `OracleBlockedSessions` reads `oracledb.lock.oldest_wait_age` from `queries-primary.yaml`, the longest wait of a session for a lock held by another session (`V$SESSION`, wait class Application, read at the CDB root); oracledbreceiver has no metric for it (`metadata.yaml` at contrib v0.164.0). One warning tier, lab threshold 30 s (scenario `blocking-session`).
+
+`OracleLongTransaction` reads `oracledb.transaction.oldest_age` and `OracleLongActiveCall` reads `oracledb.call.oldest_active_age`, both from `queries-primary.yaml`: one series per open container, 0 when none, read at the CDB root without a grant (`V$TRANSACTION` and `V$SESSION` list every container with `CON_ID`; lab read 2026-12-05). The first is the age of the oldest open transaction whether or not its session is doing anything, the second the longest current call of an ACTIVE user session that is not asleep in the Idle wait class. The transaction query leaves out only RMAN and Data Pump sessions; the call query leaves out background sessions, RMAN, Data Pump, Oracle's automated maintenance tasks (`ACTION` like `ORA$AT_%`), the project's own sessions (`SYSDG`, `C##OBENHUB_*`) and calls that are waiting in the Idle class right now. Two tiers each, 1800 s and 3600 s for transactions and 3600 s and 14400 s for calls by default (architect choices, assumptions, not from a source); the lab records 60 s and 180 s (scenarios `long-transaction` and `long-active-call`). The sessions are not labels: the runbook reads them from `V$SESSION`.
 
 ## Collection interval
 
