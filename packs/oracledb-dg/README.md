@@ -12,7 +12,7 @@ contrib v0.164.0).
 `queries-primary.yaml` holds the queries that only the primary can answer
 (the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
 and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the
-diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; and the top 10 clients by session count from `V$SESSION`). One receiver that connects to the primary only reads
+diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; the top 10 clients by session count from `V$SESSION`, suspended resumable statements per container from `CDB_RESUMABLE`, and the top 10 temporary-space consumers from `V$TEMPSEG_USAGE`). One receiver that connects to the primary only reads
 it (`sql_query/primary_account`, `lab/oracle/files/otelcol-obs.yaml`).
 
 ## Oracle version
@@ -44,18 +44,21 @@ and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
-`rules.yml` holds 34 rules, 31 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
+`rules.yml` holds 35 rules, 32 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation` and `OracleTablespaceUsageHigh` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`). Each rule comment names the lab/oracle
 scenario that exercised it, or says that none has; the lab values of the
 thresholds are recorded by the lab, the defaults are in the rules.
 `OracleTargetAbsent` reads `obenhub.expected_target` from the lab's
 inventory (`lab/oracle/mon/vmalert/inventory.yml`).
 
-`log-rules.yml` holds one LogsQL rule, `OracleInternalError` (ORA-00600 or
+`log-rules.yml` holds two LogsQL rules, `OracleInternalError` (ORA-00600 or
 ORA-07445 in the alert log, which the Collector on each database VM ships to
-VictoriaLogs), evaluated by the lab's vmalert-logs
+VictoriaLogs) and `OracleSnapshotTooOld` (ORA-01555), evaluated by the lab's vmalert-logs
 (`lab/mon/compose.base.yaml`; no unit test, vmalert-tool takes no log input;
-`mise run lint:log-rules` checks the syntax; scenario `alert-log-internal-error`).
+`mise run lint:log-rules` checks the syntax; scenarios `alert-log-internal-error`
+and `undo-exhausted`).
+
+`OracleResumableSuspended` reads `oracledb.resumable.suspended` (`queries-primary.yaml`): a resumable statement that hit a space error is suspended, not failed, and waits for its timeout. It is the only alert for `ORA-30036` (undo): that error is not written to the alert log unless the statement is resumable, and `V$UNDOSTAT` of a PDB is not visible from the CDB root where the receivers connect (lab reads, scenario `undo-exhausted`), so there is no undo-exhausted alert and no PDB-level receiver connection. A full temporary tablespace is seen by `OracleTablespaceUsageHigh` (late: the view lists a new tablespace minutes after its creation, scenario `temp-exhausted`); `oracledb.temp_segment.usage` names the top 10 consumers.
 
 `OracleListenerUnreachable` reads `tcpcheck.status` from the `tcpcheck`
 receiver (alpha, contrib v0.164.0), configured in

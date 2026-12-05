@@ -1009,8 +1009,27 @@ groups:
       # OracleProcessesSaturation above (W' = 90s, three 30s points): critical
       # is x at or above 0.95, warning is x above 0.85 and below 0.95; the
       # thresholds are the processes ones, assumed, not tuned to Oracle. Every
-      # tablespace is included, TEMP and the undo tablespace too (assumption:
-      # their reported usage is real allocation, not tuned here).
+      # tablespace the view lists is included, TEMP and the undo tablespace
+      # too. The earlier assumption that their reported usage is real
+      # allocation was measured for two cases (ADR 0010 tier 1, group 6, CDB19
+      # 2026-12-04, trial runs, no suite): a fixed 20 MB temporary tablespace
+      # that is not the default one (LAB_TEMP of PDB19, scenario
+      # temp-exhausted) is listed with real usage, 2432 of 2560 blocks while a
+      # sort held it (0.95; inference, not read in a document: the 128 blocks of the file header seem never to be used,
+      # so a 20 MB tablespace cannot read above 0.95), and this alert fired as
+      # critical; but the view lists it late, 155 s, 294 s and 460 s after the create
+      # in the three temp-exhausted trials (the undo-exhausted trial listed LAB_UNDO at about 150 s), while V$SORT_SEGMENT held the 2432 used blocks from the
+      # first seconds, so the alert lags the sort by up to a few minutes
+      # (refresh cadence of the view not read in a document: unverified). A
+      # fixed 20 MB undo tablespace (LAB_UNDO, scenario undo-exhausted) read
+      # 2560 of 2560 blocks during ORA-30036 and fired critical too. The undo
+      # usage seems to count expired extents as used (the PDB19 UNDOTBS1 read
+      # 4008 blocks, about 31 MB, against 11 MB unexpired and 19.3 MB expired
+      # in DBA_UNDO_EXTENTS; inference), so a small fixed-size undo tablespace
+      # can sit near full when healthy. The default TEMP of the lab reads 0
+      # used blocks idle; its usage under load was not measured (unverified),
+      # and with autoextend to 32 GiB it cannot reach the threshold in the
+      # lab.
       # Scenario: tablespace-full (lab/oracle, single trial runs, no suite
       # yet). A 20 MB tablespace without autoextend is filled until ORA-01653;
       # the numbers are in lab/oracle/results/runs.jsonl, not here.
@@ -1086,3 +1105,52 @@ groups:
           summary: 'A session on Oracle instance {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock held by another session'
           description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
+
+      # ADR 0010 tier 1, group 6: resumable statements, temporary space and
+      # snapshot too old.
+      #
+      # A statement of a session in resumable mode (ALTER SESSION ENABLE
+      # RESUMABLE, or a RESUMABLE_TIMEOUT other than 0) that hits a space error
+      # does not fail: it is suspended and waits for someone to add space, and
+      # fails when the timeout passes (unverified: the 19c Administrator's Guide
+      # was not read for this rule and no lab run let the timeout expire; the
+      # suspension itself rests on the lab runs; the error and its text are
+      # in DBA_RESUMABLE and in the alert log, read live: "statement in
+      # resumable session 'x' was suspended due to ORA-01652: ...", with the
+      # container as PDB19(3):). The space errors are ORA-01653 (table),
+      # ORA-01652 (temp), ORA-30036 (undo) and the like. It is the signal
+      # for ORA-30036 that the pack can read from the CDB root (see
+      # oracledb.resumable.suspended in queries-primary.yaml): ORA-30036 is
+      # not written to the alert log unless the statement is resumable and the
+      # PDB's V$UNDOSTAT is not visible from the root (lab reads, scenario
+      # undo-exhausted); a session that is not resumable simply fails and no
+      # series says so. What was tried for a root-visible undo statistic
+      # (2026-12-04, CDB19): V$UNDOSTAT from the root lists CON_ID 1 only, also
+      # as SYS; ALTER USER C##OBENHUB_DG SET CONTAINER_DATA = (CDB$ROOT, PDB19)
+      # FOR SYS.V_$UNDOSTAT CONTAINER = CURRENT was accepted (DBA_CONTAINER_DATA
+      # showed both containers) and changed nothing for the SYSDG session
+      # (still CON_ID 1 only); it was reverted. A session that is not SYSDG was
+      # not tried, so this does not show that CONTAINER_DATA cannot help any
+      # session; the receivers connect as SYSDG. There is no CDB_UNDOSTAT; the
+      # CDB-level history is DBA_HIST_UNDOSTAT, excluded by ADR 0010 decision
+      # 1. For ORA-01653 and ORA-01652 OracleTablespaceUsageHigh
+      # also sees the full tablespace, but late (see its comment); this alert
+      # fires on the statement itself. oracledb.resumable.suspended is 0 per open
+      # container when nothing is suspended and the receiver is the primary's
+      # (the series ends with the primary, as the other primary-only queries).
+      # for: 1m (assumed, not tuned; four 15 s points): a suspension that a
+      # DBA or an automatic extension clears in seconds is not an alert, and
+      # one that lasts is the application hanging until its timeout. Warning:
+      # the statement waits, it has not failed yet. The error number is not a
+      # label (the text is free); the description says where to read it.
+      # Scenarios: temp-exhausted (ORA-01652) and undo-exhausted (ORA-30036),
+      # lab/oracle.
+      - alert: OracleResumableSuspended
+        expr: last_over_time(oracledb.resumable.suspended[30s]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} resumable statement(s) suspended in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}'
+          description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended

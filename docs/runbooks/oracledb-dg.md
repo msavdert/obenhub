@@ -346,9 +346,77 @@ SELECT tablespace_name, used_space, tablespace_size FROM dba_tablespace_usage_me
 
 The metric comes from the stock oracledb receiver; query form from `lab/oracle/scenarios/tablespace-full.sh` (run there after `ALTER SESSION SET CONTAINER`, `in_pdb` in `lab/oracle/scenarios/lib.sh`). Sizes are in blocks there (the script joins `dba_tablespaces.block_size`).
 
+Temporary tablespaces are covered, with a delay. `DBA_TABLESPACE_USAGE_METRICS` listed a fixed 20 MB temporary tablespace that is not the default one (`LAB_TEMP`, scenario `temp-exhausted`) with its real usage, 2432 of 2560 blocks while a sort held it, so the alert fired as critical; but the view listed it only 155 s, 294 s and 460 s after the create in three trials (the undo trial listed `LAB_UNDO` at about 150 s), while `V$SORT_SEGMENT` held the 2432 blocks within seconds, so the alert lags a sort by up to a few minutes (unverified: the refresh cadence of the view). A 20 MB tablespace read at most 0.95 (2432 of 2560 blocks); the explanation, the 128 blocks of the file header, is an inference. The default `TEMP` read 0 used blocks idle and, with autoextend to 32 GiB, cannot reach the threshold in the lab; its usage under load was not measured.
+
+Look first, temporary space: in the container named in the alert, who holds it.
+
+```sql
+SELECT tablespace_name, used_blocks, total_blocks, current_users FROM v$sort_segment;
+
+SELECT u.tablespace, s.username, u.sql_id, u.segtype, u.blocks
+FROM v$tempseg_usage u
+LEFT JOIN v$session s ON s.saddr = u.session_addr AND s.serial# = u.session_num AND s.con_id = u.con_id
+ORDER BY u.blocks DESC FETCH FIRST 10 ROWS ONLY;
+```
+
+The second query is the pack's `oracledb.temp_segment.usage` (`packs/oracledb-dg/queries-primary.yaml`: top 10 by bytes per container, user, `SQL_ID` and tablespace, read from the root; a consumer outside the top 10 has no series, so a missing series is not a zero). `SQL_ID` names the statement in `V$SQL`. A scheduler job created by `SYS` for another schema shows `SYS` as the user (lab read). A full temporary tablespace in a resumable session is also [OracleResumableSuspended](#oracleresumablesuspended), at once rather than after the view refreshes.
+
+Do not, temporary space: add tempfiles before the consumer is named. Do not use `DBA_TEMP_FREE_SPACE` for a ratio on an autoextending tablespace: its `TABLESPACE_SIZE` was three times the tempfile size in `CDB_TEMP_FILES` in the lab (unexplained).
+
+Undo: the view lists undo tablespaces with real blocks (a fixed 20 MB undo tablespace read 2560 of 2560 during `ORA-30036`), but it seems to count expired extents as used (inference), so a small fixed-size undo tablespace can sit near full when healthy; read `DBA_UNDO_EXTENTS` by `STATUS` (`ACTIVE`, `UNEXPIRED`, `EXPIRED`) before adding space.
+
 Seen in the lab:
 
 - oracle: `tablespace-full` (suite `oracle-20261119T153131Z-4ac9423`)
+- oracle: `temp-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: LAB_TEMP 2432 of 2560 blocks, OracleTablespaceUsageHigh critical detected 484.5 s after the inject (the view listed the tablespace 460 s after the create)
+- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: LAB_UNDO 2560 of 2560, detected within 212.8 s
+
+## OracleResumableSuspended
+
+A statement of a resumable session (`ALTER SESSION ENABLE RESUMABLE`, or `RESUMABLE_TIMEOUT` other than 0) hit a space allocation error and has been suspended for a minute: `ORA-01653` (table or index), `ORA-01652` (temporary), `ORA-30036` (undo), `ORA-01654`, `ORA-01650` and the like. It waits for space until its timeout and then fails. `oracledb.resumable.suspended` (`packs/oracledb-dg/queries-primary.yaml`, `CDB_RESUMABLE` joined to `V$SESSION`) is one series per open container, 0 when nothing is suspended; the error text is free text and is not a label. This is the one alert that covers a full undo or temporary tablespace of a PDB when the session is resumable; a session that is not resumable just fails and nothing says so (see [OracleSnapshotTooOld](#oraclesnapshottooold) for the undo errors that do reach the alert log). Reference: [OracleResumableSuspended](../reference/oracledb-dg-pack-alerts.md#oracleresumablesuspended).
+
+Look first: On the primary, from the CDB root.
+
+```sql
+SELECT c.name AS container, r.session_id, r.status, r.error_number, r.error_msg, r.suspend_time, r.timeout, r.sql_text
+FROM cdb_resumable r
+JOIN v$session s ON s.sid = r.session_id AND s.con_id = r.con_id
+JOIN v$containers c ON c.con_id = r.con_id
+WHERE r.status = 'SUSPENDED';
+```
+
+The pack query counts these rows. The join to `V$SESSION` drops a duplicate: a suspension of a PDB session shows twice in `CDB_RESUMABLE` from the root, once with the PDB's `CON_ID` and once with `CON_ID` 1 (lab read, 2026-12-04). The same event is in the alert log as `statement in resumable session '<name>' was suspended due to` followed by the error. Add the space the error names (`ORA-01653`, `ORA-01652`, `ORA-30036` name the tablespace or undo) and the statement resumes by itself.
+
+Do not: kill the session before reading the statement, the work done so far is kept while it waits and lost when it is killed or its timeout passes. Do not read the count as the number of failures: nothing has failed yet.
+
+Seen in the lab:
+
+- oracle: `temp-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: suspended after 14 s with ORA-01652, the alert delivered about 112 s later (1 minute hold), resolved 97.4 s after the revert
+- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: suspended after 7 s with ORA-30036
+
+## OracleSnapshotTooOld
+
+A query failed with `ORA-01555` (snapshot too old) in the last 15 minutes: the undo it needed was overwritten. A LogsQL rule over the alert log, evaluated by vmalert-logs; it resolves by itself 15 minutes after the last entry. Oracle 19c writes one failed query as two entries with the code (`PDB19(3):ORA-01555 caused by SQL statement below (SQL ID: ..., Query Duration=20 sec, SCN: ...)` and `Errors in file ...: ORA-01555: snapshot too old: rollback segment number ... too small`), plus the statement in an entry of its own, so the count in the alert is entries, not queries. Reference: [OracleSnapshotTooOld](../reference/oracledb-dg-pack-alerts.md#oraclesnapshottooold).
+
+Look first: The entries in VictoriaLogs (Grafana, Explore), then the alert log itself.
+
+```text
+_time:1h service.name:=oracledb service.instance.id:=<db_unique_name> db.response.status_code:=ORA-01555
+```
+
+```sql
+-- in the container named in the entry (PDB19(3): means CON_ID 3)
+SELECT begin_time, undotsn, maxquerylen, ssolderrcnt, nospaceerrcnt, unxpblkreucnt, expblkrelcnt FROM v$undostat ORDER BY begin_time DESC FETCH FIRST 6 ROWS ONLY;
+SHOW PARAMETER undo_retention
+```
+
+The log filter is the rule in `packs/oracledb-dg/log-rules.yml`. `V$UNDOSTAT` read from the CDB root lists the root's rows only, also as `SYS`; the rows of a PDB (`SSOLDERRCNT`, `NOSPACEERRCNT`) are visible inside that PDB only, which is why the pack reads the alert log and has no metric for them. Compare `MAXQUERYLEN` and the `Query Duration` of the entry with `UNDO_RETENTION`.
+
+Do not: raise `UNDO_RETENTION` first. A fixed-size undo tablespace reuses unexpired undo when it needs space regardless of the retention (the lab reproduced `ORA-01555` with `UNDO_RETENTION` 900 in a 20 MB undo tablespace within a minute), so a larger retention helps only with room to keep it. Do not expect `ORA-30036` here: it is not written to the alert log when the statement is not resumable (lab read), so there is no `OracleUndoSpaceExhausted`; a resumable session is covered by [OracleResumableSuspended](#oracleresumablesuspended) and a fixed-size undo tablespace that is full by [OracleTablespaceUsageHigh](#oracletablespaceusagehigh).
+
+Seen in the lab:
+
+- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: the reader got ORA-01555 on the first attempt (45 s, the writer committed 15 loops), the alert was delivered 105 s after the inject and resolved 762.5 s after the revert (15 minutes after the last entry); ORA-30036 without resumable mode: 0 new alert log lines, V$UNDOSTAT of PDB19 read 2 and 95 inside the PDB and 0 rows from the root
 
 ## OracleBlockedSessions
 

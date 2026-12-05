@@ -246,3 +246,96 @@
     WHERE t.rn <= 10
   metrics:
     - {metric_name: oracledb.session.count, value_column: sessions, attribute_columns: ["oracledb.database.unique_name", "oracledb.session.machine", "oracledb.session.program", "oracledb.session.type"], value_type: int, data_type: gauge, unit: "{session}", description: "Sessions of one client (machine, program, type) in V$SESSION, all containers; only the 10 clients with the most sessions have a series, background sessions are one program per machine"}
+# Suspended resumable statements, one series per open container (ADR 0010 tier
+# 1, group 6). A session that ran ALTER SESSION ENABLE RESUMABLE, or a job or
+# application that sets RESUMABLE_TIMEOUT, does not fail on a space error
+# (ORA-01653, ORA-01652, ORA-30036 and the other space-allocation errors):
+# its statement is suspended, DBA_RESUMABLE shows STATUS SUSPENDED with the
+# error in ERROR_NUMBER and ERROR_MSG, and it fails only when the timeout
+# passes. The free-text ERROR_MSG is not a label (unbounded values).
+# Lab reads, 2026-12-04 UTC on CDB19 (19.33), as C##OBENHUB_DG AS SYSDG
+# through the listener: CDB_RESUMABLE needs no grant (ADR 0008 decision 4: none
+# added), but a suspension of a PDB19 session shows TWICE, once with CON_ID 3
+# and once with CON_ID 1 (same SESSION_ID, same row), and the root's DBA_RESUMABLE
+# alone lists it once with no CON_ID column. The query therefore keeps a row
+# only where the session's own container (V$SESSION.CON_ID, joined on SID)
+# equals the row's CON_ID; V$SESSION is read from the root the same way as
+# oracledb.session.count below. Single instance (assumption, not tried on
+# RAC: SID is unique per instance, and V$SESSION is the local instance only).
+# Every open container has a series, 0 when nothing is suspended, so the alert
+# resolves on a value and a missing series is a missing receiver. PDB$SEED and
+# a container that is not open are left out (CDB_RESUMABLE shows none of
+# them).
+# Metric name: oracledb.resumable.suspended is not in the oracledb receiver's
+# list (upstream-receiver-metrics.txt); a current number of things is .count
+# by ADR 0006, but this name says what is counted, as oracledb.user.open does
+# (assumption: a choice, not a rule).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(r.n, 0) AS "suspended"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT s.con_id, COUNT(*) AS n
+      FROM cdb_resumable r
+      JOIN v$session s ON s.sid = r.session_id AND s.con_id = r.con_id
+      WHERE r.status = 'SUSPENDED'
+      GROUP BY s.con_id
+    ) r ON r.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+  metrics:
+    - {metric_name: oracledb.resumable.suspended, value_column: suspended, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{statement}", description: "Resumable statements in status SUSPENDED (CDB_RESUMABLE, joined to V$SESSION so that a row counts once, in the container of its session) per open container; 0 when none"}
+# Temporary space by consumer, top 10 (ADR 0010 tier 1, group 6): names the
+# session that fills a temporary tablespace when OracleTablespaceUsageHigh
+# (which reads temporary tablespaces from the stock receiver, see its comment
+# in rules.yml) or OracleResumableSuspended fires. No alert of its own: the
+# space itself is already alerted. V$TEMPSEG_USAGE read from the root as SYSDG
+# lists the sessions of every container (lab read, 2026-12-04: the PDB19 session
+# came with CON_ID 3, no grant needed); V$SESSION is joined on SADDR and the
+# serial number (SESSION_NUM) to take the user name; bytes are BLOCKS times
+# the BLOCK_SIZE of the segment's own tablespace (CDB_TABLESPACES, readable
+# by SYSDG from the root, read 2026-12-04: 8192 for TEMP and LAB_TEMP); the join is a LEFT JOIN
+# so that a session that ended between the two reads still counts, as
+# "unknown". USERNAME is the V$SESSION one: a scheduler job created by SYS for
+# another schema shows SYS in both views (lab read).
+# One row per container, user, SQL_ID and tablespace (a session with two
+# temporary segments is one row; several sessions of the same user running the
+# same statement are one row too). Top 10 by bytes, ROW_NUMBER with the keys as
+# tie-break so the same rows win each collection, same cardinality argument as
+# oracledb.session.count above: at most 10 series per database, and a consumer
+# that falls out of the ranking, or ends, has its series END (staleness)
+# rather than read 0, so a missing series is not a zero. The biggest consumer,
+# the one the alert is looking for, is always in. SQL_ID can be NULL for a
+# temporary segment that no statement owns (assumption, not read live): read
+# as "none".
+# Metric name: oracledb.temp_segment.usage, not in the receiver's list.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      t.username AS "oracledb.user.name",
+      t.sql_id AS "oracledb.sql.id",
+      t.tablespace AS "oracledb.tablespace.name",
+      t.bytes AS "used"
+    FROM (
+      SELECT g.con_id, g.username, g.sql_id, g.tablespace, g.bytes,
+        ROW_NUMBER() OVER (ORDER BY g.bytes DESC, g.con_id, g.username, g.sql_id, g.tablespace) AS rn
+      FROM (
+        SELECT u.con_id,
+          NVL(s.username, 'unknown') AS username,
+          NVL(u.sql_id, 'none') AS sql_id,
+          u.tablespace AS tablespace,
+          SUM(u.blocks * ts.block_size) AS bytes
+        FROM v$tempseg_usage u
+        JOIN cdb_tablespaces ts ON ts.con_id = u.con_id AND ts.tablespace_name = u.tablespace
+        LEFT JOIN v$session s ON s.saddr = u.session_addr AND s.serial# = u.session_num AND s.con_id = u.con_id
+        GROUP BY u.con_id, NVL(s.username, 'unknown'), NVL(u.sql_id, 'none'), u.tablespace
+      ) g
+    ) t
+    JOIN v$containers c ON c.con_id = t.con_id
+    CROSS JOIN v$database d
+    WHERE t.rn <= 10
+  metrics:
+    - {metric_name: oracledb.temp_segment.usage, value_column: used, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.sql.id", "oracledb.tablespace.name"], value_type: int, data_type: gauge, unit: By, description: "Temporary space held by one user's statement (V$TEMPSEG_USAGE, all containers, bytes), only the 10 largest consumers have a series"}

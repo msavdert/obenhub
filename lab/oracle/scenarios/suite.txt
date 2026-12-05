@@ -16,4 +16,6 @@ alert-log-internal-error
 account-expiring
 account-locked
 enqueue-locks-exhausted
+temp-exhausted
+undo-exhausted
 control
