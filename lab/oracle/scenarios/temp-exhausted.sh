@@ -10,7 +10,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib-space.sh"
 
 EXPECT=("OracleResumableSuspended:$PRIMARY_SID" "OracleTablespaceUsageHigh:$PRIMARY_SID")
-ALLOW=()
+# the lab limits of OracleLongTransaction and OracleLongActiveCall are 60 s and 180 s (inventory.yml, ADR 0010 group 7): the suspended statement waits for up to 1500 s, so OracleLongActiveCall may fire as a consequence; OracleLongTransaction is not allowed because the job only sorts (a SELECT) and opens no transaction (reasoning, this scenario was not run again after the two alerts were added: unverified)
+ALLOW=("OracleLongActiveCall:$PRIMARY_SID")
 DETECT_TIMEOUT=900
 DETECT_DEADLINE=900
 HOLD_AFTER_DETECT=30

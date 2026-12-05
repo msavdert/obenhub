@@ -9,7 +9,8 @@ set -uo pipefail
 
 EXPECT=("OracleRedoDestinationInvalid:$PRIMARY_SID")
 # the recovery area alert needs 10 minutes of the same fault; the run is over long before
-ALLOW=("OracleRecoveryAreaFull:$PRIMARY_SID")
+# OracleLongActiveCall: the log switcher session of this scenario stays ACTIVE about 150 s (stuck_epoch to release_epoch of the suite row) in a non-Idle wait, above the 60 s / 180 s lab limits (ADR 0010 group 7); reasoning from that row, not run again: unverified
+ALLOW=("OracleRecoveryAreaFull:$PRIMARY_SID" "OracleLongActiveCall:$PRIMARY_SID")
 DETECT_TIMEOUT=420
 DETECT_DEADLINE=420
 HOLD_AFTER_DETECT=30

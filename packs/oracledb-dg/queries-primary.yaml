@@ -339,3 +339,160 @@
     WHERE t.rn <= 10
   metrics:
     - {metric_name: oracledb.temp_segment.usage, value_column: used, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.sql.id", "oracledb.tablespace.name"], value_type: int, data_type: gauge, unit: By, description: "Temporary space held by one user's statement (V$TEMPSEG_USAGE, all containers, bytes), only the 10 largest consumers have a series"}
+# Oldest open transaction, one series per open container (ADR 0010 tier 1,
+# group 7: long open transactions). The age is SYSDATE minus V$TRANSACTION
+# START_DATE in seconds, both in the time zone of the database server (the
+# same arithmetic as oracledb.user.expiry_remaining above), so no clock of the
+# Collector is involved. 0 when the container has no open transaction, so the
+# alert resolves on a value and a missing series is a missing receiver.
+# PDB$SEED and a container that is not open are left out, as in
+# oracledb.resumable.suspended above.
+# Lab reads, 2026-12-05 UTC on CDB19 (19.33), as C##OBENHUB_DG AS SYSDG
+# through the listener from the CDB root: V$TRANSACTION lists the transactions
+# of every open container with CON_ID (a PDB19 session that inserted a row and
+# did not commit showed one row with CON_ID 3, STATUS ACTIVE, START_DATE to
+# the second, USED_UBLK 1, USED_UREC 1), and V$SESSION shows that session with
+# CON_ID 3 and TADDR equal to V$TRANSACTION.ADDR. No grant is needed, so none
+# is added (ADR 0008 decision 4); no CDB_* view and no CONTAINER_DATA setting
+# was needed, and no PDB-level connection is made. An idle session that holds
+# the transaction shows STATUS INACTIVE (waiting for the client), so this is
+# the age of the transaction, not of a call; a session that is busy with a
+# long call and an open transaction counts here and in
+# oracledb.call.oldest_active_age below (lab read: a sleeping holder was ACTIVE
+# in wait class Idle).
+# Exclusions: the transaction of a session that is an RMAN or a Data Pump
+# session is not counted (ADR 0010 asks for both to stay out of this group).
+# What the lab shows for them (2026-12-05, CDB19, a BACKUP VALIDATE CHECK
+# LOGICAL DATABASE of about 2.5 minutes and an expdp of SCHEMAS=SYSTEM run by
+# hand, V$SESSION sampled every 0.5 to 3 s):
+#  - RMAN: every session is PROGRAM 'rman@<host> (TNS V1-V3)', the channel
+#    session has MODULE 'backup full datafile' and STATUS ACTIVE, the
+#    controlling sessions MODULE equal to the program and INACTIVE; all
+#    TYPE USER, USERNAME SYS, CON_ID 1 (the channel read PDB19 files too).
+#  - Data Pump: the client is PROGRAM 'ude@<host> (TNS V1-V3)' (the 19c
+#    expdp; impdp as 'udi@' is an assumption, not run), the master is
+#    'oracle@<host> (DM00)' with MODULE 'Data Pump Master', the worker
+#    'oracle@<host> (DW00)' with MODULE 'Data Pump Worker', ACTION the job name
+#    (SYS_EXPORT_SCHEMA_01); for the first second of a process MODULE is still
+#    empty, so the PROGRAM tests carry the match, MODULE is the second guard.
+#    All TYPE USER, so TYPE does not exclude them.
+# The same predicate is used by oracledb.call.oldest_active_age below. NVL
+# keeps a transaction without a session row (or a NULL program) in: in SQL
+# NOT (NULL OR ...) is NULL and would drop the row (reasoning, the unguarded
+# form was not run against a transaction). A
+# transaction with no session (the session ended and the transaction is being
+# rolled back, or an in-doubt distributed transaction; the lab did not produce
+# either: unverified) has no V$SESSION row, is kept, and so is counted; that
+# is intended, it is an open transaction. Distributed (XA, two-phase)
+# transactions are not told apart: they are open transactions too (note only,
+# not tried).
+# Cardinality: one series per open container, no session or user attribute.
+# Who holds it is read in V$TRANSACTION joined to V$SESSION, see the runbook.
+# Metric name: oracledb.transaction.oldest_age is not in the oracledb
+# receiver's list (upstream-receiver-metrics.txt); age and unit s follow
+# oracledb.lock.oldest_wait_age above (ADR 0006).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(t.age, 0) AS "oldest_age"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT x.con_id, ROUND(GREATEST(MAX((SYSDATE - x.start_date) * 86400), 0)) AS age
+      FROM v$transaction x
+      LEFT JOIN v$session s ON s.taddr = x.addr AND s.con_id = x.con_id
+      WHERE NOT (
+        LOWER(NVL(s.program, ' ')) LIKE 'rman@%'
+        OR LOWER(NVL(s.program, ' ')) LIKE 'ude@%'
+        OR LOWER(NVL(s.program, ' ')) LIKE 'udi@%'
+        OR REGEXP_LIKE(NVL(s.program, ' '), '\((DM|DW)[0-9][0-9]\)$')
+        OR NVL(s.module, ' ') LIKE 'Data Pump %'
+      )
+      GROUP BY x.con_id
+    ) t ON t.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+  metrics:
+    - {metric_name: oracledb.transaction.oldest_age, value_column: oldest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Age of the oldest open transaction per open container (V$TRANSACTION START_DATE against SYSDATE, RMAN and Data Pump sessions excluded), 0 when none"}
+# Longest running call of a user session, one series per open container (ADR
+# 0010 tier 1, group 7: long active calls). LAST_CALL_ET of a session with
+# STATUS ACTIVE is the time since it became active, that is how long the
+# current call has run; for an INACTIVE session it is the idle time, so only
+# ACTIVE sessions are read. V$SESSION is read from the CDB root and lists
+# the sessions of every container (same view and reading as
+# oracledb.session.count above, no grant); the pack does not keep the SQL_ID
+# in a label (unbounded values): read SQL_ID, SQL_TEXT through V$SQL, in
+# V$SESSION of the alert's container.
+# Which ACTIVE sessions are left out, from what the lab shows (2026-12-05,
+# CDB19, quiet baseline: the only ACTIVE USER session was the one that ran the
+# query):
+#  - TYPE BACKGROUND (V$SESSION lists about 60, all ACTIVE, CON_ID 0), by
+#    TYPE = 'USER'.
+#  - RMAN and Data Pump sessions, by the predicate described at
+#    oracledb.transaction.oldest_age above: RMAN's channel session was ACTIVE
+#    for the whole of a 2.5 minute BACKUP VALIDATE, and DM00 and DW00 are
+#    ACTIVE as long as an export runs.
+#  - The project's own sessions: the receivers connect as C##OBENHUB_MON and
+#    as C##OBENHUB_DG AS SYSDG, and V$SESSION shows USERNAME SYSDG for the
+#    latter (lab read). USERNAME SYSDG is excluded as a whole: the receivers
+#    and, assumed, not read live (the observer's and the broker's sessions
+#    were INACTIVE or background in the lab), the Data Guard tools use that
+#    privilege.
+#  - Oracle's automated maintenance tasks (the optimizer statistics job and
+#    its kin, run by the scheduler in the maintenance window; the weekend
+#    window ran 75 to 90 s tasks in the root and in PDB19 on 2026-12-05, read
+#    from CDB_SCHEDULER_JOB_RUN_DETAILS). Measured 2026-12-05 with
+#    DBMS_AUTO_TASK_IMMEDIATE.GATHER_OPTIMIZER_STATS in PDB19: the session is
+#    USERNAME SYS, PROGRAM oracle@host (J000), MODULE DBMS_SCHEDULER, ACTION
+#    ORA$AT_OS_MANUAL_101, ACTIVE for about 30 s; the scheduled runs carry
+#    ORA$AT_OS_OPT_SY_<n> (job names from the run details), so ACTION LIKE
+#    'ORA$AT\_%' is excluded. An application scheduler job has another ACTION
+#    and is still counted.
+#  - Calls that are asleep: a session in DBMS_SESSION.SLEEP (DBMS_LOCK.SLEEP)
+#    is ACTIVE with STATE WAITING and WAIT_CLASS Idle, EVENT 'PL/SQL lock
+#    timer' (lab read), and a job that polls with a sleep is ACTIVE for hours
+#    without working. The decision is that a call whose session is waiting in
+#    the Idle class right now is not counted; a session that sleeps in a loop
+#    between short statements is missed only while it is sampled in the
+#    middle of a sleep; a sleep loop inside one PL/SQL block is counted again
+#    whenever a sample finds it between sleeps (STATE not WAITING), reasoning,
+#    not tried. STATE is
+#    tested because WAIT_CLASS keeps the class of the last wait when the
+#    session is not waiting any more (lab read: STATE 'WAITED SHORT TIME' with
+#    WAIT_CLASS 'System I/O' for a running RMAN channel), so WAIT_CLASS alone
+#    would hide a busy session whose last wait was an Idle one.
+# A blocked session (wait class Application or Concurrency) is ACTIVE and
+# counts here as well as in oracledb.lock.oldest_wait_age: it is a call that
+# has not returned.
+# Cardinality and zero: as oracledb.transaction.oldest_age above, one series
+# per open container, 0 when no session qualifies.
+# Metric name: oracledb.call.oldest_active_age is not in the receiver's list
+# (assumption: a choice, ADR 0006 gives age for a duration), unit s.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(a.age, 0) AS "oldest_age"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT s.con_id, MAX(s.last_call_et) AS age
+      FROM v$session s
+      WHERE s.type = 'USER'
+        AND s.status = 'ACTIVE'
+        AND NOT (s.state = 'WAITING' AND s.wait_class = 'Idle')
+        AND NVL(s.username, 'unknown') <> 'SYSDG'
+        AND NVL(s.action, ' ') NOT LIKE 'ORA$AT\_%' ESCAPE '\'
+        AND NVL(s.username, 'unknown') NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+        AND NOT (
+          LOWER(NVL(s.program, ' ')) LIKE 'rman@%'
+          OR LOWER(NVL(s.program, ' ')) LIKE 'ude@%'
+          OR LOWER(NVL(s.program, ' ')) LIKE 'udi@%'
+          OR REGEXP_LIKE(NVL(s.program, ' '), '\((DM|DW)[0-9][0-9]\)$')
+          OR NVL(s.module, ' ') LIKE 'Data Pump %'
+        )
+      GROUP BY s.con_id
+    ) a ON a.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+  metrics:
+    - {metric_name: oracledb.call.oldest_active_age, value_column: oldest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Longest running current call (V$SESSION LAST_CALL_ET of a USER session in STATUS ACTIVE, not idle-waiting; background, RMAN, Data Pump, Oracle automated maintenance tasks and the project's own sessions excluded) per open container, 0 when none"}

@@ -266,3 +266,112 @@ tests:
             value: 1
           - labels: 'ALERTS{alertname="OracleTablespaceUsageHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="oracletablespaceusagehigh-c-top", tablespace_name="USERS", oracle.db.pdb="PDB19", severity="critical"}'
             value: 1
+
+  # ADR 0010 tier 1, group 7: the two-tier limits of OracleLongTransaction and
+  # OracleLongActiveCall, one series per container (oracledb.container.name).
+  - name: defaults long transaction and active call - the tier limits absent, fires just above each default, quiet at it
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-w-lo",oracledb.container.name="PDB19"}'
+        values: '1800x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-w-hi",oracledb.container.name="PDB19"}'
+        values: '1801x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-c-lo",oracledb.container.name="PDB19"}'
+        values: '3600x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-c-hi",oracledb.container.name="PDB19"}'
+        values: '3601x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-w-lo",oracledb.container.name="PDB19"}'
+        values: '3600x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-w-hi",oracledb.container.name="PDB19"}'
+        values: '3601x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-c-lo",oracledb.container.name="PDB19"}'
+        values: '14400x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-c-hi",oracledb.container.name="PDB19"}'
+        values: '14401x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleLongTransaction", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-w-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-c-lo", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-c-hi", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleLongActiveCall", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-w-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-c-lo", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-c-hi", severity="critical"}'
+            value: 1
+
+  - name: override long transaction and active call - limit series recorded per severity, the default is ignored
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.transaction_age.limit{severity="warning"}'
+        values: '600x160'
+      - series: 'obenhub.oracledb.transaction_age.limit{severity="critical"}'
+        values: '1200x160'
+      - series: 'obenhub.oracledb.active_call_age.limit{severity="warning"}'
+        values: '700x160'
+      - series: 'obenhub.oracledb.active_call_age.limit{severity="critical"}'
+        values: '1500x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-mid",oracledb.container.name="PDB19"}'
+        values: '600x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-w",oracledb.container.name="PDB19"}'
+        values: '601x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-c",oracledb.container.name="PDB19"}'
+        values: '1201x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-mid",oracledb.container.name="PDB19"}'
+        values: '700x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-w",oracledb.container.name="PDB19"}'
+        values: '701x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-c",oracledb.container.name="PDB19"}'
+        values: '1501x160'
+      # between the transaction critical (1200) and the call critical (1500) limit: a critical tier wired to the transaction limit fires here
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-c-between",oracledb.container.name="PDB19"}'
+        values: '1301x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleLongTransaction", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-w", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-c", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleLongActiveCall", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-w", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-c", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-c-between", severity="warning"}'
+            value: 1
+
+  # max by: two series of one container that differ in another label (the database name) are one alert, valued at the higher one
+  - name: long transaction and active call - two series of one container fire at the higher value (max by, not min by)
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-maxby",oracledb.container.name="PDB19",oracledb.database.unique_name="A"}'
+        values: '0x160'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="c1",service.instance.id="long-tx-maxby",oracledb.container.name="PDB19",oracledb.database.unique_name="B"}'
+        values: '2000x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-maxby",oracledb.container.name="PDB19",oracledb.database.unique_name="A"}'
+        values: '0x160'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="c1",service.instance.id="long-call-maxby",oracledb.container.name="PDB19",oracledb.database.unique_name="B"}'
+        values: '5000x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleLongTransaction", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongTransaction", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-tx-maxby", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleLongActiveCall", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-maxby", severity="warning"}'
+            value: 1

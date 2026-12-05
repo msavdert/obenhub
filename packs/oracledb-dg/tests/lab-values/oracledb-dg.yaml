@@ -14,3 +14,11 @@ groups:
         expr: vector(60)
       - record: obenhub.oracledb.lock_wait_age.limit
         expr: vector(30)
+      - record: obenhub.oracledb.transaction_age.limit
+        expr: label_set(vector(60), "severity", "warning")
+      - record: obenhub.oracledb.transaction_age.limit
+        expr: label_set(vector(180), "severity", "critical")
+      - record: obenhub.oracledb.active_call_age.limit
+        expr: label_set(vector(60), "severity", "warning")
+      - record: obenhub.oracledb.active_call_age.limit
+        expr: label_set(vector(180), "severity", "critical")
