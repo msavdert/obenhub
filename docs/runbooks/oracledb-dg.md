@@ -457,7 +457,7 @@ Do not: kill the session before reading `USED_UBLK` and `USED_UREC`. Killing rol
 
 Seen in the lab:
 
-- oracle: `long-transaction` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one PDB19 session inserted a row and stayed idle (INACTIVE, `SQL*Net message from client`); with the lab limits 60 s and 180 s the warning was delivered 133 s and the critical 268 s after the transaction opened, `OracleLongActiveCall` did not fire, and the alert resolved 115.9 s after the session was stopped
+- oracle: `long-transaction` (suite `oracle-20261205T103025Z-203126e`): one PDB19 session inserted a row and stayed idle (INACTIVE, `SQL*Net message from client`); with the lab limits 60 s and 180 s the warning was delivered 143 s and the critical 263 s after the transaction opened, `OracleLongActiveCall` did not fire, and the run resolved 127.5 s after the revert
 
 ## OracleLongActiveCall
 
@@ -482,7 +482,7 @@ Do not: kill a session that has `USED_UBLK` above a few thousand blocks without 
 
 Seen in the lab:
 
-- oracle: `long-active-call` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one PDB19 session ran a CPU loop as a single call, with an RMAN `sql` command running the same loop for 200 s beside it; with the lab limits 60 s and 180 s the warning was delivered 133 s and the critical 253 s after the call started, `OracleLongTransaction` did not fire, the RMAN session (ACTIVE in the root, `LAST_CALL_ET` sampled up to 200 s) kept `oracledb.call.oldest_active_age` of `CDB$ROOT` at 0 and no alert carried that container, and the alert resolved 68.9 s after the sessions were stopped
+- oracle: `long-active-call` (suite `oracle-20261205T103025Z-203126e`): one PDB19 session ran a CPU loop as a single call, with an RMAN `sql` command running the same loop for 200 s beside it; with the lab limits 60 s and 180 s the warning was delivered 148 s and the critical 268 s after the call started, `OracleLongTransaction` did not fire, the RMAN session (ACTIVE in the root, `LAST_CALL_ET` sampled up to 199 s) kept `oracledb.call.oldest_active_age` of `CDB$ROOT` at 0 and no alert carried that container (18 root samples), and the run resolved 113.4 s after the revert
 
 ## OracleInternalError
 
