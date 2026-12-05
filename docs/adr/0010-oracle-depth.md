@@ -95,7 +95,14 @@ views.
       "checkpoint not complete" - `V$LOG`, `V$LOG_HISTORY`, alert log
    9. Shared pool exhaustion (ORA-04031) and the ORA-04xxx class in the
       alert log; ORA-03113, 03135 and 00609 kept as session events
-   10. SCN headroom (unverified: which view gives it pack-free)
+   10. SCN headroom: not pack-free. Measured 2026-12-05 on the lab's 19.33
+       primary: no view exposes the reasonable SCN limit, its rate or the
+       SCN compatibility in use (they are in X$ and hidden parameters), and
+       `DBMS_SCN` returns them only through OUT parameters, so a `SELECT`
+       cannot call it without a new object (decision 1). A formula over
+       `V$DATABASE.CURRENT_SCN` with the published time bases was 37 to 262
+       days off `DBMS_SCN`'s own headroom. Left to a PL/SQL-capable
+       collector; not in the pack
 
    Tier 2, performance diagnosis:
    1. Time per wait class and the top wait events, from deltas -
