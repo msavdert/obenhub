@@ -606,3 +606,27 @@ The filter of the rule in `packs/oracledb-dg/log-rules.yml`. On the database hos
 Seen in the lab:
 
 - oracle: `alert-log-internal-error` (suite `oracle-20261129T034125Z-bcbd739`)
+
+## OraclePrivateMemoryExhausted
+
+A process failed with `ORA-04030` (out of process memory: the operating system or a per-process limit) or `ORA-04036` (the PGA of the instance or of a PDB passed `PGA_AGGREGATE_LIMIT`, the largest consumers were interrupted) in the last 15 minutes. A LogsQL rule over the alert log, warning, one alert per code (label `code`: 4030 or 4036); it resolves by itself 15 minutes after the last entry. Reference: [OraclePrivateMemoryExhausted](../reference/oracledb-dg-pack-alerts.md#oracleprivatememoryexhausted).
+
+Look first: The entry and its trace file, then the processes that hold private memory.
+
+```text
+_time:1h service.name:=oracledb service.instance.id:=<db_unique_name> _msg:~"ORA-0?(4030|4036)([^0-9]|$)"
+```
+
+```sql
+SELECT p.spid, s.username, s.module, ROUND(p.pga_used_mem/1048576) AS used_mb, ROUND(p.pga_max_mem/1048576) AS max_mb
+  FROM v$process p LEFT JOIN v$session s ON s.paddr = p.addr ORDER BY p.pga_used_mem DESC FETCH FIRST 10 ROWS ONLY;
+SELECT name, ROUND(value/1048576) AS mb FROM v$pgastat WHERE name IN ('total PGA allocated', 'maximum PGA allocated', 'aggregate PGA auto target');
+```
+
+`ORA-04036` is raised at the limit, so look at `PGA_AGGREGATE_LIMIT` (CDB19: 2 GB, `PGA_AGGREGATE_TARGET` 768 MB) before the session; SYS and background processes other than job queue processes are not terminated by it (Database Reference 19c). `ORA-04030` can also mean the host is out of memory (`free -m`) or a per-process limit is reached. The other `ORA-04xxx` codes of the lab are not alerts: `ORA-04022` (nowait request had to wait for a dictionary object lock) appears in the lab inside scheduler job entries that start with `ORA-27366` (job `LAB_TEMP_SORT`; assumption: written during worktree trials of `temp-exhausted`, their timestamps match no row of `runs.jsonl`), `ORA-04020`, `04021`, `04028` and `04045` are library cache lock and recompilation errors (19c Error Messages); none of them matches these rules.
+
+Do not: raise `PGA_AGGREGATE_LIMIT` to make the error go away before you know which session needs the memory; it protects the host.
+
+Seen in the lab:
+
+- oracle: `private-memory-exhausted` (trial run 2026-12-05 20:25 UTC from a worktree with ALLOC_MB 1100, no suite, not in runs.jsonl): a PDB19-only `pga_aggregate_limit` of 1536M (the first step; the instance limit stays 2 GB) ended the session of a non-SYS lab user that filled a PL/SQL collection, ORA-04036 reached the alert log with an incident, the alert was delivered 111.7 s after the injection and resolved 895.8 s after the revert started (15 minutes after the entry); `OracleDiagIncidentNew` fired with it. ORA-04030 was not produced (no safe way: it needs the host or a per-process limit, not tried)

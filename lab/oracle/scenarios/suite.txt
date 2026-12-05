@@ -21,4 +21,5 @@ undo-exhausted
 long-transaction
 long-active-call
 redo-switch-storm
+private-memory-exhausted
 control

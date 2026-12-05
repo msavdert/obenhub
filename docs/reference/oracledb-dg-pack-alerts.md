@@ -646,3 +646,27 @@ A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it aga
 ```text
 _time:15m service.name:=oracledb "Cannot allocate log, archival required" | stats by (obenhub.cluster.name, service.instance.id) count() entries
 ```
+
+## OracleSharedPoolExhausted
+
+A call failed with ORA-04031: a pool of the SGA (the entry names it: shared pool, large pool or Streams pool) could not give the memory asked for. Read the entry and its trace file for the heap, the size and the failing statement, then V$SGASTAT, V$SHARED_POOL_RESERVED and V$RSRCPDBMETRIC (a PDB with an SGA_TARGET of its own) for who holds the memory. ASMM moves memory between pools, so a pool that is small now is not itself the finding.
+
+A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**critical**, no hold time
+
+```text
+_time:15m service.name:=oracledb _msg:~"ORA-0?4031([^0-9]|$)" | stats by (obenhub.cluster.name, service.instance.id) count() entries
+```
+
+## OraclePrivateMemoryExhausted
+
+A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance or PDB passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host.
+
+A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**warning**, no hold time
+
+```text
+_time:15m service.name:=oracledb _msg:~"ORA-0?(4030|4036)([^0-9]|$)" | extract_regexp "ORA-0?(?P<code>4030|4036)(?:[^0-9]|$)" | stats by (obenhub.cluster.name, service.instance.id, code) count() entries
+```

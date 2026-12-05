@@ -129,3 +129,80 @@ groups:
           summary: 'LGWR of {{ (index $labels "service.instance.id") }} cannot switch: archival required ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
           description: "The alert log recorded Cannot allocate log, archival required in the last 15 minutes: every online redo log group is waiting to be archived and the database stops accepting changes until one is. The archiver is stuck or its destination is full or unreachable. Read V$ARCHIVE_DEST (STATUS, ERROR), V$RECOVERY_FILE_DEST, the ORA-16038 and ORA-19809 entries before this one, and free space or fix the destination."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredoarchivalrequired
+
+      # ORA-04031 (unable to allocate shared memory): a call asked a pool of
+      # the SGA (the 19c Error Messages text names the shared pool and the
+      # Streams pool, its Action also the large pool; read 2026-12-05,
+      # docs.oracle.com/en/error-help/db/ora-04031/) for memory it could not
+      # give, even after the pool flushed what it could. V$SHARED_POOL_RESERVED
+      # REQUEST_FAILURES is described (Database Reference 19c) as the number of
+      # times no memory was found for a request, with "If an internal flush
+      # ... does not meet a memory need, then the error ORA-04031 occurs";
+      # whether it counts every ORA-04031 (also from outside the reserved
+      # list) is not stated there and was not measured, and a metric on it
+      # would at best move with the failure, not before it, so none is added; the free memory of the shared pool alone has no
+      # threshold either: under ASMM (sga_target set, lab CDB19) the pool grows
+      # at the cost of the buffer cache and a small free figure is normal
+      # (lab read 2026-12-05: 66 MB free of 576 MB, no failure). The rule
+      # matches the text of the entry, not db.response.status_code: the
+      # pipeline keeps only the first ORA- code of an entry, and the failure
+      # can be raised inside another statement and then stands behind another code
+      # (assumption: an ORA-00604 recursive SQL error first, ORA-04031 after
+      # it; the order was not seen in the lab). ORA-4031 is accepted too (some
+      # alert log lines drop the padding, as ORA-3136 does). Critical:
+      # assumption, not tuned: every session that needs the pool can fail the
+      # same way, the failing call may be a background process or a recursive
+      # statement, and the cure (more shared pool, less literal SQL, pinning)
+      # is a change, not a retry; one entry within 15 minutes fires, no hold.
+      # It resolves by itself 15 minutes after the last entry. In a PDB the
+      # entry is written to the alert log of the CDB and the alert carries
+      # only the database, as OracleSnapshotTooOld. Unit test only (LogsQL
+      # against a throwaway VictoriaLogs, no scenario): ORA-04031 could not be
+      # induced safely in the lab. Trial 2026-12-05: a PDB19 sga_target set
+      # SCOPE=MEMORY at 192, 128, 96 and 64 MB was only a soft limit (the PDB
+      # held 70 MB of SGA and 36 MB of shared pool at a 64 MB target) and open
+      # cursors of 40000-literal statements (about 110 to 220 per 40 s call)
+      # and 23000 unique short statements per call raised no ORA-04031. Going
+      # on would mean exhausting the instance's own pool, which also serves the
+      # root and the Collector's queries; not done.
+      - alert: OracleSharedPoolExhausted
+        expr: '_time:15m service.name:=oracledb _msg:~"ORA-0?4031([^0-9]|$)" | stats by (obenhub.cluster.name, service.instance.id) count() entries'
+        labels:
+          severity: critical
+        annotations:
+          summary: 'ORA-04031 in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
+          description: "A call failed with ORA-04031: a pool of the SGA (the entry names it: shared pool, large pool or Streams pool) could not give the memory asked for. Read the entry and its trace file for the heap, the size and the failing statement, then V$SGASTAT, V$SHARED_POOL_RESERVED and V$RSRCPDBMETRIC (a PDB with an SGA_TARGET of its own) for who holds the memory. ASMM moves memory between pools, so a pool that is small now is not itself the finding."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclesharedpoolexhausted
+
+      # ORA-04030 (out of process memory) and ORA-04036 (PGA memory used by
+      # the instance exceeds PGA_AGGREGATE_LIMIT): a process could not get
+      # private memory (PGA/UGA) from the operating system or from the PGA
+      # limit. 19c Error Messages, read 2026-12-05
+      # (docs.oracle.com/en/error-help/db/ora-04030/ and .../ora-04036/):
+      # ORA-04030 is an operating system memory shortage or a per-process
+      # limit; ORA-04036 means the PGA across the instance passed
+      # PGA_AGGREGATE_LIMIT and the largest PGA consumers were interrupted
+      # (their calls first, then the sessions; Database Reference 19c,
+      # PGA_AGGREGATE_LIMIT: SYS and background processes other than job
+      # queue processes are not terminated). Both are one family, private
+      # memory, with the same first look (V$PROCESS, V$PGASTAT, host memory),
+      # so one rule and the code is a label, as OracleInternalError does.
+      # Warning: assumption, not tuned: the call or the session of the largest
+      # consumer ended, the instance goes on, which is why it is not critical
+      # as ORA-04031 is (an ORA-04030 in a background process, or from a host
+      # that is out of memory, is worse: the entry shows which process). Same
+      # text matching and window as OracleSharedPoolExhausted. ORA-04022
+      # (nowait lock on a dictionary object, written inside scheduler job
+      # entries in the lab, most likely from worktree trials of
+      # temp-exhausted, assumption: their timestamps match no temp-exhausted row
+      # of runs.jsonl; the entries start with ORA-27366), ORA-04020, 04021, 04028 and 04045 are library
+      # cache lock and recompilation errors: they do not match and are not an
+      # alert on their own (classification read in the 19c Error Messages).
+      - alert: OraclePrivateMemoryExhausted
+        expr: '_time:15m service.name:=oracledb _msg:~"ORA-0?(4030|4036)([^0-9]|$)" | extract_regexp "ORA-0?(?P<code>4030|4036)(?:[^0-9]|$)" | stats by (obenhub.cluster.name, service.instance.id, code) count() entries'
+        labels:
+          severity: warning
+        annotations:
+          summary: 'ORA-0{{ (index $labels "code") }} in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
+          description: "A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance or PDB passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprivatememoryexhausted
