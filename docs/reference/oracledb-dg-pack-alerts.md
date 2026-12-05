@@ -21,6 +21,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleLongTransaction | `obenhub.oracledb.transaction_age.limit` | `severity="critical"` | 3600 | `s` | above the limit |
 | OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="warning"` | 3600 | `s` | above the limit |
 | OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="critical"` | 14400 | `s` | above the limit |
+| OracleRedoLogSwitchRateHigh | `obenhub.oracledb.log_switch_rate.limit` |  | 12 | `{switch}/h` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -566,6 +567,38 @@ WITH (
   and (n >= 3)
 ```
 
+## OracleRedoLogSwitchRateHigh
+
+The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups.
+
+**warning**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.switch.rate),
+  x = min_over_time(r[3m:15s]),
+  n = count_over_time(r[3m:15s])
+)
+(x > on() group_left() (obenhub.oracledb.log_switch_rate.limit or on() vector(12)))
+  and (n >= 12)
+```
+
+## OracleRedoNoInactiveGroup
+
+Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area).
+
+**critical**, no hold time
+
+```text
+WITH (
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.reusable.count),
+  g = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.group.count),
+  x = max_over_time(r[2m:15s]),
+  n = count_over_time(r[2m:15s])
+)
+((x == 0) and (n >= 8)) and on (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (g > 0)
+```
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support.
@@ -588,4 +621,28 @@ A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it aga
 
 ```text
 _time:15m service.name:=oracledb db.response.status_code:=ORA-01555 | stats by (obenhub.cluster.name, service.instance.id) count() entries
+```
+
+## OracleRedoCheckpointNotComplete
+
+The alert log recorded more than 40 times in 15 minutes that LGWR could not switch into the next online redo log group because a checkpoint had not completed (the entry Thread N cannot allocate new log, Checkpoint not complete). Sessions that commit wait during each one (log file switch (checkpoint incomplete)). Read V$LOG (groups still ACTIVE), V$LOG_HISTORY (switch rate), V$INSTANCE_RECOVERY, and the redo that fills the log: small groups, a burst, or slow DBWR or storage.
+
+A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**warning**, no hold time
+
+```text
+_time:15m service.name:=oracledb "Checkpoint not complete" | stats by (obenhub.cluster.name, service.instance.id) count() entries | filter entries:>40
+```
+
+## OracleRedoArchivalRequired
+
+The alert log recorded Cannot allocate log, archival required in the last 15 minutes: every online redo log group is waiting to be archived and the database stops accepting changes until one is. The archiver is stuck or its destination is full or unreachable. Read V$ARCHIVE_DEST (STATUS, ERROR), V$RECOVERY_FILE_DEST, the ORA-16038 and ORA-19809 entries before this one, and free space or fix the destination.
+
+A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**critical**, no hold time
+
+```text
+_time:15m service.name:=oracledb "Cannot allocate log, archival required" | stats by (obenhub.cluster.name, service.instance.id) count() entries
 ```

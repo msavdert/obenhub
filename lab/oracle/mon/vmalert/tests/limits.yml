@@ -81,6 +81,11 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.active_call_age.limit{severity="critical"}'
             value: 180
+      - expr: obenhub.oracledb.log_switch_rate.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.log_switch_rate.limit'
+            value: 120
 
   - name: oracle lab values - a transaction and a call of 61 s fire as warning, 181 s as critical, 60 s does not
     interval: 15s
@@ -111,4 +116,20 @@ tests:
           - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-A", severity="warning"}'
             value: 1
           - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.container.name="PDB19", service.instance.id="CDB19-C", severity="critical"}'
+            value: 1
+
+  - name: oracle lab values - a switch rate of 122 an hour fires, 120 does not, the busiest non-storm half hour (54) does not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19-A",oracledb.redo.thread="1"}'
+        values: '122x40'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+        values: '120x40'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19-C",oracledb.redo.thread="1"}'
+        values: '54x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19-A", severity="warning"}'
             value: 1

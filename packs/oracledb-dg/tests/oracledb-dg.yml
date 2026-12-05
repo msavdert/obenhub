@@ -6000,3 +6000,171 @@ tests:
               summary: 'A call in PDB19 on Oracle instance CDB19B has been running for 1m 40s'
               description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+  # --- redo (ADR 0010 tier 1, group 8).
+  # oracledb.redo_log.switch.rate (switches per hour projected from the last 30
+  # minutes, count x 2, per redo thread), oracledb.redo_log.group.count and
+  # oracledb.redo_log.reusable.count (queries-primary.yaml, 15s collection).
+  # The lab limit is 120 an hour (obenhub.oracledb.log_switch_rate.limit, the
+  # inventory); the default 12 is in thresholds.yml. OracleRedoLogSwitchRateHigh
+  # takes the lowest of 12 points (3 minutes); OracleRedoNoInactiveGroup needs
+  # the highest of 8 points (2 minutes) to be 0. The two log rules are LogsQL and
+  # have no unit test (vmalert-tool has no log input, see log-rules.yml); the
+  # alert log lines come from the redo-switch-storm scenario (checkpoint not
+  # complete) and archiver-stuck (archival required), and the rules were
+  # run against a VictoriaLogs with the lab's real entries on 2026-12-05.
+
+  - name: "redo switch rate: 0, 54 (the busiest non-storm half hour) and the lab limit 120 itself are quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '0x80 54x80 120x80'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "redo switch rate: above the limit for 12 points fires warning, a rate that dips back below at one point never does, and it resolves when the rate falls"
+    interval: 15s
+    input_series:
+      # rises past 120 at the 20th point, stays; the second series dips to 120 at one point in every 12
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '0x19 200x40 0x40'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10'
+    alert_rule_test:
+      # 200 first appears at the 20th point (4m45s); 12 points above need until 4m45s + 11 x 15s = 7m30s
+      - eval_time: 7m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Thread 1 of Oracle instance CDB19 switches its redo log 200 times an hour'
+              description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "redo switch rate: two threads of one instance are two alerts, and the highest series of a thread counts (max by thread)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1",oracledb.database.unique_name="A"}'
+        values: '0x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1",oracledb.database.unique_name="B"}'
+        values: '200x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2",oracledb.database.unique_name="A"}'
+        values: '200x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="3",oracledb.database.unique_name="A"}'
+        values: '10x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertstate="firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="2", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "redo switch rate: a series that has been there for less than 12 points stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '_x30 900x10'
+    alert_rule_test:
+      # the series starts at 7m30s; at 9m it has 7 points of the 12 in the window (n = 7), all above the limit
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "no inactive redo group: reusable 0 for 8 points fires critical, a single reusable sample in the window keeps it quiet, and it resolves at once"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '2x4 0x24 2x20'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '3x52'
+      # zero except one sample in every 7 (the lab generator case: UNUSED for one sample per cycle)
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '3x90'
+    alert_rule_test:
+      # 0 starts at point 5 (1m); 8 points of 0 are complete at point 12 (2m45s)
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoInactiveGroup
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoInactiveGroup
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'No redo log group of thread 1 on Oracle instance CDB19 can take the next switch'
+              description: "Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoinactivegroup
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoInactiveGroup
+        exp_alerts: []
+
+  - name: "no inactive redo group: a thread without a group count never reads as zero reusable, and a series younger than 8 points is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x60'
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+        values: '_x50 0x7'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+        values: '3x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoNoInactiveGroup", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+
+  - name: "no inactive redo group: two threads are judged apart, one stuck and one with a reusable group"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x60'
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
+        values: '1x60'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '3x60'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
+        values: '3x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoNoInactiveGroup", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoNoInactiveGroup", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="critical"}'
+            value: 1
+
+  - name: "redo rules: no series at all (a database that is not a primary returns no row) is no alert, and a series that ends resolves"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '200x40 _x80'
+      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x40 _x80'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '3x40 _x80'
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '1x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoInactiveGroup", alertstate="firing", service.instance.id="CDB19_STBY"}
+        eval_time: 25m
+        exp_samples: []
+      # the primary series ended at 10m (a failover): 15 minutes later neither alert is firing
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoInactiveGroup", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []

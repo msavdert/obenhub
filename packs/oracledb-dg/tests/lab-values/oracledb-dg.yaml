@@ -22,3 +22,5 @@ groups:
         expr: label_set(vector(60), "severity", "warning")
       - record: obenhub.oracledb.active_call_age.limit
         expr: label_set(vector(180), "severity", "critical")
+      - record: obenhub.oracledb.log_switch_rate.limit
+        expr: vector(120)

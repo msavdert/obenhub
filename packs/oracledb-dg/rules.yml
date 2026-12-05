@@ -22,6 +22,7 @@
 # unit obenhub.oracledb.lock_wait_age.limit s
 # unit obenhub.oracledb.transaction_age.limit s
 # unit obenhub.oracledb.active_call_age.limit s
+# unit obenhub.oracledb.log_switch_rate.limit {switch}/h
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1260,3 +1261,77 @@ groups:
           summary: 'A call in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }} (critical)'
           description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+      # ADR 0010 tier 1, group 8: redo. Four signals of one fault family, from
+      # three sources: how often the log switches (oracledb.redo_log.switch.rate,
+      # V$LOG_HISTORY), whether the next switch has a group to go to
+      # (oracledb.redo_log.reusable.count, V$LOG) and what LGWR wrote to the
+      # alert log when it had to wait (log-rules.yml: OracleRedoCheckpointNotComplete,
+      # OracleRedoArchivalRequired). The alert log rules need no metric; the two
+      # metric rules do not read the alert log.
+      #
+      # OracleRedoLogSwitchRateHigh: more than 12 switches per hour. The common
+      # sizing advice is a switch every 15 to 20 minutes, three to four an hour;
+      # 12 an hour (a switch every 5 minutes) is an architect choice for a
+      # warning well above that, an assumption: no Oracle document with that
+      # figure was read, and the default has to be tuned to the redo the
+      # database really writes (the limit is overridable per lab through
+      # obenhub.oracledb.log_switch_rate.limit). The series is the count of the
+      # last 30 minutes times 2 (queries-primary.yaml), so "above 12 an hour" is
+      # "7 or more switches in half an hour" and the sustained part is the
+      # window itself; the rule adds a 3 minute hold (min over 12 points at 15 s)
+      # so that one collection cannot fire it. A burst that fills the log a few
+      # times fires only if it reaches 7 switches. The series is per thread; the
+      # alert is per thread and instance; no series (a database that is not a
+      # primary) means no alert.
+      # Lab limit 120 an hour (60 switches in 30 minutes), derived on 2026-12-05
+      # from V$LOG_HISTORY of CDB19: the highest 30 minute count outside the
+      # storm trials was 27 (54 an hour; 23 in the 2026-12-05 suite window, 27
+      # on 2026-12-03), the storm reached 101 (202 an hour) in a 579 s run, so
+      # 120 is 2.2x the generators and below what the storm reaches in about
+      # 6 minutes plus the hold.
+      # Scenario: redo-switch-storm (lab/oracle).
+      - alert: OracleRedoLogSwitchRateHigh
+        expr: |
+          WITH (
+            r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.switch.rate),
+            x = min_over_time(r[3m:15s]),
+            n = count_over_time(r[3m:15s])
+          )
+          (x > on() group_left() (obenhub.oracledb.log_switch_rate.limit or on() vector(12)))
+            and (n >= 12)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Thread {{ (index $labels "oracledb.redo.thread") }} of Oracle instance {{ (index $labels "service.instance.id") }} switches its redo log {{ $value | printf "%.0f" }} times an hour'
+          description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
+
+      # OracleRedoNoInactiveGroup: no group in V$LOG that the next switch can use
+      # (INACTIVE or UNUSED and archived; queries-primary.yaml), in every
+      # sample of 2 minutes. LGWR then waits at the next switch for a checkpoint
+      # (ACTIVE) or the archiver (not archived), and the sessions that commit
+      # wait with it. Critical: it is the state in front of a stall. 2 minutes is
+      # the architect's choice (assumption). The state also occurs for a moment
+      # after a switch in normal operation, and for minutes under the lab's
+      # 24 s generator (read 2026-12-05: two ACTIVE and archived groups in 7 of
+      # 8 samples), so the scenarios that run the generator list this alert in
+      # ALLOW; a production database with checkpoints that keep up is seldom here
+      # for 2 minutes. The group count is joined so that a thread with
+      # no group row cannot read as zero. One alert per thread and instance.
+      # Scenario: redo-switch-storm (lab/oracle).
+      - alert: OracleRedoNoInactiveGroup
+        expr: |
+          WITH (
+            r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.reusable.count),
+            g = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.group.count),
+            x = max_over_time(r[2m:15s]),
+            n = count_over_time(r[2m:15s])
+          )
+          ((x == 0) and (n >= 8)) and on (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (g > 0)
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No redo log group of thread {{ (index $labels "oracledb.redo.thread") }} on Oracle instance {{ (index $labels "service.instance.id") }} can take the next switch'
+          description: "Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoinactivegroup

@@ -20,4 +20,5 @@ temp-exhausted
 undo-exhausted
 long-transaction
 long-active-call
+redo-switch-storm
 control

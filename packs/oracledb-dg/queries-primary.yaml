@@ -496,3 +496,97 @@
     WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
   metrics:
     - {metric_name: oracledb.call.oldest_active_age, value_column: oldest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Longest running current call (V$SESSION LAST_CALL_ET of a USER session in STATUS ACTIVE, not idle-waiting; background, RMAN, Data Pump, Oracle automated maintenance tasks and the project's own sessions excluded) per open container, 0 when none"}
+# Redo log switch rate, one series per redo thread (ADR 0010 tier 1, group 8:
+# redo). V$LOG_HISTORY holds one row per log that was filled and switched
+# away from, with FIRST_TIME (when it was opened) and RESETLOGS_CHANGE#; the
+# value here is the number of rows of the current incarnation (RESETLOGS_CHANGE#
+# equal to V$DATABASE.RESETLOGS_CHANGE#: rows of an earlier incarnation that
+# fall in the window, after a RESETLOGS or a failover, are another database's
+# switches and are not counted; lab read 2026-12-05: all rows of the last hour
+# carried the current value) with FIRST_TIME in the last 30 minutes, scaled to
+# switches per hour (x 2), so the rule compares with a per-hour figure whatever
+# the window. Why this and not the current sequence number as a
+# counter: SEQUENCE# restarts after a RESETLOGS (V$DATABASE_INCARNATION on the
+# lab holds 11 incarnations since 2026-11-30, the lab was rebuilt and flashed
+# back; the CDB19 sequence counts 14 to 20 within one incarnation, read
+# 2026-12-05), and a switchover or failover that opens with RESETLOGS would
+# make increase() of the sequence jump or reset; the count of rows by time is
+# the same after an instance restart and a role change (the history is in the
+# control file; assumption for a failover: not read in a failover, the lab's
+# fsfo-failover scenario has not been checked for this series). A switch that
+# is in progress is counted once its log has been switched away from: the row
+# of sequence N appears when N+1 is opened (lab read 2026-12-05: the current
+# log was in V$LOG and not in V$LOG_HISTORY), so the figure lags one switch.
+# The 30 minute window is the "sustained" of the rule: the figure is above 12 an
+# hour only when more than 6 switches fell in half an hour, so a burst of a few
+# switches never fires, and the figure moves in steps of 2 an hour. A project
+# choice (assumption); the series falls back about 30 minutes after a storm ends.
+# The query returns no row on a database that is not a PRIMARY (V$ views answer
+# on a mounted standby, and the primary receiver keeps its connection to the old
+# primary after a failover: unverified for this series, reasoning from the
+# receiver's connection string), so a standby produces no series and the rules,
+# which need a series, stay quiet.
+# V$THREAD (ENABLED not DISABLED) gives the 0 for a thread that did not switch,
+# so the alert resolves on a value and a missing series is a missing
+# receiver; one thread on the lab (no RAC). Read as C##OBENHUB_DG AS SYSDG
+# from the CDB root, V$LOG_HISTORY and V$THREAD answer without a grant (lab
+# read 2026-12-05), so none is added (ADR 0008 decision 4).
+# Metric name: oracledb.redo_log.switch.rate is not in the oracledb receiver's
+# list (upstream-receiver-metrics.txt has oracledb.redo.* for the redo
+# statistics of V$SYSSTAT, not for log switches; ADR 0006). The attribute is
+# the thread number as text.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      TO_CHAR(t.thread#) AS "oracledb.redo.thread",
+      NVL(h.n, 0) * 2 AS "switch_rate"
+    FROM v$thread t
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT thread#, COUNT(*) AS n
+      FROM v$log_history
+      WHERE first_time > SYSDATE - 30 / 1440
+        AND resetlogs_change# = (SELECT resetlogs_change# FROM v$database)
+      GROUP BY thread#
+    ) h ON h.thread# = t.thread#
+    WHERE t.enabled <> 'DISABLED' AND d.database_role = 'PRIMARY'
+  metrics:
+    - {metric_name: oracledb.redo_log.switch.rate, value_column: switch_rate, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{switch}/h", description: "Online redo log switches per hour, projected from the logs opened in the last 30 minutes in the current incarnation (V$LOG_HISTORY FIRST_TIME against SYSDATE, times 2), per redo thread, 0 when none, no series on a database that is not a primary"}
+# Online redo log groups per thread and how many of them the next switch can
+# use (ADR 0010 tier 1, group 8). LGWR can only switch into a group that is
+# not CURRENT, not ACTIVE (its redo is still needed for instance recovery: the
+# checkpoint has not moved past it, the "Checkpoint not complete" wait) and,
+# in ARCHIVELOG mode, archived. STATUS in V$LOG, values read live 2026-12-05
+# on CDB19: CURRENT, ACTIVE, INACTIVE and UNUSED (a group that was just
+# cleared, sequence 0 and ARCHIVED YES); CLEARING and CLEARING_CURRENT exist
+# (19c Database Reference, V$LOG, from memory, not read here: unverified) and
+# are not counted as reusable. A group is reusable when STATUS is INACTIVE or
+# UNUSED and ARCHIVED is YES; in NOARCHIVELOG mode ARCHIVED is not a
+# condition (V$DATABASE.LOG_MODE; what V$LOG.ARCHIVED shows there was not read:
+# unverified, the lab primary is in ARCHIVELOG). 0 reusable groups is the state
+# in which the next log switch waits. It is also the normal state for a
+# moment after every switch: the lab read on 2026-12-05, with its scenario
+# generator switching every 24 s, showed the two non-current groups ACTIVE and
+# archived in 7 of 8 samples taken 8 s apart (the previous group stayed ACTIVE
+# for the whole cycle on that idle database), so the rule needs a hold and
+# the scenarios that run the generator list it in ALLOW. V$LOG is a
+# CDB-level view (CON_ID 0), the same rows from every container. Visible to
+# SYSDG without a grant (lab read), so none is added. Only a PRIMARY returns a
+# row, as for oracledb.redo_log.switch.rate above (a mounted standby would
+# otherwise read reusable.count 0 after a failover).
+# Metric names: oracledb.redo_log.group.count and oracledb.redo_log.reusable.count
+# are not in the receiver's list (ADR 0006, ".count" for a current number of
+# things).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      TO_CHAR(l.thread#) AS "oracledb.redo.thread",
+      COUNT(*) AS "groups",
+      SUM(CASE WHEN l.status IN ('INACTIVE', 'UNUSED') AND (l.archived = 'YES' OR d.log_mode = 'NOARCHIVELOG') THEN 1 ELSE 0 END) AS "reusable"
+    FROM v$log l
+    CROSS JOIN v$database d
+    WHERE d.database_role = 'PRIMARY'
+    GROUP BY d.db_unique_name, l.thread#
+  metrics:
+    - {metric_name: oracledb.redo_log.group.count, value_column: groups, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Online redo log groups per redo thread (V$LOG), on a primary only"}
+    - {metric_name: oracledb.redo_log.reusable.count, value_column: reusable, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Online redo log groups the next log switch can use per redo thread: STATUS INACTIVE or UNUSED and archived (V$LOG), 0 when the next switch has to wait for a checkpoint or for the archiver; on a primary only"}
