@@ -34,3 +34,32 @@ groups:
           summary: '{{ (index $labels "db.response.status_code") }} in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} in the last 15 minutes)'
           description: "The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinternalerror
+
+      # ORA-01555 (snapshot too old): a query needed undo that had been
+      # overwritten, so it failed. Oracle 19c writes it to the alert log with
+      # the container prefix (read live, CDB19 2026-12-04): an entry "PDB19(3):ORA-01555
+      # caused by SQL statement below (SQL ID: ..., Query Duration=20 sec, SCN:
+      # ...)", the statement in the next entry, and an entry "Errors in file
+      # ...trc: ORA-01555: snapshot too old: rollback segment number 19 with
+      # name ... too small", so one failed query is two entries with the code,
+      # which is what the count says (it is not the number of queries). The
+      # code of the entry is db.response.status_code as for OracleInternalError;
+      # the container is only in the text of the entry, not a label. V$UNDOSTAT
+      # (SSOLDERRCNT) counts the same error per container but the root does
+      # not see the rows of a PDB (lab read: CON_ID 1 only, also as SYS), and
+      # DBA_HIST_UNDOSTAT is excluded by ADR 0010 decision 1, so the alert log
+      # is the only root-visible signal. Any one entry within 15 minutes fires,
+      # warning: one failed query is a query that has to be run again, and a
+      # busy database can write a few a day (assumption: tuning the count
+      # waits for a real workload; the lab has none). It resolves by itself 15
+      # minutes after the last entry. An ORA-01555 that the query catches and
+      # retries is still written (assumption, not tried). Scenario:
+      # undo-exhausted (lab/oracle).
+      - alert: OracleSnapshotTooOld
+        expr: '_time:15m service.name:=oracledb db.response.status_code:=ORA-01555 | stats by (obenhub.cluster.name, service.instance.id) count() entries'
+        labels:
+          severity: warning
+        annotations:
+          summary: 'ORA-01555 in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
+          description: "A query failed with ORA-01555 (snapshot too old) in the last 15 minutes: the undo it needed was overwritten. The alert log entry names the container (PDB19(3): ...), the SQL ID and the query duration. Compare the duration with UNDO_RETENTION, and look for a long query over a table with heavy updates, or an undo tablespace that is too small (a fixed-size one reuses unexpired undo)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesnapshottooold

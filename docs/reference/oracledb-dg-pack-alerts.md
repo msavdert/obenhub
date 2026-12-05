@@ -488,6 +488,16 @@ WITH (
   and (n >= 3)
 ```
 
+## OracleResumableSuspended
+
+A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes.
+
+**warning**, for 1m
+
+```text
+last_over_time(oracledb.resumable.suspended[30s]) > 0
+```
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support.
@@ -498,4 +508,16 @@ A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it aga
 
 ```text
 _time:15m service.name:=oracledb db.response.status_code:in("ORA-00600", "ORA-07445") | stats by (obenhub.cluster.name, service.instance.id, db.response.status_code) count() entries
+```
+
+## OracleSnapshotTooOld
+
+A query failed with ORA-01555 (snapshot too old) in the last 15 minutes: the undo it needed was overwritten. The alert log entry names the container (PDB19(3): ...), the SQL ID and the query duration. Compare the duration with UNDO_RETENTION, and look for a long query over a table with heavy updates, or an undo tablespace that is too small (a fixed-size one reuses unexpired undo).
+
+A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**warning**, no hold time
+
+```text
+_time:15m service.name:=oracledb db.response.status_code:=ORA-01555 | stats by (obenhub.cluster.name, service.instance.id) count() entries
 ```
