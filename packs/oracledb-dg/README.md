@@ -51,12 +51,36 @@ thresholds are recorded by the lab, the defaults are in the rules.
 `OracleTargetAbsent` reads `obenhub.expected_target` from the lab's
 inventory (`lab/oracle/mon/vmalert/inventory.yml`).
 
-`log-rules.yml` holds four LogsQL rules, `OracleInternalError` (ORA-00600 or
+`log-rules.yml` holds six LogsQL rules, `OracleInternalError` (ORA-00600 or
 ORA-07445 in the alert log, which the Collector on each database VM ships to
-VictoriaLogs), `OracleSnapshotTooOld` (ORA-01555), `OracleRedoCheckpointNotComplete` ("Checkpoint not complete", more than 40 entries in 15 minutes) and `OracleRedoArchivalRequired` ("Cannot allocate log, archival required"), evaluated by the lab's vmalert-logs
+VictoriaLogs), `OracleSnapshotTooOld` (ORA-01555), `OracleRedoCheckpointNotComplete` ("Checkpoint not complete", more than 40 entries in 15 minutes) and `OracleRedoArchivalRequired` ("Cannot allocate log, archival required"), `OracleSharedPoolExhausted` (ORA-04031) and `OraclePrivateMemoryExhausted` (ORA-04030 or ORA-04036), evaluated by the lab's vmalert-logs
 (`lab/mon/compose.base.yaml`; no unit test, vmalert-tool takes no log input;
 `mise run lint:log-rules` checks the syntax; scenarios `alert-log-internal-error`,
-`undo-exhausted`, `redo-switch-storm` and `archiver-stuck`; the two redo rules were also run against a throwaway VictoriaLogs holding the lab's real alert log entries, 2026-12-05).
+`undo-exhausted`, `redo-switch-storm`, `archiver-stuck` and `private-memory-exhausted`; the two redo rules were also run against a throwaway VictoriaLogs holding the lab's real alert log entries, 2026-12-05).
+
+`OracleSharedPoolExhausted` has no scenario (unit test only): ORA-04031 could not be induced safely, see the comment of the rule. Where to look when it fires: `V$SGASTAT` (largest consumers of the shared pool), `V$SHARED_POOL_RESERVED` (`REQUEST_FAILURES`, `LAST_FAILURE_SIZE`), `V$RSRCPDBMETRIC` for a PDB with its own `SGA_TARGET`, and `V$SQL` grouped by `FORCE_MATCHING_SIGNATURE` for literal SQL; ASMM moves memory between pools, so a small pool is not itself the finding (CDB19, 2026-12-05: 66 MB free of 576 MB, no failure). Oracle's Action text for ORA-04031 (19c Error Messages): reduce shared memory use, pin large packages with `DBMS_SHARED_POOL`, or raise `SHARED_POOL_SIZE` and `SHARED_POOL_RESERVED_SIZE`.
+
+The two memory rules match the text of the entry, not `db.response.status_code` (only the
+first code of an entry is kept there, and ORA-04031 can follow another code), and
+were tested against a throwaway VictoriaLogs with twelve entries (ORA-04022,
+ORA-04020, ORA-04045, ORA-14031 and an entry 30 minutes old do not match).
+There is no metric for the shared pool: `V$SHARED_POOL_RESERVED` `REQUEST_FAILURES`
+is described as the times no memory was found for a request, and an ORA-04031 as the
+result when an internal flush does not meet the need (Database Reference 19c); whether it
+counts every ORA-04031 was not measured (unverified), and it would not warn earlier than the
+entry. The free memory of the pool has no threshold under ASMM (the pool borrows from the buffer
+cache). `oracledb.shared_pool.utilization` is in the receiver's list; no Collector file of this repository mentions it (grep) and the lab's VictoriaMetrics held no series with `shared_pool` or `sga` in the name on 2026-12-05, so the receiver does not emit it in the lab. No real ORA-04031 has been seen in the lab (none since 2026-11-28, the oldest oracledb record in VictoriaLogs): that the entry reaches the alert log, and in which form, is taken from the Oracle documentation of the error and is unverified; the rule's text match is the guard against the form.
+
+Session events are not alerts. ORA-03113, ORA-03135 and ORA-00609 are records in
+VictoriaLogs like any other alert log entry, with `db.response.status_code` set when
+the code is the first in the entry:
+`service.name:=oracledb db.response.status_code:in("ORA-03113", "ORA-03135", "ORA-00609")`.
+In the lab the only ones seen (6 ORA-03113 in 30 days, none of the others) were written
+by LGWR when its redo transport to the standby broke (the entry text says `Error 3113 for
+LNO:n to 'cdb19_stby'`; the scenario that caused each is assumed to be `transport-cut`), not by client
+sessions; ORA-03136 (inbound connection timed out, severity WARN) is the frequent one
+(984 in 30 days). Whether a killed client session writes anything to the server's alert
+log is unverified.
 
 `OracleResumableSuspended` reads `oracledb.resumable.suspended` (`queries-primary.yaml`): a resumable statement that hit a space error is suspended, not failed, and waits for its timeout. It is the only alert for `ORA-30036` (undo): that error is not written to the alert log unless the statement is resumable, and `V$UNDOSTAT` of a PDB is not visible from the CDB root where the receivers connect (lab reads, scenario `undo-exhausted`), so there is no undo-exhausted alert and no PDB-level receiver connection. A full temporary tablespace is seen by `OracleTablespaceUsageHigh` (late: the view lists a new tablespace minutes after its creation, scenario `temp-exhausted`); `oracledb.temp_segment.usage` names the top 10 consumers.
 
