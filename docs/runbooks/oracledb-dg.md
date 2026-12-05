@@ -368,8 +368,8 @@ Undo: the view lists undo tablespaces with real blocks (a fixed 20 MB undo table
 Seen in the lab:
 
 - oracle: `tablespace-full` (suite `oracle-20261119T153131Z-4ac9423`)
-- oracle: `temp-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: LAB_TEMP 2432 of 2560 blocks, OracleTablespaceUsageHigh critical detected 484.5 s after the inject (the view listed the tablespace 460 s after the create)
-- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: LAB_UNDO 2560 of 2560, detected within 212.8 s
+- oracle: `temp-exhausted` (suite `oracle-20261205T014239Z-a6f8e66`): LAB_TEMP 2432 of 2560 blocks, OracleTablespaceUsageHigh critical detected 537.0 s after the inject (the view's first series came 414 s after the create)
+- oracle: `undo-exhausted` (suite `oracle-20261205T014239Z-a6f8e66`): LAB_UNDO 2560 of 2560, OracleTablespaceUsageHigh critical detected 146.3 s after the inject
 
 ## OracleResumableSuspended
 
@@ -391,8 +391,8 @@ Do not: kill the session before reading the statement, the work done so far is k
 
 Seen in the lab:
 
-- oracle: `temp-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: suspended after 14 s with ORA-01652, the alert delivered about 112 s later (1 minute hold), resolved 97.4 s after the revert
-- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: suspended after 7 s with ORA-30036
+- oracle: `temp-exhausted` (suite `oracle-20261205T014239Z-a6f8e66`): suspended 13 s after resumable mode was enabled, with ORA-01652; the alert delivered 147.0 s after the inject (1 minute hold); the run resolved 85.5 s after the revert
+- oracle: `undo-exhausted` (suite `oracle-20261205T014239Z-a6f8e66`): suspended after 7 s with ORA-30036, the alert delivered 206.3 s after the inject
 
 ## OracleSnapshotTooOld
 
@@ -416,7 +416,7 @@ Do not: raise `UNDO_RETENTION` first. A fixed-size undo tablespace reuses unexpi
 
 Seen in the lab:
 
-- oracle: `undo-exhausted`: trial run 2026-12-04 from a worktree, no suite, not in runs.jsonl: the reader got ORA-01555 on the first attempt (45 s, the writer committed 15 loops), the alert was delivered 105 s after the inject and resolved 762.5 s after the revert (15 minutes after the last entry); ORA-30036 without resumable mode: 0 new alert log lines, V$UNDOSTAT of PDB19 read 2 and 95 inside the PDB and 0 rows from the root
+- oracle: `undo-exhausted` (suite `oracle-20261205T014239Z-a6f8e66`): the reader got ORA-01555 on the first attempt (45 s), the alert was delivered 138.7 s after the inject and the run resolved 796.3 s after the revert (15 minutes after the last entry); ORA-30036 without resumable mode: 0 new alert log lines, V$UNDOSTAT of PDB19 read 1 and 75 inside the PDB and 0 rows from the root
 
 ## OracleBlockedSessions
 
