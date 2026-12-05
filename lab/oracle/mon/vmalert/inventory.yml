@@ -69,3 +69,11 @@ groups:
         expr: label_set(vector(60), "severity", "warning")
       - record: obenhub.oracledb.active_call_age.limit
         expr: label_set(vector(180), "severity", "critical")
+      # Redo (ADR 0010 tier 1 group 8): the series is the switch count of the last 30 minutes times 2.
+      # 120 an hour = 60 switches in 30 minutes. Derived 2026-12-05 from V$LOG_HISTORY of CDB19 (all
+      # incarnations, 30 minute sliding counts): the generator scenarios and the rest of the suite reached
+      # at most 27 (54 an hour; 23 in the suite window 10:30 to 13:44 UTC, 27 on 2026-12-03), the storm
+      # trials 97 to 103 (about 200 an hour) in a run of 10 minutes. 120 is 2.2x the busiest non-storm
+      # half hour and is crossed by the storm after about 6 minutes (6 s per switch), 3 minutes of hold on top (delivered 580 s after the start).
+      - record: obenhub.oracledb.log_switch_rate.limit
+        expr: vector(120)

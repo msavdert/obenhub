@@ -484,6 +484,113 @@ Seen in the lab:
 
 - oracle: `long-active-call` (suite `oracle-20261205T103025Z-203126e`): one PDB19 session ran a CPU loop as a single call, with an RMAN `sql` command running the same loop for 200 s beside it; with the lab limits 60 s and 180 s the warning was delivered 148 s and the critical 268 s after the call started, `OracleLongTransaction` did not fire, the RMAN session (ACTIVE in the root, `LAST_CALL_ET` sampled up to 199 s) kept `oracledb.call.oldest_active_age` of `CDB$ROOT` at 0 and no alert carried that container (18 root samples), and the run resolved 113.4 s after the revert
 
+## OracleRedoLogSwitchRateHigh
+
+A redo thread switched its online redo log more often than the limit (12 an hour unless the lab sets `obenhub.oracledb.log_switch_rate.limit`; the default is a choice of this project, not from a source; the lab records 120, which is 2.2x the busiest non-storm half hour measured on 2026-12-05, 27 switches or 54 an hour). `oracledb.redo_log.switch.rate` (`packs/oracledb-dg/queries-primary.yaml`) is the number of `V$LOG_HISTORY` rows of the current incarnation with `FIRST_TIME` in the last 30 minutes times 2, per thread, 0 when none, so above 12 an hour means 7 or more switches in half an hour; the history is in the control file, so the figure is the same after an instance restart, and a `RESETLOGS` does not reset it (the sequence number does; rows of an earlier incarnation are not counted). A database that is not a primary returns no series. It lags one switch: the log that is open is not in the history yet. Every switch is a checkpoint and an archived log to ship to the standby. Reference: [OracleRedoLogSwitchRateHigh](../reference/oracledb-dg-pack-alerts.md#oracleredologswitchratehigh).
+
+Look first: On the primary.
+
+```sql
+SELECT TO_CHAR(first_time, 'YYYY-MM-DD HH24:MI') AS minute, COUNT(*) AS switches
+FROM v$log_history WHERE first_time > SYSDATE - 1 / 24 GROUP BY TO_CHAR(first_time, 'YYYY-MM-DD HH24:MI') ORDER BY 1;
+
+SELECT group#, thread#, sequence#, bytes / 1048576 AS mb, members, status, archived FROM v$log;
+SHOW PARAMETER archive_lag_target
+```
+
+An evenly spaced run (one switch every N seconds exactly) is a job or `ARCHIVE_LAG_TARGET`, not redo volume: look for `ALTER SYSTEM SWITCH LOGFILE` in the jobs and in `V$SESSION`. A switch that follows the load is a redo volume that the groups are too small for; the sessions that write it are in `V$SESSTAT` (statistic `redo size`) joined to `V$SESSION`.
+
+Do not: resize or add redo groups on the primary without the same change on the standby's standby redo logs (the standby redo logs should match the size of the online logs, from memory of the Data Guard Concepts guide, unverified), and do not set `ARCHIVE_LAG_TARGET` to quiet the alert, it adds switches.
+
+Seen in the lab:
+
+- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; the 30 minute rate series peaked at 192 an hour, the warning (lab limit 120) was delivered 580 s after the start and resolved 1480 s after the stop (30 minutes after the last switches); standby transport and apply lag stayed 0 s and `OracleRedoArchivalRequired` did not fire. An earlier trial that ran the loop as one PL/SQL call also fired `OracleLongActiveCall` (the session was one long call), which is why the scenario starts one short session per switch
+
+## OracleRedoNoInactiveGroup
+
+No online redo log group of a thread can take the next switch for 2 minutes: every group that is not current is ACTIVE (a checkpoint has not moved past it) or not archived. `oracledb.redo_log.reusable.count` (`packs/oracledb-dg/queries-primary.yaml`) counts the groups of `V$LOG` with `STATUS` INACTIVE or UNUSED that are archived; 0 means the next switch waits, and every session that commits behind it. The 2 minutes are a choice of this project, not from a source. The state also occurs for a moment after any switch: on the lab's idle database with a forced switch every 24 s the two other groups were ACTIVE in 7 of 8 samples of `V$LOG` (2026-12-05), so scenarios that force switches allow this alert. Reference: [OracleRedoNoInactiveGroup](../reference/oracledb-dg-pack-alerts.md#oracleredonoinactivegroup).
+
+Look first: On the primary.
+
+```sql
+SELECT group#, thread#, sequence#, status, archived, first_time FROM v$log ORDER BY sequence#;
+SELECT dest_id, status, error FROM v$archive_dest WHERE status <> 'INACTIVE';
+SELECT * FROM v$instance_recovery;
+```
+
+`ACTIVE` groups and `ARCHIVED` YES: DBWR has not written the blocks the log protects, so the checkpoint cannot move on (storage, or more redo than the groups hold: the alert log says `Checkpoint not complete`, see [OracleRedoCheckpointNotComplete](#oracleredocheckpointnotcomplete)). `ARCHIVED` NO: the archiver is behind or stuck (`ORA-16038`, the recovery area, a destination that is gone; the alert log then says `All online logs need archiving`, see [OracleRedoArchivalRequired](../reference/oracledb-dg-pack-alerts.md#oracleredoarchivalrequired)).
+
+Do not: add groups as the first move when `ARCHIVED` is NO, they fill up the same way; free the archive destination first. Do not clear an unarchived log (`ALTER DATABASE CLEAR UNARCHIVED LOGFILE`): it makes the log unusable for recovery and for the standby (from memory of the 19c SQL Language Reference, unverified).
+
+Seen in the lab:
+
+- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; the critical alert was delivered 160 s after the start (`reusable.count` 0 in every sample of 2 minutes, peak 1 in the run) and resolved 355 s after the stop
+
+## OracleRedoCheckpointNotComplete
+
+The alert log recorded more than 40 times in 15 minutes that LGWR could not switch into the next online redo log group because a checkpoint had not completed. A LogsQL rule over the alert log, evaluated by vmalert-logs; the 40 is a choice of this project (the highest sliding 15 minute count outside the storm trials was 19 in the lab's week of history, 15 in the 2026-12-05 suite window, the storm trials reached 99 and 94), and it resolves when the count of the last 15 minutes is back to 40 or below, not a fixed time after the last entry. 19c writes one entry, without an ORA code, so the rule matches the text:
+
+```text
+Thread 1 cannot allocate new log, sequence 42
+Checkpoint not complete
+  Current log# 2 seq# 41 mem# 0: /u02/oradata/CDB19/redo02.log
+```
+
+(read in the CDB19 alert log, 232 entries 2026-11-30 to 2026-12-05). `Private strand flush not complete` after the same first line is another wait and does not count. Reference: [OracleRedoCheckpointNotComplete](../reference/oracledb-dg-pack-alerts.md#oracleredocheckpointnotcomplete).
+
+Look first: The entries in VictoriaLogs, then the groups.
+
+```text
+_time:1h service.name:=oracledb service.instance.id:=<db_unique_name> "Checkpoint not complete" | stats by (_time:5m) count() entries
+```
+
+```sql
+SELECT group#, sequence#, status, archived FROM v$log ORDER BY sequence#;
+SELECT target_mttr, estimated_mttr, ckpt_block_lag FROM v$instance_recovery;
+SELECT name, value FROM v$sysstat WHERE name IN ('redo size', 'background checkpoints completed', 'DBWR checkpoints');
+```
+
+Sessions wait in `log file switch (checkpoint incomplete)` while this happens. The remedies are the usual ones for the cause (general practice, not read in a source here, unverified): faster storage for the datafiles, more `DB_WRITER_PROCESSES`, or larger or more groups (on the standby's standby redo logs as well); read which one from what `V$INSTANCE_RECOVERY` and the I/O say, not from this alert.
+
+Do not: lower `FAST_START_MTTR_TARGET` or `LOG_CHECKPOINT_INTERVAL` to a value that makes DBWR write more without checking the I/O first, and do not resize the groups of the primary alone.
+
+Seen in the lab:
+
+- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; 96 `Checkpoint not complete` entries in VictoriaLogs during the storm (highest non-storm sliding count 19 in a week); the alert (more than 40 in 15 minutes) was delivered 317 s after the start and resolved 752 s after the stop, when the sliding count fell back to 40
+
+## OracleRedoArchivalRequired
+
+The alert log recorded `Cannot allocate log, archival required` in the last 15 minutes: every online redo log group is waiting to be archived and the database stops accepting changes until one is. A LogsQL rule over the alert log, evaluated by vmalert-logs; any one entry fires it and it resolves 15 minutes after the last entry. One entry, without an ORA code of its own (read in the CDB19 alert log on 2026-12-01, the `archiver-stuck` run):
+
+```text
+ORACLE Instance CDB19 - Cannot allocate log, archival required
+Thread 1 cannot allocate new log, sequence 67
+All online logs need archiving
+Examine archive trace files for archiving errors
+```
+
+The entries before it name the cause (`ORA-16038`, `ORA-19809` and `Stuck archiver condition declared`); `ORA-00257` is what ordinary sessions get and did not appear in the alert log. Reference: [OracleRedoArchivalRequired](../reference/oracledb-dg-pack-alerts.md#oracleredoarchivalrequired).
+
+Look first: The entries before the alert, then the destination.
+
+```text
+_time:1h service.name:=oracledb service.instance.id:=<db_unique_name> ("archival required" OR "Stuck archiver" OR ORA-16038 OR ORA-19809)
+```
+
+```sql
+SELECT dest_id, status, error FROM v$archive_dest WHERE status <> 'INACTIVE';
+SELECT space_limit / 1048576 AS limit_mb, space_used / 1048576 AS used_mb, space_reclaimable / 1048576 AS reclaimable_mb FROM v$recovery_file_dest;
+SELECT group#, sequence#, status, archived FROM v$log ORDER BY sequence#;
+```
+
+Free the destination (recovery area limit, a full disk, a backup that deletes archived logs) and the archiver resumes by itself; [OracleRedoNoInactiveGroup](#oracleredonoinactivegroup) and the redo destination alerts usually fire with it.
+
+Do not: clear an unarchived log or add groups as the first move (see OracleRedoNoInactiveGroup).
+
+Seen in the lab:
+
+- oracle: `archiver-stuck` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory the alert was delivered with `OracleRedoDestinationInvalid` (both within 111 s of the injection) and resolved 849 s after the revert, 15 minutes after the last entry; no unexpected alert, the scenario now settles for 18 minutes so the next scenario starts clean
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes; the alert resolves by itself 15 minutes after the last such entry. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [OracleInternalError](../reference/oracledb-dg-pack-alerts.md#oracleinternalerror).

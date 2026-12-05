@@ -7,7 +7,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("OracleStandbyApplyStopped:$STANDBY_SID" "OracleStandbyLag:$STANDBY_SID")
-ALLOW=()
+# OracleRedoNoInactiveGroup: the generator switches every 20 s and the two non-current groups were ACTIVE in 7 of 8 samples of V$LOG on 2026-12-05 (ADR 0010 group 8), and it fired in the apply-stopped trial on 2026-12-05 (Alertmanager notification 14:42:57Z to 14:47:27Z in VictoriaLogs; ALLOW keeps it out of the row), so the allowance is needed
+ALLOW=("OracleRedoNoInactiveGroup:$PRIMARY_SID")
 no_apply() { local n; n=$(apply_count) && [ -n "$n" ] && [ "$n" -eq 0 ] 2>/dev/null; }
 inject() {
   dg "$PRIMARY_SID" "edit database $STANDBY_SID set state='APPLY-OFF'" || return 1

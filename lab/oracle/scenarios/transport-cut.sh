@@ -7,7 +7,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("OracleProtectionDegraded:$PRIMARY_SID" "OracleRedoDestinationInvalid:$PRIMARY_SID" "OracleStandbyDataStale:$STANDBY_SID")
-ALLOW=()
+# OracleRedoNoInactiveGroup: the generator switches every 20 s and the two non-current groups were ACTIVE in 7 of 8 samples of V$LOG on 2026-12-05 (ADR 0010 group 8), so the alert may fire; reasoning from that sample, not run again: unverified
+ALLOW=("OracleRedoNoInactiveGroup:$PRIMARY_SID")
 restored() { healthy_pair && sync_ok; }
 inject() {
   dg "$PRIMARY_SID" "edit database $PRIMARY_SID set state='TRANSPORT-OFF'" || return 1

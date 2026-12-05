@@ -63,3 +63,69 @@ groups:
           summary: 'ORA-01555 in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
           description: "A query failed with ORA-01555 (snapshot too old) in the last 15 minutes: the undo it needed was overwritten. The alert log entry names the container (PDB19(3): ...), the SQL ID and the query duration. Compare the duration with UNDO_RETENTION, and look for a long query over a table with heavy updates, or an undo tablespace that is too small (a fixed-size one reuses unexpired undo)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesnapshottooold
+
+      # "Checkpoint not complete" (ADR 0010 tier 1, group 8): LGWR wanted to
+      # switch into the next online redo log group and its redo was still
+      # needed for instance recovery (a checkpoint had not moved past it), so
+      # the switch, and every commit behind it, waited. Read from the lab's
+      # alert logs (CDB19, 2026-11-30 to 2026-12-05, 232 entries),
+      # one entry is
+      #   Thread 1 cannot allocate new log, sequence 42
+      #   Checkpoint not complete
+      #     Current log# 2 seq# 41 mem# 0: /u02/oradata/CDB19/redo02.log
+      # It has no ORA- code, so db.response.status_code is not set (the entry is
+      # INFO) and the rule matches the text of the entry, the phrase "Checkpoint
+      # not complete". The entry "Private strand flush not complete" (same first
+      # line, 3 in the lab's history) is another wait and does not match. Every
+      # entry is one waited switch. The count that is worth an alert is not one:
+      # the lab's scenarios force a switch every 20 to 24 s and that alone writes
+      # up to 14 of these entries in 15 minutes (max over 15 minute buckets,
+      # VictoriaLogs 2026-11-28 to 2026-12-05, 6 days, 50 buckets with a hit), on
+      # an idle database. The highest sliding 15 minute count outside the storm
+      # trials, from VictoriaLogs (1 minute buckets, CDB19, 2026-11-29 to
+      # 2026-12-05): 19 over the whole week (2026-11-29) and 15 in the
+      # 2026-12-05 suite window (10:30 to 13:44 UTC); the redo-switch-storm trials
+      # reached 99 and 94 within one run. More than 40 in 15 minutes is a project
+      # choice (assumption) from that: 2.1x the highest non-storm count and under
+      # half of the storm's. A production database that waits for a checkpoint on
+      # more than one switch in 22 seconds has a redo or DBWR problem; tune it
+      # with a real workload.
+      # Warning; the alert is active while the count of the last 15 minutes is
+      # above 40, so it resolves when the sliding count falls to 40 or below
+      # (the storm trial: 752 s after the stop), not at a fixed time after the
+      # last entry. No hold beyond the window. The LogsQL filter after stats
+      # keeps only the series above the count. Scenario: redo-switch-storm
+      # (lab/oracle).
+      - alert: OracleRedoCheckpointNotComplete
+        expr: '_time:15m service.name:=oracledb "Checkpoint not complete" | stats by (obenhub.cluster.name, service.instance.id) count() entries | filter entries:>40'
+        labels:
+          severity: warning
+        annotations:
+          summary: '"Checkpoint not complete" {{ $value | printf "%.0f" }} times in the alert log of {{ (index $labels "service.instance.id") }} in the last 15 minutes'
+          description: "The alert log recorded more than 40 times in 15 minutes that LGWR could not switch into the next online redo log group because a checkpoint had not completed (the entry Thread N cannot allocate new log, Checkpoint not complete). Sessions that commit wait during each one (log file switch (checkpoint incomplete)). Read V$LOG (groups still ACTIVE), V$LOG_HISTORY (switch rate), V$INSTANCE_RECOVERY, and the redo that fills the log: small groups, a burst, or slow DBWR or storage."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredocheckpointnotcomplete
+
+      # "Cannot allocate log, archival required" (ADR 0010 tier 1, group 8): LGWR
+      # cannot switch because the next group has not been archived: the archiver
+      # is stuck or its destination is full or gone. Read from the lab's
+      # CDB19 alert log (2026-12-01, the archiver-stuck scenario, 10 entries):
+      #   ORACLE Instance CDB19 - Cannot allocate log, archival required
+      #   Thread 1 cannot allocate new log, sequence 67
+      #   All online logs need archiving
+      #   Examine archive trace files for archiving errors
+      # one entry, no ORA- code of its own (the ORA-16038 and ORA-19809 lines
+      # of the same incident are separate entries; ORA-00257 did not appear in
+      # the alert log at all: it is the error that ordinary sessions get).
+      # Any one entry fires: the database stops accepting changes while it
+      # lasts. Critical; it resolves by itself 15 minutes after the last entry.
+      # This is a log rule (not a V$LOG metric alone) because the entry names
+      # the moment LGWR actually blocked. Scenario: archiver-stuck
+      # (lab/oracle), which wrote these entries on 2026-12-01.
+      - alert: OracleRedoArchivalRequired
+        expr: '_time:15m service.name:=oracledb "Cannot allocate log, archival required" | stats by (obenhub.cluster.name, service.instance.id) count() entries'
+        labels:
+          severity: critical
+        annotations:
+          summary: 'LGWR of {{ (index $labels "service.instance.id") }} cannot switch: archival required ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
+          description: "The alert log recorded Cannot allocate log, archival required in the last 15 minutes: every online redo log group is waiting to be archived and the database stops accepting changes until one is. The archiver is stuck or its destination is full or unreachable. Read V$ARCHIVE_DEST (STATUS, ERROR), V$RECOVERY_FILE_DEST, the ORA-16038 and ORA-19809 entries before this one, and free space or fix the destination."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredoarchivalrequired

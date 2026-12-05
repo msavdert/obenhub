@@ -375,3 +375,40 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleLongActiveCall", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.container.name="PDB19", service.instance.id="long-call-maxby", severity="warning"}'
             value: 1
+
+  # ADR 0010 tier 1, group 8: the default of OracleRedoLogSwitchRateHigh (12 an
+  # hour, an architect choice; the series is a count of 30 minutes times 2, so it is even) and an override. The pins: > not >=, the limit
+  # series is what the rule reads (a lab value above the default silences the
+  # default), the default is used when the series is absent.
+  - name: defaults redo switch rate - the limit series absent, fires just above 12 an hour (14, the next value the query can give), quiet at 12
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="c1",service.instance.id="redo-rate-hi",oracledb.redo.thread="1"}'
+        values: '14x160'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="c1",service.instance.id="redo-rate-lo",oracledb.redo.thread="1"}'
+        values: '12x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.redo.thread="1", service.instance.id="redo-rate-hi", severity="warning"}'
+            value: 1
+
+  - name: override redo switch rate - the limit series recorded, the default is ignored
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.log_switch_rate.limit'
+        values: '100x160'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="c1",service.instance.id="redo-rate-mid",oracledb.redo.thread="1"}'
+        values: '100x160'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="c1",service.instance.id="redo-rate-above",oracledb.redo.thread="1"}'
+        values: '102x160'
+      # above the default (12), below the override (100): quiet
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="c1",service.instance.id="redo-rate-between",oracledb.redo.thread="1"}'
+        values: '50x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.redo.thread="1", service.instance.id="redo-rate-above", severity="warning"}'
+            value: 1
