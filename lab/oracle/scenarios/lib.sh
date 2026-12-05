@@ -148,10 +148,27 @@ redo_generator() {
     sleep 20 & wait "$!"
   done
 }
-# start_generator / stop_generator: GEN_PID holds the running generator
+# start_generator / stop_generator: GEN_PID holds the running generator.
+# stop_generator ends with a checkpoint on the primary: a switch every 20 s
+# leaves the non-current groups ACTIVE, and on 2026-12-05 (suite
+# oracle-20261205T180723Z-e8a11e6) they stayed ACTIVE for more than 4
+# minutes after apply-stopped stopped its generator, so
+# OracleRedoNoInactiveGroup, allowed in apply-stopped, fired during the next
+# scenario. The checkpoint makes them INACTIVE (archiving is not stopped by
+# these scenarios) before the settle; a switch still in flight when the
+# generator is killed takes one of them and leaves at least one INACTIVE.
+# GEN_PID is cleared only after the checkpoint, so a revert interrupted here
+# runs it again; three failed attempts go to FAILS (the run fails with this
+# reason instead of a carried-over alert in the next scenario).
 GEN_PID=""
 start_generator() { redo_generator "$$" & GEN_PID=$!; }
-stop_generator() { [ -z "$GEN_PID" ] || { kill "$GEN_PID" 2>/dev/null; wait "$GEN_PID" 2>/dev/null; GEN_PID=""; }; }
+checkpoint() { ora_sql "$PRIMARY_SID" <<<'ALTER SYSTEM CHECKPOINT;' >/dev/null; }
+stop_generator() {
+  [ -z "$GEN_PID" ] && return 0
+  kill "$GEN_PID" 2>/dev/null; wait "$GEN_PID" 2>/dev/null
+  retry checkpoint || FAILS+=("checkpoint after the redo generator failed three times: OracleRedoNoInactiveGroup may carry into the next scenario")
+  GEN_PID=""
+}
 # sync_ok: the primary's protection level equals its mode and fast-start
 # failover is SYNCHRONIZED
 sync_ok() {

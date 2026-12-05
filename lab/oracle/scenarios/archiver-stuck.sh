@@ -269,6 +269,9 @@ revert() {
   [ "$FBON_AFTER" = "$FBON_BEFORE" ] || { FAILS+=("FLASHBACK_ON of $PRIMARY_SID is '$FBON_AFTER' after the run, was '$FBON_BEFORE' (not changed back by this scenario)"); rc=1; }
   log "restored: limit $(limit_now), recovery area $FRA_AFTER, flashback logs $FB_AFTER, flashback $FBON_AFTER, unit $(unit_state)"
   wait_until 300 "pair healthy" healthy_pair || { FAILS+=("pair not healthy after the restore"); rc=1; }
+  # the groups switched and archived above may still be ACTIVE: a checkpoint lets
+  # OracleRedoNoInactiveGroup resolve before the settle (see stop_generator, lib.sh)
+  retry checkpoint || log "checkpoint after the restore failed three times: OracleRedoNoInactiveGroup may stay active"
   GAP_AFTER=$(ora_sql "$STANDBY_SID" <<<'SELECT NVL(SUM(high_sequence# - low_sequence# + 1), 0) FROM v$archive_gap;' | tr -d '[:space:]') || GAP_AFTER=""
   LAG_AFTER=$(lag_pair)
   [ "$GAP_AFTER" = 0 ] || { FAILS+=("the standby reports a gap of '${GAP_AFTER:-unknown}' logs after the restore"); rc=1; }
