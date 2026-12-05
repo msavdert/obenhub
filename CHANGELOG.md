@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.24.0](https://github.com/msavdert/obenhub/compare/v0.23.0...v0.24.0) (2026-12-05)
+
+
+### Features
+
+* **oracle:** alert on expiring and not-open accounts ([#257](https://github.com/msavdert/obenhub/issues/257)) ([ffb81eb](https://github.com/msavdert/obenhub/commit/ffb81eb31fd57a53999f48353604b8d1f0a14616))
+* **oracle:** alert on long open transactions and long active calls ([#263](https://github.com/msavdert/obenhub/issues/263)) ([203126e](https://github.com/msavdert/obenhub/commit/203126e63794671085e9e6f703c3dedad5e9f2d3))
+* **oracle:** alert on redo log switch rate, no reusable group and redo waits ([#266](https://github.com/msavdert/obenhub/issues/266)) ([e8a11e6](https://github.com/msavdert/obenhub/commit/e8a11e65354466b2984f506c5f7bb806040f7787))
+* **oracle:** alert on resource limits near their ceiling ([#259](https://github.com/msavdert/obenhub/issues/259)) ([2e8777e](https://github.com/msavdert/obenhub/commit/2e8777e840326b23c302b163a4b1fa8b8556045a))
+* **oracle:** alert on suspended resumable statements and ORA-01555 ([#261](https://github.com/msavdert/obenhub/issues/261)) ([a6f8e66](https://github.com/msavdert/obenhub/commit/a6f8e66c4af4cb307182a52d8acb69bb842861c0))
+* **oracle:** archivelog and force logging alerts on the Data Guard primary ([#248](https://github.com/msavdert/obenhub/issues/248)) ([4bf8977](https://github.com/msavdert/obenhub/commit/4bf89779ff9017de58384bbac5d08cb04188c725))
+* **oracle:** instance restart and primary-not-read-write alerts ([#247](https://github.com/msavdert/obenhub/issues/247)) ([60aabc1](https://github.com/msavdert/obenhub/commit/60aabc1ad91309c5e5d73c45526c227d3aa7c7a4))
+* **oracle:** recovery signals on the Data Guard primary ([#251](https://github.com/msavdert/obenhub/issues/251)) ([97870bd](https://github.com/msavdert/obenhub/commit/97870bdf08aa15dec8c8c13b0f13bbabfebf91b6))
+
+
+### Bug fixes
+
+* **lab:** checkpoint after the oracle redo generator stops ([#267](https://github.com/msavdert/obenhub/issues/267)) ([6d72309](https://github.com/msavdert/obenhub/commit/6d7230992511c777dcde24ab095375ea4203ad62))
+* **oracle:** judge the corrupt-block inject by the corruption row ([#255](https://github.com/msavdert/obenhub/issues/255)) ([5aa54fa](https://github.com/msavdert/obenhub/commit/5aa54fa2d56b4fba5877dccf9ea442b3b03dd5ad))
+* **oracle:** make primary-corrupt-block executable ([#253](https://github.com/msavdert/obenhub/issues/253)) ([0c2786d](https://github.com/msavdert/obenhub/commit/0c2786d783928c195a05845c5844d2e13050bae3))
+* **oracle:** read the corrupt-block location without ORA-00937 ([#254](https://github.com/msavdert/obenhub/issues/254)) ([0b6fa3c](https://github.com/msavdert/obenhub/commit/0b6fa3c73650f6713a8787b1bfad1171a7b38cb8))
+
+
+### Documentation
+
+* **adr:** 0010 records the verbatim licence check of the metric views ([#245](https://github.com/msavdert/obenhub/issues/245)) ([195dce0](https://github.com/msavdert/obenhub/commit/195dce04aa330c137c9392036f305e6ba8a85422))
+* **adr:** record that SCN headroom is not pack-free ([#265](https://github.com/msavdert/obenhub/issues/265)) ([d3d42fa](https://github.com/msavdert/obenhub/commit/d3d42fa55fbec0c91811f1aa2630d0cd2bcac2bd))
+
 ## [0.23.0](https://github.com/msavdert/obenhub/compare/v0.22.0...v0.23.0) (2026-12-03)
 
 
