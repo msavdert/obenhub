@@ -1,0 +1,12 @@
+# Second --config of the gateway Collector: only what differs from
+# lab/mon/otelcol-gateway-mtls.yaml (the Collector merges the files in order;
+# a list such as resource.attributes is replaced as a whole). The target's own
+# Collector series carry the target's namespace, not obenhub-lab (ADR 0011,
+# decision 1). The collector instance name is the one inventory.yml expects.
+service:
+  telemetry:
+    resource:
+      attributes:
+        - {name: service.namespace, value: obenhub-target}
+        - {name: service.name, value: otelcol}
+        - {name: service.instance.id, value: otelcol-gateway}

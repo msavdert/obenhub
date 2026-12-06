@@ -1,0 +1,115 @@
+# Backend of the homelab target, run on the box (ADR 0011, decision 2): the
+# in-cluster Collectors push to the gateway over mutual TLS; everything else
+# listens on 127.0.0.1 only. Same shape as lab/pgha/mon/compose.yaml: the five
+# backend services extend lab/mon/compose.base.yaml (images, flags, the
+# Alertmanager config that sinks notifications into VictoriaLogs, Grafana
+# provisioning); this file adds ports, names, rule files, dashboards, a
+# retention of 8 weeks (the 1.0 window is 4 weeks and the records are built
+# after the week ends) and the gateway's own TLS files.
+# Start with: mise run target:homelab:mon:up (generates .env and the PKI).
+# The volumes are named and survive a restart of the box; a rollback of the
+# box loses them (ADR 0011, decision 6).
+name: obenhub-homelab
+
+services:
+  gateway:
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    container_name: obenhub-homelab-gateway
+    restart: unless-stopped
+    mem_limit: 256m
+    # the keys in ../pki are 0600 owned by the user who ran pki.sh
+    user: "${GATEWAY_UID:?run: mise run target:homelab:mon:up (it generates targets/homelab/mon/.env)}:${GATEWAY_GID:?}"
+    command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/target.yaml"]
+    ports:
+      - "${GATEWAY_IP:?}:${GATEWAY_PORT:?}:4318"
+    volumes:
+      - ../../../lab/mon/otelcol-gateway-mtls.yaml:/etc/otelcol/config.yaml:ro
+      - ./otelcol-target.yaml:/etc/otelcol/target.yaml:ro
+      - ../pki/ca.crt:/etc/otelcol/tls/ca.crt:ro
+      - ../pki/gateway/gateway.crt:/etc/otelcol/tls/gateway.crt:ro
+      - ../pki/gateway/gateway.key:/etc/otelcol/tls/gateway.key:ro
+    depends_on:
+      victoriametrics:
+        condition: service_healthy
+      victorialogs:
+        condition: service_started
+    networks:
+      - mon
+
+  victoriametrics:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: victoriametrics
+    container_name: obenhub-homelab-victoriametrics
+    # the base command with -retentionPeriod raised from 7d (a command list is
+    # replaced, not merged)
+    command: ["-retentionPeriod=8w", "-opentelemetry.promoteScopeMetadata=false"]
+    ports:
+      - "127.0.0.1:${VM_PORT:-64428}:8428"
+
+  victorialogs:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: victorialogs
+    container_name: obenhub-homelab-victorialogs
+    command: ["-retentionPeriod=8w"]
+    ports:
+      - "127.0.0.1:${VL_PORT:-64429}:9428"
+
+  vmalert:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: vmalert
+    container_name: obenhub-homelab-vmalert
+    ports:
+      - "127.0.0.1:${VMALERT_PORT:-64880}:8880"
+    volumes:
+      - ./vmalert/inventory.yml:/etc/vmalert/inventory.yml:ro
+      - ../../../packs/collector/rules.yml:/etc/vmalert/pack/collector.yml:ro
+      - ../../../packs/postgresql/rules.yml:/etc/vmalert/pack/postgresql.yml:ro
+      - ../../../packs/cnpg/rules.yml:/etc/vmalert/pack/cnpg.yml:ro
+      - ../../../packs/k8s/rules.yml:/etc/vmalert/pack/k8s.yml:ro
+
+  # LogsQL rules of the postgresql pack. The in-cluster Collector reads no
+  # container logs (namespace obenhub enforces Pod Security "restricted", which
+  # forbids the hostPath of file_log), so these rules have no PostgreSQL log
+  # records to read: they are loaded and quiet, not a proof of a quiet log.
+  vmalert-logs:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: vmalert-logs
+    container_name: obenhub-homelab-vmalert-logs
+    ports:
+      - "127.0.0.1:${VMALERT_LOGS_PORT:-64881}:8880"
+    volumes:
+      - ../../../packs/postgresql:/etc/vmalert/logs/postgresql:ro
+
+  alertmanager:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: alertmanager
+    container_name: obenhub-homelab-alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-64093}:9093"
+
+  grafana:
+    extends:
+      file: ../../../lab/mon/compose.base.yaml
+      service: grafana
+    container_name: obenhub-homelab-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?run: mise run target:homelab:mon:up (it generates targets/homelab/mon/.env)}"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-64300}:3000"
+    volumes:
+      - ../../../packs/cnpg/dashboards:/var/lib/obenhub/dashboards/k8s:ro
+      - ../../../packs/postgresql/dashboards:/var/lib/obenhub/dashboards/postgresql:ro
+
+networks:
+  mon: {}
+
+volumes:
+  vm-data: {}
+  vl-data: {}
+  am-data: {}
+  grafana-data: {}
