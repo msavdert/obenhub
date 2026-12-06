@@ -7,15 +7,15 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-EXPECT=("OracleRedoDestinationInvalid:$PRIMARY_SID" "OracleRedoArchivalRequired:$PRIMARY_SID")
+EXPECT=("OracleRedoDestinationInvalid:$PRIMARY_SID" "OracleRedoArchivalRequired:$PRIMARY_SID" "OracleRedoNoArchivedGroup:$PRIMARY_SID")
 # the recovery area alert needs 10 minutes of the same fault; the run is over long before
 # OracleLongActiveCall: the log switcher session of this scenario stays ACTIVE about 150 s (stuck_epoch to release_epoch of the suite row) in a non-Idle wait, above the 60 s / 180 s lab limits (ADR 0010 group 7); reasoning from that row, not run again: unverified
-# OracleRedoNoInactiveGroup (ADR 0010 group 8): once the three groups are unarchived V$LOG has no reusable group; it fired in the archiver-stuck trial on 2026-12-05 (Alertmanager notifications from 16:16:57Z in VictoriaLogs; ALLOW keeps it out of the row), so the allowance is needed
+# OracleRedoNoArchivedGroup (ADR 0010 group 8b): once the non-current groups are unarchived oracledb.redo_log.archived.count is 0; expected here; trial 2026-12-05: fired 169 s after the injection, stable, resolved 80 s after the revert
 # OracleRedoArchivalRequired is a LogsQL rule over the last 15 minutes: it stays active until 15 minutes after the last entry, which the scenario writes while the archiver is stuck, so the settle after the revert has to outlast that window (default 300 s would leave the alert active in the next scenario's pre-flight); 18 minutes = 15 plus the 1 minute rule interval plus margin
 SETTLE_TIMEOUT=1080
 # the resolve wait comes first and needs the 15 minute window too
 RESOLVE_TIMEOUT=1200
-ALLOW=("OracleRecoveryAreaFull:$PRIMARY_SID" "OracleLongActiveCall:$PRIMARY_SID" "OracleRedoNoInactiveGroup:$PRIMARY_SID")
+ALLOW=("OracleRecoveryAreaFull:$PRIMARY_SID" "OracleLongActiveCall:$PRIMARY_SID")
 DETECT_TIMEOUT=420
 DETECT_DEADLINE=420
 HOLD_AFTER_DETECT=30

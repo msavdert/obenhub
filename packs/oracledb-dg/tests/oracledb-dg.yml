@@ -6004,10 +6004,10 @@ tests:
   # --- redo (ADR 0010 tier 1, group 8).
   # oracledb.redo_log.switch.rate (switches per hour projected from the last 30
   # minutes, count x 2, per redo thread), oracledb.redo_log.group.count and
-  # oracledb.redo_log.reusable.count (queries-primary.yaml, 15s collection).
+  # oracledb.redo_log.archived.count (queries-primary.yaml, 15s collection).
   # The lab limit is 120 an hour (obenhub.oracledb.log_switch_rate.limit, the
   # inventory); the default 12 is in thresholds.yml. OracleRedoLogSwitchRateHigh
-  # takes the lowest of 12 points (3 minutes); OracleRedoNoInactiveGroup needs
+  # takes the lowest of 12 points (3 minutes); OracleRedoNoArchivedGroup needs
   # the highest of 8 points (2 minutes) to be 0. The two log rules are LogsQL and
   # have no unit test (vmalert-tool has no log input, see log-rules.yml); the
   # alert log lines come from the redo-switch-storm scenario (checkpoint not
@@ -6085,15 +6085,15 @@ tests:
         alertname: OracleRedoLogSwitchRateHigh
         exp_alerts: []
 
-  - name: "no inactive redo group: reusable 0 for 8 points fires critical, a single reusable sample in the window keeps it quiet, and it resolves at once"
+  - name: "no archived redo group: archived 0 for 8 points fires critical, a single archived sample in the window keeps it quiet, and it resolves at once"
     interval: 15s
     input_series:
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
         values: '2x4 0x24 2x20'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
         values: '3x52'
-      # zero except one sample in every 7 (the lab generator case: UNUSED for one sample per cycle)
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+      # zero except one sample in every 7 (one archived group for one sample per cycle)
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
         values: '0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
         values: '3x90'
@@ -6101,52 +6101,52 @@ tests:
       # 0 starts at point 5 (1m); 8 points of 0 are complete at point 12 (2m45s)
       - eval_time: 2m
         groupname: oracledb-dg
-        alertname: OracleRedoNoInactiveGroup
+        alertname: OracleRedoNoArchivedGroup
         exp_alerts: []
       - eval_time: 4m
         groupname: oracledb-dg
-        alertname: OracleRedoNoInactiveGroup
+        alertname: OracleRedoNoArchivedGroup
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'No redo log group of thread 1 on Oracle instance CDB19 can take the next switch'
-              description: "Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area)."
-              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoinactivegroup
+              summary: 'No archived redo log group of thread 1 on Oracle instance CDB19: the next switch will hang'
+              description: "Every online redo log group of the thread that is not current is still waiting for the archiver (V$LOG ARCHIVED NO), for 2 minutes: the next log switch hangs, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#), V$ARCHIVE_DEST (ORA-16038, ORA-19809), the recovery area (V$RECOVERY_FILE_DEST) and the alert log (All online logs need archiving). Free the archive destination first; adding groups only delays the stall. A group that is ACTIVE but archived is not this alert: a slow checkpoint is OracleRedoCheckpointNotComplete."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoarchivedgroup
       - eval_time: 10m
         groupname: oracledb-dg
-        alertname: OracleRedoNoInactiveGroup
+        alertname: OracleRedoNoArchivedGroup
         exp_alerts: []
 
-  - name: "no inactive redo group: a thread without a group count never reads as zero reusable, and a series younger than 8 points is quiet"
+  - name: "no archived redo group: a thread without a group count never reads as zero archived, and a series younger than 8 points is quiet"
     interval: 15s
     input_series:
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '0x60'
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
         values: '_x50 0x7'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
         values: '3x60'
     metricsql_expr_test:
-      - expr: ALERTS{alertname="OracleRedoNoInactiveGroup", alertstate="firing"}
+      - expr: ALERTS{alertname="OracleRedoNoArchivedGroup", alertstate="firing"}
         eval_time: 14m
         exp_samples: []
 
-  - name: "no inactive redo group: two threads are judged apart, one stuck and one with a reusable group"
+  - name: "no archived redo group: two threads are judged apart, one stuck and one with an archived group"
     interval: 15s
     input_series:
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '0x60'
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
         values: '1x60'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '3x60'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
         values: '3x60'
     metricsql_expr_test:
-      - expr: ALERTS{alertname="OracleRedoNoInactiveGroup", alertstate="firing"}
+      - expr: ALERTS{alertname="OracleRedoNoArchivedGroup", alertstate="firing"}
         eval_time: 14m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleRedoNoInactiveGroup", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="critical"}'
+          - labels: 'ALERTS{alertname="OracleRedoNoArchivedGroup", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="critical"}'
             value: 1
 
   - name: "redo rules: no series at all (a database that is not a primary returns no row) is no alert, and a series that ends resolves"
@@ -6154,17 +6154,17 @@ tests:
     input_series:
       - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '200x40 _x80'
-      - series: 'oracledb.redo_log.reusable.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '0x40 _x80'
       - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
         values: '3x40 _x80'
       - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
         values: '1x120'
     metricsql_expr_test:
-      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoInactiveGroup", alertstate="firing", service.instance.id="CDB19_STBY"}
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoArchivedGroup", alertstate="firing", service.instance.id="CDB19_STBY"}
         eval_time: 25m
         exp_samples: []
       # the primary series ended at 10m (a failover): 15 minutes later neither alert is firing
-      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoInactiveGroup", alertstate="firing"}
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoArchivedGroup", alertstate="firing"}
         eval_time: 25m
         exp_samples: []

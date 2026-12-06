@@ -157,13 +157,16 @@ stop_generator() { [ -z "$GEN_PID" ] || { kill "$GEN_PID" 2>/dev/null; wait "$GE
 # A switch every 20 s leaves the non-current groups ACTIVE, and they stayed
 # ACTIVE for minutes after the revert (suites oracle-20261205T180723Z-e8a11e6
 # after apply-stopped and oracle-20261205T194301Z-6d72309 after transport-cut,
-# where a checkpoint before TRANSPORT-ON was undone by its switches), so
-# OracleRedoNoInactiveGroup, allowed in those scenarios, fired in the next one.
+# where a checkpoint before TRANSPORT-ON was undone by its switches), which
+# fired the first design of the redo group alert (ADR 0010 group 8; replaced in
+# group 8b by OracleRedoNoArchivedGroup, which ACTIVE groups do not raise).
+# Kept: it leaves the lab tidy and the next scenario's pre-flight sees INACTIVE
+# groups.
 # ALTER SYSTEM CHECKPOINT makes them INACTIVE at once (lab read 2026-12-05;
 # archiving is not stopped by these scenarios). Three failed attempts go to
 # FAILS: the run fails with this reason instead of a carried-over alert.
 checkpoint() { ora_sql "$PRIMARY_SID" <<<'ALTER SYSTEM CHECKPOINT;' >/dev/null; }
-checkpoint_redo() { retry checkpoint || FAILS+=("checkpoint after the revert failed three times: OracleRedoNoInactiveGroup may carry into the next scenario"); }
+checkpoint_redo() { retry checkpoint || FAILS+=("checkpoint after the revert failed three times: the groups may stay ACTIVE into the next scenario"); }
 # sync_ok: the primary's protection level equals its mode and fast-start
 # failover is SYNCHRONIZED
 sync_ok() {

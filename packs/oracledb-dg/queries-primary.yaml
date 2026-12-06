@@ -552,29 +552,31 @@
     WHERE t.enabled <> 'DISABLED' AND d.database_role = 'PRIMARY'
   metrics:
     - {metric_name: oracledb.redo_log.switch.rate, value_column: switch_rate, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{switch}/h", description: "Online redo log switches per hour, projected from the logs opened in the last 30 minutes in the current incarnation (V$LOG_HISTORY FIRST_TIME against SYSDATE, times 2), per redo thread, 0 when none, no series on a database that is not a primary"}
-# Online redo log groups per thread and how many of them the next switch can
-# use (ADR 0010 tier 1, group 8). LGWR can only switch into a group that is
-# not CURRENT, not ACTIVE (its redo is still needed for instance recovery: the
-# checkpoint has not moved past it, the "Checkpoint not complete" wait) and,
-# in ARCHIVELOG mode, archived. STATUS in V$LOG, values read live 2026-12-05
-# on CDB19: CURRENT, ACTIVE, INACTIVE and UNUSED (a group that was just
-# cleared, sequence 0 and ARCHIVED YES); CLEARING and CLEARING_CURRENT exist
-# (19c Database Reference, V$LOG, from memory, not read here: unverified) and
-# are not counted as reusable. A group is reusable when STATUS is INACTIVE or
-# UNUSED and ARCHIVED is YES; in NOARCHIVELOG mode ARCHIVED is not a
-# condition (V$DATABASE.LOG_MODE; what V$LOG.ARCHIVED shows there was not read:
-# unverified, the lab primary is in ARCHIVELOG). 0 reusable groups is the state
-# in which the next log switch waits. It is also the normal state for a
-# moment after every switch: the lab read on 2026-12-05, with its scenario
-# generator switching every 24 s, showed the two non-current groups ACTIVE and
-# archived in 7 of 8 samples taken 8 s apart (the previous group stayed ACTIVE
-# for the whole cycle on that idle database), so the rule needs a hold and
-# the scenarios that run the generator list it in ALLOW. V$LOG is a
-# CDB-level view (CON_ID 0), the same rows from every container. Visible to
-# SYSDG without a grant (lab read), so none is added. Only a PRIMARY returns a
-# row, as for oracledb.redo_log.switch.rate above (a mounted standby would
-# otherwise read reusable.count 0 after a failover).
-# Metric names: oracledb.redo_log.group.count and oracledb.redo_log.reusable.count
+# Online redo log groups per thread and how many non-current groups are
+# archived (ADR 0010 tier 1, group 8, redesigned in group 8b). The next log
+# switch blocks for long only when LGWR has no group to go to because every
+# non-current group still waits for the archiver (STATUS in V$LOG, values read
+# live 2026-12-05 on CDB19: CURRENT, ACTIVE, INACTIVE and UNUSED; CLEARING and
+# CLEARING_CURRENT exist per the 19c Database Reference, from memory, not read
+# here: unverified). A group that is ACTIVE (a checkpoint has not moved past it)
+# is not counted as a fault: an idle DBWR completes the checkpoint at once, a
+# slow one shows as "Checkpoint not complete" in the alert log, which
+# OracleRedoCheckpointNotComplete (log-rules.yml) counts. The first design
+# counted INACTIVE/UNUSED groups and fired on a healthy database: suite
+# oracle-20261205T211734Z-ead11bc failed at backup-failed because one RMAN
+# "backup archivelog all" (which switches logs) left the non-current groups
+# ACTIVE and archived for 9 minutes (22:22:30 to 22:31:30 UTC, count 0 on the
+# idle lab primary, nothing forces a checkpoint), and a nightly archivelog
+# backup would have raised the critical alert every night. Counted here:
+# groups with STATUS <> 'CURRENT' and ARCHIVED = 'YES' (in NOARCHIVELOG mode
+# ARCHIVED is not a condition, V$DATABASE.LOG_MODE; what V$LOG.ARCHIVED shows
+# there was not read: unverified, the lab primary is in ARCHIVELOG). 0 means
+# every non-current group is unarchived. V$LOG is a CDB-level view (CON_ID 0),
+# the same rows from every container. Visible to SYSDG without a grant (lab
+# read), so none is added. Only a PRIMARY returns a row, as for
+# oracledb.redo_log.switch.rate above (a mounted standby would otherwise read
+# archived.count 0 after a failover).
+# Metric names: oracledb.redo_log.group.count and oracledb.redo_log.archived.count
 # are not in the receiver's list (ADR 0006, ".count" for a current number of
 # things).
 - sql: |
@@ -582,11 +584,11 @@
       d.db_unique_name AS "oracledb.database.unique_name",
       TO_CHAR(l.thread#) AS "oracledb.redo.thread",
       COUNT(*) AS "groups",
-      SUM(CASE WHEN l.status IN ('INACTIVE', 'UNUSED') AND (l.archived = 'YES' OR d.log_mode = 'NOARCHIVELOG') THEN 1 ELSE 0 END) AS "reusable"
+      SUM(CASE WHEN l.status <> 'CURRENT' AND (l.archived = 'YES' OR d.log_mode = 'NOARCHIVELOG') THEN 1 ELSE 0 END) AS "archived"
     FROM v$log l
     CROSS JOIN v$database d
     WHERE d.database_role = 'PRIMARY'
     GROUP BY d.db_unique_name, l.thread#
   metrics:
     - {metric_name: oracledb.redo_log.group.count, value_column: groups, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Online redo log groups per redo thread (V$LOG), on a primary only"}
-    - {metric_name: oracledb.redo_log.reusable.count, value_column: reusable, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Online redo log groups the next log switch can use per redo thread: STATUS INACTIVE or UNUSED and archived (V$LOG), 0 when the next switch has to wait for a checkpoint or for the archiver; on a primary only"}
+    - {metric_name: oracledb.redo_log.archived.count, value_column: archived, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Non-current online redo log groups per redo thread that are already archived (V$LOG: STATUS other than CURRENT and ARCHIVED YES), 0 when every non-current group waits for the archiver and the next switch will hang; on a primary only"}
