@@ -630,3 +630,44 @@ Do not: raise `PGA_AGGREGATE_LIMIT` to make the error go away before you know wh
 Seen in the lab:
 
 - oracle: `private-memory-exhausted` (suite `oracle-20261206T011053Z-0cbe5b2`, ALLOC_MB 1100): a PDB19-only `pga_aggregate_limit` of 1536M (the first step; the instance limit stays 2 GB) ended the session of a non-SYS lab user that filled a PL/SQL collection, ORA-04036 reached the alert log, the alert was delivered 123.1 s after the injection and resolved 894.7 s after the revert started (15 minutes after the entry); total PGA 676 MB before and 665 MB after, transport and apply lag 0 s. `OracleDiagIncidentNew` is allowed with it (the entry carries an incident; it fired with it in the trial of 2026-12-05). ORA-04030 was not produced (no safe way: it needs the host or a per-process limit, not tried)
+
+## OracleCommitLatencyHigh
+
+More than half of the `log file sync` waits of the last 5 minutes took 32 ms or more (unless the lab sets `obenhub.oracledb.commit_latency.limit`), with at least 300 waits in the window and a hold of 3 minutes. A commit waits for LGWR to write its redo to the online log and, on a `SYNC` standby, for the standby's write; the wait is the commit latency every session feels. The series are the cumulative per-bucket counters `oracledb.wait_event.bucket.waits` (`V$EVENT_HISTOGRAM`, bucket bound in `oracledb.wait.shorter_than`, `+Inf` for all waits; the sql_query receiver cannot send a histogram) and the rule takes `1 - increase(bound 32) / increase(+Inf)`. A histogram and not the mean because the commit latency of a database is its tail; Oracle's Data Guard guidance says the `log file sync` average is deceptive (read only through a search summary, the page itself did not load: unverified). The 32 ms bound, the share of one half and the gate of 300 waits (an idle database has a few slow commits) are choices of this project; no 19c manual read for this rule gives a figure. The 19c Reference describes `V$EVENT_HISTOGRAM` buckets as "waits of duration < num that are not included in any smaller bucket" and `CON_ID` 0 as instance-wide. Reference: [OracleCommitLatencyHigh](../reference/oracledb-dg-pack-alerts.md#oraclecommitlatencyhigh).
+
+Look first: On the primary, whether the local redo write or the standby is slow.
+
+```sql
+SELECT event, total_waits, ROUND(time_waited_micro / total_waits / 1000, 1) AS avg_ms
+FROM v$system_event
+WHERE event IN ('log file sync', 'log file parallel write', 'SYNC Remote Write', 'LNS wait on SENDREQ', 'LGWR any worker group');
+SELECT wait_time_milli, wait_count FROM v$event_histogram WHERE event = 'log file sync' ORDER BY 1;
+```
+
+`log file parallel write` slow as well: the storage of the redo logs (check the host disk metrics and where the online logs are). `log file parallel write` fast and `SYNC Remote Write` slow: the standby's write or the network (see the transport rules of this pack). The dashboard panels "Time in waits by wait class" and "Top 10 wait events by time" show where else the time goes.
+
+Do not: move to `COMMIT WRITE NOWAIT` or `COMMIT_WAIT=NOWAIT` to quiet the alert: it changes durability (committed transactions can be lost at a crash), not the cause.
+
+Seen in the lab:
+
+- oracle: `slow-redo-and-reads` (trial run 2026-12-06 from a worktree, no suite, not in runs.jsonl): LGWR and its workers capped at 20 write IOPS on the `/u02` device, three sessions committing: over 246 s `log file sync` averaged 101 ms over 6086 waits (93.6 % at 32 ms or more, 11.2 % at 128 ms or more), `log file parallel write` 51 ms. The same load with no throttle for 10 minutes (lab run of 2026-12-06, 83 commit waits a second): mean 32.3 ms over 50476 waits, 38.2 % at 32 ms or more, 3.6 % at 64 ms or more, 0.28 % at 128 ms or more, `log file parallel write` 13.0 ms: the lab's baseline share (38 %) is below the rule's one half, but not by much (a SYNC standby on a slow disk). Both alerts were delivered about 261 s after the start; `OracleCommitLatencyHigh` resolved 340 s after the revert started (the 5 minute window); transport and apply lag stayed 0 s, the guard did not release, fast-start failover stayed enabled.
+
+## OracleSingleBlockReadSlow
+
+The average `db file sequential read` of the last 5 minutes was above 10 ms (unless the lab sets `obenhub.oracledb.single_block_read_latency.limit`, in seconds), with at least 300 reads in the window and a hold of 3 minutes. The figure is the increase of `oracledb.wait_event.time` over the increase of `oracledb.wait_event.waits` for the event (`V$SYSTEM_EVENT`, instance-wide). 10 ms is Oracle's: "Most systems are performing satisfactorily if latency is fewer than 10 milliseconds" (19c Database 2 Day + Performance Tuning Guide, Monitoring Real-Time Database Performance, "Monitoring I/O", read 2026-12-06). The event includes reads that the operating system's page cache serves (CDB19 runs `filesystemio_options` none), which pull the mean down, so a slow disk behind a hot cache can stay quiet; the bucket series of the dashboard panel show the tail. Upstream `oracledb.io.single_block.read.latency` reads `V$SYSMETRIC` (a metric view, ADR 0010 decision 1) and is not enabled. Reference: [OracleSingleBlockReadSlow](../reference/oracledb-dg-pack-alerts.md#oraclesingleblockreadslow).
+
+Look first: On the primary, which files are slow and whether the storage is saturated.
+
+```sql
+SELECT event, total_waits, ROUND(time_waited_micro / total_waits / 1000, 2) AS avg_ms
+FROM v$system_event WHERE event IN ('db file sequential read', 'db file scattered read', 'direct path read');
+SELECT file#, small_read_reqs, ROUND(small_read_servicetime / NULLIF(small_read_reqs, 0) / 1000, 2) AS avg_ms FROM v$iostat_file WHERE filetype_name = 'Data File' ORDER BY small_read_servicetime DESC FETCH FIRST 10 ROWS ONLY;
+```
+
+(`V$IOSTAT_FILE` column names from memory of the 19c Reference, unverified.) A rise with no change in the storage is usually a statement that now reads many more blocks: compare the User I/O class of the dashboard and the busiest statements in `V$SQLSTATS` (`DISK_READS`).
+
+Do not: grow the buffer cache before you know whether the slow reads are the storage or the volume.
+
+Seen in the lab:
+
+- oracle: `slow-redo-and-reads` (trial run 2026-12-06 from a worktree, no suite, not in runs.jsonl): two sessions reading random rows of a cold 160 MB table under a read cap of 20 IOPS: `db file sequential read` averaged 35.2 ms over 1028 waits in 246 s; the same sessions with no cap (the 10 minute run above) averaged 1.74 ms over 1161 waits (most blocks come from the operating system's cache or the buffer cache). Delivered about 261 s after the start; the last alert resolved 340 s after the revert started (`OracleCommitLatencyHigh`).

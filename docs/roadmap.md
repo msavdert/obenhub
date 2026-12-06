@@ -481,7 +481,8 @@ runbook section. Starts after release 0.23.0, beside the homelab target.
       feature table verbatim for the `V$*METRIC*` views (ADR 0010
       decision 1). Neither the 19c nor the 26ai manual names one
       (2026-12-02).
-- [ ] Tier 1, outage or data loss (ten signal groups)
+- [x] Tier 1, outage or data loss (ten signal groups; group 10 is not
+      pack-free, ADR 0010); done 2026-12-06, release 0.24.0
 - [ ] Tier 2, performance diagnosis (nine signal groups)
 - [ ] Tier 3, hygiene on a slow interval (nine signal groups)
 
