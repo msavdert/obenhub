@@ -538,14 +538,9 @@ cluster with two CloudNativePG clusters on PostgreSQL 18, repository
 obenhub (its decision D46). obenhub attaches beside it as a reader: the
 labs are reset between runs, this target is not.
 
-- [ ] An ADR first: how an external target is told apart from the labs
-      (every lab uses `service.namespace=obenhub-lab`; ADR 0006 governs
-      new attributes), and what counts as evidence. `check-evidence.sh`
-      expects injected faults and a control run; a target that is only
-      observed needs another record, for example a dated observation
-      window with the alerts that fired and why. Also where the store
-      for a window of weeks lives: the box is rolled back to a snapshot
-      and takes `~/work` with it
+- [x] An ADR first: [ADR 0011](adr/0011-long-running-target.md)
+      (2026-12-06) - identity, the stack on the box, weekly observation
+      records as evidence
 - [ ] A backend and gateway for this target, separate from the lab
       stacks, following `lab/pgha` (OTLP/HTTP with mutual TLS on the box
       address) with its own CA

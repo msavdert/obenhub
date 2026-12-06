@@ -12,6 +12,7 @@
 | [0008](0008-oracle-lab-scope.md) | Oracle lab - scope, topology and first slice | Accepted |
 | [0009](0009-query-and-relation-cardinality.md) | Query-level and relation-scaled signals - cardinality | Accepted |
 | [0010](0010-oracle-depth.md) | Oracle depth - signal catalogue and order | Accepted |
+| [0011](0011-long-running-target.md) | A long-running target - identity, stack and evidence | Accepted |
 
 ## Template
 
