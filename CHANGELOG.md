@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.0](https://github.com/msavdert/obenhub/compare/v0.24.0...v0.25.0) (2026-12-06)
+
+
+### Features
+
+* **oracle:** wait class and event time, commit and single-block read latency ([#276](https://github.com/msavdert/obenhub/issues/276)) ([abd8e63](https://github.com/msavdert/obenhub/commit/abd8e632e77de874cab57fa7a12223bb47b61bed))
+* **targets:** homelab target stack, Collector install and weekly windows ([#274](https://github.com/msavdert/obenhub/issues/274)) ([9b00b9f](https://github.com/msavdert/obenhub/commit/9b00b9fedbd3befe8d325462bf44ba9f021ffca2))
+
+
+### Documentation
+
+* **adr:** 0011 a long-running target - identity, stack and evidence ([#272](https://github.com/msavdert/obenhub/issues/272)) ([59608e7](https://github.com/msavdert/obenhub/commit/59608e7e59904208b9072770e2bf27338649dcf6))
+* **k8s:** record suite k8s-20261206T120858Z-9b00b9f after the values split ([#277](https://github.com/msavdert/obenhub/issues/277)) ([6755030](https://github.com/msavdert/obenhub/commit/67550302520f4429c1c25ea31b0fc88b198e985b))
+* **roadmap:** homelab target backend and Collector in place, observation running ([#275](https://github.com/msavdert/obenhub/issues/275)) ([0aea4b8](https://github.com/msavdert/obenhub/commit/0aea4b83deff747ba627956aed9125038d73838b))
+
 ## [0.24.0](https://github.com/msavdert/obenhub/compare/v0.23.0...v0.24.0) (2026-12-06)
 
 
