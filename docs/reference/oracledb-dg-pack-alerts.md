@@ -22,6 +22,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="warning"` | 3600 | `s` | above the limit |
 | OracleLongActiveCall | `obenhub.oracledb.active_call_age.limit` | `severity="critical"` | 14400 | `s` | above the limit |
 | OracleRedoLogSwitchRateHigh | `obenhub.oracledb.log_switch_rate.limit` |  | 12 | `{switch}/h` | above the limit |
+| OracleCommitLatencyHigh | `obenhub.oracledb.commit_latency.limit` |  | 0.5 | `1` | above the limit |
+| OracleSingleBlockReadSlow | `obenhub.oracledb.single_block_read_latency.limit` |  | 0.01 | `s` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -597,6 +599,36 @@ WITH (
   n = count_over_time(r[2m:15s])
 )
 ((x == 0) and (n >= 8)) and on (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (g > 0)
+```
+
+## OracleCommitLatencyHigh
+
+More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class.
+
+**warning**, for 3m
+
+```text
+WITH (
+  w = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.bucket.waits{oracledb.wait.event="log file sync", oracledb.wait.shorter_than="+Inf"}[5m])),
+  f = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.bucket.waits{oracledb.wait.event="log file sync", oracledb.wait.shorter_than="32"}[5m]))
+)
+(((w - f) / w) > on() group_left() (obenhub.oracledb.commit_latency.limit or on() vector(0.5)))
+  and on (service.instance.id, obenhub.cluster.name) (w >= 300)
+```
+
+## OracleSingleBlockReadSlow
+
+The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one.
+
+**warning**, for 3m
+
+```text
+WITH (
+  t = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="db file sequential read"}[5m])),
+  n = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.waits{oracledb.wait.event="db file sequential read"}[5m]))
+)
+((t / n) > on() group_left() (obenhub.oracledb.single_block_read_latency.limit or on() vector(0.01)))
+  and on (service.instance.id, obenhub.cluster.name) (n >= 300)
 ```
 
 ## OracleInternalError

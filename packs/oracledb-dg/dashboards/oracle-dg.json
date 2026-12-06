@@ -1358,6 +1358,274 @@
       }
     },
     {
+      "id": 25,
+      "title": "Time in waits by wait class",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 89,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id, oracledb.wait.class) (rate(oracledb.wait_class.time[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.wait.class}}"
+        }
+      ],
+      "description": "Seconds of wait per second, that is the average number of sessions that are waiting, per non-Idle wait class (rate of V$SYSTEM_WAIT_CLASS TIME_WAITED, 10 ms resolution, instance-wide), stacked: where the sessions' time goes. CPU is not a wait and is not in the stack. The primary-only sql_query of the oracledb-dg pack, 15 s. Diagnosis only, no alert.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "title": "Top 10 wait events by time",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 89,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "topk(10, sum by (obenhub.cluster.name, service.instance.id, oracledb.wait.event) (rate(oracledb.wait_event.time[$__rate_interval])))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.wait.event}}"
+        }
+      ],
+      "description": "The ten non-Idle wait events with the most wait time per second (rate of V$SYSTEM_EVENT TIME_WAITED_MICRO; only events with at least 1 s of wait time in total are collected). The top ten is chosen by the backend at every point, so an event can enter and leave the list. Diagnosis only, no alert.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "title": "Commit latency (log file sync)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.time{oracledb.wait.event=\"log file sync\"}[$__rate_interval])) / sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.waits{oracledb.wait.event=\"log file sync\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "mean {{service.instance.id}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "1 - sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.bucket.waits{oracledb.wait.event=\"log file sync\",oracledb.wait.shorter_than=\"32\"}[$__rate_interval])) / sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.bucket.waits{oracledb.wait.event=\"log file sync\",oracledb.wait.shorter_than=\"+Inf\"}[$__rate_interval]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "share of waits at 32 ms or more {{service.instance.id}}"
+        }
+      ],
+      "description": "Mean log file sync wait (time over waits, V$SYSTEM_EVENT, seconds, left axis) and the share of the waits that took 32 ms or more (V$EVENT_HISTOGRAM buckets, fraction, right axis; the rule's figure over 5 minutes). Gaps are windows with no commits. Alert: OracleCommitLatencyHigh (warning when more than half of the waits of 5 minutes took 32 ms or more, with at least 300 waits, held for 3 minutes).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^share.*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "max",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "title": "Single-block read latency (db file sequential read)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 97,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.time{oracledb.wait.event=\"db file sequential read\"}[$__rate_interval])) / sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.waits{oracledb.wait.event=\"db file sequential read\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "mean {{service.instance.id}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "1 - sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.bucket.waits{oracledb.wait.event=\"db file sequential read\",oracledb.wait.shorter_than=\"16\"}[$__rate_interval])) / sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.bucket.waits{oracledb.wait.event=\"db file sequential read\",oracledb.wait.shorter_than=\"+Inf\"}[$__rate_interval]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "share of waits at 16 ms or more {{service.instance.id}}"
+        }
+      ],
+      "description": "Mean db file sequential read wait (V$SYSTEM_EVENT, seconds, left axis) and the share of the waits that took 16 ms or more (V$EVENT_HISTOGRAM buckets, fraction, right axis). The event includes reads that the operating system's cache serves, which pull the mean down. Alert: OracleSingleBlockReadSlow (warning when the mean of 5 minutes is above 10 ms, with at least 300 reads, held for 3 minutes).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^share.*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "max",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 24,
       "title": "Alert log: entries with an ORA- code",
       "type": "logs",
@@ -1367,7 +1635,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 105,
         "w": 24,
         "h": 9
       },

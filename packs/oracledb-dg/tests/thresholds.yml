@@ -412,3 +412,85 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", oracledb.redo.thread="1", service.instance.id="redo-rate-above", severity="warning"}'
             value: 1
+
+  # ADR 0010 tier 2, groups 1 and 2: the defaults of the two wait latency rules
+  # (half of the commit waits at 32 ms or more, 10 ms average single-block read)
+  # and an override each. The pins: > not >=, the limit series is what the rule
+  # reads, the default is used when the series is absent.
+  - name: defaults commit latency - the limit series absent, 60 percent slow fires, 40 percent does not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-hi",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-hi",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+8x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-lo",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-lo",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+12x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCommitLatencyHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="commit-hi", severity="warning"}'
+            value: 1
+
+  - name: override commit latency - the limit series recorded at 0.9, the default is ignored
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.commit_latency.limit'
+        values: '0.9x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-above",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-above",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+1x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-between",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="c1",service.instance.id="commit-between",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+8x160'
+    metricsql_expr_test:
+      # 95 percent slow is above 0.9; 60 percent is above the default 0.5 and below the override
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCommitLatencyHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="commit-above", severity="warning"}'
+            value: 1
+
+  - name: defaults single-block read - the limit series absent, 10.5 ms fires, 9.5 ms does not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="c1",service.instance.id="read-hi",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="c1",service.instance.id="read-hi",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.21x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="c1",service.instance.id="read-lo",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="c1",service.instance.id="read-lo",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.19x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="read-hi", severity="warning"}'
+            value: 1
+
+  - name: override single-block read - the limit series recorded at 0.03 s, the default is ignored
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.single_block_read_latency.limit'
+        values: '0.03x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="c1",service.instance.id="read-above",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="c1",service.instance.id="read-above",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.62x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="c1",service.instance.id="read-between",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="c1",service.instance.id="read-between",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.4x160'
+    metricsql_expr_test:
+      # 31 ms is above 30 ms; 20 ms is above the default and below the override
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="read-above", severity="warning"}'
+            value: 1

@@ -6168,3 +6168,197 @@ tests:
       - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoArchivedGroup", alertstate="firing"}
         eval_time: 25m
         exp_samples: []
+
+  # --- wait latency (ADR 0010 tier 2, groups 1 and 2).
+  # oracledb.wait_event.bucket.waits: cumulative counters per bucket bound, 15s
+  # collection; "+Inf" is every wait. The shapes: 20 waits per 15 s is 400 in
+  # the 5 minute window (the gate is 300); a "32" bucket that grows by 4 of those
+  # 20 per step means 80 percent of the waits took 32 ms or more. The lab
+  # baseline under 3 committing sessions with no throttle was 38 percent
+  # (lab run of 2026-12-06, 10 minutes, quoted in docs/runbooks/oracledb-dg.md),
+  # the throttled runs 94 to 96 percent.
+
+  - name: "commit latency: 80 percent of 400 log file sync waits at 32 ms or more fires warning after the hold, the lab baseline (38 percent, tested as 40) and exactly half do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+4x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+12x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+10x160'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleCommitLatencyHigh
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleCommitLatencyHigh
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Commits on Oracle instance CDB19 wait for the redo write: 80% of the commit waits of the last 5 minutes took 32 ms or more'
+              description: "More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecommitlatencyhigh
+
+  - name: "commit latency: slow commits but fewer than 300 waits in 5 minutes (an idle database) stay quiet, and so does another event with every wait slow"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+1x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+0x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file parallel write",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file parallel write",oracledb.wait.shorter_than="32"}'
+        values: '0+0x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples: []
+
+  - name: "commit latency: the alert resolves when the slow waits stop, and a counter that restarts from 0 (instance restart) does not fire it"
+    interval: 15s
+    input_series:
+      # slow for 10 minutes (40 points), then 20 waits per step that are all fast
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 800+20x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+0x40 0+20x120'
+      # fast, then the instance restarts at point 40 (counter back to 0), fast again
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 0+20x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+20x40 0+20x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCommitLatencyHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  - name: "single-block read: an average of 20 ms over 400 reads fires warning after the hold; 9.5 ms, 20 ms over too few reads and another event do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.4x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.19x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+1x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.02x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-D",oracledb.database.unique_name="CDB19-D",oracledb.wait.event="db file scattered read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-D",oracledb.database.unique_name="CDB19-D",oracledb.wait.event="db file scattered read",oracledb.wait.class="X"}'
+        values: '0+0.4x160'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleSingleBlockReadSlow
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleSingleBlockReadSlow
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Single-block reads on Oracle instance CDB19 average 20ms'
+              description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow
+
+  - name: "wait latency rules: a series that ends resolves, nothing fires without a series"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x40 _x120'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.4x40 _x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 _x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+20x40 _x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleCommitLatencyHigh|OracleSingleBlockReadSlow", alertstate="firing"}
+        eval_time: 28m
+        exp_samples: []
+
+  - name: "single-block read: after an instance restart the counters start at 0 and a series that appears mid-window (6 ms mean) stays quiet at every minute of the window"
+    interval: 15s
+    input_series:
+      # restart at point 40: the counters fall back to 0 and go on at 6 ms per read
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x40 0+20x120'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.12x40 0+0.12x120'
+      # the series only exists from point 60 (minute 15) and starts at 0: the shape the query's always-emit of the two events gives after a restart
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 0+20x100'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 0+0.12x100'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 17m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 18m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 21m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 22m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 23m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 24m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+
+  - name: "single-block read: what the query's always-emit of the two events prevents - a series that first appears mid-window with the time already at 2 s and 100 reads (the shape of an event that crossed the 1 s floor after a restart) pushes the mean over 10 ms and the alert goes pending"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 100+20x100'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 2+0.12x100'
+    metricsql_expr_test:
+      # the true mean is 6 ms; the first sample of the time series counts as an increase and the first of the waits does not
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate="pending"}
+        eval_time: 18m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19-C", severity="warning"}'
+            value: 1

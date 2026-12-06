@@ -23,6 +23,8 @@
 # unit obenhub.oracledb.transaction_age.limit s
 # unit obenhub.oracledb.active_call_age.limit s
 # unit obenhub.oracledb.log_switch_rate.limit {switch}/h
+# unit obenhub.oracledb.commit_latency.limit 1
+# unit obenhub.oracledb.single_block_read_latency.limit s
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1337,3 +1339,83 @@ groups:
           summary: 'No archived redo log group of thread {{ (index $labels "oracledb.redo.thread") }} on Oracle instance {{ (index $labels "service.instance.id") }}: the next switch will hang'
           description: "Every online redo log group of the thread that is not current is still waiting for the archiver (V$LOG ARCHIVED NO), for 2 minutes: the next log switch hangs, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#), V$ARCHIVE_DEST (ORA-16038, ORA-19809), the recovery area (V$RECOVERY_FILE_DEST) and the alert log (All online logs need archiving). Free the archive destination first; adding groups only delays the stall. A group that is ACTIVE but archived is not this alert: a slow checkpoint is OracleRedoCheckpointNotComplete."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoarchivedgroup
+
+      # ADR 0010 tier 2, groups 1 and 2: wait latency. The counters are in
+      # queries-primary.yaml: oracledb.wait_event.time and .waits (V$SYSTEM_EVENT,
+      # events with at least 1 s of wait time) and oracledb.wait_event.bucket.waits
+      # (V$EVENT_HISTOGRAM, cumulative bucket counters with the bound in
+      # oracledb.wait.shorter_than). The wait class and top-event series have no
+      # alert: where the time goes is a diagnosis (dashboard panels), not a
+      # condition. Both rules look at the last 5 minutes (increase, so a counter
+      # reset by an instance restart does not count) and are gated on a minimum
+      # number of waits in that window: an idle database has a few slow waits
+      # (the lab: no log file sync wait at all in 5 minutes with nothing
+      # committing, 25 single-block reads in 30 s from the monitoring itself), and
+      # a rule on the average of three waits would flap. The gate is 300 waits in
+      # 5 minutes (one a second), a project choice (assumption), written in the
+      # rule.
+      #
+      # OracleCommitLatencyHigh: the share of log file sync waits (a commit
+      # waiting for LGWR to write its redo, and on a SYNC standby for the standby
+      # too) that took at least 32 ms is above half over the last 5 minutes, i.e.
+      # the median commit takes 32 ms or more. From the histogram and not from the
+      # average because the commit latency of a database is its tail, and one slow
+      # write makes every session that committed meanwhile wait: Oracle's Data
+      # Guard guidance says the log file sync average is deceptive (read through a
+      # search summary of the 19c High Availability Overview and Best Practices
+      # chapter on redo transport troubleshooting; the page itself returned 404
+      # when fetched, so the wording is unverified). The 32 ms bound and the
+      # share are project choices (assumptions): the 19c manuals read for this rule
+      # (Reference, wait event descriptions; Performance Tuning Guide) give no
+      # figure for log file sync. Lab measurement 2026-12-06: with no throttle the
+      # lab's 3 committing sessions had 38.2 % of the waits at 32 ms or more (SYNC standby,
+      # lab disks), so the lab sets the limit to 0.7 (lab/oracle/mon/vmalert/inventory.yml). The share is overridable through
+      # obenhub.oracledb.commit_latency.limit (a fraction); the bound is not (a
+      # histogram bucket).
+      # Scenario: slow-redo-and-reads (lab/oracle).
+      - alert: OracleCommitLatencyHigh
+        expr: |
+          WITH (
+            w = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.bucket.waits{oracledb.wait.event="log file sync", oracledb.wait.shorter_than="+Inf"}[5m])),
+            f = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.bucket.waits{oracledb.wait.event="log file sync", oracledb.wait.shorter_than="32"}[5m]))
+          )
+          (((w - f) / w) > on() group_left() (obenhub.oracledb.commit_latency.limit or on() vector(0.5)))
+            and on (service.instance.id, obenhub.cluster.name) (w >= 300)
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Commits on Oracle instance {{ (index $labels "service.instance.id") }} wait for the redo write: {{ $value | humanizePercentage }} of the commit waits of the last 5 minutes took 32 ms or more'
+          description: "More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecommitlatencyhigh
+
+      # OracleSingleBlockReadSlow: the average db file sequential read (a
+      # single-block read, usually an index or a table access by rowid) of the
+      # last 5 minutes took more than 10 ms. 10 ms is Oracle's figure: "Most
+      # systems are performing satisfactorily if latency is fewer than 10
+      # milliseconds" (19c Database 2 Day + Performance Tuning Guide, Monitoring
+      # Real-Time Database Performance, "Monitoring I/O", read 2026-12-06). The
+      # average and not the histogram because that figure is an average (the
+      # chart of that page is the average synchronous single-block read latency);
+      # the time and the waits are the V$SYSTEM_EVENT counters of the
+      # event. The event includes reads served from the operating system's page
+      # cache (a lab with buffered I/O: filesystemio_options none on CDB19), which
+      # pull the average down, so a slow disk behind a hot cache can stay quiet; the
+      # histogram series show the tail. Overridable through
+      # obenhub.oracledb.single_block_read_latency.limit (seconds).
+      # Scenario: slow-redo-and-reads (lab/oracle).
+      - alert: OracleSingleBlockReadSlow
+        expr: |
+          WITH (
+            t = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="db file sequential read"}[5m])),
+            n = sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.waits{oracledb.wait.event="db file sequential read"}[5m]))
+          )
+          ((t / n) > on() group_left() (obenhub.oracledb.single_block_read_latency.limit or on() vector(0.01)))
+            and on (service.instance.id, obenhub.cluster.name) (n >= 300)
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Single-block reads on Oracle instance {{ (index $labels "service.instance.id") }} average {{ $value | humanizeDuration }}'
+          description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow

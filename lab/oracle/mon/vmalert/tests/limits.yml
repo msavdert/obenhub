@@ -86,6 +86,11 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.log_switch_rate.limit'
             value: 120
+      - expr: obenhub.oracledb.commit_latency.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.commit_latency.limit'
+            value: 0.7
 
   - name: oracle lab values - a transaction and a call of 61 s fire as warning, 181 s as critical, 60 s does not
     interval: 15s

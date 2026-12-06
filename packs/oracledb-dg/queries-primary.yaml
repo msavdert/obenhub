@@ -592,3 +592,119 @@
   metrics:
     - {metric_name: oracledb.redo_log.group.count, value_column: groups, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Online redo log groups per redo thread (V$LOG), on a primary only"}
     - {metric_name: oracledb.redo_log.archived.count, value_column: archived, attribute_columns: ["oracledb.database.unique_name", "oracledb.redo.thread"], value_type: int, data_type: gauge, unit: "{group}", description: "Non-current online redo log groups per redo thread that are already archived (V$LOG: STATUS other than CURRENT and ARCHIVED YES), 0 when every non-current group waits for the archiver and the next switch will hang; on a primary only"}
+# Wait time per wait class, cumulative (ADR 0010 tier 2, group 1). V$SYSTEM_WAIT_CLASS
+# is the instance-wide total of every wait of a class since startup: TOTAL_WAITS
+# and TIME_WAITED, "in hundredths of a second" (19c Database Reference,
+# V$SYSTEM_WAIT_CLASS, read 2026-12-06; the view has no TIME_WAITED_MICRO, read
+# live: ORA-00904), so the resolution is 10 ms and the value is sent in seconds.
+# CON_ID is 0 on every row ("instance-wide data and a value of 0 ... when queried
+# from the root of a CDB", same page; read live: 11 rows, all CON_ID 0), so the
+# series carry no container and a PDB's share of the time is not available from
+# this view (V$CON_SYSTEM_WAIT_CLASS has per-container rows; not used: no signal
+# in the tier needs it). The Idle class is left out: it is time sessions spend
+# with nothing to do and says nothing about DB time. A counter, so the backend
+# takes the rate: the rate of time over the rate of waits is the average wait,
+# and the rate of time summed over the classes is the average number of
+# sessions waiting (not DB time: CPU is not a wait). A class that has had no
+# wait yet has no row in this view's sibling V$SYSTEM_EVENT; V$SYSTEM_WAIT_CLASS
+# listed all 11 classes on the lab. Cumulative views before metric views (ADR 0010
+# decision 1): no V$SYSMETRIC or V$WAITCLASSMETRIC is read.
+# Upstream (ADR 0010 decision 2, contrib v0.164.0 metadata.yaml, read 2026-12-06):
+# oracledb.session.wait.time and .waits (off by default) read the V$SYSSTAT row
+# "non-idle wait time", one total with no class, and oracledb.database.wait.utilization
+# reads V$SYSMETRIC "Database Wait Time Ratio" (a metric view); neither gives the
+# class, so these names are the project's. They follow the receiver's
+# oracledb.session.wait.* naming under another entity (ADR 0006).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      w.wait_class AS "oracledb.wait.class",
+      w.time_waited / 100 AS "time_waited",
+      w.total_waits AS "total_waits"
+    FROM v$system_wait_class w
+    CROSS JOIN v$database d
+    WHERE w.wait_class <> 'Idle'
+  metrics:
+    - {metric_name: oracledb.wait_class.time, value_column: time_waited, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.class"], value_type: double, data_type: sum, monotonic: true, aggregation: cumulative, unit: s, description: "Time sessions have spent in waits of one non-Idle wait class since instance startup (V$SYSTEM_WAIT_CLASS TIME_WAITED, 10 ms resolution), all containers"}
+    - {metric_name: oracledb.wait_class.waits, value_column: total_waits, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.class"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: "{wait}", description: "Waits of one non-Idle wait class since instance startup (V$SYSTEM_WAIT_CLASS TOTAL_WAITS), all containers"}
+# Wait time per wait event, cumulative (ADR 0010 tier 2, group 1). V$SYSTEM_EVENT
+# TOTAL_WAITS and TIME_WAITED_MICRO per event, instance-wide (CON_ID 0 on every
+# row, read live 2026-12-06). The view lists only events that have occurred:
+# 197 rows on CDB19 after 6 hours, 155 outside the Idle class (all 155 with
+# TOTAL_WAITS > 0). That is too many series for every event (two metrics each),
+# and the instance gains more as new kinds of wait occur, so the query keeps
+# the events that have waited in total at least 1 second (65 on CDB19 on
+# 2026-12-06; 25 above 10 s). Why a floor on a cumulative counter does not
+# break rate(): the value only grows, so once an event is above the floor it
+# never leaves it (until an instance restart, which resets every counter and
+# every series alike); an event enters with a first sample that is already at
+# least 1 s, so what the rate misses is the part of its history below the
+# floor, at most 1 s in total, never a change inside a window. A floor on the
+# per-interval delta would make series come and go and is not used. An
+# allow-list was not chosen: the events that matter in a fault are not known
+# in advance and a list of names drifts between versions.
+# Two events are kept whatever their total: log file sync and db file sequential
+# read, the two the alerts read. After an instance restart every counter starts
+# at 0, and an event that crosses the floor later appears mid-window with its
+# first sample already above 0: the time series and the waits series then
+# increase by different amounts in the first window (a mean computed from them
+# was inflated, 13.5 ms against 6 ms, reproduced with vmalert-tool by the audit
+# of 2026-12-06), so the events of the rules must exist from the first
+# collection. If the event has not occurred yet the view has no row and no
+# series appears until its first wait; the rules' gate of 300 waits hides that
+# window. Series count is
+# bounded by the events a database ever waits 1 s on (assumption: below 150;
+# unverified for a busy production database); the Collector's own cardinality
+# check is the guard. Top N is the backend's: topk() over the rate of time.
+# The Idle class is left out as above. Upstream: no receiver metric has the
+# event (see oracledb.wait_class.time above).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      e.event AS "oracledb.wait.event",
+      e.wait_class AS "oracledb.wait.class",
+      e.time_waited_micro / 1000000 AS "time_waited",
+      e.total_waits AS "total_waits"
+    FROM v$system_event e
+    CROSS JOIN v$database d
+    WHERE e.wait_class <> 'Idle' AND (e.time_waited_micro >= 1000000 OR e.event IN ('log file sync', 'db file sequential read'))
+  metrics:
+    - {metric_name: oracledb.wait_event.time, value_column: time_waited, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.event", "oracledb.wait.class"], value_type: double, data_type: sum, monotonic: true, aggregation: cumulative, unit: s, description: "Time sessions have spent in one non-Idle wait event since instance startup (V$SYSTEM_EVENT TIME_WAITED_MICRO), only events with at least 1 s in total, plus log file sync and db file sequential read whatever their total (the two events the alerts read), all containers"}
+    - {metric_name: oracledb.wait_event.waits, value_column: total_waits, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.event", "oracledb.wait.class"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: "{wait}", description: "Waits of one non-Idle wait event since instance startup (V$SYSTEM_EVENT TOTAL_WAITS), only events with at least 1 s of wait time in total, plus log file sync and db file sequential read whatever their total (the two events the alerts read), all containers"}
+# Latency distribution of two events, cumulative per bucket (ADR 0010 tier 2,
+# group 2). V$EVENT_HISTOGRAM has one row per power-of-two bucket: WAIT_TIME_MILLI
+# = n holds the waits "of duration < n" ms "not included in any smaller bucket"
+# (19c Database Reference, V$EVENT_HISTOGRAM, read 2026-12-06), so the rows are
+# not cumulative across buckets; the counts are cumulative in time (read live:
+# log file sync, 264 waits, 9 / 1 / 1 / 17 / 144 / 66 / 25 / 1 in the buckets
+# 1 to 128 ms; CON_ID 0 on every row). The sql_query receiver cannot send an
+# OpenTelemetry histogram, so this is one cumulative counter per bucket in the
+# Prometheus "le" form: the waits shorter than the bound in
+# oracledb.wait.shorter_than (milliseconds, 1 to 4096 in powers of two) summed
+# over the buckets up to that bound, and "+Inf" for all waits. The share of
+# waits that took at least N ms over a window is
+# 1 - increase(shorter_than="N") / increase("+Inf"). The bounds are generated, not read, because the view lists
+# only the buckets up to the highest that has a wait (9 rows for db file
+# sequential read), and a series that appears when its first slow wait happens
+# would make the first slow window read as no data. The two events are the
+# ones the tier names (log file sync: the commit; db file sequential read:
+# the single-block read); another event is a new row of the list below, and
+# 15 series each. Upstream: oracledb.io.single_block.read.latency reads
+# V$SYSMETRIC "Average Synchronous Single-Block Read Latency" (metric view,
+# ADR 0010 decision 1), a gauge average without a distribution; not enabled.
+# Visible to SYSDG without a grant (lab read 2026-12-06).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      e.event AS "oracledb.wait.event",
+      b.bound AS "oracledb.wait.shorter_than",
+      (SELECT NVL(SUM(h.wait_count), 0) FROM v$event_histogram h
+        WHERE h.event = e.event AND (b.lim IS NULL OR h.wait_time_milli <= b.lim)) AS "waits"
+    FROM v$database d
+    CROSS JOIN (SELECT 'log file sync' AS event FROM dual UNION ALL SELECT 'db file sequential read' FROM dual) e
+    CROSS JOIN (
+      SELECT TO_CHAR(POWER(2, LEVEL - 1)) AS bound, POWER(2, LEVEL - 1) AS lim FROM dual CONNECT BY LEVEL <= 13
+      UNION ALL SELECT '+Inf', NULL FROM dual
+    ) b
+  metrics:
+    - {metric_name: oracledb.wait_event.bucket.waits, value_column: waits, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.event", "oracledb.wait.shorter_than"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: "{wait}", description: "Waits of log file sync or db file sequential read shorter than the bound in oracledb.wait.shorter_than (milliseconds, powers of two from 1 to 4096; +Inf is every wait) since instance startup, from V$EVENT_HISTOGRAM"}

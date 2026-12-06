@@ -77,3 +77,12 @@ groups:
       # half hour and is crossed by the storm after about 6 minutes (6 s per switch), 3 minutes of hold on top (delivered 580 s after the start).
       - record: obenhub.oracledb.log_switch_rate.limit
         expr: vector(120)
+      # Commit latency (ADR 0010 tier 2, group 2): the share of log file sync waits at
+      # 32 ms or more over 5 minutes above which OracleCommitLatencyHigh fires; the
+      # default is 0.5. The lab commits through a SYNC standby on lab disks: the
+      # unthrottled run of 2026-12-06 with 3 committing sessions (10 minutes, 50476 waits,
+      # obenhub-runs/t2g1/baseline.log, not in the repository) had 38.2 % of the waits at 32 ms or
+      # more (mean 32.3 ms) from one sample, so 0.5 leaves a thin margin; the throttled
+      # scenario slow-redo-and-reads reaches about 94 %. 0.7 sits between with room on both sides.
+      - record: obenhub.oracledb.commit_latency.limit
+        expr: vector(0.7)

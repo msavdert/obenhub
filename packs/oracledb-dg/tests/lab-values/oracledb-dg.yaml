@@ -24,3 +24,5 @@ groups:
         expr: label_set(vector(180), "severity", "critical")
       - record: obenhub.oracledb.log_switch_rate.limit
         expr: vector(120)
+      - record: obenhub.oracledb.commit_latency.limit
+        expr: vector(0.7)
