@@ -17,6 +17,8 @@ site/
 /lab/pgha/.env
 /lab/pgha/pki/
 /lab/oracle/pki/
+/targets/homelab/pki/
+/targets/homelab/mon/.env
 !.env.example
 /deploy/compose/tls/
 obenhub.env

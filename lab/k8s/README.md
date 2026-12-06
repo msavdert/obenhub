@@ -122,7 +122,7 @@ kind cluster                                   box (Compose project obenhub-k8s)
   unit tests in `mon/vmalert/tests/collectors.yml` (`mise run
   lab:k8s:rules-test`). There is no PostgreSQL target inventory (which agent
   collects a pod depends on scheduling). `otelcol-cluster` is pinned to the
-  control-plane node (`otel/cluster-values.yaml`), so stopping a worker does not
+  control-plane node (`otel/cluster-lab-values.yaml`), so stopping a worker does not
   take the node-condition signal with it.
   Notifications go to VictoriaLogs through the shared Alertmanager config
   (`lab/mon/alertmanager.yml`), as in pgha.

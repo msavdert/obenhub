@@ -1,0 +1,174 @@
+# Overlay on lab/k8s/otel/agent-values.yaml for the homelab target (ADR 0011):
+# helm merges the two files, maps key by key, lists replaced as a whole. Only
+# what differs from the kind lab is here; the receivers, queries and the
+# CloudNativePG exporter scrape are the lab's. Placeholders in ${UPPER_CASE} are
+# filled by scripts/collector.sh; ${env:...} is the Collector's own syntax.
+#
+# Differences, each with its reason:
+# - identity: service.namespace obenhub-target, obenhub.cluster.name
+#   homelab-<Cluster> (decision 1), set by transform/target-identity from the
+#   pod's namespace;
+# - the receivers match the Clusters postgres (database) and keycloak-db
+#   (keycloak) by cnpg.io/cluster, instance pods only;
+# - scope (owner 2026-11-30): only the database pods' Kubernetes signals reach
+#   the gateway (filter/target-pods drops every other pod, the nodes and the
+#   kubelet's node group);
+# - namespace obenhub enforces Pod Security "restricted" (read live
+#   2026-12-06): non-root, no hostPath. Container-log collection (file_log
+#   reads /var/log/pods), the root user and the CloudNativePG log transform
+#   are in agent-lab-values.yaml, which this installation does not use, so
+#   it has no logs pipeline;
+# - mutual TLS to the box gateway (as lab/pgha/files/otelcol.yaml.tmpl);
+# - the monitoring role is the homelab's obenhub_monitor (Secret keys
+#   username and password).
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+# Start values for 8 GiB nodes shared with the homelab's own workloads
+# (assumption: measure after install and record in README.md).
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+podAnnotations:
+  obenhub.io/inputs-sha256: "${INPUTS_SHA256}"
+
+extraEnvs:
+  - name: OBENHUB_GATEWAY_ENDPOINT
+    value: "${GATEWAY_ENDPOINT}"
+  - name: OTEL_MONITOR_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: "${MONITOR_SECRET}"
+        key: password
+  - name: OBENHUB_PG_USER
+    valueFrom:
+      secretKeyRef:
+        name: "${MONITOR_SECRET}"
+        key: username
+extraVolumes:
+  - name: pack-postgresql
+    configMap:
+      name: obenhub-pack-postgresql
+  - name: pg-ca
+    configMap:
+      name: obenhub-pg-ca
+  - name: gateway-tls
+    secret:
+      secretName: obenhub-gateway-client
+extraVolumeMounts:
+  - {name: pack-postgresql, mountPath: /etc/obenhub/packs/postgresql, readOnly: true}
+  - {name: pg-ca, mountPath: /etc/obenhub/pg-ca, readOnly: true}
+  - {name: gateway-tls, mountPath: /etc/obenhub/gateway-tls, readOnly: true}
+
+telemetry:
+  resourceAttributes:
+    extra:
+      service.namespace: obenhub-target
+
+config:
+  receivers:
+    kubeletstats:
+      # Talos' kubelet certificate was not checked (assumption, README.md)
+      insecure_skip_verify: true
+      metric_groups: [pod, container, volume]
+    receiver_creator/postgresql:
+      receivers:
+        postgresql:
+          rule: type == "pod" && namespace in ["database", "keycloak"] && labels["cnpg.io/cluster"] in ["postgres", "keycloak-db"] && labels["cnpg.io/podRole"] == "instance"
+          config:
+            username: ${env:OBENHUB_PG_USER}
+        sql_query:
+          rule: type == "pod" && namespace in ["database", "keycloak"] && labels["cnpg.io/cluster"] in ["postgres", "keycloak-db"] && labels["cnpg.io/podRole"] == "instance"
+          config:
+            username: ${env:OBENHUB_PG_USER}
+        sql_query/slow:
+          rule: type == "pod" && namespace in ["database", "keycloak"] && labels["cnpg.io/cluster"] in ["postgres", "keycloak-db"] && labels["cnpg.io/podRole"] == "instance"
+          config:
+            username: ${env:OBENHUB_PG_USER}
+    receiver_creator/cnpg:
+      receivers:
+        prometheus:
+          rule: type == "port" && name == "metrics" && pod.namespace in ["database", "keycloak"] && pod.labels["cnpg.io/cluster"] in ["postgres", "keycloak-db"] && pod.labels["cnpg.io/podRole"] == "instance"
+  processors:
+    resource/postgresql:
+      attributes:
+        - {key: service.namespace, value: obenhub-target, action: upsert}
+        - {key: service.name, value: postgresql, action: upsert}
+        - {key: service.instance.id, from_attribute: k8s.pod.name, action: upsert}
+        - {key: server.address, from_attribute: k8s.pod.name, action: upsert}
+        - {key: server.port, value: '5432', action: upsert}
+        - {key: db.system.name, value: postgresql, action: upsert}
+    resource/cnpg:
+      attributes:
+        - {key: service.namespace, value: obenhub-target, action: upsert}
+        - {key: service.name, value: cnpg-instance-manager, action: upsert}
+        - {key: service.instance.id, from_attribute: k8s.pod.name, action: upsert}
+        - {key: server.address, from_attribute: k8s.pod.name, action: upsert}
+        - {key: server.port, value: '9187', action: upsert}
+        - {key: db.system.name, value: postgresql, action: upsert}
+    # Keep only the instance pods of the two Clusters: a series whose pod name
+    # or namespace is missing or does not match is dropped (node and kubelet
+    # node group series have no pod). The nil tests come first so that no
+    # IsMatch sees a missing value: error_mode ignore would keep a record
+    # whose condition cannot be evaluated.
+    filter/target-pods:
+      error_mode: ignore
+      metrics:
+        metric:
+          - 'resource.attributes["k8s.pod.name"] == nil or resource.attributes["k8s.namespace.name"] == nil or not IsMatch(resource.attributes["k8s.namespace.name"], "^(database|keycloak)$") or not IsMatch(resource.attributes["k8s.pod.name"], "^(postgres|keycloak-db)-[0-9]+$")'
+    transform/target-identity:
+      error_mode: ignore
+      metric_statements:
+        - context: resource
+          statements:
+            - set(attributes["service.namespace"], "obenhub-target")
+            - set(attributes["obenhub.cluster.name"], "homelab-postgres") where attributes["k8s.namespace.name"] == "database"
+            - set(attributes["obenhub.cluster.name"], "homelab-keycloak-db") where attributes["k8s.namespace.name"] == "keycloak"
+  exporters:
+    otlp_http/gateway:
+      tls:
+        ca_file: /etc/obenhub/gateway-tls/ca.crt
+        cert_file: /etc/obenhub/gateway-tls/tls.crt
+        key_file: /etc/obenhub/gateway-tls/tls.key
+  service:
+    telemetry:
+      metrics:
+        readers:
+          - periodic:
+              interval: 15000
+              exporter:
+                otlp:
+                  protocol: http/protobuf
+                  endpoint: ${env:OBENHUB_GATEWAY_ENDPOINT}/v1/metrics
+                  certificate: /etc/obenhub/gateway-tls/ca.crt
+                  client_certificate: /etc/obenhub/gateway-tls/tls.crt
+                  client_key: /etc/obenhub/gateway-tls/tls.key
+    pipelines:
+      # receivers: kubeletstats is added by the preset
+      metrics:
+        receivers: []
+        processors: [memory_limiter, filter/target-pods, k8s_attributes, transform/target-identity, batch]
+        exporters: [otlp_http/gateway]
+      metrics/postgresql:
+        receivers: [receiver_creator/postgresql]
+        processors: [memory_limiter, k8s_attributes, resource/postgresql, transform/target-identity, batch]
+        exporters: [otlp_http/gateway]
+      metrics/cnpg:
+        receivers: [receiver_creator/cnpg]
+        processors: [memory_limiter, k8s_attributes, resource/cnpg, transform/target-identity, batch]
+        exporters: [otlp_http/gateway]
+      # the chart's default logs pipeline (receiver otlp, which is removed): no
+      # logs on this agent; a key of the chart's own defaults, which helm deletes
+      logs: null

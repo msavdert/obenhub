@@ -1,0 +1,116 @@
+# Overlay on lab/k8s/otel/cluster-values.yaml for the homelab target (ADR 0011);
+# see agent-overlay.yaml for how the files merge and why the identity, scope,
+# security context and TLS differ. One replica: the k8s_cluster receiver must
+# run once or every series is duplicated.
+# - the lab pins this Deployment to the control-plane node (cluster-lab-values.yaml,
+#   not used here); the three homelab nodes are all control-plane (read live
+#   2026-12-06), so no selector is needed;
+# - scope: of the cluster-wide object state only the database pods' container
+#   series (restarts, last termination reason) and the Kubernetes events of the
+#   two namespaces reach the gateway; no node condition is reported.
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+podAnnotations:
+  obenhub.io/inputs-sha256: "${INPUTS_SHA256}"
+
+extraEnvs:
+  - name: OBENHUB_GATEWAY_ENDPOINT
+    value: "${GATEWAY_ENDPOINT}"
+extraVolumes:
+  - name: gateway-tls
+    secret:
+      secretName: obenhub-gateway-client
+extraVolumeMounts:
+  - {name: gateway-tls, mountPath: /etc/obenhub/gateway-tls, readOnly: true}
+
+telemetry:
+  resourceAttributes:
+    extra:
+      service.namespace: obenhub-target
+
+config:
+  receivers:
+    k8s_cluster:
+      node_conditions_to_report: []
+      allocatable_types_to_report: []
+    k8sobjects:
+      objects:
+        - name: events
+          group: events.k8s.io
+          mode: watch
+          exclude_watch_type: [DELETED]
+          namespaces: [database, keycloak]
+  processors:
+    filter/target-pods:
+      error_mode: ignore
+      metrics:
+        metric:
+          - 'resource.attributes["k8s.pod.name"] == nil or resource.attributes["k8s.namespace.name"] == nil or not IsMatch(resource.attributes["k8s.namespace.name"], "^(database|keycloak)$") or not IsMatch(resource.attributes["k8s.pod.name"], "^(postgres|keycloak-db)-[0-9]+$")'
+    # events of the two namespaces about something other than a database pod or
+    # its Cluster (the Keycloak server, the operators' leases), and any record
+    # without that shape, are dropped; the
+    # shape body.object.regarding is the events.k8s.io/v1 Event as the
+    # k8sobjects receiver emits it (assumption: not read in the receiver source)
+    filter/target-events:
+      error_mode: ignore
+      logs:
+        log_record:
+          - 'not IsMap(body) or not IsMap(body["object"]) or not IsMap(body["object"]["regarding"]) or body["object"]["regarding"]["name"] == nil or not IsMatch(body["object"]["regarding"]["name"], "^(postgres|keycloak-db)(-[0-9]+)?$")'
+    transform/target-identity:
+      error_mode: ignore
+      metric_statements:
+        - context: resource
+          statements:
+            - set(attributes["service.namespace"], "obenhub-target")
+            - set(attributes["obenhub.cluster.name"], "homelab-postgres") where attributes["k8s.namespace.name"] == "database"
+            - set(attributes["obenhub.cluster.name"], "homelab-keycloak-db") where attributes["k8s.namespace.name"] == "keycloak"
+      log_statements:
+        - context: resource
+          statements:
+            - set(attributes["service.namespace"], "obenhub-target")
+  exporters:
+    otlp_http/gateway:
+      tls:
+        ca_file: /etc/obenhub/gateway-tls/ca.crt
+        cert_file: /etc/obenhub/gateway-tls/tls.crt
+        key_file: /etc/obenhub/gateway-tls/tls.key
+  service:
+    telemetry:
+      metrics:
+        readers:
+          - periodic:
+              interval: 15000
+              exporter:
+                otlp:
+                  protocol: http/protobuf
+                  endpoint: ${env:OBENHUB_GATEWAY_ENDPOINT}/v1/metrics
+                  certificate: /etc/obenhub/gateway-tls/ca.crt
+                  client_certificate: /etc/obenhub/gateway-tls/tls.crt
+                  client_key: /etc/obenhub/gateway-tls/tls.key
+    pipelines:
+      # receivers: k8s_cluster is added by the preset
+      metrics:
+        receivers: []
+        processors: [memory_limiter, filter/target-pods, k8s_attributes, transform/target-identity, batch]
+        exporters: [otlp_http/gateway]
+      # receivers: the events receiver is added by the preset
+      logs:
+        receivers: []
+        processors: [memory_limiter, filter/target-events, k8s_attributes, transform/target-identity, batch]
+        exporters: [otlp_http/gateway]

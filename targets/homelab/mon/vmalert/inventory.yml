@@ -1,0 +1,38 @@
+# Inventory of the homelab target: the Collectors and PostgreSQL instances the
+# in-cluster Collectors (targets/homelab/otel) are expected to report. The
+# rules that read it are the shared packs (collector, postgresql); thresholds
+# are the packs' defaults, nothing is overridden here (ADR 0011, decision 3).
+# The Collectors report by their self-telemetry service.instance.id: the
+# gateway on the box, the cluster Deployment, and one agent per node (all three
+# homelab nodes run the DaemonSet; named by the node, k8s-1..3).
+# obenhub.upstream names the Collector a Collector sends through.
+# The instances are the CloudNativePG pods read on 2026-12-06 (database/postgres
+# 3, keycloak/keycloak-db 2); obenhub.collector is the agent of the node the pod
+# ran on then. targets/homelab/scripts/collector.sh refuses to install when the
+# live pods differ from this list, so a replaced instance (a new pod name)
+# is a reviewed change here, not a silent gap. A pod that moves node keeps
+# reporting under its own name: the match of PostgresTargetAbsent is cluster
+# plus instance, the collector label only gates it.
+groups:
+  - name: inventory
+    interval: 15s
+    rules:
+      - record: obenhub.expected_collector
+        expr: |
+          union(
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-gateway"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-cluster", "obenhub.upstream", "otelcol-gateway"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-1", "obenhub.upstream", "otelcol-gateway"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-2", "obenhub.upstream", "otelcol-gateway"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-3", "obenhub.upstream", "otelcol-gateway")
+          )
+
+      - record: obenhub.expected_target
+        expr: |
+          union(
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-postgres", "service.instance.id", "postgres-1", "obenhub.collector", "otelcol-agent-k8s-2"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-postgres", "service.instance.id", "postgres-2", "obenhub.collector", "otelcol-agent-k8s-1"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-postgres", "service.instance.id", "postgres-3", "obenhub.collector", "otelcol-agent-k8s-3"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-keycloak-db", "service.instance.id", "keycloak-db-1", "obenhub.collector", "otelcol-agent-k8s-3"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-keycloak-db", "service.instance.id", "keycloak-db-2", "obenhub.collector", "otelcol-agent-k8s-2")
+          )

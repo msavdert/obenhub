@@ -225,21 +225,29 @@ img_tag="${img_rest%%@*}"
 img_digest="${OTELCOL_IMAGE#*@}"
 
 release() {
-  local name="$1" values args
-  values="$(sed -e "s|\${OTELCOL_IMAGE_REPOSITORY}|${img_repo}|g" \
-    -e "s|\${OTELCOL_IMAGE_TAG}|${img_tag}|g" \
-    -e "s|\${OTELCOL_IMAGE_DIGEST}|${img_digest}|g" \
-    -e "s|\${GATEWAY_ENDPOINT}|${gateway_endpoint}|g" \
-    -e "s|\${INPUTS_SHA256}|${inputs_sha}|g" "${here}/otel/${name}-values.yaml")"
+  local name="$1" args f n=0 vals
+  vals="$(mktemp -d)"
+  # the shared values, then the lab-only ones (otel/<name>-lab-values.yaml)
   args=(opentelemetry-collector --repo "${OTEL_CHART_REPO}" --version "${OTEL_CHART_VERSION}"
-    --kube-context "${ctx}" -n "${otel_ns}" -f -)
+    --kube-context "${ctx}" -n "${otel_ns}")
+  for f in "${here}/otel/${name}-values.yaml" "${here}/otel/${name}-lab-values.yaml"; do
+    [ -f "${f}" ] || continue
+    n=$((n + 1))
+    sed -e "s|\${OTELCOL_IMAGE_REPOSITORY}|${img_repo}|g" \
+      -e "s|\${OTELCOL_IMAGE_TAG}|${img_tag}|g" \
+      -e "s|\${OTELCOL_IMAGE_DIGEST}|${img_digest}|g" \
+      -e "s|\${GATEWAY_ENDPOINT}|${gateway_endpoint}|g" \
+      -e "s|\${INPUTS_SHA256}|${inputs_sha}|g" "${f}" >"${vals}/${n}.yaml"
+    args+=(-f "${vals}/${n}.yaml")
+  done
   # helm get manifest adds blank lines; compare without them
-  if [ "$(helm template "${name}" "${args[@]}" <<<"${values}" | sed '/^$/d' | sha256sum)" = \
+  if [ "$(helm template "${name}" "${args[@]}" | sed '/^$/d' | sha256sum)" = \
        "$(helm get manifest "${name}" --kube-context "${ctx}" -n "${otel_ns}" 2>/dev/null | sed '/^$/d' | sha256sum)" ]; then
     echo "release ${name}: unchanged"
   else
-    helm upgrade --install "${name}" "${args[@]}" --history-max 3 <<<"${values}"
+    helm upgrade --install "${name}" "${args[@]}" --history-max 3
   fi
+  rm -rf "${vals:?}"
 }
 release agent
 release cluster

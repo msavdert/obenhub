@@ -1,0 +1,12 @@
+# Lab-only part of the cluster values (release "cluster"), merged after
+# cluster-values.yaml (see agent-lab-values.yaml): the pod placement of the kind lab.
+# Runs on the control-plane node, so that stopping a worker (scenario
+# worker-stopped) never takes the Collector with the node-condition signal. The
+# toleration is for kubeadm's NoSchedule taint node-role.kubernetes.io/control-plane
+# (read on the lab 2026-11-11).
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

@@ -69,6 +69,7 @@ LABS = [
     "lab/overhead/otelcol.yaml",
     "lab/k8s/otel/agent-values.yaml",
     "lab/k8s/otel/cluster-values.yaml",
+    "lab/k8s/otel/agent-lab-values.yaml",
     "lab/oracle/files/otelcol-host.yaml",
     "lab/oracle/files/otelcol-db.yaml",
     "lab/oracle/files/otelcol-obs.yaml",
@@ -167,14 +168,14 @@ ALLOW = [
         "kubelet certificate verification: the kind lab skips it, the fragment leaves it to the installation",
     ),
     (
-        "lab/k8s/otel/agent-values.yaml",
+        "lab/k8s/otel/agent-lab-values.yaml",
         "receivers",
         "file_log",
         "only:operators",
         "the chart's logsCollection preset collects every pod log; the pack reads the postgres container of the instance pods, so only the operators are compared",
     ),
     (
-        "lab/k8s/otel/agent-values.yaml",
+        "lab/k8s/otel/agent-lab-values.yaml",
         "receivers",
         "file_log",
         "param:if",
@@ -195,7 +196,7 @@ ALLOW = [
         "the CloudNativePG Cluster name is a lab value",
     ),
     (
-        "lab/k8s/otel/agent-values.yaml",
+        "lab/k8s/otel/agent-lab-values.yaml",
         "processors",
         "transform/cnpg",
         "ignore:conditions",

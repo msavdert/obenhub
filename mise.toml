@@ -309,6 +309,7 @@ depends = [
   "lab:guard-test",
   "lab:harness-test",
   "lab:k8s:tools-test",
+  "target:homelab:windows-test",
   "lab:evidence-test",
   "lab:affected-test",
   "lab:evidence",
@@ -432,6 +433,50 @@ run = "docker compose -p obenhub-pgha -f lab/pgha/mon/compose.yaml down -v"
 [tasks."lab:pgha:mon:ps"]
 description = "show the pgha backend containers"
 run = "docker compose -p obenhub-pgha -f lab/pgha/mon/compose.yaml ps"
+
+[tasks."target:homelab:pki"]
+description = "create the homelab target's CA, gateway certificate and Collector client certificate in targets/homelab/pki (gitignored; existing files are kept)"
+run = "targets/homelab/scripts/pki.sh"
+
+[tasks."target:homelab:mon:up"]
+description = "start the homelab target's backend on this box (gateway Collector with mutual TLS on the LAN address, VictoriaMetrics/Logs with 8 weeks of retention, vmalert, Alertmanager, Grafana); generates .env and the PKI when missing"
+run = """
+targets/homelab/scripts/gen-mon-env.sh
+[ -s targets/homelab/pki/gateway/gateway.crt ] || targets/homelab/scripts/pki.sh
+docker compose -p obenhub-homelab -f targets/homelab/mon/compose.yaml up -d --wait
+"""
+
+[tasks."target:homelab:mon:down"]
+description = "stop the homelab target's backend; its volumes (the observation window's raw series) are kept"
+run = "docker compose -p obenhub-homelab -f targets/homelab/mon/compose.yaml down"
+
+[tasks."target:homelab:mon:ps"]
+description = "show the homelab target's backend containers"
+run = "docker compose -p obenhub-homelab -f targets/homelab/mon/compose.yaml ps"
+
+[tasks."target:homelab:collector"]
+description = "install or upgrade the two Collector releases in the homelab namespace obenhub (targets/homelab/scripts/collector.sh install); refuses when the namespace or the monitoring Secret is missing; needs the homelab kubeconfig and the box gateway up"
+run = "targets/homelab/scripts/collector.sh install"
+
+[tasks."target:homelab:collector:dry-run"]
+description = "preflight and kubectl --dry-run=server of the Collector inputs and releases against the homelab; changes nothing"
+run = "targets/homelab/scripts/collector.sh dry-run"
+
+[tasks."target:homelab:collector:render"]
+description = "helm template of the two Collector releases (lab/k8s/otel values plus targets/homelab/otel overlays) to stdout; needs network for the chart, no cluster"
+run = "targets/homelab/scripts/collector.sh render"
+
+[tasks."target:homelab:window"]
+description = "build the weekly observation record of the homelab target (default: the last complete week; pass --week 2026-W50 and --append after --), explanations left as unexplained; reads spec.instances of the Cluster objects with kubectl from the k8s mise environment (kubeconfig in config.sh)"
+run = "MISE_ENV=k8s exec mise exec -- python3 -I targets/homelab/scripts/target-window.py"
+
+[tasks."target:homelab:windows:check"]
+description = "pass when the last four records of targets/homelab/results/windows.jsonl are consecutive weeks with coverage >= 0.99 and no unexplained alert (1.0 criterion, ADR 0011); --status after -- prints the streak"
+run = "python3 -I targets/homelab/scripts/check-target-windows.py"
+
+[tasks."target:homelab:windows-test"]
+description = "test target-window.py and check-target-windows.py against a fake VictoriaMetrics/VictoriaLogs and fixture records; no docker, no cluster"
+run = "python3 -I scripts/test-target-windows.py"
 
 [tasks."lab:oracle:pki"]
 description = "create the Oracle lab CA, gateway certificate and the three VMs client certificates in lab/oracle/pki (gitignored; existing files are kept)"
