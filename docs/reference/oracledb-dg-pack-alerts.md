@@ -583,15 +583,15 @@ WITH (
   and (n >= 12)
 ```
 
-## OracleRedoNoInactiveGroup
+## OracleRedoNoArchivedGroup
 
-Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area).
+Every online redo log group of the thread that is not current is still waiting for the archiver (V$LOG ARCHIVED NO), for 2 minutes: the next log switch hangs, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#), V$ARCHIVE_DEST (ORA-16038, ORA-19809), the recovery area (V$RECOVERY_FILE_DEST) and the alert log (All online logs need archiving). Free the archive destination first; adding groups only delays the stall. A group that is ACTIVE but archived is not this alert: a slow checkpoint is OracleRedoCheckpointNotComplete.
 
 **critical**, no hold time
 
 ```text
 WITH (
-  r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.reusable.count),
+  r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.archived.count),
   g = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.group.count),
   x = max_over_time(r[2m:15s]),
   n = count_over_time(r[2m:15s])

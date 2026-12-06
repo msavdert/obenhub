@@ -506,25 +506,25 @@ Seen in the lab:
 
 - oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; the 30 minute rate series peaked at 192 an hour, the warning (lab limit 120) was delivered 580 s after the start and resolved 1480 s after the stop (30 minutes after the last switches); standby transport and apply lag stayed 0 s and `OracleRedoArchivalRequired` did not fire. An earlier trial that ran the loop as one PL/SQL call also fired `OracleLongActiveCall` (the session was one long call), which is why the scenario starts one short session per switch
 
-## OracleRedoNoInactiveGroup
+## OracleRedoNoArchivedGroup
 
-No online redo log group of a thread can take the next switch for 2 minutes: every group that is not current is ACTIVE (a checkpoint has not moved past it) or not archived. `oracledb.redo_log.reusable.count` (`packs/oracledb-dg/queries-primary.yaml`) counts the groups of `V$LOG` with `STATUS` INACTIVE or UNUSED that are archived; 0 means the next switch waits, and every session that commits behind it. The 2 minutes are a choice of this project, not from a source. The state also occurs for a moment after any switch: on the lab's idle database with a forced switch every 24 s the two other groups were ACTIVE in 7 of 8 samples of `V$LOG` (2026-12-05), so scenarios that force switches allow this alert. Reference: [OracleRedoNoInactiveGroup](../reference/oracledb-dg-pack-alerts.md#oracleredonoinactivegroup).
+Every online redo log group of a thread that is not current is still waiting for the archiver (`V$LOG.ARCHIVED` NO) for 2 minutes, so the next log switch hangs, and every session that commits behind it. `oracledb.redo_log.archived.count` (`packs/oracledb-dg/queries-primary.yaml`) counts the non-current groups that are archived; 0 means none is. It stays quiet while one non-current group is archived, even if the next group to be reused is not (a narrow case: the archiver works oldest first). The 2 minutes are a choice of this project, not from a source. A group that is ACTIVE (the checkpoint has not moved past it) but archived does not raise it: an idle DBWR completes the checkpoint at once, a slow one is [OracleRedoCheckpointNotComplete](#oracleredocheckpointnotcomplete). The first design alerted on ACTIVE groups and fired on a healthy idle lab primary for 9 minutes after one RMAN `backup archivelog all` (suite `oracle-20261205T211734Z-ead11bc`, `backup-failed`), which a nightly archivelog backup would repeat. Reference: [OracleRedoNoArchivedGroup](../reference/oracledb-dg-pack-alerts.md#oracleredonoarchivedgroup).
 
 Look first: On the primary.
 
 ```sql
 SELECT group#, thread#, sequence#, status, archived, first_time FROM v$log ORDER BY sequence#;
 SELECT dest_id, status, error FROM v$archive_dest WHERE status <> 'INACTIVE';
-SELECT * FROM v$instance_recovery;
+SELECT space_limit / 1048576 AS limit_mb, space_used / 1048576 AS used_mb, space_reclaimable / 1048576 AS reclaimable_mb FROM v$recovery_file_dest;
 ```
 
-`ACTIVE` groups and `ARCHIVED` YES: DBWR has not written the blocks the log protects, so the checkpoint cannot move on (storage, or more redo than the groups hold: the alert log says `Checkpoint not complete`, see [OracleRedoCheckpointNotComplete](#oracleredocheckpointnotcomplete)). `ARCHIVED` NO: the archiver is behind or stuck (`ORA-16038`, the recovery area, a destination that is gone; the alert log then says `All online logs need archiving`, see [OracleRedoArchivalRequired](../reference/oracledb-dg-pack-alerts.md#oracleredoarchivalrequired)).
+`ARCHIVED` NO on every non-current group: the archiver is behind or stuck (`ORA-16038`, `ORA-19809`, the recovery area, a destination that is gone); the alert log then says `All online logs need archiving`, see [OracleRedoArchivalRequired](../reference/oracledb-dg-pack-alerts.md#oracleredoarchivalrequired). Free the archive destination first and the archiver resumes by itself.
 
-Do not: add groups as the first move when `ARCHIVED` is NO, they fill up the same way; free the archive destination first. Do not clear an unarchived log (`ALTER DATABASE CLEAR UNARCHIVED LOGFILE`): it makes the log unusable for recovery and for the standby (from memory of the 19c SQL Language Reference, unverified).
+Do not: add groups as the first move, they fill up the same way. Do not clear an unarchived log (`ALTER DATABASE CLEAR UNARCHIVED LOGFILE`): it makes the log unusable for recovery and for the standby (from memory of the 19c SQL Language Reference, unverified).
 
 Seen in the lab:
 
-- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; the critical alert was delivered 160 s after the start (`reusable.count` 0 in every sample of 2 minutes, peak 1 in the run) and resolved 355 s after the stop
+- oracle: `archiver-stuck` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory `archived.count` read 0 from 22:38:00 to 22:41:00 UTC (30 s samples, no flapping), the alert fired 169 s after the injection (Alertmanager notification 22:40:29Z) and the alert ended 80 s after the revert (22:42:27Z; the resolved notification came with the 15 minute `OracleRedoArchivalRequired` at 22:54:05Z); `backup-failed` (same trial run, one RMAN `backup archivelog all`) kept `archived.count` at 2 and did not fire it, where the first design did
 
 ## OracleRedoCheckpointNotComplete
 
@@ -583,9 +583,9 @@ SELECT space_limit / 1048576 AS limit_mb, space_used / 1048576 AS used_mb, space
 SELECT group#, sequence#, status, archived FROM v$log ORDER BY sequence#;
 ```
 
-Free the destination (recovery area limit, a full disk, a backup that deletes archived logs) and the archiver resumes by itself; [OracleRedoNoInactiveGroup](#oracleredonoinactivegroup) and the redo destination alerts usually fire with it.
+Free the destination (recovery area limit, a full disk, a backup that deletes archived logs) and the archiver resumes by itself; [OracleRedoNoArchivedGroup](#oracleredonoarchivedgroup) and the redo destination alerts usually fire with it.
 
-Do not: clear an unarchived log or add groups as the first move (see OracleRedoNoInactiveGroup).
+Do not: clear an unarchived log or add groups as the first move (see OracleRedoNoArchivedGroup).
 
 Seen in the lab:
 

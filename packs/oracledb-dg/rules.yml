@@ -1265,7 +1265,7 @@ groups:
       # ADR 0010 tier 1, group 8: redo. Four signals of one fault family, from
       # three sources: how often the log switches (oracledb.redo_log.switch.rate,
       # V$LOG_HISTORY), whether the next switch has a group to go to
-      # (oracledb.redo_log.reusable.count, V$LOG) and what LGWR wrote to the
+      # (oracledb.redo_log.archived.count, V$LOG) and what LGWR wrote to the
       # alert log when it had to wait (log-rules.yml: OracleRedoCheckpointNotComplete,
       # OracleRedoArchivalRequired). The alert log rules need no metric; the two
       # metric rules do not read the alert log.
@@ -1307,23 +1307,25 @@ groups:
           description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
 
-      # OracleRedoNoInactiveGroup: no group in V$LOG that the next switch can use
-      # (INACTIVE or UNUSED and archived; queries-primary.yaml), in every
-      # sample of 2 minutes. LGWR then waits at the next switch for a checkpoint
-      # (ACTIVE) or the archiver (not archived), and the sessions that commit
-      # wait with it. Critical: it is the state in front of a stall. 2 minutes is
-      # the architect's choice (assumption). The state also occurs for a moment
-      # after a switch in normal operation, and for minutes under the lab's
-      # 24 s generator (read 2026-12-05: two ACTIVE and archived groups in 7 of
-      # 8 samples), so the scenarios that run the generator list this alert in
-      # ALLOW; a production database with checkpoints that keep up is seldom here
-      # for 2 minutes. The group count is joined so that a thread with
-      # no group row cannot read as zero. One alert per thread and instance.
-      # Scenario: redo-switch-storm (lab/oracle).
-      - alert: OracleRedoNoInactiveGroup
+      # OracleRedoNoArchivedGroup: every non-current group of the thread waits
+      # for the archiver (STATUS other than CURRENT and ARCHIVED YES counts 0,
+      # queries-primary.yaml), in every sample of 2 minutes. The next switch then
+      # hangs and the sessions that commit wait with it ("All online logs need
+      # archiving", OracleRedoArchivalRequired). Critical: it is the state in
+      # front of a stall. 2 minutes is the architect's choice (assumption). The
+      # first design alerted on groups that were not INACTIVE; it fired on a
+      # healthy idle database after one RMAN archivelog backup (suite
+      # oracle-20261205T211734Z-ead11bc, backup-failed, count 0 from 22:22:30 to
+      # 22:31:30 UTC), because ACTIVE groups stay ACTIVE until a checkpoint and
+      # nothing forces one on an idle database. A slow checkpoint is
+      # OracleRedoCheckpointNotComplete's (log-rules.yml). The group count is
+      # joined so that a thread with no group row cannot read as zero. One alert
+      # per thread and instance.
+      # Scenario: archiver-stuck (lab/oracle).
+      - alert: OracleRedoNoArchivedGroup
         expr: |
           WITH (
-            r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.reusable.count),
+            r = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.archived.count),
             g = max by (service.instance.id, obenhub.cluster.name, oracledb.redo.thread) (oracledb.redo_log.group.count),
             x = max_over_time(r[2m:15s]),
             n = count_over_time(r[2m:15s])
@@ -1332,6 +1334,6 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: 'No redo log group of thread {{ (index $labels "oracledb.redo.thread") }} on Oracle instance {{ (index $labels "service.instance.id") }} can take the next switch'
-          description: "Every online redo log group of the thread that is not current is still ACTIVE (a checkpoint has not moved past it) or not yet archived, for 2 minutes: the next log switch waits, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#) and the alert log (Checkpoint not complete, or All online logs need archiving). ACTIVE: DBWR cannot write the dirty blocks fast enough (V$INSTANCE_RECOVERY, I/O), add or enlarge groups. Not archived: the archiver or its destination is stuck (V$ARCHIVE_DEST, ORA-16038, the recovery area)."
-          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoinactivegroup
+          summary: 'No archived redo log group of thread {{ (index $labels "oracledb.redo.thread") }} on Oracle instance {{ (index $labels "service.instance.id") }}: the next switch will hang'
+          description: "Every online redo log group of the thread that is not current is still waiting for the archiver (V$LOG ARCHIVED NO), for 2 minutes: the next log switch hangs, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#), V$ARCHIVE_DEST (ORA-16038, ORA-19809), the recovery area (V$RECOVERY_FILE_DEST) and the alert log (All online logs need archiving). Free the archive destination first; adding groups only delays the stall. A group that is ACTIVE but archived is not this alert: a slow checkpoint is OracleRedoCheckpointNotComplete."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoarchivedgroup

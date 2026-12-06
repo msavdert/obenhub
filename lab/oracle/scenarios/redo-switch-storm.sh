@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scenario redo-switch-storm: one session of the CDB19 primary on ora-au-lab, run in a transient systemd unit (obenhub-redo-switch-storm, bequeath sysdba, no password), forces a redo log switch in a loop: ALTER SYSTEM SWITCH LOGFILE, pause 2 s, until STORM_CAP seconds have passed or one switch has taken longer than SWITCH_GUARD_CS centiseconds (one short sqlplus session per switch: a single long PL/SQL call would itself be a long active call) (20 s, two thirds of the FSFO threshold of 30 s read with dgmgrl on 2026-12-05). A switch returns when LGWR has opened the next group, so the loop cannot run ahead of the database: with three 200 MB groups and a checkpoint that does not finish between two switches, each call waits for the checkpoint ("Checkpoint not complete" in the alert log). No schema object, no change of group size or count, the archiver, the recovery area and the standby are not touched: the lab's other scenarios already force a switch every 20 to 24 s on this pair with fast-start failover on, and this one forces it about every 5 s.
-# Expectation, derived from packs/oracledb-dg/rules.yml, log-rules.yml and queries-primary.yaml (all assumptions until a trial run): oracledb.redo_log.switch.rate (the last 30 minutes of V$LOG_HISTORY of the current incarnation, times 2) passes the lab limit of 120 an hour after about 6 minutes (61 switches at 5.8 s), and OracleRedoLogSwitchRateHigh fires 3 minutes later; the previous group stays ACTIVE for most of every cycle (V$LOG read 2026-12-05 under the 24 s generator: both non-current groups ACTIVE and archived in 7 of 8 samples), so oracledb.redo_log.reusable.count stays 0 and OracleRedoNoInactiveGroup fires after 2 minutes of that; every waited switch writes "Checkpoint not complete" to the alert log, so OracleRedoCheckpointNotComplete fires once more than 40 entries are in 15 minutes (vmalert-logs evaluates every minute). OracleRedoArchivalRequired must NOT fire (the archiver is not touched): asserted from the notifications. The pair must stay healthy: lag before, during and after is recorded in extra.
-# Trial 2026-12-05 from a worktree (new-rows.jsonl, not runs.jsonl): pass, all three delivered 580 s (rate) / 160 s / 317 s after the start with the lab limit 120 and the 30 minute series; an earlier trial with the loop as one PL/SQL call fired OracleLongActiveCall and failed, hence one session per switch.
+# Expectation, derived from packs/oracledb-dg/rules.yml, log-rules.yml and queries-primary.yaml (all assumptions until a trial run): oracledb.redo_log.switch.rate (the last 30 minutes of V$LOG_HISTORY of the current incarnation, times 2) passes the lab limit of 120 an hour after about 6 minutes (61 switches at 5.8 s), and OracleRedoLogSwitchRateHigh fires 3 minutes later; the previous groups stay ACTIVE for most of every cycle but are archived (V$LOG read 2026-12-05 under the 24 s generator: both non-current groups ACTIVE and archived in 7 of 8 samples), so oracledb.redo_log.archived.count stays above 0 (trial 2026-12-05 23:53 UTC from a worktree: 39 samples during the storm, 38 at 2 and one at 1, never 0) and OracleRedoNoArchivedGroup (it needs every non-current group unarchived) is NOT expected and not allowed: it would be a finding; every waited switch writes "Checkpoint not complete" to the alert log, so OracleRedoCheckpointNotComplete fires once more than 40 entries are in 15 minutes (vmalert-logs evaluates every minute). OracleRedoArchivalRequired must NOT fire (the archiver is not touched): asserted from the notifications. The pair must stay healthy: lag before, during and after is recorded in extra.
+# Trial 2026-12-05 15:38 UTC from a worktree (group 8 trial rows, not runs.jsonl): pass, the rate alert and OracleRedoCheckpointNotComplete delivered 580 s and 317 s after the start (that trial also fired the replaced OracleRedoNoInactiveGroup at 160 s) with the lab limit 120 and the 30 minute series; an earlier trial with the loop as one PL/SQL call fired OracleLongActiveCall and failed, hence one session per switch. Trial 2026-12-05 23:53 UTC (group 8b, after the rename): pass, 100 switches in 582 s, the rate alert at 576 s and the checkpoint alert at 358 s, nothing unexpected.
 # Guard: the shared pre-flight (pair healthy, receivers flowing), the unit absent, V$LOG with three groups and one thread, the receiver reporting the three redo series and a rate below the lab limit, the lab limit recorded in the lab's vmalert.
 # Revert: from the shared exit trap (also on Ctrl-C and when the inject failed half way), idempotent, three attempts: systemctl stop of the unit (the session ends; a switch that is under way finishes), then the pair healthy. If the unit cannot be stopped the loop ends by itself STORM_CAP seconds (25 minutes, longer than DETECT_DEADLINE) after its start and the unit by RuntimeMaxSec. The alerts resolve by themselves: the rate falls under the limit about 30 minutes after the stop (the 30 minute window), the log alert when its sliding 15 minute count is back to 40 or below (about 12.5 minutes in the 2026-12-05 trial), so RESOLVE_TIMEOUT is 45 minutes.
 # shellcheck disable=SC1091,SC2016,SC2034
@@ -9,7 +9,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/lib-long.sh"
 
-EXPECT=("OracleRedoLogSwitchRateHigh:$PRIMARY_SID" "OracleRedoNoInactiveGroup:$PRIMARY_SID" "OracleRedoCheckpointNotComplete:$PRIMARY_SID")
+EXPECT=("OracleRedoLogSwitchRateHigh:$PRIMARY_SID" "OracleRedoCheckpointNotComplete:$PRIMARY_SID")
 ALLOW=()
 DETECT_DEADLINE=1200
 # lib-core.sh waits DETECT_TIMEOUT (default 600) per EXPECT entry from the start of that entry's own loop: the first entry (the rate alert) needs about 9 minutes, so match the deadline
@@ -58,7 +58,7 @@ lab_precondition() {
   [ "$s" = not-found ] || { PRE_ERR="the unit $UNIT already exists on $PRIMARY_HOST (load state $s; stop it first)"; return 1; }
   n=$(ora_sql "$PRIMARY_SID" <<<"SELECT COUNT(*) || ' ' || COUNT(DISTINCT thread#) FROM v\$log;" | tr -d '\r' | sed 's/^ *//; s/ *$//')
   [ "$n" = "3 1" ] || { PRE_ERR="V\$LOG of $PRIMARY_SID has '$n' (groups threads), the scenario is written for 3 groups of one thread and does not change them"; return 1; }
-  for s in oracledb.redo_log.switch.rate oracledb.redo_log.group.count oracledb.redo_log.reusable.count; do
+  for s in oracledb.redo_log.switch.rate oracledb.redo_log.group.count oracledb.redo_log.archived.count; do
     [ "$(vm_query "count(last_over_time($s{service.instance.id=\"$PRIMARY_SID\"}[2m]))")" = 1 ] 2>/dev/null || { PRE_ERR="the receiver reports no single $s series for $PRIMARY_SID (mise run lab:oracle:collector)"; return 1; }
   done
   n=$(rate_now)
@@ -103,17 +103,17 @@ extra_checks() {
   [ -n "$a" ] && [ -n "$b" ] || return 0
   rate=$(series_stats "oracledb.redo_log.switch.rate{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b" 15) || rate=null
   peak=$(series_peak "oracledb.redo_log.switch.rate{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b") || peak=none
-  groups=$(series_peak "oracledb.redo_log.reusable.count{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b") || groups=none
+  groups=$(series_max "oracledb.redo_log.archived.count{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b" | jq -r 'if . == null then "none" else .min end') || groups=none
   ckpt=$(vl "_time:>$(date -u -d "@$a" +%Y-%m-%dT%H:%M:%SZ) service.name:=oracledb service.instance.id:=$PRIMARY_SID \"Checkpoint not complete\" | stats count() n" | jq -r '.n // 0') || ckpt=null
   hb=$(series_stats "oracledb.collection.heartbeat{service.instance.id=\"$PRIMARY_SID\"}" "$a" "$b" 15) || hb=null
   hbs=$(series_stats "oracledb.collection.heartbeat{service.instance.id=\"$STANDBY_SID\"}" "$a" "$b" 15) || hbs=null
   err=$(collector_errors "$START_AT" "$b") || err=null
-  EXTRA_JSON=$(jq -n -c --argjson s0 "$START_AT" --argjson b "$b" --argjson rate "${rate:-null}" --arg peak "$peak" --arg reusable_peak "$groups" --argjson ckpt "${ckpt:-null}" \
+  EXTRA_JSON=$(jq -n -c --argjson s0 "$START_AT" --argjson b "$b" --argjson rate "${rate:-null}" --arg peak "$peak" --arg archived_min "$groups" --argjson ckpt "${ckpt:-null}" \
     --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" --argjson err "${err:-null}" --argjson archival "$ARCHIVAL_ALERT" \
     --arg info "$INFO_BEFORE_STOP" --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" \
     '{start_epoch: $s0, stop_epoch: $b, storm_s: ($b - $s0), limits_lab_per_hour: 120,
       storm_switches_worst_cs: $info,
-      oracledb_receiver: {switch_rate_series: $rate, switch_rate_peak: $peak, reusable_count_peak: $reusable_peak},
+      oracledb_receiver: {switch_rate_series: $rate, switch_rate_peak: $peak, archived_count_min: $archived_min},
       checkpoint_not_complete_entries_in_victorialogs: $ckpt, archival_required_delivered: $archival,
       heartbeat_primary: $hb, heartbeat_standby: $hbs, collector_log: $err,
       lag_transport_apply_s: {before: $l0, during: $l1, after_stop: $l2}}')
