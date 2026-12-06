@@ -541,27 +541,29 @@ labs are reset between runs, this target is not.
 - [x] An ADR first: [ADR 0011](adr/0011-long-running-target.md)
       (2026-12-06) - identity, the stack on the box, weekly observation
       records as evidence
-- [ ] A backend and gateway for this target, separate from the lab
-      stacks, following `lab/pgha` (OTLP/HTTP with mutual TLS on the box
-      address) with its own CA
-- [ ] The Collector of `lab/k8s/otel/` in a namespace of its own on the
-      homelab cluster, sending to that gateway. The homelab provides the
-      namespace, a monitoring role (`pg_monitor`) on its clusters and the
-      network path as a phase in its own roadmap; obenhub changes nothing
-      in the homelab's monitoring
+- [x] A backend and gateway for this target, separate from the lab
+      stacks: `targets/homelab/` (#274), gateway with mutual TLS on
+      10.0.0.11:64318
+- [x] The Collector of `lab/k8s/otel/` in namespace `obenhub` on the
+      homelab cluster, sending to that gateway (#274, installed
+      2026-12-06). The homelab provided the namespace, the role
+      `obenhub_monitor` (`pg_monitor`) and the network path as its phase
+      17 (homelab #87 and #88)
 - [ ] The `postgresql`, `cnpg` and `collector` packs against it for a few
-      weeks: which lab thresholds fire without a fault, and which rules
-      need the inventory the k8s lab leaves empty
+      weeks: which default thresholds fire without a fault. Running since
+      2026-12-06; the first weekly record is week 2026-W50
+      (`mise run target:homelab:window`, ADR 0011 decision 5)
 
-Unverified until it starts: that the box and the homelab subnet reach each
-other for this (the homelab's D21 says they route through the host); how
-the Collector verifies the homelab clusters' server certificates (the k8s
-lab skips verification for the `postgresql` receiver); whether
-the pack, tested on PostgreSQL 18 with the labs' image, finds what its
-queries need in the homelab's minimal 18 image;
-and the memory, CPU and database connections the two Collector workloads
-and their queries cost on nodes with 8 GiB and a host short of CPU, next
-to the homelab's own scraping of the same instances.
+Measured on 2026-12-06, the day of the install: a pod in `obenhub` reaches
+the box gateway; the `postgresql` pack's receiver and SQL queries return
+their series from the homelab's `18.6-minimal-trixie` image (59 metric
+names per instance); the four Collector pods used 59 to 81 MiB of working
+set and 6 to 53 millicores each. Server certificates: as in the k8s lab, `sql_query` verifies the chain
+against each cluster's CA (`verify-ca`, the public `ca.crt` copied by
+`collector.sh`) and the `postgresql` receiver uses TLS without verifying,
+because CloudNativePG's certificate names only the Services. Not measured
+yet: the database connections the Collectors hold against the role's
+limit of 10.
 
 ## 1.0
 
