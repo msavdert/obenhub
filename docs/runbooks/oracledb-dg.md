@@ -504,7 +504,7 @@ Do not: resize or add redo groups on the primary without the same change on the 
 
 Seen in the lab:
 
-- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; the 30 minute rate series peaked at 192 an hour, the warning (lab limit 120) was delivered 580 s after the start and resolved 1480 s after the stop (30 minutes after the last switches); standby transport and apply lag stayed 0 s and `OracleRedoArchivalRequired` did not fire. An earlier trial that ran the loop as one PL/SQL call also fired `OracleLongActiveCall` (the session was one long call), which is why the scenario starts one short session per switch
+- oracle: `redo-switch-storm` (suite `oracle-20261206T011053Z-0cbe5b2`): one short sysdba session per switch forced 102 switches in 568 s (about one every 5.6 s, the slowest 4.5 s) on the CDB19 primary with fast-start failover on; the 30 minute rate series peaked at 198 an hour, the warning (lab limit 120) was delivered 563 s after the start, and the scenario's last alert resolved 1525 s after the stop (the rate window is 30 minutes); standby transport and apply lag stayed 0 s and `OracleRedoArchivalRequired` did not fire (`archived.count` never below 2). An earlier trial that ran the loop as one PL/SQL call also fired `OracleLongActiveCall` (the session was one long call), which is why the scenario starts one short session per switch
 
 ## OracleRedoNoArchivedGroup
 
@@ -524,7 +524,7 @@ Do not: add groups as the first move, they fill up the same way. Do not clear an
 
 Seen in the lab:
 
-- oracle: `archiver-stuck` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory `archived.count` read 0 from 22:38:00 to 22:41:00 UTC (30 s samples, no flapping), the alert fired 169 s after the injection (Alertmanager notification 22:40:29Z) and the alert ended 80 s after the revert (22:42:27Z; the resolved notification came with the 15 minute `OracleRedoArchivalRequired` at 22:54:05Z); `backup-failed` (same trial run, one RMAN `backup archivelog all`) kept `archived.count` at 2 and did not fire it, where the first design did
+- oracle: `archiver-stuck` (suite `oracle-20261206T011053Z-0cbe5b2`): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory from 20 GiB to 3.9 GiB (6.1 GiB in use) ARCH failed with ORA-19809 for 199 s; the alert was delivered 167 s after the injection, after `OracleRedoDestinationInvalid` (122 s) and `OracleRedoArchivalRequired` (130 s), and the last of the three resolved 820 s after the limit was restored; transport and apply lag stayed 0 s. `backup-failed` in the same suite (one RMAN `backup archivelog all` that fails) did not fire it, where the first design did
 
 ## OracleRedoCheckpointNotComplete
 
@@ -556,7 +556,7 @@ Do not: lower `FAST_START_MTTR_TARGET` or `LOG_CHECKPOINT_INTERVAL` to a value t
 
 Seen in the lab:
 
-- oracle: `redo-switch-storm` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): one sysdba loop forced a switch about every 6 s for 585 s (97 switches, the slowest 5.2 s) on the CDB19 primary with fast-start failover on; 96 `Checkpoint not complete` entries in VictoriaLogs during the storm (highest non-storm sliding count 19 in a week); the alert (more than 40 in 15 minutes) was delivered 317 s after the start and resolved 752 s after the stop, when the sliding count fell back to 40
+- oracle: `redo-switch-storm` (suite `oracle-20261206T011053Z-0cbe5b2`): the same storm (102 switches in 568 s on the CDB19 primary) wrote 98 `Checkpoint not complete` entries to VictoriaLogs (highest non-storm sliding count 19 in a week, read 2026-12-05); the alert (more than 40 in 15 minutes) was delivered 345 s after the start, and the scenario's last alert resolved 1525 s after the stop
 
 ## OracleRedoArchivalRequired
 
@@ -589,7 +589,7 @@ Do not: clear an unarchived log or add groups as the first move (see OracleRedoN
 
 Seen in the lab:
 
-- oracle: `archiver-stuck` (trial run 2026-12-05 from a worktree, no suite, not in runs.jsonl): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory the alert was delivered with `OracleRedoDestinationInvalid` (both within 111 s of the injection) and resolved 849 s after the revert, 15 minutes after the last entry; no unexpected alert, the scenario now settles for 18 minutes so the next scenario starts clean
+- oracle: `archiver-stuck` (suite `oracle-20261206T011053Z-0cbe5b2`): with `DB_RECOVERY_FILE_DEST_SIZE` lowered in memory the alert was delivered 130 s after the injection, 7 s after `OracleRedoDestinationInvalid`; the last of the scenario's three alerts resolved 820 s after the restore; no unexpected alert, and after the 18 minute settle the next scenario (`backup-failed`) started clean
 
 ## OracleInternalError
 
@@ -629,4 +629,4 @@ Do not: raise `PGA_AGGREGATE_LIMIT` to make the error go away before you know wh
 
 Seen in the lab:
 
-- oracle: `private-memory-exhausted` (trial run 2026-12-05 20:25 UTC from a worktree with ALLOC_MB 1100, no suite, not in runs.jsonl): a PDB19-only `pga_aggregate_limit` of 1536M (the first step; the instance limit stays 2 GB) ended the session of a non-SYS lab user that filled a PL/SQL collection, ORA-04036 reached the alert log with an incident, the alert was delivered 111.7 s after the injection and resolved 895.8 s after the revert started (15 minutes after the entry); `OracleDiagIncidentNew` fired with it. ORA-04030 was not produced (no safe way: it needs the host or a per-process limit, not tried)
+- oracle: `private-memory-exhausted` (suite `oracle-20261206T011053Z-0cbe5b2`, ALLOC_MB 1100): a PDB19-only `pga_aggregate_limit` of 1536M (the first step; the instance limit stays 2 GB) ended the session of a non-SYS lab user that filled a PL/SQL collection, ORA-04036 reached the alert log, the alert was delivered 123.1 s after the injection and resolved 894.7 s after the revert started (15 minutes after the entry); total PGA 676 MB before and 665 MB after, transport and apply lag 0 s. `OracleDiagIncidentNew` is allowed with it (the entry carries an incident; it fired with it in the trial of 2026-12-05). ORA-04030 was not produced (no safe way: it needs the host or a per-process limit, not tried)
