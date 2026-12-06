@@ -1,15 +1,13 @@
 # shellcheck shell=bash disable=SC2034,SC2016
 # Used by private-memory-exhausted.sh (source after lib.sh; a shared pool
-# scenario was tried and dropped, see the OracleSharedPoolExhausted rule): a PDB-level memory parameter of PDB19 is changed with
-# SCOPE=MEMORY, one session of PDB19 is pushed against it until the error
-# appears, and the parameter is put back (ADR 0010 tier 1, group 9). Nothing
-# here touches a parameter of the root (CON_ID 1) or the instance, and nothing
-# is written to a command line, file or log: the sessions are bequeath sysdba
-# (OS authentication) or, for the lab user of private-memory-exhausted.sh, a
-# random password sent on the stdin of sqlplus.
+# scenario was tried and dropped, see the OracleSharedPoolExhausted rule).
+# The library changes nothing: it reads the PDB19 and the instance row of
+# PARAM to prove that no parameter moved (pdb_param_row, root_param_row,
+# param_back), counts alert log entries in VictoriaLogs (alert_log_hits) and
+# holds the pre-flight (memory_preflight). No password or secret is written
+# to a command line, file or log here.
 #
-# Callers set PDB, PARAM (pga_aggregate_limit) before the
-# pre-flight.
+# Callers set PDB and PARAM (pga_aggregate_limit) before the pre-flight.
 
 # pdb_param_row: "<value>|<isdefault>" of PARAM for PDB19, read from the root
 # (V$SYSTEM_PARAMETER lists one row per container, CON_ID 3 for PDB19: lab read
@@ -23,21 +21,6 @@ pdb_param_row() {
 # root_param_row: the same for the root (CON_ID 0 is the instance row), to prove it did not move
 root_param_row() {
   ora_sql "$PRIMARY_SID" <<<"SELECT value FROM v\$system_parameter WHERE con_id = 0 AND name = '$PARAM';" | tr -d '\r' | sed 's/^ *//; s/ *$//'
-}
-# set_pdb_param VALUE: ALTER SYSTEM SET ... SCOPE=MEMORY inside PDB19; "RESET" puts the parameter back to unset
-set_pdb_param() {
-  local v=$1 out
-  if [ "$v" = RESET ]; then
-    out=$(in_pdb <<<"ALTER SYSTEM RESET $PARAM SCOPE=MEMORY;")
-  else
-    out=$(in_pdb <<<"ALTER SYSTEM SET $PARAM=$v SCOPE=MEMORY;")
-  fi || { log "set $PARAM=$v in $PDB: $(grep -m1 -E 'ORA-|SP2-' <<<"$out")"; return 1; }
-}
-# restore_param: put PARAM back as the pre-flight read it (PARAM_ORIG = "<value>|<isdefault>"); an
-# unset parameter is RESET, a set one is SET to its value
-restore_param() {
-  local val=${PARAM_ORIG%%|*} dflt=${PARAM_ORIG##*|}
-  if [ "$dflt" = TRUE ]; then set_pdb_param RESET; else set_pdb_param "$val"; fi
 }
 param_back() { [ "$(pdb_param_row)" = "$PARAM_ORIG" ]; }
 # alert_log_hits CODE SINCE_ISO: entries of VictoriaLogs with the ORA- code in the text, since SINCE_ISO

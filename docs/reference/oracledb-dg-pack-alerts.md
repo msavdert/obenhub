@@ -693,7 +693,7 @@ _time:15m service.name:=oracledb _msg:~"ORA-0?4031([^0-9]|$)" | stats by (obenhu
 
 ## OraclePrivateMemoryExhausted
 
-A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance or PDB passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host.
+A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted; a PDB-level limit ends the call with ORA-04036 on the client only, without an alert log entry, lab 2026-12-06). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host.
 
 A LogsQL rule (`packs/oracledb-dg/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
 

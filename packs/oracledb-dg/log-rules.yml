@@ -204,5 +204,5 @@ groups:
           severity: warning
         annotations:
           summary: 'ORA-0{{ (index $labels "code") }} in the alert log of {{ (index $labels "service.instance.id") }} ({{ $value | printf "%.0f" }} entries in the last 15 minutes)'
-          description: "A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance or PDB passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host."
+          description: "A process failed with ORA-04030 (out of process memory: the operating system or a per-process limit) or ORA-04036 (the PGA of the instance passed PGA_AGGREGATE_LIMIT, the largest consumers were interrupted; a PDB-level limit ends the call with ORA-04036 on the client only, without an alert log entry, lab 2026-12-06). Read the entry and its trace file, then V$PROCESS (PGA_USED_MEM, PGA_MAX_MEM), V$PGASTAT and the memory of the host."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprivatememoryexhausted
