@@ -6362,3 +6362,190 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19-C", severity="warning"}'
             value: 1
+
+  # --- Resource Manager throttling (ADR 0010 tier 2, group 3).
+  # oracledb.consumer_group.cpu_wait.time is cumulative seconds at 15 s collection:
+  # +3 per step is 0.2 s of waiting per second (a limit of 0.5 needs more than
+  # +7.5 per step summed over the groups of a container); oracledb.resource_plan.active
+  # is the info gauge that names the plan and window.
+
+  - name: "resource manager: 1 s of CPU wait per second in PDB19 under a lab plan fires warning after the hold, with plan and window named; 0.2 s per second, an idle group and another container do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+0x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+3x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB$SEED",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+0x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="LAB_RM_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.resource_plan.name="ORA$INTERNAL_CDB_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleResourceManagerThrottling
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleResourceManagerThrottling
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, oracledb.container.name: PDB19, oracledb.resource_plan.name: LAB_RM_PLAN, oracledb.scheduler.window.name: none, severity: warning}
+            exp_annotations:
+              summary: 'Resource Manager holds back sessions of PDB19 on Oracle instance CDB19: 1 s of CPU wait per second under plan LAB_RM_PLAN'
+              description: "Sessions of PDB19 spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan LAB_RM_PLAN, enabled by the scheduler window none (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling
+
+  - name: "resource manager: the maintenance plan of a scheduler window is named in the alert (ORA$AUTOTASK throttled in the root)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.consumer_group.name="ORA$AUTOTASK"}'
+        values: '0+9x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.resource_plan.name="DEFAULT_MAINTENANCE_PLAN",oracledb.scheduler.window.name="SATURDAY_WINDOW"}'
+        values: '1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.resource_plan.name="DEFAULT_MAINTENANCE_PLAN", oracledb.scheduler.window.name="SATURDAY_WINDOW", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: without a plan series the alert still fires (no plan labels), and a counter that restarts from 0 (the PDB changed its plan) does not count as time"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x40 0+0x160'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19C",oracledb.database.unique_name="CDB19C",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '900+0x40 0+0x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", service.instance.id=~"CDB19B|CDB19C", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  - name: "resource manager: a counter that restarts from 0 inside the 5 minute window while the throttling goes on keeps firing (increase counts it, delta would not)"
+    # 1 s of wait per second (+15 per step) for 10 minutes, the counter falls to 0 at 10m15s
+    # (the PDB changed its plan) and goes on at the same rate. At 12m and 13m, 1m45 and 2m45
+    # after the drop, the 5 minute window holds the drop: increase() is about 285 (0.95 per
+    # second), delta() would be negative and the alert would have resolved.
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x40 0+15x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 13m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: a plan change while throttled is a new alert identity - the old plan's alert resolves and the new plan's alert holds 5 minutes again"
+    # Plan A until 20m, plan B from 20m (the throttling does not stop). The alert carries the
+    # plan name, so its identity changes: at 20m both exist for one evaluation, from 20m30s
+    # only B, pending, and B fires 5 minutes after the change.
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x400'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="A",oracledb.scheduler.window.name="none"}'
+        values: '1x80 _x320'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="B",oracledb.scheduler.window.name="none"}'
+        values: '_x80 1x320'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 20m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 24m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: a plan series missing for more than the 30 s lookback gives the fallback alert without plan labels, and the hold restarts when the plan series is back"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x400'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="A",oracledb.scheduler.window.name="none"}'
+        values: '1x80 _x8 1x312'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 21m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 22m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 27m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 28m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: the alert resolves when the throttling stops"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x60 900+0x140'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="LAB_RM_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="LAB_RM_PLAN", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []

@@ -23,4 +23,5 @@ long-active-call
 redo-switch-storm
 private-memory-exhausted
 slow-redo-and-reads
+resource-manager-throttling
 control

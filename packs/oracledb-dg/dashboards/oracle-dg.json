@@ -1626,6 +1626,56 @@
       }
     },
     {
+      "id": 29,
+      "title": "Resource Manager: CPU wait per consumer group, with the active plan",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 105,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(sum by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.consumer_group.name) (rate(oracledb.consumer_group.cpu_wait.time[$__rate_interval])) * on (service.instance.id, obenhub.cluster.name, oracledb.container.name) group_left (oracledb.resource_plan.name, oracledb.scheduler.window.name) max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.resource_plan.name, oracledb.scheduler.window.name) (last_over_time(oracledb.resource_plan.active[1m]))) or on (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.consumer_group.name) sum by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.consumer_group.name) (rate(oracledb.consumer_group.cpu_wait.time[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.consumer_group.name}} (plan {{oracledb.resource_plan.name}}, window {{oracledb.scheduler.window.name}})"
+        }
+      ],
+      "description": "Seconds of CPU wait per second, that is the average number of sessions held back by the Resource Manager on resmgr:cpu quantum, per consumer group (rate of V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). The legend names the plan in force in the container and the Job Scheduler window that enabled it (none: set by a user), from oracledb.resource_plan.active. The counters of a PDB's groups restart when its plan changes, and a plan that does not manage CPU keeps them at 0; OracleResourceManagerThrottling fires above 0.5 summed over a container's groups.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 24,
       "title": "Alert log: entries with an ORA- code",
       "type": "logs",
@@ -1635,7 +1685,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 105,
+        "y": 113,
         "w": 24,
         "h": 9
       },

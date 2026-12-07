@@ -494,3 +494,42 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="read-above", severity="warning"}'
             value: 1
+
+  # ADR 0010 tier 2, group 3: the default of OracleResourceManagerThrottling (half a
+  # second of CPU wait per second) and an override. 0.55 and 0.45 s per second
+  # bracket the default; rm-eq is exactly at it (+7.5 per 15 s step is an increase of
+  # 150 over 5 minutes, 0.5 s per second): it must not fire, which pins > against >=.
+  - name: defaults resource manager - the limit series absent, 0.55 s per second fires, 0.5 exactly and 0.45 do not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="c1",service.instance.id="rm-hi",oracledb.container.name="PDB1",oracledb.consumer_group.name="G"}'
+        values: '0+8.25x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="c1",service.instance.id="rm-lo",oracledb.container.name="PDB1",oracledb.consumer_group.name="G"}'
+        values: '0+6.75x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="c1",service.instance.id="rm-eq",oracledb.container.name="PDB1",oracledb.consumer_group.name="G"}'
+        values: '0+7.5x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="rm-hi", oracledb.container.name="PDB1", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", service.instance.id=~"rm-eq|rm-lo", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override resource manager - the limit series recorded at 2, 1 s per second is below it and 3 s per second above it
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.resource_manager_wait.limit'
+        values: '2x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="c1",service.instance.id="rm-above",oracledb.container.name="PDB1",oracledb.consumer_group.name="G"}'
+        values: '0+45x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="c1",service.instance.id="rm-between",oracledb.container.name="PDB1",oracledb.consumer_group.name="G"}'
+        values: '0+15x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="rm-above", oracledb.container.name="PDB1", severity="warning"}'
+            value: 1

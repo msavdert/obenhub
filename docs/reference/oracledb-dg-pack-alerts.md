@@ -24,6 +24,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleRedoLogSwitchRateHigh | `obenhub.oracledb.log_switch_rate.limit` |  | 12 | `{switch}/h` | above the limit |
 | OracleCommitLatencyHigh | `obenhub.oracledb.commit_latency.limit` |  | 0.5 | `1` | above the limit |
 | OracleSingleBlockReadSlow | `obenhub.oracledb.single_block_read_latency.limit` |  | 0.01 | `s` | above the limit |
+| OracleResourceManagerThrottling | `obenhub.oracledb.resource_manager_wait.limit` |  | 0.5 | `1` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -629,6 +630,23 @@ WITH (
 )
 ((t / n) > on() group_left() (obenhub.oracledb.single_block_read_latency.limit or on() vector(0.01)))
   and on (service.instance.id, obenhub.cluster.name) (n >= 300)
+```
+
+## OracleResourceManagerThrottling
+
+Sessions of {{ (index $labels \"oracledb.container.name\") }} spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan {{ (index $labels \"oracledb.resource_plan.name\") }}, enabled by the scheduler window {{ (index $labels \"oracledb.scheduler.window.name\") }} (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own.
+
+**warning**, for 5m
+
+```text
+WITH (
+  t = sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (increase(oracledb.consumer_group.cpu_wait.time[5m])) / 300,
+  hot = (t > on() group_left() (obenhub.oracledb.resource_manager_wait.limit or on() vector(0.5))),
+  plan = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.resource_plan.name, oracledb.scheduler.window.name) (last_over_time(oracledb.resource_plan.active[30s]))
+)
+(hot * on (service.instance.id, obenhub.cluster.name, oracledb.container.name) group_left (oracledb.resource_plan.name, oracledb.scheduler.window.name) plan)
+  or
+(hot unless on (service.instance.id, obenhub.cluster.name, oracledb.container.name) plan)
 ```
 
 ## OracleInternalError
