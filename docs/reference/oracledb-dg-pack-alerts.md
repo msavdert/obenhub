@@ -26,6 +26,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleSingleBlockReadSlow | `obenhub.oracledb.single_block_read_latency.limit` |  | 0.01 | `s` | above the limit |
 | OracleResourceManagerThrottling | `obenhub.oracledb.resource_manager_wait.limit` |  | 0.5 | `1` | above the limit |
 | OracleTMLockContention | `obenhub.oracledb.tm_wait.limit` |  | 0.5 | `1` | above the limit |
+| OracleCursorMutexContention | `obenhub.oracledb.cursor_mutex_wait.limit` |  | 0.5 | `1` | above the limit |
+| OracleHighCursorVersionCount | `obenhub.oracledb.sql_version_count.limit` |  | 100 | `{version}` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -659,6 +661,28 @@ Sessions waited more than half a second per second (unless the lab sets obenhub.
 ```text
 sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="enq: TM - contention"}[5m])) / 300
   > on() group_left() (obenhub.oracledb.tm_wait.limit or on() vector(0.5))
+```
+
+## OracleCursorMutexContention
+
+Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.cursor_mutex_wait.limit) on cursor: pin S wait on X over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). The event is in wait class Concurrency (V$EVENT_NAME); by its name a session waits for a shared pin on a cursor that another session holds exclusively (inferred from the name: the 19c Database Reference page for the view lists columns, not events). In the lab it appeared while three sessions ran one statement and a fourth gathered statistics with NO_INVALIDATE => FALSE on its table every second; which cursor the sessions waited for was not established. See the dashboard panel of the highest version count per container (oracledb.sql.max_version_count) and the runbook for the statements (V$SQLAREA, V$SQL_SHARED_CURSOR, V$SESSION).
+
+**warning**, for 5m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="cursor: pin S wait on X"}[5m])) / 300
+  > on() group_left() (obenhub.oracledb.cursor_mutex_wait.limit or on() vector(0.5))
+```
+
+## OracleHighCursorVersionCount
+
+The statement with the most child cursors in {{ (index $labels \"oracledb.container.name\") }} has more than 100 versions (unless the lab sets obenhub.oracledb.sql_version_count.limit), read from V$SQLAREA VERSION_COUNT every 5 minutes, for 10 minutes. VERSION_COUNT is the number of child cursors present in the cache under the parent (19c Database Reference, V$SQLAREA). The reasons are the columns that are Y in V$SQL_SHARED_CURSOR for that SQL_ID; the runbook has the queries.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.sql.max_version_count[10m]))
+  > on() group_left() (obenhub.oracledb.sql_version_count.limit or on() vector(100))
 ```
 
 ## OracleInternalError

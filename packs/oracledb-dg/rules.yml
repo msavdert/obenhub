@@ -27,6 +27,8 @@
 # unit obenhub.oracledb.single_block_read_latency.limit s
 # unit obenhub.oracledb.resource_manager_wait.limit 1
 # unit obenhub.oracledb.tm_wait.limit 1
+# unit obenhub.oracledb.cursor_mutex_wait.limit 1
+# unit obenhub.oracledb.sql_version_count.limit {version}
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1509,3 +1511,69 @@ groups:
           summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for table locks: {{ $value | humanize }} s of TM enqueue wait per second'
           description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletmlockcontention
+
+      # ADR 0010 tier 2, group 5 (cursor contention), first signal: sustained wait on
+      # cursor: pin S wait on X (wait class Concurrency; by its name a session that wants a
+      # shared pin on a cursor that another session holds exclusively: inferred from the
+      # name, not from a manual, the 19c V$EVENT_NAME page lists no events). The counter is
+      # oracledb.wait_event.time (queries-primary.yaml, V$SYSTEM_EVENT, instance-wide, no
+      # second query), the same shape as OracleTMLockContention: the increase over 5
+      # minutes divided by 300 is seconds of waiting per second, the average number of
+      # sessions waiting. Only this event is read. Measured in the lab (obenhub-runs/t2g5/
+      # m4-exp.log, one run of 40 s, three sessions executing one statement of 500 UNION ALL
+      # branches while a fourth gathered statistics on its table every second with NO_INVALIDATE => FALSE): cursor: pin S wait on X
+      # +36.97 s (about 0.92 s/s), cursor: pin S +0.06 s, cursor: pin X +0.08 s, cursor:
+      # mutex S and X +0.00 s, library cache: mutex X +0.10 s; and one run of four sessions
+      # that only created 48 versions of a statement did not move any of them (+0.04 s).
+      # library cache: mutex X is not read: it has an idle baseline (5 minute rate up to
+      # 0.136 s/s in 6 hours of the lab, VictoriaMetrics) a quarter of the limit, and the
+      # run did not move it. cursor: mutex X and cursor: pin S did not move either, so a
+      # wider list would only add noise (assumption: other loads can move them; not
+      # measured). The default limit is 0.5 s/s (a project choice, assumption: no Oracle
+      # figure exists for it). Gate: an idle system has a flat counter, an increase of 0,
+      # not above any limit including an override of 0; a database that never waited 1 s
+      # in total on the event has no series (the receiver lists events from 1 s,
+      # queries-primary.yaml) and cannot fire; the first sample of a series that appears
+      # inside the window is not an increase (at most the first 1 s). Overridable through
+      # obenhub.oracledb.cursor_mutex_wait.limit (seconds per second). Scenario:
+      # cursor-contention (lab/oracle).
+      - alert: OracleCursorMutexContention
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="cursor: pin S wait on X"}[5m])) / 300
+            > on() group_left() (obenhub.oracledb.cursor_mutex_wait.limit or on() vector(0.5))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for cursors being built: {{ $value | humanize }} s of cursor: pin S wait on X per second'
+          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.cursor_mutex_wait.limit) on cursor: pin S wait on X over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). The event is in wait class Concurrency (V$EVENT_NAME); by its name a session waits for a shared pin on a cursor that another session holds exclusively (inferred from the name: the 19c Database Reference page for the view lists columns, not events). In the lab it appeared while three sessions ran one statement and a fourth gathered statistics with NO_INVALIDATE => FALSE on its table every second; which cursor the sessions waited for was not established. See the dashboard panel of the highest version count per container (oracledb.sql.max_version_count) and the runbook for the statements (V$SQLAREA, V$SQL_SHARED_CURSOR, V$SESSION)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecursormutexcontention
+
+      # ADR 0010 tier 2, group 5, second signal: a statement with a very high number of
+      # child cursors, oracledb.sql.max_version_count per container (queries-slow.yaml,
+      # V$SQLAREA VERSION_COUNT, one sample every 5 minutes). It is an alert, not only a
+      # dashboard panel, because the cause is a standing fault of the application (bind
+      # lengths, session settings that differ, a cursor that is never shared) that stays
+      # until the cursors age out of the shared pool (its cost in parse time and memory
+      # is not measured here; in the lab 48 versions alone did not move the mutex event
+      # above, m4-exp.log, so the two alerts are independent signals); it holds for 10
+      # minutes so that a burst of versions that ages out is not paged. The limit 100 is a project choice (assumption: no Oracle figure; in the lab
+      # at idle no statement had more than 7 versions, obenhub-runs/t2g5/m1-phase1.log);
+      # an application whose statements legitimately keep more has to raise it through
+      # obenhub.oracledb.sql_version_count.limit, since the version count of a statement
+      # stays until its cursors age out of the shared pool, so such a state is a permanent
+      # warning. last_over_time[10m] spans two samples of the 5 minute receiver, so one
+      # missed collection does not break the hold; a container whose last sample is older
+      # than 10 minutes (closed, dropped, receiver stopped) drops out. Scenario:
+      # cursor-contention (lab/oracle).
+      - alert: OracleHighCursorVersionCount
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.sql.max_version_count[10m]))
+            > on() group_left() (obenhub.oracledb.sql_version_count.limit or on() vector(100))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A statement in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} versions in the shared pool'
+          description: "The statement with the most child cursors in {{ (index $labels \"oracledb.container.name\") }} has more than 100 versions (unless the lab sets obenhub.oracledb.sql_version_count.limit), read from V$SQLAREA VERSION_COUNT every 5 minutes, for 10 minutes. VERSION_COUNT is the number of child cursors present in the cache under the parent (19c Database Reference, V$SQLAREA). The reasons are the columns that are Y in V$SQL_SHARED_CURSOR for that SQL_ID; the runbook has the queries."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclehighcursorversioncount

@@ -6567,7 +6567,7 @@ tests:
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER",oracledb.database.unique_name="OTHER",oracledb.wait.event="enq: TX - row lock contention",oracledb.wait.class="Application"}'
         values: '0+30x200'
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
-        values: '0+30x16 480+0x184'
+        values: '0+30x9 270+0x191'
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOTM",oracledb.database.unique_name="NOTM",oracledb.wait.event="log file sync",oracledb.wait.class="Commit"}'
         values: '0+30x200'
     alert_rule_test:
@@ -6585,6 +6585,49 @@ tests:
               description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletmlockcontention
     metricsql_expr_test:
+      # BURST: 270 s of waiting in the first 2.25 minutes, then nothing. The 5 minute increase is above 150 s (0.5 s/s) from 75 s to 360 s, 285 s, shorter than the 5 minute hold:
+      # pending at 3m, never firing, asserted at every minute of the run (a burst of 0+30x16 480+0x184 stays above the limit until about 7.75 minutes and fires from about 6.5: obenhub-runs/t2g5/burst-proof-before.log).
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 3m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 3m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 12m
+        exp_samples: []
       - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id=~"IDLE|OTHER|BURST|NOTM", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
@@ -6636,4 +6679,242 @@ tests:
             value: 1
       - expr: ALERTS{alertname="OracleTMLockContention", alertstate=~"pending|firing"}
         eval_time: 25m
+        exp_samples: []
+
+  # --- cursor contention (ADR 0010 tier 2, group 5).
+  # oracledb.wait_event.time is cumulative seconds at 15 s collection: +30 per step is
+  # 2 s of waiting per second; the limit 0.5 is +7.5 per step (thresholds.yml pins the edge).
+  # The window pins below follow the TM tests: the 5 minute increase crosses 0.5 s/s at
+  # about 1.5 minutes, pending lasts the 5 minute hold, so firing begins between 6 and 7 minutes.
+
+  - name: "cursor mutex contention: 2 s per second of cursor: pin S wait on X fires warning after the 5 minute hold; an idle counter, other cursor and mutex events, a burst shorter than the hold and an absent series do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="IDLE",oracledb.database.unique_name="IDLE",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '5000+0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER0",oracledb.database.unique_name="OTHER0",oracledb.wait.event="cursor: pin S",oracledb.wait.class="Concurrency"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER1",oracledb.database.unique_name="OTHER1",oracledb.wait.event="cursor: mutex X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER2",oracledb.database.unique_name="OTHER2",oracledb.wait.event="library cache: mutex X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER3",oracledb.database.unique_name="OTHER3",oracledb.wait.event="library cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x9 270+0x191'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOEV",oracledb.database.unique_name="NOEV",oracledb.wait.event="log file sync",oracledb.wait.class="Commit"}'
+        values: '0+30x200'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleCursorMutexContention
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleCursorMutexContention
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Sessions of Oracle instance CDB19 wait for cursors being built: 2 s of cursor: pin S wait on X per second'
+              description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.cursor_mutex_wait.limit) on cursor: pin S wait on X over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). The event is in wait class Concurrency (V$EVENT_NAME); by its name a session waits for a shared pin on a cursor that another session holds exclusively (inferred from the name: the 19c Database Reference page for the view lists columns, not events). In the lab it appeared while three sessions ran one statement and a fourth gathered statistics with NO_INVALIDATE => FALSE on its table every second; which cursor the sessions waited for was not established. See the dashboard panel of the highest version count per container (oracledb.sql.max_version_count) and the runbook for the statements (V$SQLAREA, V$SQL_SHARED_CURSOR, V$SESSION)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecursormutexcontention
+    metricsql_expr_test:
+      # BURST: 270 s of waiting in the first 2.25 minutes, then nothing. The 5 minute increase is above 150 s (0.5 s/s) from 75 s to 360 s, 285 s, shorter than the 5 minute hold:
+      # pending at 3m, never firing, asserted at every minute of the run (a burst of 0+30x16 480+0x184 stays above the limit until about 7.75 minutes and fires from about 6.5: obenhub-runs/t2g5/burst-proof-before.log).
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 3m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 3m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="BURST", alertstate="firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id=~"IDLE|OTHER.|BURST|NOEV", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 7m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+      # The 5 minute increase of 0+30 per 15 s passes 150 s (0.5 s/s) at 90 s, so pending
+      # starts at 90 s and the 5 minute hold ends at 390 s (6m30s). Pins for: 5m between
+      # 4m30s (would fire at 6m) and 5m15s (would fire at 6m45s): firing exactly at 6m30s.
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 6m15s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 6m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 6m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "cursor mutex contention: a counter that restarts from 0 inside the 5 minute window (instance restart) while the waiting goes on keeps firing"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x40 0+30x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCursorMutexContention", alertstate="firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "cursor mutex contention: the alert resolves when the waiting stops"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+30x60 1800+0x140'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCursorMutexContention", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCursorMutexContention", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  # OracleHighCursorVersionCount: one sample per 5 minutes (queries-slow.yaml). The first
+  # sample is at 0, the rule is true from the first evaluation, pending lasts the 10 minute
+  # hold: pending at 9 minutes, firing at 10 (pins for: 10m; for 9m and 11m fail one of the two).
+  - name: "high cursor version count: 101 versions fires warning per container after the 10 minute hold; 100 versions, a container with few, and an episode that ends inside the hold do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '101x20'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB2"}'
+        values: '100x20'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '7x20'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="SHORT"}'
+        values: '300x1 5x19'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name=~"PDB2|CDB.ROOT|SHORT", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name=~"PDB2|CDB.ROOT|SHORT", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "high cursor version count: the alert resolves when the statements are gone"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '250x6 0x14'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", alertstate="firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "high cursor version count: one missed 5 minute collection does not break the hold, and a container whose series stops drops out after the 10 minute window"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="GAP"}'
+        values: '150 150 _ 150 150 150 150 150 150 150 150 150'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="STOP"}'
+        values: '250 250 250 250 250 250 _x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="GAP", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="STOP", alertstate="firing"}
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="STOP", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
+      # The last sample of STOP is at 25 m: last_over_time[10m] holds it through 34m45s and
+      # drops it at 35m. At 34m it still fires (window 5m would have dropped it at 30m) and at
+      # 36m it does not (window 15m would keep it until 40m).
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="STOP", alertstate="firing"}
+        eval_time: 34m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", oracledb.container.name="STOP", alertstate=~"pending|firing"}
+        eval_time: 36m
         exp_samples: []

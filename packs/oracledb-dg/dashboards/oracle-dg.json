@@ -1780,6 +1780,107 @@
       }
     },
     {
+      "id": 32,
+      "title": "Cursor mutex wait (cursor: pin S wait on X)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 121,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.time{oracledb.wait.event=\"cursor: pin S wait on X\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "description": "Seconds of cursor: pin S wait on X per second, the average number of sessions waiting on that event (rate of V$SYSTEM_EVENT TIME_WAITED_MICRO, instance-wide). Measured once in the lab (2026-12-07, by hand): three sessions executing one statement while a fourth gathered statistics on its table every second gave about 0.9 s per s (which cursor they waited for was not established), and a run that only made 48 versions of a statement gave none. OracleCursorMutexContention fires above 0.5 over 5 minutes. No series until the event has occurred and waited 1 s in total.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "s waited per s"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "title": "Highest child cursor count of a statement, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 121,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sql.max_version_count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "The highest VERSION_COUNT in V$SQLAREA of any statement of the container (collected every 5 minutes), not the statement: the runbook has the query that names it and the V$SQL_SHARED_CURSOR columns that give the reasons. OracleHighCursorVersionCount fires above 100 for 10 minutes. 0 for a container with no statements.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 24,
       "title": "Alert log: entries with an ORA- code",
       "type": "logs",
@@ -1789,7 +1890,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 121,
+        "y": 129,
         "w": 24,
         "h": 9
       },

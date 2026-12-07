@@ -535,14 +535,16 @@ tests:
             value: 1
 
   # ADR 0010 tier 2, group 4: the default of OracleTMLockContention (half a second of TM
-  # wait per second) and an override. 0.55 and 0.45 s per second bracket the default;
+  # wait per second) and an override. 0.55, 0.505 and 0.45 s per second bracket the default;
   # tm-eq is exactly at it (+7.5 per 15 s step is 150 over 5 minutes, 0.5 s per second)
   # and must not fire, which pins > against >=.
-  - name: defaults tm lock contention - the limit series absent, 0.55 s per second fires, 0.5 exactly and 0.45 do not
+  - name: defaults tm lock contention - the limit series absent, 0.55 and 0.505 s per second fire, 0.5 exactly and 0.45 do not
     interval: 15s
     input_series:
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-hi",oracledb.database.unique_name="tm-hi",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
         values: '0+8.25x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-just",oracledb.database.unique_name="tm-just",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+7.575x200'
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-lo",oracledb.database.unique_name="tm-lo",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
         values: '0+6.75x200'
       - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-eq",oracledb.database.unique_name="tm-eq",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
@@ -552,6 +554,8 @@ tests:
         eval_time: 15m
         exp_samples:
           - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="tm-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="tm-just", severity="warning"}'
             value: 1
       - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id=~"tm-eq|tm-lo", alertstate=~"pending|firing"}
         eval_time: 15m
@@ -585,5 +589,85 @@ tests:
         values: '700+0x200'
     metricsql_expr_test:
       - expr: ALERTS{alertname="OracleTMLockContention", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  # ADR 0010 tier 2, group 5: the defaults of OracleCursorMutexContention (half a second of
+  # cursor: pin S wait on X per second) and OracleHighCursorVersionCount (100 versions) and
+  # their overrides. The edge series sit exactly at the limit and must not fire: > not >=.
+  - name: defaults cursor contention - the limit series absent, 0.55 and 0.505 s per second and 101 versions fire, 0.5 exactly, 0.45 and 100 do not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-hi",oracledb.database.unique_name="cm-hi",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+8.25x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-lo",oracledb.database.unique_name="cm-lo",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+6.75x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-eq",oracledb.database.unique_name="cm-eq",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+7.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-just",oracledb.database.unique_name="cm-just",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+7.575x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-hi",oracledb.database.unique_name="v-hi",oracledb.container.name="PDB19"}'
+        values: '101x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-eq",oracledb.database.unique_name="v-eq",oracledb.container.name="PDB19"}'
+        values: '100x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-lo",oracledb.database.unique_name="v-lo",oracledb.container.name="PDB19"}'
+        values: '7x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCursorMutexContention", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="cm-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="cm-just", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleHighCursorVersionCount", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="v-hi", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname=~"OracleCursorMutexContention|OracleHighCursorVersionCount", service.instance.id=~"cm-eq|cm-lo|v-eq|v-lo", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override cursor contention - the limit series recorded at 2 and 300, 3 s per second and 400 versions are above them, 1 s per second and 150 versions between the default and the override
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.cursor_mutex_wait.limit'
+        values: '2x200'
+      - series: 'obenhub.oracledb.sql_version_count.limit'
+        values: '300x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-above",oracledb.database.unique_name="cm-above",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+45x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-between",oracledb.database.unique_name="cm-between",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '0+15x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-above",oracledb.database.unique_name="v-above",oracledb.container.name="PDB19"}'
+        values: '400x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-between",oracledb.database.unique_name="v-between",oracledb.container.name="PDB19"}'
+        values: '150x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleCursorMutexContention|OracleHighCursorVersionCount", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCursorMutexContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="cm-above", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleHighCursorVersionCount", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="v-above", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname=~"OracleCursorMutexContention|OracleHighCursorVersionCount", service.instance.id=~"cm-between|v-between", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override cursor contention - a limit of 0 does not make an idle counter or a container without statements fire
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.cursor_mutex_wait.limit'
+        values: '0x200'
+      - series: 'obenhub.oracledb.sql_version_count.limit'
+        values: '0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="cm-idle",oracledb.database.unique_name="cm-idle",oracledb.wait.event="cursor: pin S wait on X",oracledb.wait.class="Concurrency"}'
+        values: '700+0x200'
+      - series: 'oracledb.sql.max_version_count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="v-idle",oracledb.database.unique_name="v-idle",oracledb.container.name="PDB19"}'
+        values: '0x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleCursorMutexContention|OracleHighCursorVersionCount", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
