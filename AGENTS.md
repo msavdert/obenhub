@@ -52,8 +52,13 @@ scenarios and alerting; `lab/README.md` lists them.
   project ships or builds. SQL or configuration copied from another project
   records source file, upstream licence and commit next to it, and the
   upstream licence is read from its `LICENSE` file, not assumed.
-- `mise run check` must pass before every commit. `mise run eol` needs network
-  and is run separately.
+- `mise run check` must pass before a branch's first commit. Later fixes on the
+  same branch (audit rounds, rebase conflicts) run the checks that read the
+  changed files (generated references, evidence and navigation checks included;
+  new files `git add`ed first, the linters read `git ls-files`) and are
+  committed only when those pass; CI's `check` runs the full set and must be
+  green before merge.
+  `mise run eol` needs network and is run separately.
 - No emoji. English in repository files.
 - Never commit secrets. Credentials come from 1Password `op://` references
   injected per command.
