@@ -1,5 +1,5 @@
 # Oracle Data Guard pack, slow tier: the sql_query list of queries whose cost grows
-# with the size of the data dictionary (ADR 0010 tier 2 group 4; the tier 3
+# with the size of the data dictionary (ADR 0010 tier 2 groups 4 and 5; the tier 3
 # hygiene inventories join it). Read by its own receiver every 5 minutes
 # (collection_interval 5m, max_open_conn 1; sql_query/primary_slow in
 # lab/oracle/files/otelcol-obs.yaml), never at 15 s, as packs/postgresql/queries-slow.yaml
@@ -14,7 +14,7 @@
 # The README also lists a receiver-level timeout (default 0s, off) that this lab does not set.
 # Primary only, like queries-primary.yaml: the CDB_* views fail on a mounted standby
 # (the DBA_USERS failure ORA-01219 was read, CDB_* on the standby was not run:
-# unverified). Rules over these series use windows of at least two intervals, 10 m.
+# unverified). Rules over these series use windows of at least two intervals, 10 m (OracleHighCursorVersionCount).
 # Names follow the naming contract (ADR 0006).
 #
 # Foreign keys without a supporting index (ADR 0010 tier 2, group 4). A foreign key
@@ -94,3 +94,37 @@
     GROUP BY d.db_unique_name, c.name, f.owner
   metrics:
     - {metric_name: oracledb.foreign_key.unindexed.count, value_column: unindexed, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{constraint}", description: "Enabled foreign keys of an owner whose columns are not the leading columns of any index of the child table, per container and owner, Oracle-maintained schemas left out (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS); no series for an owner with none; collected every 5 minutes"}
+
+# Statements with many child cursors (ADR 0010 tier 2, group 5). V$SQLAREA has one row
+# per SQL text and VERSION_COUNT is the "Number of child cursors that are present in the
+# cache under this parent" (19c Database Reference, V$SQLAREA,
+# https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-SQLAREA.html,
+# read 2026-12-07 by page fetch through a summarising model; V$SQL has no VERSION_COUNT
+# column: ORA-00904 on CDB19, obenhub-runs/t2g5/m1-phase1.log). The query returns one row per
+# open container with the highest VERSION_COUNT of any statement of that container, 0 for a
+# container with no statement, so the gauge exists and falls back to 0 when the statements
+# are gone (a count of statements above a limit would hard-code the limit in the SQL, and
+# a limit in the rule can be overridden). The statement itself is NOT an attribute: SQL_ID
+# is bounded per statement but unbounded over the life of an instance, and the id of the
+# worst statement changes as statements age out, which would start a new series each time
+# (ADR 0009); the runbook gives the query that names the statements and, for one SQL_ID,
+# the reasons (the Y columns of V$SQL_SHARED_CURSOR, one column per reason, not series).
+# SYSDG reads V$SQLAREA from the root for all containers without a grant (CON_ID 1, 2 and 3
+# read on CDB19, obenhub-runs/t2g5/m1-phase1.log), so ADR 0008 decision 4 adds none.
+# Cost, measured on CDB19 as SYSDG with about 2800 cursors: 0.05 to 0.16 s per execution
+# (m1-phase1.log). V$SQLAREA aggregates the child cursors of the whole shared pool and the
+# cost grows with its size (no measurement above 2800 cursors: unverified), a number that
+# changes slowly, so it is read every 5 minutes with the slow tier and not at 15 s.
+# PDB$SEED and a container that is not open are left out, as in queries-primary.yaml.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(MAX(s.version_count), 0) AS "max_versions"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN v$sqlarea s ON s.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+    GROUP BY d.db_unique_name, c.name
+  metrics:
+    - {metric_name: oracledb.sql.max_version_count, value_column: max_versions, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{version}", description: "Highest number of child cursors (VERSION_COUNT in V$SQLAREA) of any statement in the container, 0 when it has none, PDB$SEED and containers that are not open left out; collected every 5 minutes"}

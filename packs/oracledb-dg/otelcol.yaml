@@ -41,9 +41,10 @@ receivers:
     datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-primary.yaml}
-  # Slow tier (queries-slow.yaml, ADR 0010 tier 2 group 4): queries whose cost
-  # grows with the data dictionary, every 5 minutes on one connection. Primary
-  # only, like the account receiver.
+  # Slow tier (queries-slow.yaml: foreign keys without an index and the highest
+  # version count of a statement, ADR 0010 tier 2): queries whose cost grows
+  # with the data dictionary or the shared pool, every 5 minutes on one
+  # connection. Primary only, like the account receiver.
   sql_query/obenhub-oracledb-dg-slow:
     driver: oracle
     max_open_conn: 1
