@@ -25,6 +25,7 @@
 # unit obenhub.oracledb.log_switch_rate.limit {switch}/h
 # unit obenhub.oracledb.commit_latency.limit 1
 # unit obenhub.oracledb.single_block_read_latency.limit s
+# unit obenhub.oracledb.resource_manager_wait.limit 1
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1419,3 +1420,51 @@ groups:
           summary: 'Single-block reads on Oracle instance {{ (index $labels "service.instance.id") }} average {{ $value | humanizeDuration }}'
           description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow
+
+      # ADR 0010 tier 2, group 3: Resource Manager throttling. The counter is
+      # oracledb.consumer_group.cpu_wait.time (queries-primary.yaml, V$RSRC_CONSUMER_GROUP
+      # CPU_WAIT_TIME in seconds: the time sessions waited on resmgr:cpu quantum because
+      # the active plan held them back) per container and consumer group; the plan and the
+      # Job Scheduler window that enabled it are the info gauge oracledb.resource_plan.active.
+      # The rule sums the groups of a container, takes the increase over 5 minutes
+      # (increase, so the reset of a PDB's counters when its plan changes does not count
+      # as time) and divides by 300: seconds of throttling per second, the average number
+      # of sessions that sit in resmgr:cpu quantum. The default limit is 0.5, i.e. on
+      # average half a session throttled for the whole window (a project choice,
+      # assumption: no Oracle figure exists for it; the 19c manuals read give none).
+      # Meaningful against CPU_COUNT: one throttled session is 1/CPU_COUNT of the host's
+      # CPU, and the figure is not a ratio, so it needs no CPU_COUNT in the rule. An
+      # idle or unthrottled container has an increase of 0 and cannot fire, which is the
+      # gate (the counter is 0 for a plan that does not manage CPU, per the Reference).
+      # The alert names the plan and the window: the series is joined to
+      # oracledb.resource_plan.active on the container (last 30 s, as the label-valued
+      # state note at the top of this file says), and without a plan series the alert
+      # still fires, without the two labels. The plan names are labels of the alert, so
+      # a plan change while the throttling goes on is a new alert identity: the old
+      # plan's alert resolves, the new plan's alert starts its 5 minute hold again
+      # (vmalert-tool, tests/oracledb-dg.yml: plan A to B: at the evaluation of the change both exist,
+      # then only B, pending, and firing 5 minutes after the change). A plan series
+      # missing for more than 30 s does the same through the second branch (the alert
+      # without plan labels, then the labelled one again with a new hold; same file).
+      # The default maintenance plan (a window named *_WINDOW, plan DEFAULT_MAINTENANCE_PLAN)
+      # limits the group ORA$AUTOTASK and is the usual cause on a production database; the
+      # runbook says how to tell it from an application plan. Overridable through
+      # obenhub.oracledb.resource_manager_wait.limit (seconds per second).
+      # Scenario: resource-manager-throttling (lab/oracle).
+      - alert: OracleResourceManagerThrottling
+        expr: |
+          WITH (
+            t = sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (increase(oracledb.consumer_group.cpu_wait.time[5m])) / 300,
+            hot = (t > on() group_left() (obenhub.oracledb.resource_manager_wait.limit or on() vector(0.5))),
+            plan = max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.resource_plan.name, oracledb.scheduler.window.name) (last_over_time(oracledb.resource_plan.active[30s]))
+          )
+          (hot * on (service.instance.id, obenhub.cluster.name, oracledb.container.name) group_left (oracledb.resource_plan.name, oracledb.scheduler.window.name) plan)
+            or
+          (hot unless on (service.instance.id, obenhub.cluster.name, oracledb.container.name) plan)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Resource Manager holds back sessions of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}: {{ $value | humanize }} s of CPU wait per second under plan {{ (index $labels "oracledb.resource_plan.name") }}'
+          description: "Sessions of {{ (index $labels \"oracledb.container.name\") }} spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan {{ (index $labels \"oracledb.resource_plan.name\") }}, enabled by the scheduler window {{ (index $labels \"oracledb.scheduler.window.name\") }} (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling

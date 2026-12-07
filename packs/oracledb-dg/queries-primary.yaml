@@ -708,3 +708,78 @@
     ) b
   metrics:
     - {metric_name: oracledb.wait_event.bucket.waits, value_column: waits, attribute_columns: ["oracledb.database.unique_name", "oracledb.wait.event", "oracledb.wait.shorter_than"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: "{wait}", description: "Waits of log file sync or db file sequential read shorter than the bound in oracledb.wait.shorter_than (milliseconds, powers of two from 1 to 4096; +Inf is every wait) since instance startup, from V$EVENT_HISTOGRAM"}
+# Resource Manager (ADR 0010 tier 2, group 3). Two queries: which plan is active in
+# each container and which scheduler window enabled it, and the time sessions of each
+# consumer group spent waiting for CPU because of the plan.
+#
+# Active plan (info gauge, value 1, one series per container). V$RSRC_PLAN lists
+# "the names of all currently active resource plans" (19c Database Reference,
+# V$RSRC_PLAN, read 2026-12-06); IS_TOP_PLAN = 'TRUE' keeps the plan itself and not its
+# subplans (a PDB plan has none: "A PDB resource plan cannot have subplans", 19c
+# Database Reference, RESOURCE_MANAGER_PLAN). The row of CON_ID 1 is the CDB plan, "The
+# resource plan with CON_ID=ROOT is the CDB resource plan" (same V$RSRC_PLAN page); read
+# live on CDB19 2026-12-06 as SYSDG without a grant: CDB$ROOT ORA$INTERNAL_CDB_PLAN,
+# PDB$SEED and PDB19 INTERNAL_PLAN, one top plan per container (CPU_MANAGED OFF). The
+# grouping by CON_ID makes one row per container even if a CDB plan ever lists one row
+# per PDB directive (assumption: only one top plan per container was seen; not
+# verified with a CDB plan enabled). The window comes from V$RSRC_PLAN_HISTORY, the row
+# whose END_TIME is NULL "if the row contains the current resource plan information";
+# WINDOW_NAME is the "Job Scheduler window that triggered the resource plan event; NULL
+# if a user triggered the resource plan event" (same Reference, V$RSRC_PLAN_HISTORY). That
+# is the plan in force, not DBA_SCHEDULER_WINDOWS.ACTIVE: on CDB19 on 2026-12-06 the
+# SUNDAY_WINDOW was ACTIVE in the scheduler while the history and V$RSRC_PLAN showed no
+# maintenance plan in any container (obenhub-runs/t2g3/m1.log, m3.log), so the scheduler
+# view would have named a window whose plan is not running. No window is the text
+# "none". Cardinality: one series per container, the plan and window names are
+# Oracle object names and window names (about 20 windows by default), not free text of
+# a session. The history is one row per container for the current state (7 rows in 3
+# containers after 11 hours on the lab). Pack-free: V$RSRC_* views are not named in the
+# 19c Licensing Information User Manual as Diagnostics or Tuning Pack, and Database
+# Resource Manager is an Enterprise Edition feature: 19c Licensing Information User
+# Manual, https://docs.oracle.com/en/database/oracle/oracle-database/19/dblic/Licensing-Information.html,
+# read 2026-12-06 with a page fetch (WebFetch, the text passed through a summarising
+# model, so the row is as returned, not checked against the PDF; unverified): Table 1-6 (Manageability), row "Database Resource Manager": SE2 N, EE Y, EE-ES Y, BaseDB SE N, BaseDB EE Y, BaseDB EE-HP Y, BaseDB EE-EP Y, ExaDB Y, Notes empty.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      p.plan_name AS "oracledb.resource_plan.name",
+      NVL(h.window_name, 'none') AS "oracledb.scheduler.window.name",
+      1 AS "active"
+    FROM (SELECT con_id, MAX(name) AS plan_name FROM v$rsrc_plan WHERE is_top_plan = 'TRUE' GROUP BY con_id) p
+    JOIN v$containers c ON c.con_id = p.con_id
+    LEFT JOIN (SELECT con_id, MAX(window_name) AS window_name FROM v$rsrc_plan_history WHERE end_time IS NULL GROUP BY con_id) h ON h.con_id = p.con_id
+    CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.resource_plan.active, value_column: active, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.resource_plan.name", "oracledb.scheduler.window.name"], value_type: int, data_type: gauge, unit: "1", description: "1 for the resource plan in force in a container (V$RSRC_PLAN top plan; the CDB plan for CDB$ROOT, the PDB plan for a PDB, INTERNAL_PLAN when none is set), with the Job Scheduler window that enabled it from V$RSRC_PLAN_HISTORY, or none"}
+# CPU wait because of the plan, per consumer group, cumulative. V$RSRC_CONSUMER_GROUP
+# CPU_WAIT_TIME is the "cumulative amount of time that sessions waited for CPU on the
+# resmgr: cpu quantum wait event because of resource management (in milliseconds)",
+# zero "when CPU resources are not being actively managed" (19c Database Reference,
+# V$RSRC_CONSUMER_GROUP, read 2026-12-06); sent in seconds. CONSUMED_CPU_TIME of the
+# same view is not sent: nothing reads it. The view has one row per container and group (CON_ID 1 root, 2 seed, 3
+# PDB19, read live), which V$SYSTEM_EVENT's resmgr:cpu quantum row does not (instance-wide,
+# CON_ID 0), so this view is the signal and V$SYSTEM_EVENT is not queried again for the
+# same counter; resmgr:cpu quantum has no row there until it first occurs (none on
+# CDB19 on 2026-12-06) and no series passes the 1 s floor of the wait event query before
+# 1 s of it. "Statistics in V$RSRC_CONSUMER_GROUP are reset when a PDB changes its resource
+# plan" (the same page, via a page fetch): the counter of that PDB's groups falls to 0, which
+# the backend's increase() treats as a reset, and the groups of the new plan are new series.
+# The groups of a PDB are the groups of its active plan, so the series set follows the
+# plan; bounded by the groups a plan has (assumption: tens; DBA_RSRC_CONSUMER_GROUPS has
+# 7 Oracle groups plus the lab's), every row is emitted, also with 0 (the series must
+# exist before a plan is enabled for the rate to see the first wait). The view counts
+# only the waiting that the plan causes: a session that waits for a CPU for lack of one is
+# on the operating system's run queue and is not in it (reasoning from the CPU_WAIT_TIME
+# text, unverified). The CPU limit a CDB plan sets on a PDB is in V$RSRC_PDB (not read).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      g.name AS "oracledb.consumer_group.name",
+      g.cpu_wait_time / 1000 AS "cpu_wait_time"
+    FROM v$rsrc_consumer_group g
+    JOIN v$containers c ON c.con_id = g.con_id
+    CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.consumer_group.cpu_wait.time, value_column: cpu_wait_time, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.consumer_group.name"], value_type: double, data_type: sum, monotonic: true, aggregation: cumulative, unit: s, description: "Time sessions of a consumer group waited for CPU on resmgr:cpu quantum because of the active resource plan since the plan was enabled in the container (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME), 0 when the plan does not manage CPU"}
