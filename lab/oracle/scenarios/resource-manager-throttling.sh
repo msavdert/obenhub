@@ -247,6 +247,11 @@ SQL
   [ "${WAIT_AFTER_60:-0}" -gt 0 ] 2>/dev/null || { FAILS+=("CPU_WAIT_TIME of $GROUP is '$WAIT_AFTER_60' ms 45 s after the plan was enabled: the limit is not enforced (the burners run at the OS cap of 150 percent)"); return 1; }
 }
 
+# alert_labels_read: container|plan|window of the firing alert for PDB19 (last value in 2 minutes) into ALERT_LABELS_READ; false while absent
+alert_labels_read() {
+  ALERT_LABELS_READ=$(curl -fsS "$VM/api/v1/query" --data-urlencode "query=last_over_time(ALERTS{alertname=\"OracleResourceManagerThrottling\",alertstate=\"firing\",service.instance.id=\"$PRIMARY_SID\",oracledb.container.name=\"$PDB\"}[2m])" | jq -r '.data.result[0].metric // empty | "\(.["oracledb.container.name"])|\(.["oracledb.resource_plan.name"])|\(.["oracledb.scheduler.window.name"])"' 2>/dev/null) || ALERT_LABELS_READ=""
+  [ -n "$ALERT_LABELS_READ" ]
+}
 after_detect() {
   local rc=0 d
   LAG_DURING=$(lag_pair)
@@ -254,7 +259,10 @@ after_detect() {
   d=$(($(date +%s) - LOAD_AT))
   LOADED_S=$d
   RATE=$(rate_now "$d") || RATE=""
-  ALERT_LABELS=$(curl -fsS "$VM/api/v1/query" --data-urlencode "query=ALERTS{alertname=\"OracleResourceManagerThrottling\",alertstate=\"firing\",service.instance.id=\"$PRIMARY_SID\",oracledb.container.name=\"$PDB\"}" | jq -r '.data.result[0].metric | "\(.["oracledb.container.name"])|\(.["oracledb.resource_plan.name"])|\(.["oracledb.scheduler.window.name"])"' 2>/dev/null) || ALERT_LABELS=""
+  # the labels are read from the ALERTS series over the last 2 minutes and retried for up to 60 s: a query at "now" right after the
+  # delivery found no series in suite oracle-20261207T001936Z-70e5075 (the same query pinned to that second, read later, had them)
+  wait_until 60 "the alert's labels in VictoriaMetrics" alert_labels_read || true
+  ALERT_LABELS=${ALERT_LABELS_READ:-}
   log "loaded for ${d}s: CPU wait ${RATE:-none} s per second over the container; alert labels container|plan|window '${ALERT_LABELS:-none}'"
   [ "$ALERT_LABELS" = "$PDB|$PLAN|none" ] || { FAILS+=("the alert does not name $PDB, $PLAN and no window: '$ALERT_LABELS'"); rc=1; }
   return "$rc"
