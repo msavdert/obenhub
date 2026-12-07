@@ -533,3 +533,57 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="rm-above", oracledb.container.name="PDB1", severity="warning"}'
             value: 1
+
+  # ADR 0010 tier 2, group 4: the default of OracleTMLockContention (half a second of TM
+  # wait per second) and an override. 0.55 and 0.45 s per second bracket the default;
+  # tm-eq is exactly at it (+7.5 per 15 s step is 150 over 5 minutes, 0.5 s per second)
+  # and must not fire, which pins > against >=.
+  - name: defaults tm lock contention - the limit series absent, 0.55 s per second fires, 0.5 exactly and 0.45 do not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-hi",oracledb.database.unique_name="tm-hi",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+8.25x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-lo",oracledb.database.unique_name="tm-lo",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+6.75x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-eq",oracledb.database.unique_name="tm-eq",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+7.5x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="tm-hi", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id=~"tm-eq|tm-lo", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override tm lock contention - the limit series recorded at 2, 1 s per second is below it and 3 s per second above it
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.tm_wait.limit'
+        values: '2x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-above",oracledb.database.unique_name="tm-above",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+45x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-between",oracledb.database.unique_name="tm-between",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+15x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="tm-above", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="tm-between", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override tm lock contention - a limit of 0 does not make an idle counter fire
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.tm_wait.limit'
+        values: '0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="tm-idle",oracledb.database.unique_name="tm-idle",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '700+0x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

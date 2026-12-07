@@ -284,6 +284,10 @@ SQL_QUERY = {
         "oracledb-dg",
         "sql_query/obenhub-oracledb-dg-account",
     ),
+    ("oracledb-dg", "queries-slow.yaml"): (
+        "oracledb-dg",
+        "sql_query/obenhub-oracledb-dg-slow",
+    ),
     ("oracledb-backup", "queries.yaml"): (
         "oracledb-backup",
         "sql_query/obenhub-oracledb-backup",

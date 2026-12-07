@@ -1,0 +1,96 @@
+# Oracle Data Guard pack, slow tier: the sql_query list of queries whose cost grows
+# with the size of the data dictionary (ADR 0010 tier 2 group 4; the tier 3
+# hygiene inventories join it). Read by its own receiver every 5 minutes
+# (collection_interval 5m, max_open_conn 1; sql_query/primary_slow in
+# lab/oracle/files/otelcol-obs.yaml), never at 15 s, as packs/postgresql/queries-slow.yaml
+# does for PostgreSQL (ADR 0009 decision 5). The sql_query receiver has one
+# collection_interval per receiver, so a slower tier is a second receiver and a second
+# file. Read at contrib v0.166.0 (OTELCOL_VERSION, lab/pgha/versions.sh):
+# receiver/sqlqueryreceiver/config.go has collection_interval (default 60s, through
+# scraperhelper.ControllerConfig) on the receiver only, internal/sqlquery/config.go
+# has no interval field in the Query struct (sql, metrics, logs, tracking_column,
+# tracking_start_value, ignore_null_values), and the receiver README lists
+# collection_interval among the receiver's own fields. There is no per-query interval.
+# The README also lists a receiver-level timeout (default 0s, off) that this lab does not set.
+# Primary only, like queries-primary.yaml: the CDB_* views fail on a mounted standby
+# (the DBA_USERS failure ORA-01219 was read, CDB_* on the standby was not run:
+# unverified). Rules over these series use windows of at least two intervals, 10 m.
+# Names follow the naming contract (ADR 0006).
+#
+# Foreign keys without a supporting index (ADR 0010 tier 2, group 4). A foreign key
+# whose columns are not the leading columns of an index of the child table makes a
+# session that deletes or updates a parent key (or merges into the parent) take a full
+# table lock on the child: "The database acquires a full table lock on the child table
+# when no index exists on the foreign key column of the child table, and a session
+# modifies a primary key in the parent table" (19c Database Concepts, "Locks and
+# Unindexed Foreign Keys", https://docs.oracle.com/en/database/oracle/oracle-database/19/cncpt/data-concurrency-and-consistency.html,
+# read 2026-12-07 by page fetch through a summarising model). Concurrent DML on the
+# child then waits on enq: TM - contention (see OracleTMLockContention).
+# The query counts, per container and owner, the enabled foreign keys that no index of
+# the child table covers. "Covers": an index of the table has the foreign key's columns,
+# in any order, as its first n columns (n = number of columns of the constraint), the
+# same test as the classic script; an index with extra trailing columns counts, an index
+# on a different leading column does not. Foreign keys that are DISABLED take no lock and
+# are left out (ALL_CONSTRAINTS STATUS); constraints of the recycle bin (BIN$) are left out.
+# Expression indexes show a SYS_NC column in DBA_IND_COLUMNS and so never cover a column:
+# a foreign key that only a function-based index covers is counted (conservative,
+# unverified against an Oracle test). The SQL does not look at CDB_INDEXES.STATUS or
+# VISIBILITY: any index of the child table that has the key's columns first counts as
+# covering, an UNUSABLE or INVISIBLE one too. Whether Oracle still takes the full table
+# lock on the child when only such an index exists is unverified (not tested, not read).
+# Oracle-maintained schemas are excluded with CDB_USERS.ORACLE_MAINTAINED = 'N' (19c
+# Database Reference, DBA_USERS): 328 foreign keys per container belong to them on
+# CDB19, none to the lab's own users (obenhub-runs/t2g4/m1.log), and they are not the
+# operator's to fix.
+# Views: CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS, CDB_USERS (19c Database Reference
+# DBA_CONSTRAINTS / ALL_CONSTRAINTS, DBA_CONS_COLUMNS / ALL_CONS_COLUMNS, DBA_IND_COLUMNS /
+# ALL_IND_COLUMNS, DBA_USERS, read 2026-12-07; the CDB_ form holds the DBA_ columns plus
+# CON_ID, the usual convention, shown by the reads below). SYSDG reads them from the
+# root for CON_ID 1 and 3 without a grant (obenhub-runs/t2g4/m1.log), so ADR 0008
+# decision 4 adds none. PDB$SEED (read only, not listed) and a closed PDB are not
+# counted: a container that is not open has no rows in CDB_ views.
+# Cost, measured on CDB19 as SYSDG (idle, 328 FKs per container): 1.1 to 1.4 s per
+# execution whatever the filter (obenhub-runs/t2g4/m4.log), growing with the
+# dictionary: a correlated NOT EXISTS version took 18 to 20 s for 656 candidate foreign
+# keys and was rejected. Hence the 5 m tier.
+# Cardinality: one series per container and owner that has at least one such key
+# (assumption: the application owners, tens at most); an owner with none has no series
+# (the gauge is a count of problems, not an inventory of owners), so a fixed key makes
+# the series stale. The names of tables and constraints are NOT attributes: they are
+# identifiers an operator chose, so the number is unbounded (every key of a large schema),
+# and the runbook gives the SQL that lists them for one owner. The owner name is the
+# user name of the existing oracledb.user.name attribute (ADR 0006: reuse).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      f.owner AS "oracledb.user.name",
+      COUNT(*) AS "unindexed"
+    FROM (
+      SELECT DISTINCT cc.con_id, cc.owner, cc.constraint_name
+      FROM cdb_cons_columns cc
+      JOIN cdb_constraints k ON k.con_id = cc.con_id AND k.owner = cc.owner AND k.constraint_name = cc.constraint_name
+      WHERE k.constraint_type = 'R' AND k.status = 'ENABLED' AND k.table_name NOT LIKE 'BIN$%'
+    ) f
+    JOIN cdb_users u ON u.con_id = f.con_id AND u.username = f.owner AND u.oracle_maintained = 'N'
+    JOIN v$containers c ON c.con_id = f.con_id
+    CROSS JOIN v$database d
+    WHERE (f.con_id, f.owner, f.constraint_name) NOT IN (
+      SELECT m.con_id, m.owner, m.constraint_name
+      FROM (
+        SELECT cc.con_id, cc.owner, cc.constraint_name, ic.index_owner, ic.index_name,
+          COUNT(*) AS hit, MAX(cc.n) AS n
+        FROM (
+          SELECT x.con_id, x.owner, x.constraint_name, x.table_name, x.column_name,
+            COUNT(*) OVER (PARTITION BY x.con_id, x.owner, x.constraint_name) AS n
+          FROM cdb_cons_columns x
+        ) cc
+        JOIN cdb_ind_columns ic ON ic.con_id = cc.con_id AND ic.table_owner = cc.owner AND ic.table_name = cc.table_name
+          AND ic.column_name = cc.column_name AND ic.column_position <= cc.n
+        GROUP BY cc.con_id, cc.owner, cc.constraint_name, ic.index_owner, ic.index_name
+      ) m
+      WHERE m.hit = m.n
+    )
+    GROUP BY d.db_unique_name, c.name, f.owner
+  metrics:
+    - {metric_name: oracledb.foreign_key.unindexed.count, value_column: unindexed, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{constraint}", description: "Enabled foreign keys of an owner whose columns are not the leading columns of any index of the child table, per container and owner, Oracle-maintained schemas left out (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS); no series for an owner with none; collected every 5 minutes"}

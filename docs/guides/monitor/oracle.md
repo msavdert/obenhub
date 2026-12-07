@@ -99,7 +99,7 @@ non-zero exit status before any change (shown on a Free container).
 Do you need the second user on a database with no standby? Yes. The heartbeat,
 role and open mode, protection level, fast-start failover state and RMAN queries
 of the packs run through it (`packs/oracledb-dg/queries.yaml`, `queries-primary.yaml`,
-`packs/oracledb-backup/queries.yaml`), and the account queries read
+`queries-slow.yaml`, `packs/oracledb-backup/queries.yaml`), and the account queries read
 `DBA_USERS` and `CDB_USERS` through it (the state of `C##OBENHUB_*`, so that an
 expired `C##OBENHUB_MON` is seen even while the receivers' pooled sessions
 live, the password expiry of every account Oracle does not maintain and the

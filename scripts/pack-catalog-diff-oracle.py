@@ -3,7 +3,7 @@
 
 usage: pack-catalog-diff-oracle.py <old-SID> <new-SID>     (for example CDB19B CDB19, or CDB19 CDB26)
 
-Taken from the SQL of packs/oracledb-dg/queries.yaml, queries-primary.yaml and
+Taken from the SQL of packs/oracledb-dg/queries.yaml, queries-primary.yaml, queries-slow.yaml and
 packs/oracledb-backup/queries.yaml, outside string literals and quoted
 aliases: every identifier is looked up as a public synonym of a SYS object (V$
 and GV$ names resolve to SYS.V_$ and SYS.GV_$ views, DBA_ names to SYS views) in

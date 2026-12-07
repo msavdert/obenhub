@@ -3,7 +3,7 @@
 
 usage: test-pack-sql-oracle.py [SID ...]     (default: CDB19 CDB19B CDB26)
 
-The queries of packs/oracledb-dg/queries.yaml, queries-primary.yaml and
+The queries of packs/oracledb-dg/queries.yaml, queries-primary.yaml, queries-slow.yaml and
 packs/oracledb-backup/queries.yaml, each wrapped as
 `SELECT COUNT(*), COUNT("<column>"), ... FROM (<query>)` so that no row is
 printed, and every value_column and attribute_column of its metrics must be a

@@ -15,6 +15,8 @@ and status of every non-Oracle-maintained account in every open container from `
 diagnostic incidents from `V$DIAG_INCIDENT`, which a mounted standby does not serve; the top 10 clients by session count from `V$SESSION`, suspended resumable statements per container from `CDB_RESUMABLE`, the top 10 temporary-space consumers from `V$TEMPSEG_USAGE`, the oldest open transaction and the longest active call per container from `V$TRANSACTION` and `V$SESSION`, and the redo log switch rate and the archived non-current redo log groups per thread from `V$LOG_HISTORY`, `V$THREAD` and `V$LOG`). One receiver that connects to the primary only reads
 it (`sql_query/primary_account`, `lab/oracle/files/otelcol-obs.yaml`).
 
+`queries-slow.yaml` holds the queries whose cost grows with the data dictionary, read by their own receiver every 5 minutes on one connection (`sql_query/primary_slow`; the sql_query receiver has one interval per receiver and no per-query interval: `receiver/sqlqueryreceiver/config.go` and `internal/sqlquery/config.go` at contrib v0.166.0, see the header of `queries-slow.yaml`). It holds `oracledb.foreign_key.unindexed.count` (ADR 0010 tier 2, group 4): per container and owner the number of enabled foreign keys whose columns are not the leading columns of any index of the child table, Oracle-maintained schemas left out, from `CDB_CONSTRAINTS`, `CDB_CONS_COLUMNS`, `CDB_IND_COLUMNS` and `CDB_USERS` (no grant: `SYSDG` reads them; 1.1 to 1.4 s per run on CDB19, whatever the filter). It is shown on the dashboard and in the runbook and has no alert: an unindexed key is a design finding, not an incident. `OracleTMLockContention` reads `oracledb.wait_event.time` for `enq: TM - contention` (the group 1 query, instance-wide, no second query for the counter; `V$SYSTEM_EVENT` credited the time of waits that were still running in the lab trial of 2026-12-07: 1225.9 s and 3 `TOTAL_WAITS` at the alert with three sessions still waiting, one run, other events not measured; the rule uses the time only) and fires above 0.5 s per second over 5 minutes, with a hold of 5 minutes, unless the lab sets `obenhub.oracledb.tm_wait.limit`.
+
 ## Oracle version
 
 Tested through the Collector on 19.33 only (the `CDB19` pair, 2026-11-13). The
@@ -113,7 +115,7 @@ Resource Manager (ADR 0010 tier 2, group 3), from `queries-primary.yaml`: `oracl
 
 The rules assume the `sql_query` receivers at 15 s (`lab/oracle/files/otelcol-obs.yaml`):
 the `[30s]` latest-value windows and the `[45s:15s]` subquery hold at least
-two collections. Two sources are slower and have their own windows:
+two collections. Three sources are slower and have their own windows (the third, `queries-slow.yaml` every 5 minutes, is read through `[10m]` by the dashboard and has no rule):
 the `oracledb` receiver (`OracleProcessesSaturation`, `OracleResourceLimitSaturation`, `OracleTablespaceUsageHigh`)
 runs at 30 s and reads `[90s:30s]`, three collections; the RMAN backup
 queries run at 60 s and are read as instant values

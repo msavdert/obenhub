@@ -41,6 +41,15 @@ receivers:
     datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-primary.yaml}
+  # Slow tier (queries-slow.yaml, ADR 0010 tier 2 group 4): queries whose cost
+  # grows with the data dictionary, every 5 minutes on one connection. Primary
+  # only, like the account receiver.
+  sql_query/obenhub-oracledb-dg-slow:
+    driver: oracle
+    max_open_conn: 1
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
+    collection_interval: 5m
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-slow.yaml}
   # tcpcheck.status is 1 when the connect succeeded, else 0; the dialer timeout
   # stays under the interval. A connect only, no login, no pool.
   tcp_check/obenhub-oracledb-dg:
@@ -146,7 +155,7 @@ processors:
 service:
   pipelines:
     metrics/obenhub-oracledb-dg:
-      receivers: [oracledb/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg-account, tcp_check/obenhub-oracledb-dg]
+      receivers: [oracledb/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg-account, sql_query/obenhub-oracledb-dg-slow, tcp_check/obenhub-oracledb-dg]
       processors: [memory_limiter/obenhub, resource/obenhub-oracledb-dg, batch/obenhub]
       exporters: [otlp_http/obenhub]
     logs/obenhub-oracledb-dg-alert:
