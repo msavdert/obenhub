@@ -1394,9 +1394,10 @@
             "stacking": {
               "mode": "normal",
               "group": "A"
-            }
+            },
+            "axisLabel": "s waited per s"
           },
-          "unit": "s",
+          "unit": "short",
           "min": 0
         },
         "overrides": []
@@ -1444,9 +1445,10 @@
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 10,
-            "showPoints": "never"
+            "showPoints": "never",
+            "axisLabel": "s waited per s"
           },
-          "unit": "s",
+          "unit": "short",
           "min": 0
         },
         "overrides": []
@@ -1658,9 +1660,111 @@
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "s waited per s"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "title": "TM enqueue wait (table locks)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 113,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (rate(oracledb.wait_event.time{oracledb.wait.event=\"enq: TM - contention\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "description": "Seconds of enq: TM - contention per second, that is the average number of sessions waiting for a table lock (rate of V$SYSTEM_EVENT TIME_WAITED_MICRO, instance-wide). Measured once in the lab trial (2026-12-07): the time of waits that were still running was already in V$SYSTEM_EVENT (1225.9 s for 3 waits at the alert), so a lock held for a long time shows as a steady rate. OracleTMLockContention fires above 0.5 over 5 minutes. No series until the event has occurred and waited 1 s in total.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "s waited per s"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "title": "Foreign keys without an index, per container and owner",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 113,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.foreign_key.unindexed.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        }
+      ],
+      "description": "Enabled foreign keys whose columns are not the leading columns of any index of the child table (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS, collected every 5 minutes, Oracle-maintained schemas left out). Such a key makes a delete or update of a parent key lock the whole child table, the usual cause of TM contention. No series for an owner with none. A finding, not an alert: the runbook has the query that lists the keys of one owner.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
             "showPoints": "never"
           },
-          "unit": "s",
+          "unit": "short",
           "min": 0
         },
         "overrides": []
@@ -1685,7 +1789,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 113,
+        "y": 121,
         "w": 24,
         "h": 9
       },

@@ -6549,3 +6549,91 @@ tests:
       - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
         eval_time: 25m
         exp_samples: []
+
+  # --- TM enqueue contention (ADR 0010 tier 2, group 4).
+  # oracledb.wait_event.time is cumulative seconds at 15 s collection: +30 per step is
+  # 2 s of waiting per second (about two sessions waiting all the time); the limit 0.5
+  # is +7.5 per step (thresholds.yml pins the edge).
+
+  - name: "TM contention: 2 s of enq: TM - contention per second fires warning after the 5 minute hold; an idle counter, another event of the same class, a burst shorter than the hold and an absent series do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="IDLE",oracledb.database.unique_name="IDLE",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '5000+0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER",oracledb.database.unique_name="OTHER",oracledb.wait.event="enq: TX - row lock contention",oracledb.wait.class="Application"}'
+        values: '0+30x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+30x16 480+0x184'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOTM",oracledb.database.unique_name="NOTM",oracledb.wait.event="log file sync",oracledb.wait.class="Commit"}'
+        values: '0+30x200'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleTMLockContention
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleTMLockContention
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Sessions of Oracle instance CDB19 wait for table locks: 2 s of TM enqueue wait per second'
+              description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletmlockcontention
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id=~"IDLE|OTHER|BURST|NOTM", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      # The rate crosses 0.5 s/s at about 1.5 minutes (increase over the 5 m window); pending
+      # lasts the 5 minute hold, so firing begins between 6 and 7 minutes. Pins for: 5m.
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 7m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "TM contention: a counter that restarts from 0 inside the 5 minute window (instance restart) while the waiting goes on keeps firing"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+30x40 0+30x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate="firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "TM contention: the alert resolves when the waiting stops"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="enq: TM - contention",oracledb.wait.class="Application"}'
+        values: '0+30x60 1800+0x140'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTMLockContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTMLockContention", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []

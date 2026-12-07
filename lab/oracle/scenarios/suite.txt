@@ -24,4 +24,5 @@ redo-switch-storm
 private-memory-exhausted
 slow-redo-and-reads
 resource-manager-throttling
+tm-lock-unindexed-fk
 control

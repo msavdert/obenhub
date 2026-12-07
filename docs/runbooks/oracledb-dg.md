@@ -701,3 +701,52 @@ Do not: set `RESOURCE_MANAGER_PLAN` of the root or a PDB to empty or to `ORA$INT
 Seen in the lab:
 
 - oracle: `resource-manager-throttling` (suite `oracle-20261207T053106Z-2badb76`; the earlier trial of 2026-12-06 passed on its second attempt, the first failed in its revert on ORA-29368, fixed): a PDB19-only plan `LAB_RM_PLAN` (`LAB_RM_GROUP` `utilization_limit` 10, `OTHER_GROUPS` 50) set with `SCOPE = MEMORY`, three sessions mapped by module in 15 s CPU calls: the group's `CPU_WAIT_TIME` was 53.0 s 45 s after the plan was enabled, the container averaged 1.03 s of CPU wait per second over 491 s (in the trial the sessions used about 1.4 CPUs of 4; the 10 % cap was not seen, and the 1.5 CPU OS quota of the burner unit is close to that figure, so whether Resource Manager or the OS quota limited them is unverified; `cpu_count` is 4 in the root and in PDB19), the alert was delivered 487.5 s after the start with plan `LAB_RM_PLAN` and window `none` named, resolved 68.5 s after the revert started. The root's current plan went `ORA$INTERNAL_CDB_PLAN` to `DEFAULT_CDB_PLAN` while the PDB plan was on and back after, its parameter stayed empty; lag 0 s. Before the trial `SUNDAY_WINDOW` had enabled `DEFAULT_MAINTENANCE_PLAN` in the root and PDB19 after an instance restart at 14:44 (the series showed it with the window name; nothing was throttled, `ORA$AUTOTASK` waited 0 ms); the window was closed with `DBMS_SCHEDULER.CLOSE_WINDOW` in the root and in PDB19 to get a baseline, which ends its maintenance plan until the next window. The burner unit's `ExecStopPost` safety net (plan set back when the shell dies) was not exercised in the suite or in any trial. The suite run started with no window open (`window_closed` null), so the automatic close is evidenced only by a trial run on 2026-12-06 23:40Z (before the per-container guard of the pre-flight was added; worktree, no suite) with `SUNDAY_WINDOW` opened by hand in the root and in PDB19 beforehand: the scenario closed both (`window_closed` `root:SUNDAY_WINDOW,PDB19:SUNDAY_WINDOW`), the container averaged 1.03 s of CPU wait per second over 488 s, the alert was delivered 493.3 s after the injection and resolved 69.7 s after the revert started.
+
+## OracleTMLockContention
+
+Sessions of the instance spent, over the last 5 minutes, more than half a second per second (unless the lab sets `obenhub.oracledb.tm_wait.limit`) waiting on `enq: TM - contention`, with a hold of 5 minutes: on average at least one session in two is waiting for a table lock all the time. A TM enqueue is a lock on a table (`V$EVENT_NAME`, wait class Application: 19c Database Reference, [V$EVENT_NAME](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-EVENT_NAME.html), read on the lab's CDB19; the counter itself is [V$SYSTEM_EVENT](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-SYSTEM_EVENT.html)). The usual cause is a foreign key without an index on the child table: "The database acquires a full table lock on the child table when no index exists on the foreign key column of the child table, and a session modifies a primary key in the parent table (for example, deletes a row or modifies primary key attributes) or merges rows into the parent table" (19c Database Concepts, "Locks and Unindexed Foreign Keys", read 2026-12-07 through a page fetch; the page names no lock mode). Other causes: DDL against a table that has uncommitted DML, `LOCK TABLE`, and bitmap indexes (assumptions from general Oracle knowledge, not read for this page). The series is instance-wide (`V$SYSTEM_EVENT` has `CON_ID` 0), so the alert names the instance, not the container.
+
+The inventory is the metric `oracledb.foreign_key.unindexed.count` and the panel "Foreign keys without an index, per container and owner": enabled foreign keys whose columns are not the first columns of any index of the child table, per container and owner, Oracle-maintained schemas left out, read every 5 minutes (`queries-slow.yaml`). A count above 0 for the owner whose tables are blocked is the finding; it is not an alert of its own, because an unindexed foreign key whose parent key is never changed is harmless ("The only exception is when the matching unique or primary key is never updated or deleted", same page) and a permanent count would be a permanent alert.
+
+Look first: who waits, on which table, and who holds it; then which keys of that owner have no index.
+
+```sql
+SELECT s.sid, s.con_id, s.blocking_session, s.event, BITAND(s.p1, 65535) AS mode_requested, s.p2 AS object_id, ROUND(s.wait_time_micro / 1000000) AS waited_s
+FROM v$session s WHERE s.event = 'enq: TM - contention';
+SELECT owner, object_name FROM cdb_objects WHERE con_id = :con_id AND object_id = :object_id;
+```
+
+(Columns of `V$SESSION`: 19c Database Reference, [V$SESSION](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-SESSION.html); `CDB_OBJECTS` is the `CDB_` form of [DBA_OBJECTS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_OBJECTS.html), the same columns plus `CON_ID` by the usual convention, not stated on that page. `P1` of an enqueue wait holds the lock type in the high bytes and the requested mode in the low two bytes, `P2` the object id: the lab trial read mode 4 and the child table's object id this way; the encoding is from general Oracle knowledge, unverified in a manual.) The keys without an index of one owner, in the container of the table (the test of the inventory, listing the keys instead of counting them):
+
+```sql
+SELECT f.owner, f.table_name, f.constraint_name
+FROM (
+  SELECT k.owner, k.table_name, k.constraint_name
+  FROM dba_constraints k
+  WHERE k.constraint_type = 'R' AND k.status = 'ENABLED' AND k.owner = :owner AND k.table_name NOT LIKE 'BIN$%'
+) f
+WHERE (f.owner, f.constraint_name) NOT IN (
+  SELECT m.owner, m.constraint_name
+  FROM (
+    SELECT cc.owner, cc.constraint_name, ic.index_owner, ic.index_name, COUNT(*) AS hit, MAX(cc.n) AS n
+    FROM (
+      SELECT x.owner, x.constraint_name, x.table_name, x.column_name,
+             COUNT(*) OVER (PARTITION BY x.owner, x.constraint_name) AS n
+      FROM dba_cons_columns x WHERE x.owner = :owner
+    ) cc
+    JOIN dba_ind_columns ic ON ic.table_owner = cc.owner AND ic.table_name = cc.table_name
+         AND ic.column_name = cc.column_name AND ic.column_position <= cc.n
+    GROUP BY cc.owner, cc.constraint_name, ic.index_owner, ic.index_name
+  ) m
+  WHERE m.hit = m.n
+)
+ORDER BY f.table_name, f.constraint_name;
+```
+
+This list form gave 43 rows for `SYS` and 8 for `SYSTEM` in the root of the lab's CDB19 as `SYSDG` (2 s each), the same counts as a second, correlated formulation of the test and as the inventory query's per-owner counts with the Oracle-maintained filter off (`obenhub-runs/t2g4/m2.log`, `m7.log`); it reads the `DBA_` views of the container you are connected to ([DBA_CONSTRAINTS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_CONSTRAINTS.html), [DBA_CONS_COLUMNS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_CONS_COLUMNS.html), [DBA_IND_COLUMNS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_IND_COLUMNS.html), 19c Database Reference). The decision whether to add an index is the application owner's: an index costs space and DML time on the child, and a key whose parent is never changed does not need one.
+
+Do not: kill a session before you know whose it is. The blocker is the session with the open transaction on the child table, and `OracleLongTransaction` and `OracleBlockedSessions` name the same session. An index created during the incident is a change to the application's schema (assumption, not tested: building it can itself wait for the open transactions on the table).
+
+Seen in the lab:
+
+- oracle: `tm-lock-unindexed-fk` (trial run 2026-12-07 from a worktree, no suite, not in runs.jsonl): in `PDB19` the owner `LAB_TM_OWNER` (no authentication) with a parent table of 10 rows and a child table of 3 rows joined by a foreign key without an index; one session updated a child row and kept the transaction open, three sessions deleted parent rows that have no child and waited on `enq: TM - contention`, requested mode 4 on the child table's object id (read from `V$SESSION`, P1 and P2). `V$SYSTEM_EVENT` showed 3 waits and 1225.9 s at the alert and 3 waits and 1319 s 450 s into the run, with the three sessions still waiting: the time of waits that were still running was already credited (one run, other events not measured; the 19c page for the view says nothing on it). The alert was delivered 416.5 s after the start and resolved 309.9 s after the revert started (the 5 minute window). The inventory series for `LAB_TM_OWNER` in `PDB19` read 1, first sample 249 s after the tables were created (the 5 minute receiver), and no other owner had a series. The same load also fired `OracleBlockedSessions` (132 s after the start), `OracleLongTransaction` (147 s) and `OracleLongActiveCall` (162 s), which the scenario allows: they are the same session pair seen from other signals. Lag 0 s before, during and after, no collector error.

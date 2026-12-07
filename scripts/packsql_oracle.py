@@ -23,6 +23,7 @@ PAIR_EXAMPLE = REPO / "lab/oracle/pair.example.sh"
 PACK_FILES = [
     REPO / "packs/oracledb-dg/queries.yaml",
     REPO / "packs/oracledb-dg/queries-primary.yaml",
+    REPO / "packs/oracledb-dg/queries-slow.yaml",
     REPO / "packs/oracledb-backup/queries.yaml",
 ]
 DEFAULT_SIDS = ["CDB19", "CDB19B", "CDB26"]

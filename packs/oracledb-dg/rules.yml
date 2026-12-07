@@ -26,6 +26,7 @@
 # unit obenhub.oracledb.commit_latency.limit 1
 # unit obenhub.oracledb.single_block_read_latency.limit s
 # unit obenhub.oracledb.resource_manager_wait.limit 1
+# unit obenhub.oracledb.tm_wait.limit 1
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1468,3 +1469,43 @@ groups:
           summary: 'Resource Manager holds back sessions of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}: {{ $value | humanize }} s of CPU wait per second under plan {{ (index $labels "oracledb.resource_plan.name") }}'
           description: "Sessions of {{ (index $labels \"oracledb.container.name\") }} spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan {{ (index $labels \"oracledb.resource_plan.name\") }}, enabled by the scheduler window {{ (index $labels \"oracledb.scheduler.window.name\") }} (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling
+
+      # ADR 0010 tier 2, group 4: sustained TM enqueue contention. The counter is
+      # oracledb.wait_event.time{oracledb.wait.event="enq: TM - contention"}
+      # (queries-primary.yaml, V$SYSTEM_EVENT TIME_WAITED_MICRO in seconds, instance-wide:
+      # CON_ID is 0 on every row of the view, so the alert is per instance, not per
+      # container). No second query reads the same counter (decision of group 4). The
+      # increase over 5 minutes divided by 300 is seconds of TM waiting per second, the
+      # average number of sessions waiting for a table lock. The default limit is 0.5, half
+      # a session on average for the whole window (a project choice, assumption: no Oracle
+      # figure exists for it; the lab trial of group 4 gives one run). Gate: an idle system
+      # has a flat counter, an increase of 0, which is not above any limit including an
+      # override of 0; a database that never waited on a TM enqueue has no series
+      # (V$SYSTEM_EVENT lists only events that have occurred) and cannot fire. increase()
+      # absorbs the counter reset of an instance restart, and the first sample of a new
+      # series is not an increase (up to 1 s of history below the 1 s floor of the series,
+      # irrelevant at a limit of 150 s in 5 minutes). Measured once (lab trial of group 4,
+      # 2026-12-07, one run, other events not measured): V$SYSTEM_EVENT credited the time of
+      # waits that were still running, 1225.9 s of TIME_WAITED_MICRO and 3 TOTAL_WAITS at the
+      # alert with three sessions still waiting, so a session blocked for longer than the
+      # window shows in the rate. Another cause than an unindexed foreign key is possible (DDL against a table
+      # under DML, LOCK TABLE, bitmap indexes): the description points to the inventory
+      # oracledb.foreign_key.unindexed.count for the common one (19c Database Concepts,
+      # "Locks and Unindexed Foreign Keys") and to OracleBlockedSessions, which names the
+      # waiter and the table (V$SESSION, wait class Application). The inventory has no rule
+      # of its own: an unindexed key is a design finding, not an incident, and a count
+      # that is not 0 for years is a permanent alert (the hygiene items of tier 3 own that
+      # decision); the dashboard shows it. Overridable through
+      # obenhub.oracledb.tm_wait.limit (seconds per second). Scenario: tm-lock-unindexed-fk
+      # (lab/oracle).
+      - alert: OracleTMLockContention
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="enq: TM - contention"}[5m])) / 300
+            > on() group_left() (obenhub.oracledb.tm_wait.limit or on() vector(0.5))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for table locks: {{ $value | humanize }} s of TM enqueue wait per second'
+          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletmlockcontention

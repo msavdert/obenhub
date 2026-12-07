@@ -25,6 +25,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleCommitLatencyHigh | `obenhub.oracledb.commit_latency.limit` |  | 0.5 | `1` | above the limit |
 | OracleSingleBlockReadSlow | `obenhub.oracledb.single_block_read_latency.limit` |  | 0.01 | `s` | above the limit |
 | OracleResourceManagerThrottling | `obenhub.oracledb.resource_manager_wait.limit` |  | 0.5 | `1` | above the limit |
+| OracleTMLockContention | `obenhub.oracledb.tm_wait.limit` |  | 0.5 | `1` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -647,6 +648,17 @@ WITH (
 (hot * on (service.instance.id, obenhub.cluster.name, oracledb.container.name) group_left (oracledb.resource_plan.name, oracledb.scheduler.window.name) plan)
   or
 (hot unless on (service.instance.id, obenhub.cluster.name, oracledb.container.name) plan)
+```
+
+## OracleTMLockContention
+
+Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table.
+
+**warning**, for 5m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event="enq: TM - contention"}[5m])) / 300
+  > on() group_left() (obenhub.oracledb.tm_wait.limit or on() vector(0.5))
 ```
 
 ## OracleInternalError
