@@ -671,3 +671,79 @@ tests:
       - expr: ALERTS{alertname=~"OracleCursorMutexContention|OracleHighCursorVersionCount", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
+
+  - name: defaults sequence contention - the limit series absent, 0.55 and 0.505 s per second fire, 0.5 exactly, 0.45 and two events adding up to exactly 0.5 do not, two adding up to 0.507 do
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sq-hi",oracledb.database.unique_name="sq-hi",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+8.25x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sq-lo",oracledb.database.unique_name="sq-lo",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+6.75x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sq-eq",oracledb.database.unique_name="sq-eq",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+7.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sq-just",oracledb.database.unique_name="sq-just",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+7.575x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rc-hi",oracledb.database.unique_name="rc-hi",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+8.25x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rc-eq",oracledb.database.unique_name="rc-eq",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+7.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sum-eq",oracledb.database.unique_name="sum-eq",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+3.75x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sum-eq",oracledb.database.unique_name="sum-eq",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+3.75x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sum-just",oracledb.database.unique_name="sum-just",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+3.8x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="sum-just",oracledb.database.unique_name="sum-just",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+3.8x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSequenceContention", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSequenceContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="rc-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSequenceContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="sq-hi", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSequenceContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="sq-just", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSequenceContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="sum-just", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSequenceContention", service.instance.id=~"sq-lo|sq-eq|rc-eq|sum-eq", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override sequence contention - the limit series recorded at 2, 3 s per second is above it, 1 s per second between the default and the override
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.sequence_wait.limit'
+        values: '2x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-above",oracledb.database.unique_name="seq-above",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+22.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-above",oracledb.database.unique_name="seq-above",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+22.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-between",oracledb.database.unique_name="seq-between",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '0+7.5x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-between",oracledb.database.unique_name="seq-between",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '0+7.5x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSequenceContention", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSequenceContention", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="seq-above", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSequenceContention", service.instance.id="seq-between", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override sequence contention - a limit of 0 does not make an idle counter fire
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.sequence_wait.limit'
+        values: '0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-idle",oracledb.database.unique_name="seq-idle",oracledb.wait.event="enq: SQ - contention",oracledb.wait.class="Configuration"}'
+        values: '700+0x200'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="seq-idle",oracledb.database.unique_name="seq-idle",oracledb.wait.event="row cache lock",oracledb.wait.class="Concurrency"}'
+        values: '700+0x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSequenceContention", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

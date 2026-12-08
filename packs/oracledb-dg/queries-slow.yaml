@@ -1,5 +1,5 @@
 # Oracle Data Guard pack, slow tier: the sql_query list of queries whose cost grows
-# with the size of the data dictionary (ADR 0010 tier 2 groups 4 and 5; the tier 3
+# with the size of the data dictionary (ADR 0010 tier 2 groups 4, 5 and 6; the tier 3
 # hygiene inventories join it). Read by its own receiver every 5 minutes
 # (collection_interval 5m, max_open_conn 1; sql_query/primary_slow in
 # lab/oracle/files/otelcol-obs.yaml), never at 15 s, as packs/postgresql/queries-slow.yaml
@@ -128,3 +128,51 @@
     GROUP BY d.db_unique_name, c.name
   metrics:
     - {metric_name: oracledb.sql.max_version_count, value_column: max_versions, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{version}", description: "Highest number of child cursors (VERSION_COUNT in V$SQLAREA) of any statement in the container, 0 when it has none, PDB$SEED and containers that are not open left out; collected every 5 minutes"}
+
+# Sequences with no cache or a small cache (ADR 0010 tier 2, group 6). CACHE_SIZE of
+# DBA_SEQUENCES / ALL_SEQUENCES is the "Number of sequence numbers to cache" (19c Database
+# Reference, ALL_SEQUENCES, https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_SEQUENCES.html,
+# read 2026-12-08 by page fetch through a summarising model, which also gave that the
+# DBA_SEQUENCES page lists no columns of its own and mentions no CDB_ form); 0 is NOCACHE. The
+# default of CREATE SEQUENCE is 20: "If you omit both CACHE and NOCACHE, then the database
+# caches 20 sequence numbers by default" (19c SQL Language Reference, CREATE SEQUENCE,
+# same read), so "small" here is a cache of 1 to 19, below the default (a project choice,
+# assumption: no Oracle figure for it). The query returns, per open container, two counts:
+# sequences with CACHE_SIZE 0 and with CACHE_SIZE from 1 to 19; 0 and 0 for a container with
+# none, so the gauges exist and fall back to 0 (a left join from V$CONTAINERS). The names of
+# owners and sequences are NOT attributes: both are chosen by the operator and unbounded
+# (ADR 0009), the runbook gives the SQL that lists them. Oracle-maintained schemas are left out with CDB_USERS.ORACLE_MAINTAINED = 'N'
+# as in the foreign key query. A NOCACHE sequence can be a deliberate choice (the cost is
+# the contention OracleSequenceContention reads), so the count is an inventory, not an alert.
+# Upstream first (ADR 0001): receiver/oracledbreceiver/metadata.yaml at contrib v0.166.0 has no
+# sequence metric (grep of the file at that tag, obenhub-runs/t2g6/oracledb-metadata-v0.166.0.yaml), so
+# the inventory is a sql_query. Pages (19c Database Reference, read 2026-12-08): DBA_SEQUENCES
+# (columns are those of ALL_SEQUENCES), DBA_USERS (ORACLE_MAINTAINED), V$ROWCACHE (CACHE#,
+# PARAMETER) and V$EVENT_NAME (PARAMETER1) for the runbook. CDB_SEQUENCES is the CDB_ form of
+# DBA_SEQUENCES (usual convention, not stated on the page: CON_ID is a column of it, read on CDB19). SYSDG reads it from the root for CON_ID 1 and 3 without
+# a grant (obenhub-runs/t2g6/phase1.log), so ADR 0008 decision 4 adds none. Oracle-maintained
+# owners hold 126 sequences in CDB$ROOT and 126 in PDB19 on the lab's CDB19 (99 NOCACHE, 27 with a
+# cache of 1 to 19 in each), the lab's own users none: the filter matters, an unfiltered count would
+# read 99 on a quiet database. Cost, measured on CDB19 as SYSDG: 0.00 to 0.06 s per execution, three
+# runs (phase1.log); CDB_SEQUENCES grows with the number of sequences and a database with many
+# thousands of them was not measured (unverified). The count changes only when a sequence is
+# created, altered or dropped, so it is read every 5 minutes with the slow tier and not at 15 s,
+# although it is cheap here: the CDB_ views scan the dictionary of every open container.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(SUM(CASE WHEN s.cache_size = 0 THEN 1 ELSE 0 END), 0) AS "nocache",
+      NVL(SUM(CASE WHEN s.cache_size > 0 AND s.cache_size < 20 THEN 1 ELSE 0 END), 0) AS "small_cache"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT q.con_id, q.cache_size
+      FROM cdb_sequences q
+      JOIN cdb_users u ON u.con_id = q.con_id AND u.username = q.sequence_owner AND u.oracle_maintained = 'N'
+    ) s ON s.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+    GROUP BY d.db_unique_name, c.name
+  metrics:
+    - {metric_name: oracledb.sequence.nocache.count, value_column: nocache, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{sequence}", description: "Sequences with CACHE_SIZE 0 (NOCACHE) per open container, Oracle-maintained schemas left out (CDB_SEQUENCES, CDB_USERS), 0 when none; collected every 5 minutes"}
+    - {metric_name: oracledb.sequence.small_cache.count, value_column: small_cache, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{sequence}", description: "Sequences with CACHE_SIZE from 1 to 19, below the CREATE SEQUENCE default of 20, per open container, Oracle-maintained schemas left out (CDB_SEQUENCES, CDB_USERS), 0 when none; collected every 5 minutes"}

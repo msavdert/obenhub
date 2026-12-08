@@ -28,6 +28,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleTMLockContention | `obenhub.oracledb.tm_wait.limit` |  | 0.5 | `1` | above the limit |
 | OracleCursorMutexContention | `obenhub.oracledb.cursor_mutex_wait.limit` |  | 0.5 | `1` | above the limit |
 | OracleHighCursorVersionCount | `obenhub.oracledb.sql_version_count.limit` |  | 100 | `{version}` | above the limit |
+| OracleSequenceContention | `obenhub.oracledb.sequence_wait.limit` |  | 0.5 | `1` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -683,6 +684,17 @@ The statement with the most child cursors in {{ (index $labels \"oracledb.contai
 ```text
 max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.sql.max_version_count[10m]))
   > on() group_left() (obenhub.oracledb.sql_version_count.limit or on() vector(100))
+```
+
+## OracleSequenceContention
+
+Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.sequence_wait.limit) on row cache lock and enq: SQ - contention together over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). row cache lock is a wait for a data dictionary lock (19c Database Reference, Descriptions of Wait Events), so first read the cache id of the waiting sessions (V$SESSION P1): 13 is dc_sequences in V$ROWCACHE on the lab's CDB19, which the lab run showed for three sessions calling NEXTVAL of one NOCACHE sequence (a small cache and the meaning of other ids were not measured). In the lab only row cache lock appeared, with about 1.9 s per second from those three sessions; enq: SQ - contention did not occur. Open the dashboard panel of sequences without a cache (oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count, per container) and the runbook for the waiting sessions and the sequences.
+
+**warning**, for 5m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event=~"row cache lock|enq: SQ - contention"}[5m])) / 300
+  > on() group_left() (obenhub.oracledb.sequence_wait.limit or on() vector(0.5))
 ```
 
 ## OracleInternalError

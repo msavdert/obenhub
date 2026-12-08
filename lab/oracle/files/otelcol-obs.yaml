@@ -13,8 +13,9 @@
 #   sql_query/primary_slow
 #                       oracledb-dg pack, queries-slow.yaml every 5 minutes
 #                       (foreign keys without an index from the CDB_ views, the
-#                       highest version count of a statement from V$SQLAREA;
-#                       ADR 0010 tier 2), primary only
+#                       highest version count of a statement from V$SQLAREA,
+#                       sequences with no or a small cache from the CDB_
+#                       views; ADR 0010 tier 2), primary only
 #   sql_query/primary_backup, sql_query/standby_backup
 #                       oracledb-backup pack (RMAN job state), same two
 #                       connections; the queries return rows on the primary

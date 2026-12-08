@@ -29,6 +29,7 @@
 # unit obenhub.oracledb.tm_wait.limit 1
 # unit obenhub.oracledb.cursor_mutex_wait.limit 1
 # unit obenhub.oracledb.sql_version_count.limit {version}
+# unit obenhub.oracledb.sequence_wait.limit 1
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1577,3 +1578,47 @@ groups:
           summary: 'A statement in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} versions in the shared pool'
           description: "The statement with the most child cursors in {{ (index $labels \"oracledb.container.name\") }} has more than 100 versions (unless the lab sets obenhub.oracledb.sql_version_count.limit), read from V$SQLAREA VERSION_COUNT every 5 minutes, for 10 minutes. VERSION_COUNT is the number of child cursors present in the cache under the parent (19c Database Reference, V$SQLAREA). The reasons are the columns that are Y in V$SQL_SHARED_CURSOR for that SQL_ID; the runbook has the queries."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclehighcursorversioncount
+
+      # ADR 0010 tier 2, group 6 (sequences without cache under load): sustained wait on
+      # row cache lock and enq: SQ - contention, summed. The counter is
+      # oracledb.wait_event.time (queries-primary.yaml, V$SYSTEM_EVENT, instance-wide, no second
+      # query, no new series to keep alive), the same shape as OracleTMLockContention: the
+      # increase over 5 minutes divided by 300 is seconds of waiting per second, the average
+      # number of sessions waiting. Measured in the lab on CDB19 (19.33, obenhub-runs/t2g6/
+      # trial1.log, one manual run of 150 s: three sessions calling NEXTVAL of one NOCACHE
+      # sequence in a loop, 302195 calls): row cache lock +296.7 s (about 1.9 s/s, every waiting
+      # session on cache id 13, which V$ROWCACHE names dc_sequences), row cache mutex +95.9 s
+      # (0.6 s/s), enq: SQ - contention did not occur (no row in V$SYSTEM_EVENT, no series).
+      # enq: SQ - contention stays in the list because the item of ADR 0010 names it and the
+      # name says sequence enqueue; no lab run produced it (unverified). row cache mutex is
+      # not read: it has an idle baseline (at most 0.021 s/s: the maximum 5 minute rate over the 3 days
+      # before the trials, expression and output in obenhub-runs/t2g6/baseline.log) and it is a second consequence of the same load, so reading it would add
+      # noise and no case. row cache lock is a generic event (19c Database Reference,
+      # Descriptions of Wait Events, "row cache lock": "The session is trying to get a data
+      # dictionary lock", parameter cache id = CACHE# of V$ROWCACHE; V$EVENT_NAME wait class
+      # Concurrency on the lab's CDB19), so the alert does not say "sequence" for certain: the
+      # runbook names the check of the waiters' cache id. The default limit is 0.5 s/s (a
+      # project choice, assumption: no Oracle figure exists for it; the lab run gave 1.9 s/s and
+      # the idle baseline of both events is 0, so 0.5 sits between them). Gate: an idle system
+      # has a flat counter, an increase of 0, which is not above any limit including an
+      # override of 0; an event that never waited 1 s in total has no series
+      # (queries-primary.yaml lists events from 1 s) and cannot fire, the lab's row cache lock
+      # had 1 wait and 0 s before the run. The first sample of a series that appears inside
+      # the window is not an increase (at most the first 1 s). Overridable through
+      # obenhub.oracledb.sequence_wait.limit (seconds per second). The inventory
+      # oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count has no rule of
+      # its own: a NOCACHE sequence can be deliberate and a count that stays above 0 for years
+      # would be a permanent alert, the same decision as for the foreign key inventory of
+      # OracleTMLockContention (the dashboard shows it). Scenario: sequence-contention
+      # (lab/oracle).
+      - alert: OracleSequenceContention
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event=~"row cache lock|enq: SQ - contention"}[5m])) / 300
+            > on() group_left() (obenhub.oracledb.sequence_wait.limit or on() vector(0.5))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for sequences or the dictionary cache: {{ $value | humanize }} s of row cache lock and enq: SQ wait per second'
+          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.sequence_wait.limit) on row cache lock and enq: SQ - contention together over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). row cache lock is a wait for a data dictionary lock (19c Database Reference, Descriptions of Wait Events), so first read the cache id of the waiting sessions (V$SESSION P1): 13 is dc_sequences in V$ROWCACHE on the lab's CDB19, which the lab run showed for three sessions calling NEXTVAL of one NOCACHE sequence (a small cache and the meaning of other ids were not measured). In the lab only row cache lock appeared, with about 1.9 s per second from those three sessions; enq: SQ - contention did not occur. Open the dashboard panel of sequences without a cache (oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count, per container) and the runbook for the waiting sessions and the sequences."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesequencecontention
