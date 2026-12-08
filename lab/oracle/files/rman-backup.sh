@@ -12,7 +12,13 @@
 # standby) a backup run logs one line and exits 0, so the same crontab can sit
 # on both hosts of a pair and the backups follow the primary after a switchover
 # or failover. Backups of the two sites are not visible to each other (no
-# recovery catalog).
+# recovery catalog). Before it skips, a run on a PHYSICAL STANDBY of a broker
+# configuration converges the standby's archivelog deletion policy (below):
+# after a failover and reinstate, or a switchover back, the database would
+# otherwise keep the primary's "backed up 1 times" policy, its archived logs
+# never become reclaimable and the recovery area fills (lab, CDB19_STBY,
+# 2026-12-08: primary policy found, 85 % with nothing reclaimable; that a
+# fsfo-failover scenario run left it is inferred, not traced).
 # Settings: on a primary of a Data Guard broker configuration
 # (dg_broker_start TRUE; CDB26 has none and is left alone) every backup run
 # first converges the RMAN settings and block change tracking below, because
@@ -137,6 +143,10 @@ if [ "$role" != PRIMARY ]; then
   case $role in
     "" | *[!A-Z\ ]*) echo "cannot read the database role of $sid: ${role:-no output}" >&2; exit 1 ;;
   esac
+  if [ "$role" = "PHYSICAL STANDBY" ] && [ "$(q "select lower(value) from v\$parameter where name = 'dg_broker_start';")" = true ]; then
+    { date +%Y-%m-%dT%H:%M:%S; converge "$role" 0; } >>"$log_dir/${sid}-configure.log" 2>&1 ||
+      { echo "settings of $sid could not be converged, see $log_dir/${sid}-configure.log" >&2; exit 1; }
+  fi
   echo "$(date +%Y-%m-%dT%H:%M:%S) $sid $kind skipped: role is $role, not PRIMARY" | tee -a "$skipped"
   exit 0
 fi

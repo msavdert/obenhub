@@ -26,6 +26,8 @@ check() { # check <description> <command...>
 }
 has() { grep -q -- "$1" "$2"; }
 hasnt() { ! grep -q -- "$1" "$2"; }
+# lacks: the file exists and does not contain the pattern (hasnt also passes on a missing file)
+lacks() { [ -e "$2" ] && ! grep -q -- "$1" "$2"; }
 
 # --- stubs for rman-backup.sh -------------------------------------------------
 mkdir -p "$T/home/bin" "$T/data" "$T/state" "$T/logs"
@@ -51,7 +53,7 @@ cmds=$(cat)
 echo "$cmds" >>"$STUB/rman.log"
 case $cmds in
   "show all;") cat "$STUB/state/show" ;;
-  CONFIGURE*) echo "new RMAN configuration parameters are successfully stored" ;;
+  CONFIGURE*) if [ -e "$STUB/state/refuse" ]; then echo "RMAN-06004: stub refusal"; else echo "new RMAN configuration parameters are successfully stored"; fi ;;
 esac
 exit 0
 EOF
@@ -66,7 +68,7 @@ CONFIGURE CONTROLFILE AUTOBACKUP ON; # default
 CONFIGURE DEVICE TYPE DISK PARALLELISM 1 BACKUP TYPE TO BACKUPSET; # default
 CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;'
 reset() { # reset <role> <broker> <bct> <keep> <show>
-  rm -rf "$T/logs" "$T/sql.log" "$T/rman.log"; mkdir -p "$T/logs"
+  rm -rf "$T/logs" "$T/sql.log" "$T/rman.log" "$T/state/refuse"; mkdir -p "$T/logs"
   printf '%s\n' "$1" >"$T/state/role"; printf '%s\n' "$2" >"$T/state/broker"
   printf '%s\n' "$3" >"$T/state/bct"; printf '%s\n' "$4" >"$T/state/keep"
   printf '%s\n' "$5" >"$T/state/show"
@@ -77,7 +79,45 @@ reset 'PHYSICAL STANDBY' true DISABLED 7 "$fresh"
 rc=0; run arch >"$T/out" 2>&1 || rc=$?
 check "standby backup run exits 0" test "$rc" = 0
 check "standby backup run logs one skipped line" has 'skipped: role is PHYSICAL STANDBY' "$T/logs/T1-skipped.log"
-check "standby backup run starts no rman" test ! -e "$T/rman.log"
+check "standby backup run starts no backup" lacks 'backup\|delete' "$T/rman.log"
+check "standby backup run keeps a standby deletion policy" has 'unchanged: CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;' "$T/logs/T1-configure.log"
+
+reset 'PHYSICAL STANDBY' true DISABLED 7 "$converged"
+rc=0; run arch >"$T/out" 2>&1 || rc=$?
+check "standby after a role change exits 0" test "$rc" = 0
+check "standby after a role change gets the standby deletion policy" has 'change: .*BACKED UP 1 TIMES TO DISK; -> CONFIGURE ARCHIVELOG DELETION POLICY TO APPLIED ON ALL STANDBY;' "$T/logs/T1-configure.log"
+check "standby after a role change touches nothing else" lacks 'RETENTION\|block change\|keep_time' "$T/logs/T1-configure.log"
+check "standby after a role change starts no backup" lacks 'backup\|delete' "$T/rman.log"
+check "standby after a role change still logs the skip" has 'skipped: role is PHYSICAL STANDBY' "$T/logs/T1-skipped.log"
+
+reset 'PHYSICAL STANDBY' false DISABLED 7 "$converged"
+run arch >"$T/out" 2>&1
+check "a standby without broker gets no setting" test ! -e "$T/rman.log"
+
+reset 'PHYSICAL STANDBY' 'ORA-01034: ORACLE not available' DISABLED 7 "$converged"
+run arch >"$T/out" 2>&1
+check "a standby with an unreadable dg_broker_start gets no setting" test ! -e "$T/rman.log"
+
+reset 'SNAPSHOT STANDBY' true DISABLED 7 "$converged"
+rc=0; run arch >"$T/out" 2>&1 || rc=$?
+check "a snapshot standby only skips" test "$rc" = 0 -a ! -e "$T/rman.log"
+
+reset 'PHYSICAL STANDBY' true DISABLED 7 "$converged"
+touch "$T/state/refuse"
+rc=0; run arch >"$T/out" 2>&1 || rc=$?
+check "a refused standby CONFIGURE fails the run" test "$rc" = 1
+check "a refused standby CONFIGURE is logged" has 'failed' "$T/logs/T1-configure.log"
+check "a refused standby CONFIGURE logs no skip" test ! -e "$T/logs/T1-skipped.log"
+
+reset 'PHYSICAL STANDBY' true DISABLED 7 "$converged"
+(exec 9>"$T/logs/.T1.lock"; flock -n 9; sleep 3) &
+sleep 1
+rc=0; run arch >"$T/out" 2>&1 || rc=$?
+wait
+check "a held lock on a standby skips with one line" has 'skipped: another run holds the lock' "$T/logs/T1-skipped.log"
+check "a held lock on a standby converges nothing" test ! -e "$T/rman.log"
+
+reset 'PHYSICAL STANDBY' true DISABLED 7 "$fresh"
 
 rc=0; run configure >"$T/out" 2>&1 || rc=$?
 check "standby configure exits 0" test "$rc" = 0

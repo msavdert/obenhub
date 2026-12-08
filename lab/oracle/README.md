@@ -265,7 +265,8 @@ prints every change and starts no backup; `mise run lab:oracle:rman-test` runs
 its stub tests). The same [rman-backup.sh](files/rman-backup.sh) is on both
 database VMs; the script backs up only while `v$database.database_role` is
 `PRIMARY` and otherwise logs one line to `rman-logs/<SID>-skipped.log` (kept to
-200 lines) and exits 0, so backups follow the primary after a switchover. One
+200 lines) and exits 0 (on a broker standby after setting its deletion policy,
+below), so backups follow the primary after a switchover. One
 run per SID at a time (`flock`); a second one logs a skip.
 
 The oracle crontabs differ per host and each managed line ends in the tag
@@ -293,13 +294,16 @@ STANDBY`. Every database of a Data Guard broker configuration runs the primary
 part before each backup while it is the primary (changes go to `<SID>-configure.log`
 in the log directory), so a promoted standby is configured by its first
 backup run, not by hand; `CDB26` (no broker) is not touched. The demoted side
-is not: a former primary keeps the primary deletion policy, never backs up as a
-standby, so its archived logs would not become reclaimable. After a role change
-run `mise run lab:oracle:rman` (it configures each database for its current
-role); `OracleRecoveryAreaFull` is the backstop. A failed block change tracking
-enable is logged in `<SID>-configure.log` and does not stop the backup (a
-backup without it only reads more); a failed `CONFIGURE` does. `configure` also
-sets `control_file_record_keep_time` to 21 days on both pair databases
+is configured the same way: a backup run on a broker standby sets the standby
+deletion policy before it logs its skip, so the former primary's archived logs
+become reclaimable within 4 hours of the role change. Before 2026-12-08 it was
+not: `CDB19_STBY` was found with the primary policy (left by an `fsfo-failover`
+run, inferred), its recovery area at 85 % with nothing reclaimable, and
+`OracleRecoveryAreaFull` fired during that day's Oracle suite.
+`mise run lab:oracle:rman` converges both databases at once. A failed block
+change tracking enable is logged in `<SID>-configure.log` and does not stop the
+backup (a backup without it only reads more); a failed `CONFIGURE` does.
+`configure` also sets `control_file_record_keep_time` to 21 days on both pair databases
 (`ALTER SYSTEM ... SCOPE=BOTH`, online, also on the mounted standby).
 
 Where the backups are: the recovery area `/u02/fra`, 20 GB on each VM
