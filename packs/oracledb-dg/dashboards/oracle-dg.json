@@ -1881,6 +1881,119 @@
       }
     },
     {
+      "id": 34,
+      "title": "Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 129,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id, oracledb.wait.event) (rate(oracledb.wait_event.time{oracledb.wait.event=~\"row cache lock|enq: SQ - contention\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.wait.event}}"
+        }
+      ],
+      "description": "Seconds of row cache lock and enq: SQ - contention wait per second, the average number of sessions waiting on each (rate of V$SYSTEM_EVENT TIME_WAITED_MICRO, instance-wide). Measured once in the lab (2026-12-08, by hand): three sessions calling NEXTVAL of one NOCACHE sequence in a loop gave about 2 s per s of row cache lock, all on cache id 13 (dc_sequences); enq: SQ - contention did not occur. row cache lock is any dictionary cache lock, so read the cache id of the waiters before blaming a sequence (runbook). OracleSequenceContention fires above 0.5 for the two events summed over 5 minutes. No series until an event has waited 1 s in total.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "s waited per s"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 35,
+      "title": "Sequences with no cache or a small cache, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 129,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sequence.nocache.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} NOCACHE"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sequence.small_cache.count[10m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} cache 1-19"
+        }
+      ],
+      "description": "Sequences of a container that are NOCACHE (CACHE_SIZE 0) and those with a cache of 1 to 19, below the CREATE SEQUENCE default of 20, Oracle-maintained schemas left out (CDB_SEQUENCES, collected every 5 minutes). An inventory, not an alert: a NOCACHE sequence can be deliberate. The runbook has the query that names them.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "sequences"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 24,
       "title": "Alert log: entries with an ORA- code",
       "type": "logs",
@@ -1890,7 +2003,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 129,
+        "y": 137,
         "w": 24,
         "h": 9
       },
