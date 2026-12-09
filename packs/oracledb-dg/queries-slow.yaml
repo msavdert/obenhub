@@ -49,14 +49,35 @@
 # root for CON_ID 1 and 3 without a grant (obenhub-runs/t2g4/m1.log), so ADR 0008
 # decision 4 adds none. PDB$SEED (read only, not listed) and a closed PDB are not
 # counted: a container that is not open has no rows in CDB_ views.
-# Cost, measured on CDB19 as SYSDG (idle, 328 FKs per container): 1.1 to 1.4 s per
-# execution whatever the filter (obenhub-runs/t2g4/m4.log, 2026-12-07). Measured again
-# on 2026-12-09 (obenhub-runs/t2g7): 12.5 s as SYSDG (fk.sql), 20.7 s average over 53
-# executions at about 1.04 million buffer gets each in V$SQL (m11.log), 37 s in a
-# db.server.top_query record (trial2-fail-rank.log); the cause of the change from
-# 1.1-1.4 s is not established (unverified). The cost grows with the
-# dictionary: a correlated NOT EXISTS version took 18 to 20 s for 656 candidate foreign
-# keys and was rejected. Hence the 5 m tier.
+# Cost, measured on CDB19 as SYSDG with the Collector's own login. History: the first
+# version (one set-based statement over the whole dictionary) took 1.1 to 1.4 s on
+# 2026-12-07 (obenhub-runs/t2g4/m4.log), then 12.5 s, 20.7 s on average over 53
+# executions at about 1.04 million buffer gets each, and 37 s in a db.server.top_query
+# record on 2026-12-09 (obenhub-runs/t2g7/m11.log, trial2-fail-rank.log), and 10 s on
+# an idle lab the same evening (obenhub-runs/fkfix/p1a.log). Cause, measured
+# (obenhub-runs/fkfix/p1h.log): the plan probed CDB_CONS_COLUMNS once per foreign key of
+# every container, Oracle-maintained ones included: recursive statement 25nqwuzkdhnj8 had
+# about 37.9 thousand executions in each of CDB$ROOT and PDB19 (two children each, since
+# 2026-12-09 11:22, snapshot at 19:59 UTC), 1530 to 1600 buffer gets each; that
+# the plan changed between 2026-12-07 and 2026-12-09 is a hypothesis (the plan of
+# 2026-12-07 was not recorded; the dictionary row counts are unchanged,
+# obenhub-runs/fkfix/counts.log against t2g4/m1.log; of the SYS tables, IND$ and TAB$ were
+# last regathered on 2026-12-08 22:00 and USER$ on 2026-12-07 and 2026-12-08, 22:00 each,
+# obenhub-runs/fkfix/p1c.log and p1e.log), not a finding. The query below therefore never reads
+# the dictionary views for all owners: it finds the application owners that have an
+# enabled foreign key and then, once per owner and container (CROSS APPLY), counts that
+# owner's keys without a covering index, so the owner and container values reach the
+# CDB_ views as bind values and the per-container scans see only that owner's rows. Cost
+# of the new query on the same CDB19 and login, 2026-12-09 (obenhub-runs/fkfix): no
+# application foreign key (the lab as it is): 0.12 s against 8.7 to 10 s for the
+# old query (cmp-nofix-N.log); one application owner with 5 foreign keys, 2 of them
+# unindexed: 0.32 s against 8.7 s (cmp-fix-N.log), 0.13 s with the fixture and
+# 0.18 s without it per execution in the Collector's own receiver (recv-poll.log); the same statement
+# forced over every Oracle-maintained owner, 14 owner and container pairs and 642 foreign
+# keys: 7.7 s against 49 s, identical rows (cmp-whole-Y.log). The cost grows with the
+# number of owners that have foreign keys (about 0.5 to 1.7 s per owner and container
+# in the forced run), not with the Oracle-maintained ones; a database with hundreds of
+# owners that have foreign keys was not measured (unverified).
 # Cardinality: one series per container and owner that has at least one such key
 # (assumption: the application owners, tens at most); an owner with none has no series
 # (the gauge is a count of problems, not an inventory of owners), so a fixed key makes
@@ -68,34 +89,39 @@
     SELECT
       d.db_unique_name AS "oracledb.database.unique_name",
       c.name AS "oracledb.container.name",
-      f.owner AS "oracledb.user.name",
-      COUNT(*) AS "unindexed"
+      o.owner AS "oracledb.user.name",
+      r.unindexed AS "unindexed"
     FROM (
-      SELECT DISTINCT cc.con_id, cc.owner, cc.constraint_name
-      FROM cdb_cons_columns cc
-      JOIN cdb_constraints k ON k.con_id = cc.con_id AND k.owner = cc.owner AND k.constraint_name = cc.constraint_name
+      SELECT DISTINCT k.con_id, k.owner
+      FROM cdb_constraints k
+      JOIN cdb_users u ON u.con_id = k.con_id AND u.username = k.owner AND u.oracle_maintained = 'N'
       WHERE k.constraint_type = 'R' AND k.status = 'ENABLED' AND k.table_name NOT LIKE 'BIN$%'
-    ) f
-    JOIN cdb_users u ON u.con_id = f.con_id AND u.username = f.owner AND u.oracle_maintained = 'N'
-    JOIN v$containers c ON c.con_id = f.con_id
+    ) o
+    JOIN v$containers c ON c.con_id = o.con_id
     CROSS JOIN v$database d
-    WHERE (f.con_id, f.owner, f.constraint_name) NOT IN (
-      SELECT m.con_id, m.owner, m.constraint_name
-      FROM (
-        SELECT cc.con_id, cc.owner, cc.constraint_name, ic.index_owner, ic.index_name,
-          COUNT(*) AS hit, MAX(cc.n) AS n
-        FROM (
-          SELECT x.con_id, x.owner, x.constraint_name, x.table_name, x.column_name,
-            COUNT(*) OVER (PARTITION BY x.con_id, x.owner, x.constraint_name) AS n
-          FROM cdb_cons_columns x
-        ) cc
-        JOIN cdb_ind_columns ic ON ic.con_id = cc.con_id AND ic.table_owner = cc.owner AND ic.table_name = cc.table_name
-          AND ic.column_name = cc.column_name AND ic.column_position <= cc.n
-        GROUP BY cc.con_id, cc.owner, cc.constraint_name, ic.index_owner, ic.index_name
-      ) m
-      WHERE m.hit = m.n
-    )
-    GROUP BY d.db_unique_name, c.name, f.owner
+    CROSS APPLY (
+      SELECT COUNT(*) AS unindexed
+      FROM cdb_constraints k
+      WHERE k.con_id = o.con_id AND k.owner = o.owner AND k.constraint_type = 'R'
+        AND k.status = 'ENABLED' AND k.table_name NOT LIKE 'BIN$%'
+        AND k.constraint_name NOT IN (
+          SELECT m.constraint_name
+          FROM (
+            SELECT cc.constraint_name, ic.index_owner, ic.index_name, COUNT(*) AS hit, MAX(cc.n) AS n
+            FROM (
+              SELECT x.constraint_name, x.table_name, x.column_name,
+                COUNT(*) OVER (PARTITION BY x.constraint_name) AS n
+              FROM cdb_cons_columns x
+              WHERE x.con_id = o.con_id AND x.owner = o.owner
+            ) cc
+            JOIN cdb_ind_columns ic ON ic.con_id = o.con_id AND ic.table_owner = o.owner AND ic.table_name = cc.table_name
+              AND ic.column_name = cc.column_name AND ic.column_position <= cc.n
+            GROUP BY cc.constraint_name, ic.index_owner, ic.index_name
+          ) m
+          WHERE m.hit = m.n
+        )
+    ) r
+    WHERE r.unindexed > 0
   metrics:
     - {metric_name: oracledb.foreign_key.unindexed.count, value_column: unindexed, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{constraint}", description: "Enabled foreign keys of an owner whose columns are not the leading columns of any index of the child table, per container and owner, Oracle-maintained schemas left out (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS); no series for an owner with none; collected every 5 minutes"}
 
