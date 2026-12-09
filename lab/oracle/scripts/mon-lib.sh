@@ -40,12 +40,34 @@ sysdba() {
 
 # The views follow the oracledb receiver README at contrib v0.164.0: instance
 # detection, metrics and per-PDB metrics (CONTAINER=ALL). ASM, the events
-# (query samples, top queries) and the PDB-connection views are left out:
-# the lab has no ASM, runs no events and connects to the root.
+# and the PDB-connection views are left out: the lab has no ASM and connects
+# to the root. The one event the lab runs, db.server.top_query, has its own
+# list below (TOPQUERY_VIEWS).
 MON_VIEWS="V_\$INSTANCE V_\$DATABASE V_\$DATAFILE V_\$SESSION V_\$SYSSTAT V_\$RESOURCE_LIMIT
 V_\$OSSTAT V_\$SGAINFO V_\$CON_SYSSTAT V_\$CON_SYSMETRIC V_\$CONTAINERS
 DBA_TABLESPACES DBA_DATA_FILES DBA_TABLESPACE_USAGE_METRICS
 CDB_TABLESPACE_USAGE_METRICS CDB_TABLESPACES CDB_DATA_FILES"
+
+# The views the db.server.top_query event needs on top of MON_VIEWS (receiver README at
+# contrib v0.166.0, "db.server.top_query" and "CDB-root connections": V$SQL, V$SQL_PLAN_STATISTICS_ALL,
+# CDB_PROCEDURES; V$SESSION and V$CONTAINERS are in MON_VIEWS). C##OBENHUB_MON has none of
+# them: ORA-00942 on each, run as that user on CDB19 on 2026-12-09 (obenhub-runs/t2g7/m9.log).
+# Not part of MON_VIEWS and not in deploy/oracle/monitoring-user.sql: the event is off in the
+# pack, and V$SQL holds the text of every statement of every session, so only the lab, which
+# turns the event on in lab/oracle/files/otelcol-obs.yaml, grants it (scripts/check-oracle-user-sql.py
+# compares MON_VIEWS and the x() statements only). Plain GRANT statements, idempotent.
+TOPQUERY_VIEWS="V_\$SQL V_\$SQL_PLAN_STATISTICS_ALL CDB_PROCEDURES"
+
+# topquery_sql: the SQL that grants TOPQUERY_VIEWS to $MON_USER in every container (run as
+# SYSDBA in the root of an open primary; reaches the standby by redo). Needs mon_env first.
+topquery_sql() {
+  local v
+  printf 'whenever sqlerror exit failure\nset feedback off verify off define off\n'
+  for v in $TOPQUERY_VIEWS; do
+    printf 'GRANT SELECT ON SYS.%s TO "%s" CONTAINER=ALL;\n' "$v" "$MON_USER"
+  done
+  printf 'exit\n'
+}
 
 # mon_sql <sid> <host> <with_dg 0|1> <reset 0|1>: the PL/SQL block that
 # converges profile $MON_PROFILE and user $MON_USER (CREATE SESSION, SELECT on

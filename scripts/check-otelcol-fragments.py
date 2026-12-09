@@ -270,6 +270,18 @@ UNMAPPED_OK = [
     (
         "lab/oracle/files/otelcol-obs.yaml",
         "receivers",
+        "oracledb/primary_topquery",
+        "db.server.top_query events of the CDB19 primary, on in the lab only and off in the pack (ADR 0009 decision 3)",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "transform/primary_topquery",
+        "drops oracledb.query_plan from the lab-only db.server.top_query records; the pack has no such receiver",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "receivers",
         "journald/observer",
         "journal of the Data Guard observers (owner-provided units); no pack fragment reads it",
     ),
@@ -408,8 +420,8 @@ def attr_value(cfg, key):
 
 
 def top_query_receiver(cid, cfg):
-    """A postgresql receiver with db.server.top_query on (ADR 0009 decision 3)."""
-    if cid.split("/")[0] != "postgresql" or not isinstance(cfg, dict):
+    """A postgresql or oracledb receiver with db.server.top_query on (ADR 0009 decision 3)."""
+    if cid.split("/")[0] not in ("postgresql", "oracledb") or not isinstance(cfg, dict):
         return False
     ev = cfg.get("events")
     ev = ev.get("db.server.top_query") if isinstance(ev, dict) else None
@@ -460,6 +472,9 @@ def classify(kind, cid, cfg):
                 return [("host", "journald/obenhub-host-kernel")]
             return None
         if t == "oracledb":
+            # the db.server.top_query receiver is a lab diagnostic stream, not the pack's receiver
+            if top_query_receiver(cid, cfg):
+                return None
             return [("oracledb-dg", "oracledb/obenhub-oracledb-dg")]
         if t == "tcp_check":
             return [("oracledb-dg", "tcp_check/obenhub-oracledb-dg")]

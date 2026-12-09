@@ -4,7 +4,9 @@
 #   - profile C##OBENHUB_MON whose passwords never expire (ORA-28001);
 #   - C##OBENHUB_MON, the oracledb receiver's user: CREATE SESSION, SELECT on
 #     the views the receiver README (contrib v0.164.0) lists for its metrics
-#     and per-PDB metrics, CONTAINER_DATA=ALL; no role, no SELECT ANY;
+#     and per-PDB metrics, and the three of the db.server.top_query event
+#     (V$SQL, V$SQL_PLAN_STATISTICS_ALL, CDB_PROCEDURES: TOPQUERY_VIEWS in
+#     mon-lib.sh, lab only), CONTAINER_DATA=ALL; no role, no SELECT ANY;
 #   - C##OBENHUB_DG, the sql_query user of the oracledb-dg pack: SYSDG only;
 #   - the primary's password file copied to the standby when they differ
 #     (a SYSDG login is checked against the password file);
@@ -43,6 +45,9 @@ mon_env
 # The views the user may read are MON_VIEWS in mon-lib.sh.
 log "$PRIMARY_HOST" "profile, users and grants on $PRIMARY_SID"
 mon_sql "$PRIMARY_SID" "$PRIMARY_HOST" 1 "$reset" | sysdba "$PRIMARY_HOST" "$PRIMARY_SID"
+# the db.server.top_query event of the lab Collector (lab/oracle/files/otelcol-obs.yaml)
+log "$PRIMARY_HOST" "top_query grants on $PRIMARY_SID"
+topquery_sql | sysdba "$PRIMARY_HOST" "$PRIMARY_SID"
 
 # --- password file -----------------------------------------------------------
 p_home="$(oh "$PRIMARY_HOST" "$PRIMARY_SID")"

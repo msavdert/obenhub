@@ -27,4 +27,5 @@ resource-manager-throttling
 tm-lock-unindexed-fk
 cursor-contention
 sequence-contention
+sql-plan-change
 control

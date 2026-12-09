@@ -2003,7 +2003,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 137,
+        "y": 155,
         "w": 24,
         "h": 9
       },
@@ -2029,6 +2029,105 @@
         "enableLogDetails": true
       },
       "description": "Alert log entries that carry an ORA- code, read by filelog, for every database whose alert log is shipped (service.instance.id is the database unique name). The code is db.response.status_code; ORA-00060, 00028, 01013, 02396 and 03136 are WARN, the others ERROR."
+    },
+    {
+      "id": 36,
+      "title": "Statements with more than one plan, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 137,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sql.multi_plan.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} SQL_IDs with 2 or more plans"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sql.max_plan_count[10m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} most plans of one SQL_ID"
+        }
+      ],
+      "description": "SQL_IDs of the container with two or more distinct PLAN_HASH_VALUE values among their child cursors in V$SQL, and the highest number of plans of one SQL_ID (collected every 5 minutes), Oracle-maintained parsing schemas left out. An inventory, not an alert: adaptive cursor sharing gives one statement several plans on purpose. The runbook has the query that names the statements; the top SQL panel below carries oracledb.sql_id and oracledb.plan_hash_value of the statements that used the most elapsed time. 0 for a container with none; the value falls back only when the child cursors age out of the shared pool.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "statements or plans"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 37,
+      "title": "Top SQL of the primary: db.server.top_query events (elapsed-time delta per collection)",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 145,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "event_name:=\"db.server.top_query\" service.name:=oracledb | format \"<db.namespace> <oracledb.sql_id> plan <oracledb.plan_hash_value>: <oracledb.elapsed_time> s elapsed, <oracledb.executions> executions, <oracledb.buffer_gets> buffer gets: <db.query.text>\" as _msg | fields _time, _msg, db.namespace, oracledb.sql_id, oracledb.plan_hash_value, oracledb.elapsed_time, oracledb.executions, oracledb.buffer_gets",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "description": "The receiver's db.server.top_query event, on in the lab only (off in the pack, ADR 0009 decision 3): every 5 minutes the 20 cursors of V$SQL with the largest elapsed-time delta since the previous collection, all containers of the primary (db.namespace), with the delta of executions, elapsed time (seconds) and buffer gets, the statement text (literals replaced by ?, comments dropped) and oracledb.plan_hash_value. A cursor first seen in a collection is reported from the next one. The pack's own queries are among them. The plan is dropped by the lab Collector. No rule reads it."
     }
   ]
 }
