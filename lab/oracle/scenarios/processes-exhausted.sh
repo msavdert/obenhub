@@ -4,7 +4,7 @@
 # Guard: besides the shared pre-flight (pair healthy, receivers flowing) the run refuses to start unless CDB19 is the PRIMARY (pre-flight), MemAvailable on ora-au-lab is at least 4.5 GB (measured about 2.65 GB for 242 holders, plus the 1.5 GB at which the ramp stops adding), the unit does not exist, PROCESSES is between 100 and 600 with less than half in use, the account C##OBENHUB_MON logs in (password of lab/oracle/.env, sent on stdin only) and the receiver series are present. The ramp adds 20 holders at a time, never more than limit - baseline + 30, probes with a fresh bequeath login after each batch, stops at the first ORA or TNS code the probe gets (a login that succeeds at the limit frees its own slot, so reaching the limit is not enough) or at limit - baseline + 30 holders, and stops adding below 1.5 GB MemAvailable. Only CDB19 is touched: CDB19B and CDB26 run on the same VM and their process lists are not changed, but they share its memory and CPU; the scenario records that their PMON processes are up before and after. Fast-start failover is not expected to fire (assumption, to be confirmed by the run: the observer pings the primary and the broker and redo transport talk over sessions and processes that exist before the exhaustion, so no new process is needed). The pair is checked healthy after the revert.
 # While the limit is reached the scenario's own ora_sql (a bequeath login) fails too: between the ramp and the revert it reads only from VictoriaMetrics, VictoriaLogs, journald and the OS; failed fresh logins there are results, not aborts.
 # Evidence for the planned upstream proposal (ADR 0008 decision 7: pooled sessions hide an exhausted instance; the tcpcheck probe sees the listener only): the record's extra field holds, for the window from the end of the ramp to the stop of the unit, the samples of the oracledb receiver's series (oracledb.processes.usage with its maximum, processes.limit, sessions.usage, cpu_time), of the sql_query heartbeat of both databases and of tcpcheck.status from VictoriaMetrics, the results of fresh logins (ORA or TNS code only: C##OBENHUB_MON through the listener from ora-dg-obs, and a local bequeath sysdba login on ora-au-lab) right after the ramp and after the alert, the error codes the Collector logged (journald on ora-dg-obs; codes and counts only), the number of holders started and of client processes still alive at the end of the ramp (approximate), the minimum and maximum of the process usage and of tcpcheck.status in the window, and the ORA codes mentioned in the CDB19 alert log from the start of the ramp to the end of the revert (codes and counts of mentions only, ORA-20 counted as ORA-00020). The listener may answer ORA-12516, ORA-12519 or ORA-12520 instead of ORA-00020; whichever appears is recorded.
-# Refill: background processes of the instance (job queue and MMON slaves) come and go, and each one that ends frees a slot. In suite oracle-20261122T154924Z-e7a36bd usage fell to 317 of 320 before the alert and both fresh logins succeeded. So after the ramp the unit tries one more holder login about every REFILL_EVERY seconds while fewer than max holders (limit - baseline + 30) are alive and MemAvailable is above the ramp's floor; a login still running after 5 s counts as added. The loop ends 60 s before HOLD_CAP and the revert stops everything as before. after_detect waits for an attempt that started after the call before it checks the fresh logins; extra.processes.refill_after_ramp records the attempts and the holders added (null when the journal of the unit cannot be read or has no refill line, as when the revert starts right after the ramp). A slot of a killed server process came free about 30 s later in a live test (2026-11-22, run 4).
+# Refill: background processes of the instance (job queue and MMON slaves) come and go, and each one that ends frees a slot. In suite oracle-20261122T154924Z-e7a36bd usage fell to 317 of 320 before the alert and both fresh logins succeeded. So after the ramp the unit tries one more holder login about every REFILL_EVERY seconds while fewer than max holders (limit - baseline + 30) are alive and MemAvailable is above the ramp's floor; a login still running after 5 s counts as added. The loop ends 60 s before HOLD_CAP and the revert stops everything as before. after_detect checks the fresh logins in up to three rounds, each after a refill tick newer than the round start (counted in the journal of the unit on the VM), and fails only when both logins succeed in all three; extra.processes.refill_after_ramp records the attempts and the holders added (null when the journal of the unit cannot be read or has no refill line, as when the revert starts right after the ramp). A slot of a killed server process came free about 30 s later in a live test (2026-11-22, run 4).
 # Revert: from the shared exit trap (also on Ctrl-C and when the ramp failed half way), idempotent: systemctl stop of the unit (three attempts), then wait until the processes in use are back within baseline + 10, a fresh login as C##OBENHUB_MON works and the pair is healthy. If the unit cannot be stopped, the holders end by themselves HOLD_CAP seconds after their start.
 # shellcheck disable=SC1091,SC2016,SC2034
 set -uo pipefail
@@ -94,8 +94,11 @@ stop_unit() { rn "$PRIMARY_HOST" systemctl stop "$UNIT" >/dev/null 2>&1; unit_do
 # the journal of the unit since this run started (the journal keeps the lines
 # of earlier runs of the same unit name): the ramp's lines
 ramp_log() { rn "$PRIMARY_HOST" journalctl -u "$UNIT" --since "@$START_AT" -o cat --no-pager 2>/dev/null; }
-# refill_tried_since EPOCH: the unit has logged a refill attempt that started at or after EPOCH
-refill_tried_since() { local t; t=$(ramp_log | sed -n 's/^refill tick try=\([0-9]*\) .*/\1/p' | tail -n1); [[ $t =~ ^[0-9]+$ ]] && [ "$t" -ge "$1" ]; }
+# refill_ticks: the number of refill ticks the unit has logged (empty when the journal cannot be read)
+refill_ticks() { local j; j=$(ramp_log) || return 1; grep -c '^refill tick ' <<<"$j" || true; }
+# refill_ticked_after N: the unit has logged more than N refill ticks. Counted on the VM's own journal,
+# so the clocks of the driver and the VM are never compared (a tick whose note is max or memory made no login attempt)
+refill_ticked_after() { local n; n=$(refill_ticks) && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -gt "$1" ]; }
 # refill_summary: JSON of the refill loop from the journal of the unit (after the stop)
 refill_summary() {
   local j
@@ -191,15 +194,26 @@ inject() {
   return 0
 }
 after_detect() {
-  local rc=0 tt
+  local rc=0 tt round
   # the logins observe the state right after a refill attempt of the unit, so
-  # a slot freed by an ending background process has been taken again
-  tt=$(date +%s)
-  wait_until 30 "a refill attempt after $tt" refill_tried_since "$tt" || log "no refill attempt logged after $tt; checking the logins anyway"
-  LOGIN_L2=$(mon_login full)
-  LOGIN_B2=$(local_login)
-  log "fresh logins after the alert: through the listener $LOGIN_L2; local bequeath sysdba $LOGIN_B2"
-  if [ "$LOGIN_L2" = ok ] && [ "$LOGIN_B2" = ok ]; then FAILS+=("both fresh logins succeed after the alert"); rc=1; fi
+  # a slot freed by an ending background process has usually been taken again.
+  # Not always: in suite oracle-20261209T023203Z-711153c (its record lands
+  # with the next evidence commit) a slot came free (inferred from the timing)
+  # between the attempt and the logins, both succeeded at 03:02:48 and the
+  # refill took the slot one second later. So up to three rounds, each after a
+  # new refill tick; the check fails only when both logins succeed in all.
+  for round in 1 2 3; do
+    # the count at the round start; when the journal cannot be read twice, no tick can be newer than
+    # an unknown count, so the round waits the full 30 s instead of checking at once
+    tt=$(refill_ticks) && [[ $tt =~ ^[0-9]+$ ]] || { sleep 1; tt=$(refill_ticks) && [[ $tt =~ ^[0-9]+$ ]]; } || tt=999999
+    wait_until 30 "a refill tick after tick $tt" refill_ticked_after "$tt" || log "no refill tick logged after tick $tt; checking the logins anyway"
+    LOGIN_L2=$(mon_login full)
+    LOGIN_B2=$(local_login)
+    LOGIN_ROUNDS=$round
+    log "fresh logins after the alert, round $round: through the listener $LOGIN_L2; local bequeath sysdba $LOGIN_B2"
+    if [ "$LOGIN_L2" != ok ] || [ "$LOGIN_B2" != ok ]; then break; fi
+  done
+  if [ "$LOGIN_L2" = ok ] && [ "$LOGIN_B2" = ok ]; then FAILS+=("both fresh logins succeed after the alert in $LOGIN_ROUNDS rounds"); rc=1; fi
   # the warning tier may be delivered first (a scrape inside the band during the ramp); the critical one follows within the window
   if wait_until 120 "OracleProcessesSaturation critical delivered" severity_seen OracleProcessesSaturation "$PRIMARY_SID" "$T_INJECT" critical; then SEV_CRIT=true
   else FAILS+=("OracleProcessesSaturation was not delivered as critical"); rc=1; fi
@@ -266,7 +280,7 @@ extra_checks() {
     --argjson limit "${LIMIT:-null}" --argjson base "${BASE_PROCS:-null}" --argjson maxh "${MAXH:-null}" --argjson crit "$SEV_CRIT" \
     --arg reason "$RAMP_REASON" --arg code "$RAMP_CODE" --arg util "$RAMP_UTIL" --arg procs_after "$PROCS_AFTER" \
     --arg l1 "$LOGIN_L1" --arg l2 "$LOGIN_L2" --arg l3 "$LOGIN_L3" --arg b1 "$LOGIN_B1" --arg b2 "$LOGIN_B2" --arg b3 "$LOGIN_B3" \
-    --arg o1 "$OTHERS_BEFORE" --arg o2 "$OTHERS_AFTER" \
+    --arg o1 "$OTHERS_BEFORE" --arg o2 "$OTHERS_AFTER" --argjson lr "${LOGIN_ROUNDS:-null}" \
     '{start_epoch: $s0, exhausted_epoch: $a, stop_epoch: $b, exhausted_s: ($b - $a),
       processes: {limit: $limit, baseline: $base, max_holders: $maxh, holders_started: $started, client_processes_alive_at_ramp_end_approx: $alive,
                   ramp_reason: $reason, ramp_probe_code: $code, ramp_probe_util: $util, usage_values_start_to_stop: $peak, usage_values_exhausted_window: $pwin, after_stop: $procs_after, refill_after_ramp: $refill},
@@ -275,7 +289,7 @@ extra_checks() {
       heartbeat_primary: $hb, heartbeat_standby: $hbs, tcpcheck_primary: $tc, tcpcheck_status_values_exhausted_window: $tcv, collector_log: $err,
       fresh_login_listener_as_mon: {right_after_ramp: $l1, after_alert: $l2, after_stop: $l3},
       fresh_login_bequeath_sysdba: {right_after_ramp: $b1, after_alert: $b2, after_stop: $b3},
-      alert_log_code_mentions_ramp_to_revert: $alertlog, critical_delivered: $crit,
+      after_alert_login_rounds: $lr, alert_log_code_mentions_ramp_to_revert: $alertlog, critical_delivered: $crit,
       session_count_by_client_exhausted_window: $topsess,
       other_instances: {before: $o1, after: $o2}}')
   log "extra: $EXTRA_JSON"
