@@ -110,6 +110,14 @@ only: on a Data Guard pair the users reach the standby through redo, and a
 `SYSDG` login on the standby is checked against its password file, which must
 match the primary's (ADR 0008 decision 4; the lab's `provision.sh` copies it).
 
+The receiver's `db.server.top_query` event (top statements as log records) is off in the
+packs and needs three more grants for `C##OBENHUB_MON`, which the script does not give
+because `V$SQL` holds the text of every session's statements: `GRANT SELECT ON SYS.V_$SQL`,
+`SYS.V_$SQL_PLAN_STATISTICS_ALL` and `SYS.CDB_PROCEDURES` `TO "C##OBENHUB_MON" CONTAINER=ALL`
+(receiver README at contrib v0.166.0; without them `ORA-00942`, measured on 2026-12-09). The
+lab turns it on: [`lab/oracle/files/otelcol-obs.yaml`](https://github.com/msavdert/obenhub/blob/main/lab/oracle/files/otelcol-obs.yaml)
+and the [pack README](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-dg/README.md).
+
 What changes on the database, all of it from that script: the profile, the two
 users, the grants. No parameter, no restart, no package. What it leaves alone:
 the Diagnostics and Tuning Pack views (the packs read none, ADR 0008 decision 6),
@@ -231,7 +239,7 @@ inactive.
   A standby, a pair, RAC, ASM, a non-CDB and a PDB-only connection are not
   covered here; the lab covers the CDB19 pair (`lab/oracle/README.md`).
 - The Oracle test ran Collector 0.165.0, the gateway's image. The lab's own
-  Oracle Collectors are pinned to 0.164.0 (ADR 0008).
+  Oracle Collectors are pinned to 0.166.0 (ADR 0008; `lab/pgha/versions.sh`).
 - `oracledbreceiver` metrics are alpha (ADR 0008 context); the packs are tested
   on the metrics of v0.164.0 and the test saw them on v0.165.0.
 - The monitoring passwords are in the Collector's environment file `obenhub.env` and in `docker.env`, both mode 0600, and the container runs as the user who owns them (`--user`), so nothing is made world-readable; the client key is copied with the mode `tls.sh` gave it (0600).

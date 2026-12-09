@@ -46,6 +46,13 @@ def headings(path):
     return found
 
 
+# Runbook sections that are no alert: a signal the lab induces and asserts without a rule (ADR 0010
+# group 7: top SQL and statements with several plans, a log event and an inventory; an alert on
+# several plans would be permanently on wherever adaptive cursor sharing is in use). pack -> headings.
+# Their "Seen in the lab" bullets are checked like an alert's, except that the scenario must exist and
+# must expect no alert.
+DIAGNOSTIC_SECTIONS = {"oracledb-dg": ["Top SQL and statements with several plans"]}
+
 SEEN = re.compile(r"^- ([\w-]+): (.*?)(?: \(|$)")
 
 
@@ -131,6 +138,8 @@ def main():
         pack = page.stem
         names = {a["name"] for a in packs.get(pack, [])}
         for h in headings(page):
+            if h in DIAGNOSTIC_SECTIONS.get(pack, []):
+                continue
             if h not in names:
                 errors.append(
                     f"{page.relative_to(ROOT)}: section ## {h} is no alert of packs/{pack}/rules.yml or log-rules.yml"
@@ -144,6 +153,26 @@ def main():
         names = {a["name"] for a in packs.get(page.stem, [])}
         rel = page.relative_to(ROOT)
         for alert, cites in seen_in_lab(page).items():
+            if alert in DIAGNOSTIC_SECTIONS.get(page.stem, []):
+                if not any(
+                    lab is not None and (ROOT / f"lab/{lab}/scenarios/{name}.sh").exists() for _, lab, name in cites
+                ):
+                    errors.append(
+                        f"{rel}: section ## {alert}: no `Seen in the lab:` bullet naming an existing scenario"
+                    )
+                for n, lab, name in cites:
+                    script = f"lab/{lab}/scenarios/{name}.sh"
+                    if lab is None:
+                        errors.append(
+                            f"{rel}:{n}: section ## {alert}: cannot read `{name}` as `- <lab>: `scenario`, ...`"
+                        )
+                    elif not (ROOT / script).exists():
+                        errors.append(f"{rel}:{n}: section ## {alert}: cites {script}, which does not exist")
+                    elif any(script in v for v in fired.values()):
+                        errors.append(
+                            f"{rel}:{n}: section ## {alert}: {script} expects an alert, it is a diagnostic section"
+                        )
+                continue
             if alert not in names:
                 continue
             cited = set()

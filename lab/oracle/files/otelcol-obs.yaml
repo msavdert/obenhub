@@ -1,4 +1,4 @@
-# Collector on ora-dg-obs (otelcol-contrib 0.164.0): the database receivers of
+# Collector on ora-dg-obs (otelcol-contrib 0.166.0): the database receivers of
 # the CDB19 pair, run once from the observer's vantage point (ADR 0008
 # decision 2), so they keep reporting while either database VM is down.
 #   oracledb            C##OBENHUB_MON on the primary's CDB root
@@ -15,7 +15,12 @@
 #                       (foreign keys without an index from the CDB_ views, the
 #                       highest version count of a statement from V$SQLAREA,
 #                       sequences with no or a small cache from the CDB_
-#                       views; ADR 0010 tier 2), primary only
+#                       views, statements with several plans from V$SQL; ADR
+#                       0010 tier 2), primary only
+#   oracledb/primary_topquery
+#                       the db.server.top_query event of the primary (top
+#                       statements by elapsed-time delta, with their plan hash
+#                       value) as logs, every 5 minutes, off in the pack
 #   sql_query/primary_backup, sql_query/standby_backup
 #                       oracledb-backup pack (RMAN job state), same two
 #                       connections; the queries return rows on the primary
@@ -61,6 +66,31 @@ receivers:
         attributes: [tablespace_name, oracle.db.pdb]
   # Every sql_query receiver caps its pool at 3 connections; the receiver's
   # default is unlimited (ADR 0003, Context and decision 2).
+  # Top statements of the primary as db.server.top_query log events (ADR 0009 decision 3,
+  # ADR 0010 tier 2 group 7): its own receiver, in a logs pipeline only, so that it emits no
+  # metrics, as postgresql/primary-topquery does in lab/slice1/otelcol/config.yaml. Every 5
+  # minutes it reads the cursors of V$SQL active since the previous read (at most 1000 rows,
+  # no ORDER BY in its SQL) and emits the 20 with the largest elapsed-time delta, with the
+  # plan of each (V$SQL_PLAN_STATISTICS_ALL) and the PLAN_HASH_VALUE. The statement text is
+  # obfuscated and comments are dropped by the receiver (obfuscate.go). The receiver ticks every
+  # minute and collects when 5 minutes have passed since its last collection (scraper.go
+  # scrapeLogs, collectionIntervalElapsed). No rule reads the events; the pack leaves the
+  # event off. C##OBENHUB_MON needs three grants for it (TOPQUERY_VIEWS in scripts/mon-lib.sh).
+  # Read at contrib v0.166.0 (OTELCOL_VERSION): receiver/oracledbreceiver config.go,
+  # scraper.go, obfuscate.go, README.md "db.server.top_query" and templates/*.tmpl.
+  oracledb/primary_topquery:
+    endpoint: ora-au-lab.lab.local:1521
+    service: CDB19
+    username: C##OBENHUB_MON
+    password: ${env:ORA_MON_PASSWORD}
+    collection_interval: 1m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_query_sample_count: 1000
+      top_query_count: 20
   sql_query/primary:
     driver: oracle
     max_open_conn: 3
@@ -120,6 +150,19 @@ receivers:
     convert_to_semantic_conventions: true
 
 processors:
+  # The receiver reads V$SQL_PLAN_STATISTICS_ALL for every record it emits and attaches the plan
+  # as oracledb.query_plan (scraper.go getChildAddressToPlanMap; db.server.query_plan, which stays
+  # off, only moves the plan to a record of its own). On CDB19 the plan was 678 KB of the 973 KB
+  # of one collection of 20 records (about 34 KB per record, obenhub-runs/t2g7/report.md) and
+  # its ACCESS_PREDICATES and FILTER_PREDICATES are not obfuscated like the statement text, so
+  # the attribute is dropped here; the statement is found again by oracledb.sql_id and
+  # oracledb.plan_hash_value (DBMS_XPLAN.DISPLAY_CURSOR, runbook).
+  transform/primary_topquery:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - delete_key(log.attributes, "oracledb.query_plan")
   # server.address is the VM a receiver connects to, not a role: roles move
   # and are read from the oracledb.database.primary metric.
   resource/primary:
@@ -149,6 +192,10 @@ service:
     logs/observer:
       receivers: [journald/observer]
       processors: [memory_limiter, resource_detection/system, resource/host, batch]
+      exporters: [otlp_http/gateway]
+    logs/primary_topquery:
+      receivers: [oracledb/primary_topquery]
+      processors: [memory_limiter, transform/primary_topquery, resource/primary, batch]
       exporters: [otlp_http/gateway]
     metrics/primary:
       receivers: [oracledb, sql_query/primary, sql_query/primary_account, sql_query/primary_slow, sql_query/primary_backup, tcp_check/primary]

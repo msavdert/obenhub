@@ -9,7 +9,7 @@
 #     plus one per-VM file as the configuration, started as two --config
 #     arguments by a systemd drop-in: files/otelcol-obs.yaml on the observer
 #     (database receivers, the oracledb-dg and oracledb-backup packs'
-#     queries.yaml, queries-primary.yaml and queries-slow.yaml, the two passwords) or files/otelcol-db.yaml on a database
+#     queries.yaml, queries-primary.yaml and queries-slow.yaml, the two passwords, and the lab-only top SQL receiver of the primary) or files/otelcol-db.yaml on a database
 #     VM (the CDB19 pair instance's alert log);
 #   - the client certificate of that VM for the gateway (lab/oracle/pki, made
 #     by scripts/pki.sh);

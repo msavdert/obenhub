@@ -1,5 +1,5 @@
 # Oracle Data Guard pack, slow tier: the sql_query list of queries whose cost grows
-# with the size of the data dictionary (ADR 0010 tier 2 groups 4, 5 and 6; the tier 3
+# with the size of the data dictionary (ADR 0010 tier 2 groups 4, 5, 6 and 7; the tier 3
 # hygiene inventories join it). Read by its own receiver every 5 minutes
 # (collection_interval 5m, max_open_conn 1; sql_query/primary_slow in
 # lab/oracle/files/otelcol-obs.yaml), never at 15 s, as packs/postgresql/queries-slow.yaml
@@ -50,7 +50,11 @@
 # decision 4 adds none. PDB$SEED (read only, not listed) and a closed PDB are not
 # counted: a container that is not open has no rows in CDB_ views.
 # Cost, measured on CDB19 as SYSDG (idle, 328 FKs per container): 1.1 to 1.4 s per
-# execution whatever the filter (obenhub-runs/t2g4/m4.log), growing with the
+# execution whatever the filter (obenhub-runs/t2g4/m4.log, 2026-12-07). Measured again
+# on 2026-12-09 (obenhub-runs/t2g7): 12.5 s as SYSDG (fk.sql), 20.7 s average over 53
+# executions at about 1.04 million buffer gets each in V$SQL (m11.log), 37 s in a
+# db.server.top_query record (trial2-fail-rank.log); the cause of the change from
+# 1.1-1.4 s is not established (unverified). The cost grows with the
 # dictionary: a correlated NOT EXISTS version took 18 to 20 s for 656 candidate foreign
 # keys and was rejected. Hence the 5 m tier.
 # Cardinality: one series per container and owner that has at least one such key
@@ -176,3 +180,62 @@
   metrics:
     - {metric_name: oracledb.sequence.nocache.count, value_column: nocache, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{sequence}", description: "Sequences with CACHE_SIZE 0 (NOCACHE) per open container, Oracle-maintained schemas left out (CDB_SEQUENCES, CDB_USERS), 0 when none; collected every 5 minutes"}
     - {metric_name: oracledb.sequence.small_cache.count, value_column: small_cache, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{sequence}", description: "Sequences with CACHE_SIZE from 1 to 19, below the CREATE SEQUENCE default of 20, per open container, Oracle-maintained schemas left out (CDB_SEQUENCES, CDB_USERS), 0 when none; collected every 5 minutes"}
+
+# Statements with more than one plan (ADR 0010 tier 2, group 7). V$SQL has one row per child
+# cursor and PLAN_HASH_VALUE is the "Numeric representation of the current SQL plan for this
+# cursor" (19c Database Reference, V$SQL, https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-SQL.html,
+# read 2026-12-09 by page fetch through a summarising model). The query counts, per open
+# container, the SQL_IDs that have two or more distinct PLAN_HASH_VALUE values among their child
+# cursors and the highest number of distinct plans of one SQL_ID; 0 and 0 for a container
+# with none, so the gauges exist and fall back to 0 (a left join from V$CONTAINERS). Several
+# plans for one statement are not a fault: adaptive cursor sharing "enables a single statement
+# that contains bind variables to use multiple execution plans" (19c SQL Tuning Guide,
+# Adaptive Cursor Sharing, https://docs.oracle.com/en/database/oracle/oracle-database/19/tgsql/improving-rwp-cursor-sharing.html,
+# same read), so the count is an inventory with no alert (ADR 0010 group 7 decision in the
+# runbook). Child cursors with PLAN_HASH_VALUE 0 (137 in CDB$ROOT and 138 in PDB19 on CDB19,
+# obenhub-runs/t2g7/m3.log and m2.log: cursors without a plan, for example utility statements)
+# are left out so that a plan-less child is not counted as a plan. Oracle-maintained parsing
+# schemas are left out with CDB_USERS.ORACLE_MAINTAINED = 'N' on PARSING_SCHEMA_NAME (as in
+# the foreign key query): on CDB19 17 SQL_IDs of SYS had several plans (10 in CDB$ROOT, 7 in
+# PDB19) and none of any other schema (m1.log), recursive SQL that is not the operator's to
+# tune. A child whose parsing schema is not in CDB_USERS (100 rows on CDB19, m2.log, not broken
+# down by container) is not counted. V$SQLSTATS is not used: it has "one row per unique value of SQL_ID" (19c Database
+# Reference, V$SQLSTATS, same read) and no PARSING_SCHEMA_NAME column (checked in the
+# dictionary of CDB19, obenhub-runs/t2g7/m3.log), so it can neither show several plans nor
+# exclude Oracle-maintained schemas. The same text parsed by two schemas has one SQL_ID and
+# one child per schema: whether PLAN_HASH_VALUE differs between schemas for objects of the same
+# name is not tested (unverified), so such a statement may be counted. A child cursor is
+# counted until it ages out of the shared pool (it can be IS_SHAREABLE = 'N' and still be
+# listed), so the gauge falls back to 0 after the cursors are purged or aged out and not when
+# the plan flips back. The statement itself is NOT an attribute (SQL_ID is unbounded over the
+# life of an instance, ADR 0009); the runbook gives the query that names the statements and
+# DBMS_XPLAN.DISPLAY_CURSOR for each plan, and the receiver's db.server.top_query event
+# (lab/oracle/files/otelcol-obs.yaml) carries oracledb.sql_id and oracledb.plan_hash_value for
+# the statements that used the most elapsed time.
+# SYSDG reads V$SQL and CDB_USERS from the root for all containers without a grant
+# (run AS SYSDG by operating-system authentication on 2026-12-09, obenhub-runs/t2g7/phase1-sysdg.log: the
+# 3 containers and their V$SQL rows are visible; the pack's login is the password one, same privilege). Cost, measured on CDB19
+# with about 3400 cursors: 0.6 s elapsed per execution, 3 buffer gets of the root cursor (m4.log;
+# the CDB_USERS read runs in the other containers), 1.07 to 1.37 s as seen by SQL*Plus
+# (m2.log: 1.37, 1.07 and 1.08 s); it scans every cursor and grows with the shared pool (no measurement above
+# 3400 cursors: unverified), so it is read every 5 minutes with the slow tier.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(SUM(CASE WHEN x.plans > 1 THEN 1 ELSE 0 END), 0) AS "multi_plan",
+      NVL(MAX(x.plans), 0) AS "max_plans"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT q.con_id, q.sql_id, COUNT(DISTINCT q.plan_hash_value) AS plans
+      FROM v$sql q
+      JOIN cdb_users u ON u.con_id = q.con_id AND u.username = q.parsing_schema_name AND u.oracle_maintained = 'N'
+      WHERE q.plan_hash_value <> 0
+      GROUP BY q.con_id, q.sql_id
+    ) x ON x.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+    GROUP BY d.db_unique_name, c.name
+  metrics:
+    - {metric_name: oracledb.sql.multi_plan.count, value_column: multi_plan, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{statement}", description: "SQL_IDs with two or more distinct PLAN_HASH_VALUE values among their child cursors in V$SQL, per open container, Oracle-maintained parsing schemas and plan-less children left out, 0 when none; collected every 5 minutes"}
+    - {metric_name: oracledb.sql.max_plan_count, value_column: max_plans, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{plan}", description: "Highest number of distinct PLAN_HASH_VALUE values of one SQL_ID in V$SQL, per open container, same filters as oracledb.sql.multi_plan.count, 0 when none; collected every 5 minutes"}

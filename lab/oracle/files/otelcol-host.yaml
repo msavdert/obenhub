@@ -1,4 +1,4 @@
-# Collector base shared by the three Oracle VMs (otelcol-contrib 0.164.0): host
+# Collector base shared by the three Oracle VMs (otelcol-contrib 0.166.0): host
 # metrics, the journal, the exporter to the gateway and the self-metrics, ADR
 # 0008 decision 2. It is loaded together with one per-VM file
 # (otelcol-db.yaml on the database VMs, otelcol-obs.yaml on ora-dg-obs): the
