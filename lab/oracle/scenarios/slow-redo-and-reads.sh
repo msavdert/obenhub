@@ -243,11 +243,15 @@ CREATE TABLE $OWNER.$TABC (id NUMBER, p VARCHAR2(10)) TABLESPACE $TS;
 CREATE TABLE $OWNER.$TABR (id NUMBER PRIMARY KEY, pad VARCHAR2(3000)) TABLESPACE $TS PCTFREE 0;
 INSERT /*+ APPEND */ INTO $OWNER.$TABR SELECT level, RPAD('x', 3000, 'x') FROM dual CONNECT BY level <= $ROWS_R;
 COMMIT;
-EXEC DBMS_STATS.GATHER_TABLE_STATS('$OWNER', '$TABR');
+EXEC DBMS_STATS.LOCK_TABLE_STATS('$OWNER', '$TABR');
 ALTER SYSTEM CHECKPOINT;
 SQL
   log "created $TS (256 MB) with $ROWS_R rows of 3000 bytes in $OWNER.$TABR in $PDB"
-  # the reads must reach the disk: drop the operating system's cached pages of the lab datafile only (the buffer cache holds none of it: direct-path load)
+  # the reads must reach the disk, so no full scan may pass through the buffer cache before the load. The scenario no longer calls DBMS_STATS.GATHER_TABLE_STATS: suite oracle-20261208T183928Z-cd8ad7c failed because that call read the table through the buffer cache (rerun 2026-12-09 01:13 UTC: the gather 40109 disk reads, then 20176 of the 20224 table blocks in V$BH and 165486 lookups with no physical read); earlier runs passed with the same call, presumably because its full scan was direct-path then (inferred, not measured). The direct-path load gathers statistics online (trial 2026-12-09 01:24: DBA_TAB_STATISTICS num_rows 40000, last_analyzed at the load), and they are locked so the automatic statistics job, whose maintenance window may be open, does not gather them again (that it skips locked statistics is an assumption, not re-read in the documentation). The load itself leaves few table blocks in the buffer cache (176 of about 20000 in that trial, presumably the space management blocks of the 1 MB extents: inferred): checked below, before the load starts, against 5 percent. The readers then warm the cache themselves as they go; the rule needs only the 5 minute average.
+  CACHED=$(in_pdb <<<"SELECT COUNT(*) FROM v\$bh b JOIN dba_objects o ON o.data_object_id = b.objd WHERE o.owner = '$OWNER' AND o.object_name = '$TABR' AND b.status <> 'free';" | tr -d '[:space:]')
+  log "table blocks of $OWNER.$TABR in the buffer cache before the load: ${CACHED:-unread}"
+  [[ ${CACHED:-} =~ ^[0-9]+$ ]] && [ "$CACHED" -le $((ROWS_R / 40)) ] || { FAILS+=("table blocks of $OWNER.$TABR in the buffer cache before the load: '${CACHED:-}', not a number (the query failed) or above $((ROWS_R / 40)), about 5 percent of the 20000 table blocks: the reads would not reach the disk"); return 1; }
+  # and drop the operating system's cached pages of the lab datafile only (filesystemio_options none: buffered I/O)
   rn "$PRIMARY_HOST" dd if="$DF" iflag=nocache count=0 of=/dev/null status=none || { FAILS+=("dropping the page cache of $DF failed"); return 1; }
   rn "$PRIMARY_HOST" systemd-run --unit="$UNIT_T" --collect --quiet --property=IOAccounting=yes --property=RuntimeMaxSec=$((THROTTLE_CAP + 120)) \
     --property="ExecStopPost=/bin/bash -c 'printf %s $(printf '%s\n' "$RELEASE" | base64 -w0) | base64 -d | env SID=$PRIMARY_SID bash'" \
@@ -316,10 +320,10 @@ extra_checks() {
   EXTRA_JSON=$(jq -n -c --argjson s0 "$START_AT" --argjson a "$a" --argjson b "$b" --arg cms "${C_MS:-none}" --arg rms "${R_MS:-none}" --arg wms "${W_MS:-none}" --arg cn "${C_N:-none}" --arg rn_ "${R_N:-none}" \
     --arg s32 "${S32:-none}" --arg s128 "${S128:-none}" --arg bc "${BASE_COMMIT:-none}" --arg bn "${BASE_N:-none}" --arg cg "$CG_INFO" --arg io "$IO_STAT" --arg back "$PIDS_BACK" \
     --argjson wiops "$WIOPS" --argjson riops "$RIOPS" --argjson guard "${gl:-0}" --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" --argjson err "${err:-null}" --argjson ls "${LOADED_S:-null}" \
-    --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" \
+    --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" --arg tc "${CACHED:-none}" \
     '{pdb: "PDB19", start_epoch: $s0, load_epoch: $a, stop_epoch: $b, loaded_s: ($b - $a),
       throttle: {write_iops_cap_u02: $wiops, read_iops_cap_reader_unit: $riops, cgroup_and_io_max: $cg, io_stat_before_stop: $io, writers_back_in_pmon_cgroup: $back, guard_releases: $guard},
-      before_5min: {log_file_sync_waits: $bn, log_file_sync_mean_ms: $bc},
+      before_5min: {log_file_sync_waits: $bn, log_file_sync_mean_ms: $bc}, table_blocks_cached_before_load: $tc,
       loaded_period: {seconds: $ls, log_file_sync_mean_ms: $cms, log_file_sync_waits: $cn, share_log_file_sync_at_least_32ms: $s32, share_at_least_128ms: $s128, log_file_parallel_write_mean_ms: $wms, db_file_sequential_read_mean_ms: $rms, db_file_sequential_read_waits: $rn_},
       heartbeat_primary: $hb, heartbeat_standby: $hbs, collector_log: $err,
       lag_transport_apply_s: {before: $l0, during: $l1, after_stop: $l2}}')
