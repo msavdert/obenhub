@@ -747,16 +747,6 @@ sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.parallel_o
   > on() group_left() (obenhub.oracledb.parallel_serial_downgrade.limit or on() vector(5))
 ```
 
-## OracleRedoBufferAllocationRetries
-
-The redo buffer allocation retries of the instance (V$SYSSTAT) rose in every 5 minute window for 10 minutes: user processes waited for space in the redo log buffer. The 19c Database Performance Tuning Guide gives the causes as a redo log buffer that is too small or checkpointing, and the 19c Database Reference adds a redo writer that has fallen behind or a log switch. Read the dashboard panel of log file sync latency first (OracleCommitLatencyHigh) and the log buffer space wait event.
-
-**warning**, for 10m
-
-```text
-sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.redo.retries[5m])) > 0
-```
-
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support.

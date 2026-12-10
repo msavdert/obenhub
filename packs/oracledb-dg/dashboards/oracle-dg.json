@@ -2663,7 +2663,7 @@
           "legendFormat": "{{service.instance.id}} retries"
         }
       ],
-      "description": "The oracledbreceiver's oracledb.redo.retries (V$SYSSTAT 'redo buffer allocation retries', cumulative, off by default and enabled in the pack's otelcol.yaml) as the increase over 5 minutes. The 19c Performance Tuning Guide says the value should be near zero over an interval; a count that keeps rising means user processes waited for space in the redo log buffer (log buffer too small or checkpointing). A log switch moves it too, so OracleRedoBufferAllocationRetries needs it to rise in every 5 minute window for 10 minutes.",
+      "description": "The oracledbreceiver's oracledb.redo.retries (V$SYSSTAT 'redo buffer allocation retries', cumulative, off by default and enabled in the pack's otelcol.yaml) as the increase over 5 minutes. The 19c Performance Tuning Guide says the value should be near zero over an interval; a count that keeps rising means user processes waited for space in the redo log buffer (log buffer too small or checkpointing). A log switch moves it too, and an ordinary lab workload (sequence-contention) added about 1 a minute, so there is no alert on it.",
       "fieldConfig": {
         "defaults": {
           "custom": {
