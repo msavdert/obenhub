@@ -25,6 +25,31 @@ receivers:
         attributes: [tablespace_name, oracle.db.pdb]
       oracledb.tablespace_size.limit:
         attributes: [tablespace_name, oracle.db.pdb]
+      # ADR 0010 tier 2, group 9: the receiver's own counters (off by default, metadata.yaml at contrib v0.166.0), read from
+      # V$SYSSTAT in the scrape that already runs for oracledb.hard_parses (scraper.go runStats: V$CON_SYSSTAT joined to V$CONTAINERS on a
+      # CDB root, no further query). V$CON_SYSSTAT has one row per container for them (read in the lab 2026-12-10, obenhub-runs/t2g9/m2.log),
+      # so the parallel counters carry oracle.db.pdb (3 containers on CDB19); oracledb.redo.retries has no such attribute upstream and is the
+      # sum of the containers (11 + 0 + 155 = the instance's 166 in m2.log).
+      oracledb.parallel_operations_downgraded_to_serial:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.parallel_operations_downgraded_1_to_25_pct:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.parallel_operations_downgraded_25_to_50_pct:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.parallel_operations_downgraded_50_to_75_pct:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.parallel_operations_downgraded_75_to_99_pct:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.parallel_operations_not_downgraded:
+        enabled: true
+        attributes: [oracle.db.pdb]
+      oracledb.redo.retries:
+        enabled: true
   # Every sql_query receiver caps its pool at 3 connections; the receiver's
   # default is unlimited (ADR 0003).
   sql_query/obenhub-oracledb-dg:

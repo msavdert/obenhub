@@ -32,6 +32,7 @@
 # unit obenhub.oracledb.sequence_wait.limit 1
 # unit obenhub.oracledb.open_cursors_ratio.limit 1
 # unit obenhub.oracledb.pga_ratio.limit 1
+# unit obenhub.oracledb.parallel_serial_downgrade.limit {execution}
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1714,3 +1715,60 @@ groups:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} keeps over-allocating PGA: {{ $value | humanize }} over allocations in the last 5 minutes'
           description: "The over allocation count of the instance (V$PGASTAT) rose in every 5 minute window for 10 minutes: the instance keeps allocating PGA beyond PGA_AGGREGATE_TARGET, which the 19c Database Reference gives as the sign of a target that is too small (the page names V$PGA_TARGET_ADVICE for the size). A short allocation moves the count too and does not fire this alert."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclepgaoverallocation
+
+      # ADR 0010 tier 2, group 9 (parallel downgrades and redo allocation retries), first signal: parallel
+      # executions that ran serial. oracledb.parallel_operations_downgraded_to_serial is the receiver's
+      # V$SYSSTAT 'Parallel operations downgraded to serial' (scraper.go parallelOpsDowngradedToSerial at
+      # contrib v0.166.0, cumulative, off by default, enabled in the pack's otelcol.yaml): "Number of times
+      # parallel execution was requested but execution was serial because of insufficient parallel execution
+      # servers" (19c Database Reference, Statistics Descriptions). The same page gives the partial downgrades
+      # (1 to 25, 25 to 50, 50 to 75, 75 to 99 pct) the same cause; they are a graceful degradation and stay
+      # on the dashboard only. V$PX_PROCESS_SYSSTAT (19c Database Reference) says to consider raising
+      # PARALLEL_MAX_SERVERS "if ... 'Parallel operations downgraded to serial' is large" and gives no figure,
+      # so the default of more than 5 executions in 5 minutes, kept up for 10 minutes (twice the window, so one burst cannot fire it), is a project choice (assumption).
+      # The count, not a share of all parallel executions, because a single serial execution is routine on a
+      # busy batch system and a share on a quiet one would be 100 percent of one. increase() absorbs a counter
+      # restart. Overridable through obenhub.oracledb.parallel_serial_downgrade.limit (an execution count over
+      # 5 minutes). Measured (lab, 2026-12-10, obenhub-runs/t2g9, trial3.log and new-rows.jsonl): the scenario parallel-downgrade holds all 80
+      # parallel servers of the CDB19 instance with one statement and two sessions run /*+ parallel(t 8) */ queries that get none, about 60 a
+      # minute: the 5 minute increase read 288 for PDB19 at the alert. The V$CON_SYSSTAT counter of the root also moves while PDB19 runs parallel
+      # statements (535 in the same window; cause not established, unverified), and the rule sums the containers, so the instance total is above
+      # PDB19's. A series that first appears counts from 0 in increase(), so a Collector restart with a non-zero counter makes the increase true
+      # for up to 5 minutes (trial1: pending began before the load); the 10 minute hold is what keeps that from firing. The alert fired 678 s
+      # after the start and resolved 385 s after the revert. Scenario: parallel-downgrade (lab/oracle).
+      - alert: OracleParallelDowngradedToSerial
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.parallel_operations_downgraded_to_serial[5m]))
+            > on() group_left() (obenhub.oracledb.parallel_serial_downgrade.limit or on() vector(5))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} ran {{ $value | humanize }} parallel executions serial in the last 5 minutes'
+          description: "In every 5 minute window for 10 minutes more than 5 executions (unless the lab sets obenhub.oracledb.parallel_serial_downgrade.limit) were requested in parallel and ran serial because there were not enough parallel execution servers (V$SYSSTAT 'Parallel operations downgraded to serial', 19c Database Reference). The partial downgrades (1 to 99 percent) are on the dashboard. V$PX_PROCESS_SYSSTAT 'Servers Highwater' equal to PARALLEL_MAX_SERVERS means the instance ran out of servers; raising the parameter or running fewer parallel statements at once is the owner's decision."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleparalleldowngradedtoserial
+
+      # ADR 0010 tier 2, group 9, second signal: redo buffer allocation retries kept up. oracledb.redo.retries is the
+      # receiver's V$SYSSTAT 'redo buffer allocation retries' (scraper.go redoBufferAllocRetries at contrib v0.166.0,
+      # cumulative, attribute oracledb.redo.retry.type = buffer_allocation, off by default, enabled in the pack's
+      # otelcol.yaml): "Total number of retries necessary to allocate space in the redo buffer. Retries are needed
+      # either because the redo writer has fallen behind or because an event such as a log switch is occurring" (19c
+      # Database Reference, Statistics Descriptions). The 19c Database Performance Tuning Guide, Tuning the Database
+      # Buffer Cache, "Using Redo Log Buffer Statistics": "The value of this statistic should be near zero over an
+      # interval. If this value increases consistently, then it means user processes had to wait for space in the
+      # redo log buffer to become available. The wait can be caused by the redo log buffer being too small or by
+      # checkpointing." Same shape as OraclePGAOverAllocation: a log switch moves the counter once, so a rule on any
+      # increase would fire on every switch; the signal is the counter still rising in every 5 minute window for
+      # 10 minutes. The hold is twice the window, so one burst (true for the burst plus 5 minutes) cannot fire it.
+      # Gate: a database with no retries has a flat counter, an increase of 0. increase() absorbs a restart.
+      # LOG_BUFFER cannot be changed without a restart (19c Database Reference), so the lab does not provoke it.
+      - alert: OracleRedoBufferAllocationRetries
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.redo.retries[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} keeps retrying redo buffer allocations: {{ $value | humanize }} retries in the last 5 minutes'
+          description: "The redo buffer allocation retries of the instance (V$SYSSTAT) rose in every 5 minute window for 10 minutes: user processes waited for space in the redo log buffer. The 19c Database Performance Tuning Guide gives the causes as a redo log buffer that is too small or checkpointing, and the 19c Database Reference adds a redo writer that has fallen behind or a log switch. Read the dashboard panel of log file sync latency first (OracleCommitLatencyHigh) and the log buffer space wait event."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleredobufferallocationretries
