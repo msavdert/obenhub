@@ -7110,3 +7110,502 @@ tests:
       - expr: ALERTS{alertname="OracleSequenceContention", service.instance.id=~"ONESQ|ONERC", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
+
+  # ADR 0010 tier 2, group 8 (memory). OracleOpenCursorsNearLimit: the series are the 15 s ones of queries-primary.yaml, the rule is true from the
+  # first evaluation of a series that is above 0.9 of its limit, so pending lasts 4m45s and the 5 minute hold ends at 5m exactly (pins for: 5m: 4m30s would
+  # fire at 4m45s, 5m30s would still be pending at 5m).
+  - name: "open cursors near limit: a session at 285 of 300 fires warning for its container after the 5 minute hold, and so does 95 of a PDB-level limit of 100; 3 of 300, 60 of 100, a container with no limit series and a limit of 0 do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '285x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '300x80'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '3x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '300x80'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB2"}'
+        values: '60x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB2"}'
+        values: '100x80'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDBL"}'
+        values: '95x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDBL"}'
+        values: '100x80'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="NOLIM"}'
+        values: '299x80'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="ZERO"}'
+        values: '5x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="ZERO"}'
+        values: '0x80'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 5m15s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="PDB19", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="PDBL", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDBL", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"CDB.ROOT|PDB2|NOLIM|ZERO", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: "open cursors near limit: a burst of 4m45s above 0.9 is pending and never fires, checked every minute for 14 minutes; the alert is gone 15 s after the drop"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="BURST"}'
+        values: '285x19 3x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="BURST"}'
+        values: '300x100'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="BURST2"}'
+        values: '285x19 3x80'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="BURST2"}'
+        values: '300x100'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="BURST", alertstate=~"pending|firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 3m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 13m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name=~"BURST|BURST2", alertstate=~"pending|firing"}
+        eval_time: 7m
+        exp_samples: []
+
+  - name: "open cursors near limit: the alert resolves when the session ends; a container whose series stops drops out within a minute (never fires if it stopped inside the hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="ENDS"}'
+        values: '285x40 3x160'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="ENDS"}'
+        values: '300x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="GONE"}'
+        values: '285x10 _x190'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="GONE"}'
+        values: '300x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="STOPS"}'
+        values: '285x30 _x170'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="STOPS"}'
+        values: '300x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="ENDS", alertstate=~"firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="ENDS", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="ENDS", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="GONE", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="STOPS", alertstate=~"firing"}
+        eval_time: 7m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="STOPS", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="STOPS", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples: []
+
+
+  # OraclePGANearLimit: same shape (rule true from the first evaluation, hold 5m). allocated 1.9e9 of a limit 2147483648 is 0.885.
+  - name: "PGA near limit: 1.9 GB of a 2 GiB limit fires warning after the 5 minute hold; 0.8 GB, no limit series and a limit of 0 do not; a burst of 4m45s and a series that stops after 2m30s never fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1900000000x80'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '2147483648x80'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LOW",oracledb.database.unique_name="LOW"}'
+        values: '800000000x80'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LOW",oracledb.database.unique_name="LOW"}'
+        values: '2147483648x80'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOLIM",oracledb.database.unique_name="NOLIM"}'
+        values: '9000000000x80'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO"}'
+        values: '9000000000x80'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO"}'
+        values: '0x80'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST"}'
+        values: '1900000000x19 800000000x80'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST"}'
+        values: '2147483648x100'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GONE",oracledb.database.unique_name="GONE"}'
+        values: '1900000000x10 _x190'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GONE",oracledb.database.unique_name="GONE"}'
+        values: '2147483648x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id=~"LOW|NOLIM|ZERO", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 3m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 13m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="GONE", alertstate=~"firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="GONE", alertstate=~"firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGANearLimit",service.instance.id="GONE", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+
+  # OraclePGAOverAllocation: counter +5 per 15 s sample (the lab measured about 5 per 15 s above the target). increase() over 5m is above 0 from the second sample, pending lasts 10m and
+  # the alert fires 10m after the first evaluation with an increase (first sample at 0, rule true from 15 s: firing at 10m15s; the evals pin for: 10m between 9m and 11m).
+  - name: "PGA over allocation: a counter that rises in every window fires warning after the 10 minute hold; a flat counter, a restart that leaves the counter flat and a burst of 45 s (true for 5m45s, under the 10m hold) do not, checked every minute; bursts every 4m15s keep it true and fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0+5x120'
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="FLAT",oracledb.database.unique_name="FLAT"}'
+        values: '22x120'
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST"}'
+        values: '8+5x4 28x116'
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RESET",oracledb.database.unique_name="RESET"}'
+        values: '100+5x20 0x100'
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURSTS",oracledb.database.unique_name="BURSTS"}'
+        values: '0+5x3 15x12 15+5x3 30x12 30+5x3 45x12 45+5x3 60x12 60+5x3 75x12 75+5x3 90x12 90+5x3 105x12 105+5x3 120x12'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 9m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 10m15s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 10m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="FLAT", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 3m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 6m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 7m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 8m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 13m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 17m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 18m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 19m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 21m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 22m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 23m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 24m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 26m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 27m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURST", alertstate=~"firing"}
+        eval_time: 28m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="RESET", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURSTS", alertstate=~"firing"}
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BURSTS", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="BURSTS", alertstate=~"pending"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURSTS", severity="warning"}'
+            value: 1
+
+  - name: "open cursors near limit: a series that stops after 10 minutes keeps the alert for the 1 minute last_over_time window (firing at 10m30s) and not longer (gone at 11m30s)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="WIN"}'
+        values: '285x40 _x160'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="WIN"}'
+        values: '300x40 _x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="WIN", alertstate="firing"}
+        eval_time: 9m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="WIN", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="WIN", alertstate="firing"}
+        eval_time: 10m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="WIN", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit",oracledb.container.name="WIN", alertstate="firing"}
+        eval_time: 11m30s
+        exp_samples: []
+
+  - name: "PGA near limit: a series that stops after 10 minutes keeps the alert for the 1 minute last_over_time window (firing at 10m30s) and not longer (gone at 11m30s)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1900000000x40 _x160'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '2147483648x40 _x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGANearLimit", alertstate="firing"}
+        eval_time: 9m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit", alertstate="firing"}
+        eval_time: 10m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit", alertstate="firing"}
+        eval_time: 11m30s
+        exp_samples: []
+
+  - name: "PGA over allocation: a counter that stops rising after 20 minutes keeps the alert only while the 5 minute increase window still sees the rise"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0+5x80 _x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGAOverAllocation", alertstate="firing"}
+        eval_time: 24m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation", alertstate="firing"}
+        eval_time: 25m30s
+        exp_samples: []
+
+  - name: "PGA over allocation: a counter that rises by 1 every 4 minutes (1 or 2 in every 5 minute window) fires warning after the 10 minute hold (the threshold is above 0, not above 1)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONE",oracledb.database.unique_name="ONE"}'
+        values: '0x16 1x16 2x16 3x16 4x16 5x16 6x16 7x16 8x16 9x16 10x16 11x16 12x16'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ONE", severity="warning"}'
+            value: 1
+
+  - name: "PGA over allocation: a counter that restarts at 5 minutes (1000 to 0) and keeps rising fires after the 10 minute hold: increase() absorbs the restart where a delta of the window would be negative"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.pga.over_allocation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RST",oracledb.database.unique_name="RST"}'
+        values: '1000+5x20 0+5x100'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="RST", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="RST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="RST", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGAOverAllocation",service.instance.id="RST", alertstate=~"pending|firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGAOverAllocation", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RST", severity="warning"}'
+            value: 1

@@ -783,3 +783,141 @@
     CROSS JOIN v$database d
   metrics:
     - {metric_name: oracledb.consumer_group.cpu_wait.time, value_column: cpu_wait_time, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.consumer_group.name"], value_type: double, data_type: sum, monotonic: true, aggregation: cumulative, unit: s, description: "Time sessions of a consumer group waited for CPU on resmgr:cpu quantum because of the active resource plan since the plan was enabled in the container (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME), 0 when the plan does not manage CPU"}
+# Memory (ADR 0010 tier 2, group 8). Four queries on V$ views only (no CDB_ view, no
+# metric view: ADR 0010 decision 1), measured on CDB19 as SYSDG with the Collector's own
+# login (obenhub-runs/t2g8/m10-cost.log: the four queries as shipped, three runs each,
+# V$SQL deltas): PGA 13.0 ms and 0 buffer gets, sessions 50.2 ms and 0 gets, SGA free
+# 5.5 ms and 0 gets, SGA resize 1.6 ms and 0 gets, so they are read every 15 s with this tier.
+# V$SGA_RESIZE_OPS held 21 rows (obenhub-runs/t2g8/m2.log). Upstream first (ADR 0003):
+# oracledbreceiver v0.166.0 has
+# oracledb.pga_memory ('session pga memory' of V$SYSSTAT, summed over the instance) and
+# oracledb.hard_parses on by default, and sga.usage, cursor.open and pga.cache.utilization
+# off by default; none has the PGA limit, the over allocation count, the free memory of a
+# pool or a per-session cursor maximum, and the ratio metrics read V$SYSMETRIC (receiver
+# scraper.go sysmetricSQL, obenhub-runs/t2g8/src/scraper.go; decision 1 keeps metric views
+# out). Pages (19c Database Reference, fetched and read as text 2026-12-09,
+# obenhub-runs/t2g8/src): V$PGASTAT, V$SGASTAT, V$SGA_RESIZE_OPS, V$SESSTAT, V$SESSION,
+# V$SYSTEM_PARAMETER, OPEN_CURSORS, PGA_AGGREGATE_LIMIT.
+#
+# PGA of the instance. V$PGASTAT has rows for CON_ID 0 only (m1.log), so the instance is
+# the finest level of this view. 'total PGA allocated' is the "Current amount of PGA memory
+# allocated by the instance" and 'over allocation count' "is cumulative since instance
+# startup"; over allocation happens "if the value of PGA_AGGREGATE_TARGET is too small" and
+# the cure the page names is a larger target (V$PGASTAT). PGA_AGGREGATE_LIMIT is read from
+# V$SYSTEM_PARAMETER at CON_ID 0 (2147483648 on the lab's CDB19, isdefault TRUE, m1.log);
+# 0 means no limit (PGA_AGGREGATE_LIMIT page), so a rule must gate on a limit above 0.
+# Measured (m4-sample*.log): holding 220 MB in one PL/SQL table of one PDB19 session for about
+# 60 s moved total PGA allocated from 765 to 990 MB (target 805 MB) and the over allocation
+# count from 8 to 22, about 5 per 15 s while the instance was above the target.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      a.value AS "allocated",
+      TO_NUMBER(l.value) AS "limit",
+      o.value AS "over_allocation"
+    FROM v$database d
+    CROSS JOIN (SELECT value FROM v$pgastat WHERE name = 'total PGA allocated') a
+    CROSS JOIN (SELECT value FROM v$pgastat WHERE name = 'over allocation count') o
+    CROSS JOIN (SELECT value FROM v$system_parameter WHERE name = 'pga_aggregate_limit' AND con_id = 0) l
+  metrics:
+    - {metric_name: oracledb.pga.allocated, value_column: allocated, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: By, description: "Current amount of PGA memory allocated by the instance (V$PGASTAT total PGA allocated)"}
+    - {metric_name: oracledb.pga.limit, value_column: limit, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: By, description: "PGA_AGGREGATE_LIMIT of the instance (V$SYSTEM_PARAMETER, CON_ID 0), 0 when there is no limit"}
+    - {metric_name: oracledb.pga.over_allocation.count, value_column: over_allocation, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: "{allocation}", description: "Times the instance over-allocated PGA memory because PGA_AGGREGATE_TARGET was too small, since instance startup (V$PGASTAT over allocation count)"}
+# Per container: the most cursors one user session has open, the open_cursors in force, the
+# PGA of the user sessions and the PGA_AGGREGATE_LIMIT in force. V$SESSTAT.CON_ID is the
+# container of the session (CON_ID 3 for a PDB19 session, 0 for background sessions, 1 for
+# root users: m2.log, m3-sample1.log), and V$SESSION TYPE = 'USER' leaves the background
+# processes out (a background session held up to 41 cursors, m2.log; open_cursors limits
+# user sessions: the parameter page says "a session"). The session is NOT an attribute
+# (SID is unbounded over the life of an instance, ADR 0009): the runbook gives the query that
+# names it. 'opened cursors current' of one session counted 255 after 250 DBMS_SQL cursors
+# were opened and parsed (5 before, m3-sample1.log) and reached 301 when the session got
+# ORA-01000 at open_cursors 300 (m5-session.log: 296 after closing 5 of the extra cursors), so
+# the ratio of the maximum to the limit is about 1 at the failure; the count includes
+# cursors that PL/SQL of the session holds itself. open_cursors and pga_aggregate_limit are
+# "Modifiable in a PDB: Yes" (parameter pages), so a PDB can have a row of its own in
+# V$SYSTEM_PARAMETER with its CON_ID (read for sga_target and shared_pool_size in m1.log; no
+# PDB19 row for open_cursors or pga_aggregate_limit in the lab, so the PDB-row branch of the
+# join was NOT exercised: unverified) and the container's value is that row or else the
+# root's. A PDB-level pga_aggregate_limit ends a call with ORA-04036 on the client only, with
+# no alert log entry (obenhub-runs/pme/report.md), which is why the PGA of the container is
+# a series. That the sum of 'session pga memory' of a container equals what Oracle compares
+# with a PDB-level limit is NOT established: the sum of the one lab session followed its
+# PL/SQL table (183 to 223 MB, m4-sample*.log) and V$PGASTAT followed it, but no view that
+# reports the PDB figure itself was read (unverified). A container with no user session has
+# 0 and 0, so the gauges exist and fall back to 0.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(x.max_cursors, 0) AS "max_cursors",
+      TO_NUMBER(NVL(pc.value, rc.value)) AS "cursor_limit",
+      NVL(x.pga, 0) AS "session_pga",
+      TO_NUMBER(NVL(pp.value, rp.value)) AS "pga_limit"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT s.con_id,
+        MAX(CASE WHEN n.name = 'opened cursors current' THEN t.value END) AS max_cursors,
+        SUM(CASE WHEN n.name = 'session pga memory' THEN t.value END) AS pga
+      FROM v$sesstat t
+      JOIN v$statname n ON n.statistic# = t.statistic# AND n.name IN ('opened cursors current', 'session pga memory')
+      JOIN v$session s ON s.sid = t.sid AND s.type = 'USER'
+      GROUP BY s.con_id
+    ) x ON x.con_id = c.con_id
+    LEFT JOIN v$system_parameter pc ON pc.name = 'open_cursors' AND pc.con_id = c.con_id
+    LEFT JOIN v$system_parameter rc ON rc.name = 'open_cursors' AND rc.con_id = 0
+    LEFT JOIN v$system_parameter pp ON pp.name = 'pga_aggregate_limit' AND pp.con_id = c.con_id
+    LEFT JOIN v$system_parameter rp ON rp.name = 'pga_aggregate_limit' AND rp.con_id = 0
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+  metrics:
+    - {metric_name: oracledb.session.cursor.open.max, value_column: max_cursors, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{cursor}", description: "Highest 'opened cursors current' (V$SESSTAT) of any user session of the container, 0 when it has none, PDB$SEED and containers that are not open left out"}
+    - {metric_name: oracledb.session.cursor.limit, value_column: cursor_limit, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{cursor}", description: "open_cursors in force for the container (its own V$SYSTEM_PARAMETER row, else the instance's): the cursors one session may have open"}
+    - {metric_name: oracledb.session.pga.memory, value_column: session_pga, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "Sum of 'session pga memory' (V$SESSTAT) over the user sessions of the container, 0 when it has none"}
+    - {metric_name: oracledb.session.pga.limit, value_column: pga_limit, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "PGA_AGGREGATE_LIMIT in force for the container (its own V$SYSTEM_PARAMETER row, else the instance's), 0 when there is no limit"}
+# Free memory and size of each SGA pool. V$SGASTAT lists the allocations of a pool by NAME,
+# and the NAME 'free memory' is its free part; the rows of the pool over all CON_IDs add up to
+# the size of the pool (shared pool 738197504 bytes both in V$SGASTAT and in
+# V$SGA_DYNAMIC_COMPONENTS, m7.log), the free row is at CON_ID 0 only (m2.log). Pools: shared
+# pool, large pool, streams pool (java pool when it is in use); the pool name is the only
+# label. Under ASMM (sga_target set, the lab's CDB19) a pool grows at the cost of the buffer
+# cache, so a small free figure alone is not a fault (the same finding as
+# OracleSharedPoolExhausted in log-rules.yml: 66 of 576 MB free, no failure); no rule reads
+# these series, the dashboard shows them next to the ORA-04031 entries.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      g.pool AS "oracledb.sga.pool.name",
+      SUM(CASE WHEN g.name = 'free memory' THEN g.bytes ELSE 0 END) AS "free",
+      SUM(g.bytes) AS "total"
+    FROM v$sgastat g
+    CROSS JOIN v$database d
+    WHERE g.pool IS NOT NULL
+    GROUP BY d.db_unique_name, g.pool
+  metrics:
+    - {metric_name: oracledb.sga.pool.free, value_column: free, attribute_columns: ["oracledb.database.unique_name", "oracledb.sga.pool.name"], value_type: int, data_type: gauge, unit: By, description: "Bytes of the SGA pool that are free (V$SGASTAT name 'free memory'), per pool, all containers"}
+    - {metric_name: oracledb.sga.pool.size, value_column: total, attribute_columns: ["oracledb.database.unique_name", "oracledb.sga.pool.name"], value_type: int, data_type: gauge, unit: By, description: "Size of the SGA pool (V$SGASTAT bytes summed over its names and containers)"}
+# SGA resize operations (V$SGA_RESIZE_OPS "displays information about the last 800 completed
+# SGA resize operations", OPER_TYPE STATIC, INITIALIZING, DISABLED, GROW, SHRINK or
+# SHRINK_CANCEL; so a count is read over a window, not as a counter, because the view wraps).
+# The query counts, per dynamic component that has memory (V$SGA_DYNAMIC_COMPONENTS
+# CURRENT_SIZE > 0, 5 on the lab's CDB19, m8.log), the completed GROW and SHRINK operations that
+# ended in the last hour. The lab's CDB19 has none: its 21 rows are STATIC or INITIALIZING
+# from the start of the instance and OPER_COUNT is 0 for every component 4 hours later
+# (m2.log, m7.log), so the series are 0 and no GROW or SHRINK was seen, and none could be
+# induced (the shared pool stayed at 738197504 bytes). An automatic resize is normal under
+# ASMM, so there is no rule; the dashboard shows the count next to the shared pool free
+# memory. SYSDATE is the database host's clock (END_TIME is a DATE).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.component AS "oracledb.sga.component",
+      NVL(COUNT(r.component), 0) AS "resizes"
+    FROM v$sga_dynamic_components c
+    CROSS JOIN v$database d
+    LEFT JOIN v$sga_resize_ops r ON r.component = c.component AND r.status = 'COMPLETE'
+      AND r.oper_type IN ('GROW', 'SHRINK') AND r.end_time > SYSDATE - 1 / 24
+    WHERE c.current_size > 0
+    GROUP BY d.db_unique_name, c.component
+  metrics:
+    - {metric_name: oracledb.sga.resize.count, value_column: resizes, attribute_columns: ["oracledb.database.unique_name", "oracledb.sga.component"], value_type: int, data_type: gauge, unit: "{operation}", description: "Completed GROW and SHRINK operations of an SGA component that ended in the last hour (V$SGA_RESIZE_OPS), per component with memory, 0 when none"}
