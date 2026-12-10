@@ -2529,6 +2529,163 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 45,
+      "title": "Parallel executions per 5 minutes by outcome: downgraded (to serial and in four steps) and not downgraded",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 188,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_downgraded_to_serial[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} to serial"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_downgraded_75_to_99_pct[5m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} 75 to 99 pct"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_downgraded_50_to_75_pct[5m]))",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} 50 to 75 pct"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_downgraded_25_to_50_pct[5m]))",
+          "refId": "D",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} 25 to 50 pct"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_downgraded_1_to_25_pct[5m]))",
+          "refId": "E",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} 1 to 25 pct"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.parallel_operations_not_downgraded[5m]))",
+          "refId": "F",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} not downgraded"
+        }
+      ],
+      "description": "The oracledbreceiver's oracledb.parallel_operations_* (V$SYSSTAT 'Parallel operations downgraded ...' and 'not downgraded', cumulative, off by default and enabled in the pack's otelcol.yaml) as the increase over 5 minutes. A downgrade means parallel execution was requested and the degree was reduced, down to serial, because of insufficient parallel execution servers (19c Database Reference, Statistics Descriptions). Only the downgrade to serial has a rule (OracleParallelDowngradedToSerial, more than 5 in each 5 minute window for 10 minutes); the partial downgrades are a graceful degradation and are shown here only.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "executions per 5 minutes"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 46,
+      "title": "Redo buffer allocation retries per 5 minutes",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 196,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.redo.retries[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} retries"
+        }
+      ],
+      "description": "The oracledbreceiver's oracledb.redo.retries (V$SYSSTAT 'redo buffer allocation retries', cumulative, off by default and enabled in the pack's otelcol.yaml) as the increase over 5 minutes. The 19c Performance Tuning Guide says the value should be near zero over an interval; a count that keeps rising means user processes waited for space in the redo log buffer (log buffer too small or checkpointing). A log switch moves it too, so OracleRedoBufferAllocationRetries needs it to rise in every 5 minute window for 10 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "retries per 5 minutes"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

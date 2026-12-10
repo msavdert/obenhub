@@ -29,4 +29,5 @@ cursor-contention
 sequence-contention
 sql-plan-change
 open-cursors-exhausted
+parallel-downgrade
 control

@@ -31,6 +31,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleSequenceContention | `obenhub.oracledb.sequence_wait.limit` |  | 0.5 | `1` | above the limit |
 | OracleOpenCursorsNearLimit | `obenhub.oracledb.open_cursors_ratio.limit` |  | 0.9 | `1` | above the limit |
 | OraclePGANearLimit | `obenhub.oracledb.pga_ratio.limit` |  | 0.85 | `1` | above the limit |
+| OracleParallelDowngradedToSerial | `obenhub.oracledb.parallel_serial_downgrade.limit` |  | 5 | `{execution}` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -733,6 +734,27 @@ The over allocation count of the instance (V$PGASTAT) rose in every 5 minute win
 
 ```text
 sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.pga.over_allocation.count[5m])) > 0
+```
+
+## OracleParallelDowngradedToSerial
+
+In every 5 minute window for 10 minutes more than 5 executions (unless the lab sets obenhub.oracledb.parallel_serial_downgrade.limit) were requested in parallel and ran serial because there were not enough parallel execution servers (V$SYSSTAT 'Parallel operations downgraded to serial', 19c Database Reference). The partial downgrades (1 to 99 percent) are on the dashboard. V$PX_PROCESS_SYSSTAT 'Servers Highwater' equal to PARALLEL_MAX_SERVERS means the instance ran out of servers; raising the parameter or running fewer parallel statements at once is the owner's decision.
+
+**warning**, for 10m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.parallel_operations_downgraded_to_serial[5m]))
+  > on() group_left() (obenhub.oracledb.parallel_serial_downgrade.limit or on() vector(5))
+```
+
+## OracleRedoBufferAllocationRetries
+
+The redo buffer allocation retries of the instance (V$SYSSTAT) rose in every 5 minute window for 10 minutes: user processes waited for space in the redo log buffer. The 19c Database Performance Tuning Guide gives the causes as a redo log buffer that is too small or checkpointing, and the 19c Database Reference adds a redo writer that has fallen behind or a log switch. Read the dashboard panel of log file sync latency first (OracleCommitLatencyHigh) and the log buffer space wait event.
+
+**warning**, for 10m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.redo.retries[5m])) > 0
 ```
 
 ## OracleInternalError

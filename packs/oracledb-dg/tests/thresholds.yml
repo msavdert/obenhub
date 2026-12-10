@@ -849,3 +849,45 @@ tests:
       - expr: ALERTS{alertname=~"OracleOpenCursorsNearLimit|OraclePGANearLimit", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
+
+  # ADR 0010 tier 2, group 9: the default of OracleParallelDowngradedToSerial (more than 5 downgrades to serial in each 5 minute window) and its override. A step of N every
+  # 10 samples of 30 s is N in every 5 minute window. The edge series sit exactly at the limit and must not fire: > not >=.
+  - name: defaults parallel - the limit series absent, 6 downgrades in every 5 minute window fire, exactly 5 and 4 do not
+    interval: 30s
+    input_series:
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-hi"}'
+        values: '0x9 6x9 12x9 18x9 24x9 30x9 36x9 42x9 48x9 54x9 60x9 66x9 72x9 78x9 84x9 90x9 96x9 102x9 108x9 114x9'
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-eq"}'
+        values: '0x9 5x9 10x9 15x9 20x9 25x9 30x9 35x9 40x9 45x9 50x9 55x9 60x9 65x9 70x9 75x9 80x9 85x9 90x9 95x9'
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-lo"}'
+        values: '0x9 4x9 8x9 12x9 16x9 20x9 24x9 28x9 32x9 36x9 40x9 44x9 48x9 52x9 56x9 60x9 64x9 68x9 72x9 76x9'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParallelDowngradedToSerial", alertstate=~"firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParallelDowngradedToSerial", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="pd-hi", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParallelDowngradedToSerial", service.instance.id=~"pd-eq|pd-lo", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
+
+  - name: override parallel - the limit series recorded at 10, 12 downgrades in every window are above it, exactly 10 and the default-firing 8 stay quiet
+    interval: 30s
+    input_series:
+      - series: 'obenhub.oracledb.parallel_serial_downgrade.limit'
+        values: '10x200'
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-above"}'
+        values: '0x9 12x9 24x9 36x9 48x9 60x9 72x9 84x9 96x9 108x9 120x9 132x9 144x9 156x9 168x9 180x9 192x9 204x9 216x9 228x9'
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-eq"}'
+        values: '0x9 10x9 20x9 30x9 40x9 50x9 60x9 70x9 80x9 90x9 100x9 110x9 120x9 130x9 140x9 150x9 160x9 170x9 180x9 190x9'
+      - series: 'oracledb.parallel_operations_downgraded_to_serial{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="pd-between"}'
+        values: '0x9 8x9 16x9 24x9 32x9 40x9 48x9 56x9 64x9 72x9 80x9 88x9 96x9 104x9 112x9 120x9 128x9 136x9 144x9 152x9'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParallelDowngradedToSerial", alertstate=~"firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParallelDowngradedToSerial", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="pd-above", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParallelDowngradedToSerial", service.instance.id=~"pd-eq|pd-between", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
