@@ -387,6 +387,20 @@ postgresql, patroni, cnpg and oracledb-dg dashboards).
       `slice1-20261202T134151Z-08c5c32`: the warning came 82.7 s and
       74.1 s before the first refusal, 106.5 s and 118.0 s after the ratio
       passed 0.85; no rule change.
+- [ ] F9 Client-side write accounting in the failover scenarios (owner,
+      2026-12-10). The pgha and k8s load clients record acknowledged ids,
+      missing acknowledged rows and the longest gap between acknowledged
+      writes. Add three things: a count of writes the client saw fail or
+      time out whose row is present on the new primary (committed but
+      unacknowledged); the outage measured a second way, first client
+      error to first later success, next to the longest gap, with the run
+      failing when the two disagree by more than one sampling interval;
+      and timestamps for promotion, new primary accepting connections and
+      first client commit. Done when a targeted suite of the failover
+      scenarios on pgha and k8s records the fields and
+      `scripts/check-evidence.sh` prints them. Method from
+      github.com/Sajish85/client-observed-write-unavailability (MIT, paper
+      and CSVs only, no harness code; read 2026-12-10); nothing is copied.
 
 Method references for F1 and F5: github.com/dbulashev/dasha is GPL-3.0, so
 it is read for how a signal is derived and nothing is copied from it; the
@@ -527,6 +541,37 @@ are controller-runtime only
 ([operator metrics](https://github.com/oracle/oracle-database-operator/blob/2.2.0/docs/operator-metrics/README.md)),
 its `DatabaseObserver` deploys the exporter ADR 0003 decided against, and
 the Free image has no Data Guard, so there is no failover lab in it.
+
+## CloudNativePG 1.30.3 and 1.31
+
+Owner decision 2026-12-10: after Oracle tier 2 closes, before tier 3. Two
+PRs, each with a full k8s suite. Release notes read 2026-12-10
+([1.30](https://cloudnative-pg.io/docs/1.30/release_notes/v1.30/),
+[1.31](https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/)); every
+item below is from those notes, not yet checked in the lab.
+
+- [ ] 1.30.3 (operator and plugin; `lab/k8s/versions.sh`,
+      `mise.k8s.toml`): stricter `kubectl cnpg promote`, which the
+      `switchover` scenario uses; PostgreSQL 19 support, so the k8s lab's
+      `PG_IMAGE` moves from 18.7 to a 19 image
+- [ ] 1.31.0: `cnpg_collector_sync_replicas` min and max are deprecated
+      (removal in 1.33) and the `cnpg` dashboard panel that reads them
+      moves to `observed` against `expected`; the new
+      `cnpg_collector_replicas_diverged`, the `ReplicaDiverged`,
+      `FailoverCancelled` and `PromotionHeldBack` events and the
+      `divergedInstances` status field are candidates for the `cnpg` pack.
+      The operator, instance manager and PgBouncer instance manager can
+      send their logs over OTLP to a Collector (non-blocking, records
+      dropped when the Collector is slow; metrics stay Prometheus only):
+      compare with the lab's current log path and decide which one the
+      `cnpg` pack documents.
+      Breaking changes to check: instances bootstrap in an init container
+      instead of a Job (`lab/k8s/scripts/up.sh` checks the init
+      container image), `CONNECT` revoked from `PUBLIC` on
+      operator-created databases (`cnpg_metrics_exporter` keeps it; the
+      lab's own monitoring role may not),
+      `smartShutdownTimeout` default 0, status port TLS only; supported
+      Kubernetes 1.35 to 1.37 against the pinned kind node image
 
 ## Homelab as a long-running target
 
