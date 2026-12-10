@@ -29,6 +29,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleCursorMutexContention | `obenhub.oracledb.cursor_mutex_wait.limit` |  | 0.5 | `1` | above the limit |
 | OracleHighCursorVersionCount | `obenhub.oracledb.sql_version_count.limit` |  | 100 | `{version}` | above the limit |
 | OracleSequenceContention | `obenhub.oracledb.sequence_wait.limit` |  | 0.5 | `1` | above the limit |
+| OracleOpenCursorsNearLimit | `obenhub.oracledb.open_cursors_ratio.limit` |  | 0.9 | `1` | above the limit |
+| OraclePGANearLimit | `obenhub.oracledb.pga_ratio.limit` |  | 0.85 | `1` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -695,6 +697,42 @@ Sessions waited more than half a second per second (unless the lab sets obenhub.
 ```text
 sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.wait_event.time{oracledb.wait.event=~"row cache lock|enq: SQ - contention"}[5m])) / 300
   > on() group_left() (obenhub.oracledb.sequence_wait.limit or on() vector(0.5))
+```
+
+## OracleOpenCursorsNearLimit
+
+The user session of {{ (index $labels \"oracledb.container.name\") }} with the most open cursors holds more than 90 percent (unless the lab sets obenhub.oracledb.open_cursors_ratio.limit) of open_cursors for 5 minutes (V$SESSTAT 'opened cursors current' against the parameter in force for the container). open_cursors limits one session (19c Database Reference, OPEN_CURSORS); at the limit its next cursor fails with ORA-01000. The usual cause is an application that does not close cursors (a leak). The session is not a label: the runbook has the query that names it.
+
+**warning**, for 5m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (
+  last_over_time(oracledb.session.cursor.open.max[1m])
+    / on (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.session.cursor.limit[1m]) > 0)
+) > on() group_left() (obenhub.oracledb.open_cursors_ratio.limit or on() vector(0.9))
+```
+
+## OraclePGANearLimit
+
+The PGA allocated by the instance (V$PGASTAT total PGA allocated) has been above 85 percent (unless the lab sets obenhub.oracledb.pga_ratio.limit) of PGA_AGGREGATE_LIMIT for 5 minutes. Above the limit Oracle ends the calls and then the sessions that use the most untunable PGA (ORA-04036; 19c Database Reference, PGA_AGGREGATE_LIMIT). A PDB can have a limit of its own that this series does not see. Read V$PROCESS (PGA_ALLOC_MEM) and V$SESSTAT 'session pga memory' for the sessions that hold it.
+
+**warning**, for 5m
+
+```text
+max by (service.instance.id, obenhub.cluster.name) (
+  last_over_time(oracledb.pga.allocated[1m])
+    / on (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.pga.limit[1m]) > 0)
+) > on() group_left() (obenhub.oracledb.pga_ratio.limit or on() vector(0.85))
+```
+
+## OraclePGAOverAllocation
+
+The over allocation count of the instance (V$PGASTAT) rose in every 5 minute window for 10 minutes: the instance keeps allocating PGA beyond PGA_AGGREGATE_TARGET, which the 19c Database Reference gives as the sign of a target that is too small (the page names V$PGA_TARGET_ADVICE for the size). A short allocation moves the count too and does not fire this alert.
+
+**warning**, for 10m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.pga.over_allocation.count[5m])) > 0
 ```
 
 ## OracleInternalError

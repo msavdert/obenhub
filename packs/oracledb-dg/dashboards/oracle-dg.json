@@ -2128,6 +2128,407 @@
         "enableLogDetails": true
       },
       "description": "The receiver's db.server.top_query event, on in the lab only (off in the pack, ADR 0009 decision 3): every 5 minutes the 20 cursors of V$SQL with the largest elapsed-time delta since the previous collection, all containers of the primary (db.namespace), with the delta of executions, elapsed time (seconds) and buffer gets, the statement text (literals replaced by ?, comments dropped) and oracledb.plan_hash_value. A cursor first seen in a collection is reported from the next one. The pack's own queries are among them. The plan is dropped by the lab Collector. No rule reads it."
+    },
+    {
+      "id": 38,
+      "title": "Open cursors of the busiest session against open_cursors, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 164,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.cursor.open.max[1m]) / on (service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.cursor.limit[1m]) > 0))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} busiest session / open_cursors"
+        }
+      ],
+      "description": "The highest 'opened cursors current' (V$SESSTAT) of any user session of the container divided by open_cursors in force for it (the PDB's own value, else the instance's); ORA-01000 is raised at 1. OracleOpenCursorsNearLimit fires above 0.9 for 5 minutes. The session is not a label: the runbook has the query that names it.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "ratio"
+          },
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 39,
+      "title": "PGA allocated against PGA_AGGREGATE_LIMIT",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 164,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id) (last_over_time(oracledb.pga.allocated[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} allocated"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id) (last_over_time(oracledb.pga.limit[1m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} PGA_AGGREGATE_LIMIT"
+        }
+      ],
+      "description": "V$PGASTAT total PGA allocated by the instance and PGA_AGGREGATE_LIMIT (CON_ID 0 of V$SYSTEM_PARAMETER); a limit of 0 means no limit. OraclePGANearLimit fires above 0.85 of the limit for 5 minutes. A PDB-level limit is not in this panel: see the next panels.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "bytes"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 40,
+      "title": "PGA over allocations (V$PGASTAT over allocation count), per 5 minutes",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 172,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (increase(oracledb.pga.over_allocation.count[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} over allocations in 5 minutes"
+        }
+      ],
+      "description": "How often the instance allocated PGA beyond PGA_AGGREGATE_TARGET in the last 5 minutes (the count is cumulative since startup). A short allocation moves it (about 5 per 15 s while above the target in the lab); OraclePGAOverAllocation fires when it rises in every window for 10 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "over allocations"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 41,
+      "title": "PGA of the user sessions and the limit in force, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 172,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.pga.memory[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} sessions"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.pga.limit[1m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} limit in force"
+        }
+      ],
+      "description": "Sum of 'session pga memory' (V$SESSTAT) over the user sessions of the container, and PGA_AGGREGATE_LIMIT in force for it (its own value, else the instance's). A PDB-level limit ends a call with ORA-04036 on the client only, with no alert log entry (lab 2026-12-06). Whether this sum is the figure Oracle compares with a PDB limit is unverified, so no rule reads it.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "bytes"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 42,
+      "title": "SGA pools: free memory and size",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 180,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.sga.pool.name) (last_over_time(oracledb.sga.pool.free[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.sga.pool.name}} free"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.sga.pool.name) (last_over_time(oracledb.sga.pool.size[1m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.sga.pool.name}} size"
+        }
+      ],
+      "description": "V$SGASTAT: the 'free memory' of each pool and the pool size. Under ASMM a pool grows at the cost of the buffer cache, so a small free figure alone is not a fault; no rule reads it. The failure is ORA-04031 (OracleSharedPoolExhausted).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "bytes"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 43,
+      "title": "SGA resize operations in the last hour, per component",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 180,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id, oracledb.sga.component) (last_over_time(oracledb.sga.resize.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.sga.component}}"
+        }
+      ],
+      "description": "Completed GROW and SHRINK operations of an SGA component in the last hour (V$SGA_RESIZE_OPS, the view keeps the last 800). Automatic resizes are normal under ASMM; no rule reads it. 0 on the lab's CDB19 (no GROW or SHRINK since the instance started).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "operations"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 44,
+      "title": "Hard parses and parse calls per second (instance)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 188,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (rate(oracledb.hard_parses[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} hard parses/s"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (service.instance.id) (rate(oracledb.parse_calls[5m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} parse calls/s"
+        }
+      ],
+      "description": "The oracledbreceiver's oracledb.hard_parses and oracledb.parse_calls (V$SYSSTAT 'parse count (hard)' and parse calls, cumulative, on by default) as rates. No rule: no threshold for a hard parse rate is defensible (the Oracle manuals give none), the receiver's own hard_parses.rate reads V$SYSMETRIC.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "axisLabel": "per second"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

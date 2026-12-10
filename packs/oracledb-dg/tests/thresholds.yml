@@ -747,3 +747,105 @@ tests:
       - expr: ALERTS{alertname="OracleSequenceContention", alertstate=~"pending|firing"}
         eval_time: 15m
         exp_samples: []
+
+  # ADR 0010 tier 2, group 8: the defaults of OracleOpenCursorsNearLimit (0.9 of open_cursors) and OraclePGANearLimit (0.85 of
+  # PGA_AGGREGATE_LIMIT) and their overrides. The edge series sit exactly at the limit and must not fire: > not >=.
+  - name: defaults memory - the limit series absent, 901 of 1000 open cursors and 851 of 1000 PGA fire, 900 and 850 exactly and below do not
+    interval: 15s
+    input_series:
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-hi",oracledb.database.unique_name="c-hi",oracledb.container.name="PDB19"}'
+        values: '901x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-hi",oracledb.database.unique_name="c-hi",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-eq",oracledb.database.unique_name="c-eq",oracledb.container.name="PDB19"}'
+        values: '900x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-eq",oracledb.database.unique_name="c-eq",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-lo",oracledb.database.unique_name="c-lo",oracledb.container.name="PDB19"}'
+        values: '899x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-lo",oracledb.database.unique_name="c-lo",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-hi",oracledb.database.unique_name="p-hi"}'
+        values: '851x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-hi",oracledb.database.unique_name="p-hi"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-eq",oracledb.database.unique_name="p-eq"}'
+        values: '850x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-eq",oracledb.database.unique_name="p-eq"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-lo",oracledb.database.unique_name="p-lo"}'
+        values: '849x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-lo",oracledb.database.unique_name="p-lo"}'
+        values: '1000x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="c-hi", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="p-hi", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname=~"OracleOpenCursorsNearLimit|OraclePGANearLimit", service.instance.id=~"c-eq|c-lo|p-eq|p-lo", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override memory - the limit series recorded at 0.95, 970 of 1000 is above it, 920 of 1000 between the default and the override stays quiet
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.open_cursors_ratio.limit'
+        values: '0.95x200'
+      - series: 'obenhub.oracledb.pga_ratio.limit'
+        values: '0.95x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-above",oracledb.database.unique_name="c-above",oracledb.container.name="PDB19"}'
+        values: '970x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-above",oracledb.database.unique_name="c-above",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-between",oracledb.database.unique_name="c-between",oracledb.container.name="PDB19"}'
+        values: '920x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-between",oracledb.database.unique_name="c-between",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-above",oracledb.database.unique_name="p-above"}'
+        values: '970x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-above",oracledb.database.unique_name="p-above"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-between",oracledb.database.unique_name="p-between"}'
+        values: '920x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-between",oracledb.database.unique_name="p-between"}'
+        values: '1000x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleOpenCursorsNearLimit", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleOpenCursorsNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="c-above", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OraclePGANearLimit", alertstate=~"firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OraclePGANearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="p-above", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname=~"OracleOpenCursorsNearLimit|OraclePGANearLimit", service.instance.id=~"c-between|p-between", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override memory - a limit of 0 does not make a container without cursors or an empty PGA fire
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.open_cursors_ratio.limit'
+        values: '0x200'
+      - series: 'obenhub.oracledb.pga_ratio.limit'
+        values: '0x200'
+      - series: 'oracledb.session.cursor.open.max{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-idle",oracledb.database.unique_name="c-idle",oracledb.container.name="PDB19"}'
+        values: '0x200'
+      - series: 'oracledb.session.cursor.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="c-idle",oracledb.database.unique_name="c-idle",oracledb.container.name="PDB19"}'
+        values: '1000x200'
+      - series: 'oracledb.pga.allocated{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-zero",oracledb.database.unique_name="p-zero"}'
+        values: '0x200'
+      - series: 'oracledb.pga.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="p-zero",oracledb.database.unique_name="p-zero"}'
+        values: '1000x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleOpenCursorsNearLimit|OraclePGANearLimit", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

@@ -28,4 +28,5 @@ tm-lock-unindexed-fk
 cursor-contention
 sequence-contention
 sql-plan-change
+open-cursors-exhausted
 control

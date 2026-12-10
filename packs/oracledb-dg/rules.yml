@@ -30,6 +30,8 @@
 # unit obenhub.oracledb.cursor_mutex_wait.limit 1
 # unit obenhub.oracledb.sql_version_count.limit {version}
 # unit obenhub.oracledb.sequence_wait.limit 1
+# unit obenhub.oracledb.open_cursors_ratio.limit 1
+# unit obenhub.oracledb.pga_ratio.limit 1
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1622,3 +1624,93 @@ groups:
           summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for sequences or the dictionary cache: {{ $value | humanize }} s of row cache lock and enq: SQ wait per second'
           description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.sequence_wait.limit) on row cache lock and enq: SQ - contention together over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). row cache lock is a wait for a data dictionary lock (19c Database Reference, Descriptions of Wait Events), so first read the cache id of the waiting sessions (V$SESSION P1): 13 is dc_sequences in V$ROWCACHE on the lab's CDB19, which the lab run showed for three sessions calling NEXTVAL of one NOCACHE sequence (a small cache and the meaning of other ids were not measured). In the lab only row cache lock appeared, with about 1.9 s per second from those three sessions; enq: SQ - contention did not occur. Open the dashboard panel of sequences without a cache (oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count, per container) and the runbook for the waiting sessions and the sequences."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesequencecontention
+
+      # ADR 0010 tier 2, group 8 (memory), first signal: one session close to open_cursors.
+      # oracledb.session.cursor.open.max is the highest 'opened cursors current' of any user
+      # session of a container and oracledb.session.cursor.limit the open_cursors in force for it
+      # (queries-primary.yaml, V$SESSTAT, V$SYSTEM_PARAMETER, 15 s). ORA-01000 is a per-session
+      # error (19c Database Reference, OPEN_CURSORS: "the maximum number of open cursors (handles
+      # to private SQL areas) a session can have at once"), so the signal is the maximum over
+      # sessions, never the sum. Measured (lab, 2026-12-09, obenhub-runs/t2g8/m3-sample1.log and
+      # m5-session.log): 250 DBMS_SQL cursors took one PDB19 session to 255, and a session at
+      # open_cursors 300 got ORA-01000 when the count reached 301, so the ratio is about 1 at the
+      # failure. The default limit is 0.9 (a project choice, assumption: no Oracle figure exists for
+      # it; it leaves 30 of 300 cursors, and a session that sits there for 5 minutes is a leak or an
+      # application at its ceiling, not a burst). The hold is 5 minutes: the count of a session only
+      # falls when the application closes cursors or the session ends. Cursors cached in
+      # the session cursor cache were not part of the count in the lab (V$OPEN_CURSOR listed them as
+      # SESSION CURSOR CACHED beside the 284 counted ones, rb1.log; inferred from five rows), and the
+      # maximum of the idle lab was 3 per user session (m2.log). Gate: a container without user sessions has a maximum of 0,
+      # and a limit of 0 or an absent limit series does not divide (the comparison drops it); the
+      # container is in the labels, the session is not (ADR 0009). Overridable through
+      # obenhub.oracledb.open_cursors_ratio.limit (a fraction). Scenario: open-cursors-exhausted
+      # (lab/oracle).
+      - alert: OracleOpenCursorsNearLimit
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (
+            last_over_time(oracledb.session.cursor.open.max[1m])
+              / on (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.session.cursor.limit[1m]) > 0)
+          ) > on() group_left() (obenhub.oracledb.open_cursors_ratio.limit or on() vector(0.9))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A session of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanizePercentage }} of open_cursors open'
+          description: "The user session of {{ (index $labels \"oracledb.container.name\") }} with the most open cursors holds more than 90 percent (unless the lab sets obenhub.oracledb.open_cursors_ratio.limit) of open_cursors for 5 minutes (V$SESSTAT 'opened cursors current' against the parameter in force for the container). open_cursors limits one session (19c Database Reference, OPEN_CURSORS); at the limit its next cursor fails with ORA-01000. The usual cause is an application that does not close cursors (a leak). The session is not a label: the runbook has the query that names it."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleopencursorsnearlimit
+
+      # ADR 0010 tier 2, group 8, second signal: the PGA of the instance close to
+      # PGA_AGGREGATE_LIMIT. oracledb.pga.allocated is V$PGASTAT 'total PGA allocated' ("current amount of
+      # PGA memory allocated by the instance", 19c Database Reference, V$PGASTAT) and oracledb.pga.limit the
+      # parameter at CON_ID 0 (queries-primary.yaml). Past the limit Oracle ends the calls, then the
+      # sessions, that use the most untunable PGA (PGA_AGGREGATE_LIMIT page, ORA-04036; alert log rule
+      # OraclePrivateMemoryExhausted). The default is 0.85 for 5 minutes (a project choice, assumption:
+      # no Oracle figure exists for it; the lab's CDB19 sits at 0.36 of its default 2 GB limit, m1.log).
+      # Note: total PGA allocated includes freeable memory (92 MB of 765 MB in m1.log), so the ratio can read a little above what Oracle compares with the limit (unverified: no page read says what that is).
+      # A limit of 0 means no limit (the parameter page), so a limit of 0 is not divided by. The instance-level
+      # series does not see a PDB-level limit, which ends a call with ORA-04036 on the client only
+      # (obenhub-runs/pme/report.md); oracledb.session.pga.memory and oracledb.session.pga.limit per
+      # container are on the dashboard and have no rule, because that the sum of user session PGA is what
+      # Oracle compares with a PDB limit was not established (unverified). Not exercised in a scenario:
+      # holding 85 percent of a 2 GB limit for 5 minutes leaves 15 percent before sessions are ended,
+      # which the lab does not risk (private-memory-exhausted ends at the limit on purpose, for seconds);
+      # the unit tests are the only evidence. A scenario that approaches the limit in steps is proposed
+      # in obenhub-runs/t2g8/report.md. Overridable through obenhub.oracledb.pga_ratio.limit (a fraction).
+      - alert: OraclePGANearLimit
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name) (
+            last_over_time(oracledb.pga.allocated[1m])
+              / on (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.pga.limit[1m]) > 0)
+          ) > on() group_left() (obenhub.oracledb.pga_ratio.limit or on() vector(0.85))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The PGA of Oracle instance {{ (index $labels "service.instance.id") }} is at {{ $value | humanizePercentage }} of PGA_AGGREGATE_LIMIT'
+          description: "The PGA allocated by the instance (V$PGASTAT total PGA allocated) has been above 85 percent (unless the lab sets obenhub.oracledb.pga_ratio.limit) of PGA_AGGREGATE_LIMIT for 5 minutes. Above the limit Oracle ends the calls and then the sessions that use the most untunable PGA (ORA-04036; 19c Database Reference, PGA_AGGREGATE_LIMIT). A PDB can have a limit of its own that this series does not see. Read V$PROCESS (PGA_ALLOC_MEM) and V$SESSTAT 'session pga memory' for the sessions that hold it."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclepganearlimit
+
+      # ADR 0010 tier 2, group 8, third signal: over allocation of PGA kept up. oracledb.pga.over_allocation.count
+      # is V$PGASTAT 'over allocation count', cumulative since instance startup: it counts the times the
+      # instance had to allocate PGA the target did not allow, "if the value of PGA_AGGREGATE_TARGET is too
+      # small" (19c Database Reference, V$PGASTAT). Measured (lab, 2026-12-09, obenhub-runs/t2g8/m4-sample*.log):
+      # while one session held 220 MB the instance was above its 805 MB target for about 60 s and the count rose
+      # from 8 to 22, about 5 per 15 s, so any short allocation moves it. A rule on any increase would fire on
+      # every transient (private-memory-exhausted allocates 1.4 GB on purpose), and the alert would stay for the
+      # window. The signal that is a fault is the target being too small for the steady workload: the count
+      # still rising in every 5 minute window for 10 minutes. increase() absorbs a restart. Gate: an instance
+      # at or under its target has a flat counter, an increase of 0. The hold is 10 minutes, twice the window, so a
+      # burst of up to 5 minutes cannot fire it (it is true for the burst plus 5 minutes); repeated bursts that keep
+      # the 5 minute increase above 0 for 10 minutes do (assumption: that is a target too small, not a spike). Not
+      # exercised in a scenario (unit tests only); a second scenario that holds PGA above the target for 11 minutes
+      # is proposed in obenhub-runs/t2g8/report.md.
+      - alert: OraclePGAOverAllocation
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.pga.over_allocation.count[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} keeps over-allocating PGA: {{ $value | humanize }} over allocations in the last 5 minutes'
+          description: "The over allocation count of the instance (V$PGASTAT) rose in every 5 minute window for 10 minutes: the instance keeps allocating PGA beyond PGA_AGGREGATE_TARGET, which the 19c Database Reference gives as the sign of a target that is too small (the page names V$PGA_TARGET_ADVICE for the size). A short allocation moves the count too and does not fire this alert."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclepgaoverallocation
