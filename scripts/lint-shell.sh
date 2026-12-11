@@ -10,7 +10,7 @@ while IFS= read -r -d '' f; do
   case "${f##*/}" in
     *.sh) files+=("$f") ;;
     *.*) ;;
-    *) if head -n1 "$f" 2>/dev/null | grep -aqE '^#!(/usr)?/bin/(env +)?(bash|sh)( |$)'; then files+=("$f"); fi ;;
+    *) if grep -aqE '^#!(/usr)?/bin/(env +)?(bash|sh)( |$)' < <(head -n1 "$f" 2>/dev/null); then files+=("$f"); fi ;;
   esac
 done < <(git ls-files -z)
 

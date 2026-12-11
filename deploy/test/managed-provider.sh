@@ -287,7 +287,7 @@ mp_collector_start() {
   local oc="$tmp/otelcol" overlay=() envs=() v
   install -d "$oc/packs" "$oc/tls"
   cp "$repo/packs/otelcol-base.yaml" "$oc/packs/"
-  for v in collector postgresql; do cp -r "$repo/packs/$v" "$oc/packs/"; done
+  for v in collector postgresql; do cp -R "$repo/packs/$v" "$oc/packs/"; done
   cp "$repo/deploy/collector/otelcol-tls.yaml" "$oc/"
   cp "$cdir/tls/ca.crt" "$cdir/tls/client.crt" "$cdir/tls/client.key" "$tmp/pg-ca.crt" "$oc/tls/"
   if [ "$pgdb" != postgres ]; then
@@ -320,7 +320,7 @@ mp_collector_start() {
   unset OBENHUB_PG_PASSWORD
   tcol=$(date +%s)
 }
-collector_alive() { docker ps -q -f name="^$colc\$" | grep -q .; }
+collector_alive() { grep -q . < <(docker ps -q -f name="^$colc\$"); }
 collector_diag() { docker logs --tail 30 "$colc" 2>&1 | sed "s/$monpw/<redacted>/g"; }
 
 # mp_teardown_provider: the Collector, the extension and the role (each failure

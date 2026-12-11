@@ -96,7 +96,7 @@ for c in docker kind kubectl helm jq curl openssl envsubst sha256sum ss ip sysct
 done
 "$repo/lab/k8s/scripts/check-tools.sh" >/dev/null 2>&1 \
   || refuse "the tools on PATH are not the ones mise.k8s.toml pins (run it as: mise run deploy:k8s-test -- $target; details: MISE_ENV=k8s mise exec -- lab/k8s/scripts/check-tools.sh)"
-if kind get clusters 2>/dev/null | grep -qx "$cluster"; then refuse "a kind cluster $cluster exists; delete it yourself (never forced): kind delete cluster --name $cluster"; fi
+if grep -qx "$cluster" < <(kind get clusters 2>/dev/null); then refuse "a kind cluster $cluster exists; delete it yourself (never forced): kind delete cluster --name $cluster"; fi
 if [ -n "$(docker ps -aq --filter "name=^$cluster-")" ]; then refuse "containers named $cluster-* exist; remove them yourself (never forced)"; fi
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then refuse "containers of the compose project $project exist; remove them yourself (never forced)"; fi
 watches="$(sysctl -n fs.inotify.max_user_watches)"
@@ -104,7 +104,7 @@ instances="$(sysctl -n fs.inotify.max_user_instances)"
 if [ "$watches" -lt 524288 ] || [ "$instances" -lt 512 ]; then
   refuse "inotify too low: max_user_watches=$watches (kind needs 524288), max_user_instances=$instances (512); not changing sysctls"
 fi
-if [ "$gateway_bind" != 0.0.0.0 ] && ! ip -4 -o addr show | grep -q "inet $addr/"; then
+if [ "$gateway_bind" != 0.0.0.0 ] && ! grep -q "inet $addr/" < <(ip -4 -o addr show); then
   refuse "K8S_TEST_ADDR $addr is not an address of this machine"
 fi
 if [ "$target" = cnpg ]; then
@@ -133,7 +133,7 @@ teardown() {
   set +e
   if $a_kind; then
     kind delete cluster --name obenhub-g1c --kubeconfig "$tmp/kubeconfig" >/dev/null 2>&1 || fail "teardown: kind delete cluster obenhub-g1c"
-    kind get clusters 2>/dev/null | grep -qx obenhub-g1c && fail "teardown: kind cluster obenhub-g1c still exists"
+    grep -qx obenhub-g1c < <(kind get clusters 2>/dev/null) && fail "teardown: kind cluster obenhub-g1c still exists"
     [ -z "$(docker ps -aq --filter "name=^obenhub-g1c-")" ] || fail "teardown: containers named obenhub-g1c-* still exist"
   fi
   backend_down

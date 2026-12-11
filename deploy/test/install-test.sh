@@ -70,7 +70,7 @@ teardown() {
   docker network rm "$net" >/dev/null 2>&1
   tmp_remove
 }
-collector_alive() { docker ps -q -f name="^$colc\$" | grep -q .; }
+collector_alive() { grep -q . < <(docker ps -q -f name="^$colc\$"); }
 collector_diag() { docker logs --tail 30 "$colc"; }
 
 # a. fresh state: certificates, .env, compose project (the repo checkout stays clean)
@@ -93,7 +93,7 @@ docker exec -i -e OTEL_MONITOR_PASSWORD="$monpw" "$pgc" psql -U postgres -v ON_E
 oc="$tmp/otelcol"
 install -d "$oc/packs" "$oc/tls"
 cp "$repo/packs/otelcol-base.yaml" "$oc/packs/"
-for p in collector host postgresql; do cp -r "$repo/packs/$p" "$oc/packs/"; done
+for p in collector host postgresql; do cp -R "$repo/packs/$p" "$oc/packs/"; done
 cp "$repo/deploy/collector/otelcol-tls.yaml" "$oc/"
 cp "$repo/deploy/collector/obenhub.env.example" "$oc/obenhub.env"
 cp "$cdir/tls/ca.crt" "$cdir/tls/client.crt" "$cdir/tls/client.key" "$oc/tls/"

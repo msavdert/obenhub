@@ -291,7 +291,7 @@ backend_up gateway
 oc="$tmp/otelcol"
 install -d "$oc/packs" "$oc/tls" "$oc/lab-adb"
 cp "$repo/packs/otelcol-base.yaml" "$oc/packs/"
-for p in collector oracledb-dg; do cp -r "$repo/packs/$p" "$oc/packs/"; done
+for p in collector oracledb-dg; do cp -R "$repo/packs/$p" "$oc/packs/"; done
 cp "$repo/deploy/collector/otelcol-tls.yaml" "$oc/"
 cp "$here/otelcol/adb.yaml" "$here/otelcol/queries.yaml" "$oc/lab-adb/"
 cp "$cdir/tls/ca.crt" "$cdir/tls/client.crt" "$cdir/tls/client.key" "$oc/tls/"
@@ -310,7 +310,7 @@ docker run -d --name "$colc" --network "$mon" --user "$(id -u):$(id -g)" --env-f
   --config=/etc/otelcol-contrib/lab-adb/adb.yaml \
   --config=/etc/otelcol-contrib/otelcol-tls.yaml >/dev/null || { fail "docker run of the Collector"; exit 1; }
 tcol=$(date +%s)
-collector_alive() { docker ps -q -f name="^$colc\$" | grep -q .; }
+collector_alive() { grep -q . < <(docker ps -q -f name="^$colc\$"); }
 collector_diag() { docker logs --tail 30 "$colc" 2>&1 | redact; }
 
 cname() { docker inspect -f '{{.Name}}' "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1")" | sed 's#^/##'; }

@@ -95,7 +95,7 @@ teardown() {
   docker network rm "$net" >/dev/null 2>&1
   tmp_remove
 }
-collector_alive() { docker ps -q -f name="^$colc\$" | grep -q .; }
+collector_alive() { grep -q . < <(docker ps -q -f name="^$colc\$"); }
 collector_diag() { docker logs --tail 30 "$colc"; }
 # sql <sqlplus args...>: sqlplus inside the Oracle container; the statements come on stdin
 sql() { docker exec -i "$orac" sqlplus -s -L "$@"; }
@@ -176,7 +176,7 @@ log "oracle: RMAN backup done"
 oc="$tmp/otelcol"
 install -d "$oc/packs" "$oc/tls"
 cp "$repo/packs/otelcol-base.yaml" "$oc/packs/"
-for p in collector oracledb-dg oracledb-backup; do cp -r "$repo/packs/$p" "$oc/packs/"; done
+for p in collector oracledb-dg oracledb-backup; do cp -R "$repo/packs/$p" "$oc/packs/"; done
 cp "$repo/deploy/collector/otelcol-tls.yaml" "$oc/"
 cp "$repo/deploy/collector/obenhub-oracle.env.example" "$oc/obenhub.env"
 cp "$cdir/tls/ca.crt" "$cdir/tls/client.crt" "$cdir/tls/client.key" "$oc/tls/"
