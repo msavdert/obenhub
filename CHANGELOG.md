@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.25.0](https://github.com/msavdert/obenhub/compare/v0.24.0...v0.25.0) (2026-12-11)
+
+
+### Features
+
+* **oracle:** cursor mutex contention and version count alerts ([#287](https://github.com/msavdert/obenhub/issues/287)) ([8400b7d](https://github.com/msavdert/obenhub/commit/8400b7d1461783be7f7699221a3b0cb5f5f5f291))
+* **oracle:** memory signals and open cursors against open_cursors ([#299](https://github.com/msavdert/obenhub/issues/299)) ([84a6604](https://github.com/msavdert/obenhub/commit/84a66043cae3de233559a58b354270206425f66d))
+* **oracle:** parallel downgrades to serial and redo buffer allocation retries ([#301](https://github.com/msavdert/obenhub/issues/301)) ([feff08a](https://github.com/msavdert/obenhub/commit/feff08aadec4fdd65b134c3fb800ad229f0a0a94))
+* **oracle:** Resource Manager plan, consumer group CPU wait and throttling alert ([#281](https://github.com/msavdert/obenhub/issues/281)) ([70e5075](https://github.com/msavdert/obenhub/commit/70e507561c9ce22eee669b0f667e01cfbcae2e66))
+* **oracle:** sequence contention alert and a sequence cache inventory ([#291](https://github.com/msavdert/obenhub/issues/291)) ([cd8ad7c](https://github.com/msavdert/obenhub/commit/cd8ad7cc4734041b6555578b17c08fd10345a0e9))
+* **oracle:** TM lock contention alert and an unindexed foreign key inventory ([#285](https://github.com/msavdert/obenhub/issues/285)) ([78f1d17](https://github.com/msavdert/obenhub/commit/78f1d1755260bd62480c44d75848349804250f8d))
+* **oracle:** top SQL event and statements with several plans ([#296](https://github.com/msavdert/obenhub/issues/296)) ([03219f3](https://github.com/msavdert/obenhub/commit/03219f3f9216a31491c9c8e770781d953bc9078b))
+* **oracle:** wait class and event time, commit and single-block read latency ([#276](https://github.com/msavdert/obenhub/issues/276)) ([abd8e63](https://github.com/msavdert/obenhub/commit/abd8e632e77de874cab57fa7a12223bb47b61bed))
+* **targets:** homelab target stack, Collector install and weekly windows ([#274](https://github.com/msavdert/obenhub/issues/274)) ([9b00b9f](https://github.com/msavdert/obenhub/commit/9b00b9fedbd3befe8d325462bf44ba9f021ffca2))
+
+
+### Bug fixes
+
+* **oracle:** count unindexed foreign keys per application owner ([#297](https://github.com/msavdert/obenhub/issues/297)) ([af26038](https://github.com/msavdert/obenhub/commit/af2603814f56e69ca59e25d9891e65017233a029))
+* **oracle:** do not count the open maintenance window in the RM pre-flight ([#289](https://github.com/msavdert/obenhub/issues/289)) ([762a49f](https://github.com/msavdert/obenhub/commit/762a49fea4cdae3bff4231cc7d69c33aafb3addc))
+* **oracle:** drop the redo buffer allocation retries alert ([#302](https://github.com/msavdert/obenhub/issues/302)) ([67b8016](https://github.com/msavdert/obenhub/commit/67b801638d42adea6a4bad8166c2101e3cf228a9))
+* **oracle:** keep the slow-read table out of the buffer cache ([#292](https://github.com/msavdert/obenhub/issues/292)) ([711153c](https://github.com/msavdert/obenhub/commit/711153ca31a7757171ff8a75a79eb5b25f98bc0a))
+* **oracle:** private-memory-exhausted breaches the instance PGA limit ([#278](https://github.com/msavdert/obenhub/issues/278)) ([688d1f1](https://github.com/msavdert/obenhub/commit/688d1f1f48d7fe7206685d9185d745c6e9f5fa6d))
+* **oracle:** read the throttling alert's labels over 2 minutes, with retries ([#283](https://github.com/msavdert/obenhub/issues/283)) ([2badb76](https://github.com/msavdert/obenhub/commit/2badb76e77ec81b1f4bf160f9ce43662a123e382))
+* **oracle:** retry the after-alert login check of processes-exhausted ([#293](https://github.com/msavdert/obenhub/issues/293)) ([b0e6972](https://github.com/msavdert/obenhub/commit/b0e697273619d4480fbdbea1146400cc74de983b))
+* **oracle:** set the standby archivelog deletion policy on every backup run ([#290](https://github.com/msavdert/obenhub/issues/290)) ([e57e6da](https://github.com/msavdert/obenhub/commit/e57e6da7ea39888faa03b6784edc762101b702c4))
+* **oracle:** wait for the load average in the sequence-contention pre-flight ([#294](https://github.com/msavdert/obenhub/issues/294)) ([0d3d95f](https://github.com/msavdert/obenhub/commit/0d3d95f4dcb8de9cfad5a0c64b0e6ad3c2664fef))
+
+
+### Documentation
+
+* **adr:** 0011 a long-running target - identity, stack and evidence ([#272](https://github.com/msavdert/obenhub/issues/272)) ([59608e7](https://github.com/msavdert/obenhub/commit/59608e7e59904208b9072770e2bf27338649dcf6))
+* **agents:** full check once per branch, targeted checks for later fixes ([#288](https://github.com/msavdert/obenhub/issues/288)) ([981a5e1](https://github.com/msavdert/obenhub/commit/981a5e1abd95c97666915400f7ea075e3e85f63e))
+* **k8s:** record suite k8s-20261206T120858Z-9b00b9f after the values split ([#277](https://github.com/msavdert/obenhub/issues/277)) ([6755030](https://github.com/msavdert/obenhub/commit/67550302520f4429c1c25ea31b0fc88b198e985b))
+* **oracle:** evidence of full suite 67b8016 ([#304](https://github.com/msavdert/obenhub/issues/304)) ([b749c43](https://github.com/msavdert/obenhub/commit/b749c43694d3b8bf531343bf645e4bd23f0e9f43))
+* **oracle:** evidence of full suite 84a6604 ([#300](https://github.com/msavdert/obenhub/issues/300)) ([4dd0e45](https://github.com/msavdert/obenhub/commit/4dd0e45ac6af3def43baa6e238f8af4515551306))
+* **oracle:** evidence of full suite af26038 ([#298](https://github.com/msavdert/obenhub/issues/298)) ([38511b8](https://github.com/msavdert/obenhub/commit/38511b83f3397db7010ee38ef835d046a4401f81))
+* **oracle:** evidence of suite 0d3d95f and the PDB19 scheduler time zone ([#295](https://github.com/msavdert/obenhub/issues/295)) ([f915e4c](https://github.com/msavdert/obenhub/commit/f915e4c4a175e47a32f48ddeef894a673fae9122))
+* **oracle:** record suite oracle-20261207T053106Z-2badb76 and two failed suites ([#284](https://github.com/msavdert/obenhub/issues/284)) ([dce3c62](https://github.com/msavdert/obenhub/commit/dce3c62804c55976fc31a33cffb479d85de7a951))
+* **oracle:** record suite oracle-20261207T123136Z-78f1d17 ([#286](https://github.com/msavdert/obenhub/issues/286)) ([b0c6c6f](https://github.com/msavdert/obenhub/commit/b0c6c6fdbaf1b14f1a2783e22d11d849aa7c40a2))
+* **roadmap:** client-side write accounting and the CloudNativePG 1.30.3 and 1.31 upgrade ([#303](https://github.com/msavdert/obenhub/issues/303)) ([3151590](https://github.com/msavdert/obenhub/commit/31515907123ccfadc11925e2bccbdc754b904030))
+* **roadmap:** homelab target backend and Collector in place, observation running ([#275](https://github.com/msavdert/obenhub/issues/275)) ([0aea4b8](https://github.com/msavdert/obenhub/commit/0aea4b83deff747ba627956aed9125038d73838b))
+* **roadmap:** Oracle tier 2 done ([#305](https://github.com/msavdert/obenhub/issues/305)) ([6ba3142](https://github.com/msavdert/obenhub/commit/6ba3142e86b582a31cbea921a72416a69e478e57))
+
 ## [0.24.0](https://github.com/msavdert/obenhub/compare/v0.23.0...v0.24.0) (2026-12-06)
 
 
