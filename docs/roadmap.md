@@ -561,7 +561,7 @@ item below is from those notes, not yet checked in the lab.
       19.0); full suite `k8s-20261211T041803Z-d7d35a6` 8 of 8. The
       stricter promote is two refusals (a Pod that is not ready; any Pod
       but the primary during a switchover) that no scenario reaches
-- [ ] 1.31.0: `cnpg_collector_sync_replicas` min and max are deprecated
+- [x] 1.31.0: `cnpg_collector_sync_replicas` min and max are deprecated
       (removal in 1.33) and the `cnpg` dashboard panel that reads them
       moves to `observed` against `expected`; the new
       `cnpg_collector_replicas_diverged`, the `ReplicaDiverged`,
@@ -578,7 +578,14 @@ item below is from those notes, not yet checked in the lab.
       operator-created databases (`cnpg_metrics_exporter` keeps it; the
       lab's own monitoring role may not),
       `smartShutdownTimeout` default 0, status port TLS only; supported
-      Kubernetes 1.35 to 1.37 against the pinned kind node image
+      Kubernetes 1.35 to 1.37 against the pinned kind node image.
+      Done 2026-12-11 (#309): the panel shows observed against expected,
+      `CNPGReplicasDiverged` alerts (unit-tested only, no scenario makes a
+      diverged replica), the events and the OTLP log option are documented
+      and the lab keeps its log path; the lab and the install test grant
+      `CONNECT` to `pg_monitor`. In-place upgrade kept every acknowledged
+      write; full suite `k8s-20261211T083033Z-7497923` 8 of 8 on a Cluster
+      rebuilt on 1.31.0
 
 ## Homelab as a long-running target
 
