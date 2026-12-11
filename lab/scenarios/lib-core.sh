@@ -102,7 +102,7 @@ cluster_healthy() {
     and ([.[] | select(.Role != "Leader" and .State == "streaming")] | length) == 2
     and ([.[] | select(has("Pending restart"))] | length) == 0' >/dev/null
 }
-cluster_paused() { ptl list 2>/dev/null | grep -q 'Maintenance mode: on'; }
+cluster_paused() { grep -q 'Maintenance mode: on' < <(ptl list 2>/dev/null); }
 not_paused() { ! cluster_paused; }
 # etcd members. etcd_status is the adapter's (see the contract above).
 etcd_leader() { etcd_status | awk -F', ' '$9 == "true" { print $1 }'; }

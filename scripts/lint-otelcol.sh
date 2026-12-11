@@ -101,7 +101,7 @@ smoke() { # <label> <base file> <fragment file>: start the Collector, wait for "
     echo "FAIL $1" >&2; cat "$tmp/out" >&2; failed=1; return
   fi
   while [ "$i" -lt 30 ]; do
-    if docker logs "$name" 2>&1 | grep -q 'Everything is ready'; then up=1; break; fi
+    if grep -q 'Everything is ready' < <(docker logs "$name" 2>&1); then up=1; break; fi
     [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 1; i=$((i + 1))
   done
@@ -173,7 +173,7 @@ if docker run -d --name "$name" --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,mode=
   "${deploy_mounts[@]}" "$image" "${deploy_args[@]}" >"$tmp/out" 2>&1; then
   i=0 up=0
   while [ "$i" -lt 30 ]; do
-    if docker logs "$name" 2>&1 | grep -q 'Everything is ready'; then up=1; break; fi
+    if grep -q 'Everything is ready' < <(docker logs "$name" 2>&1); then up=1; break; fi
     [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 1; i=$((i + 1))
   done

@@ -35,7 +35,7 @@ lab_precondition() {
     [ -n "$pod" ] || continue
     n=$(pod_node "$pod")
     case "$n" in *worker*) ;; *) continue ;; esac
-    printf '%s\n' "$busy" | grep -qx "$n" && continue
+    grep -qx "$n" <<<"$busy" && continue
     target=$pod; break
   done
   [ -n "$target" ] || { PRE_ERR="no instance runs on a worker free of the operator and the load client"; return 1; }

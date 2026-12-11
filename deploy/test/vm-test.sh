@@ -216,7 +216,7 @@ t "sudo chmod -R a+rX $work"
 printf '%s\n' "$monpw" | ti "read -r OTEL_MONITOR_PASSWORD; export OTEL_MONITOR_PASSWORD; sudo --preserve-env=OTEL_MONITOR_PASSWORD -u postgres psql -p $pgport -v ON_ERROR_STOP=1 -q -c '\\getenv mon_pw OTEL_MONITOR_PASSWORD' -f $work/packs/postgresql/monitoring-role.sql >/dev/null" \
   || fail "monitoring-role.sql"
 # the same login the Collector will use, over TCP on 127.0.0.1 (pg_hba: scram-sha-256)
-printf '%s\n' "$monpw" | ti "read -r PGPASSWORD; export PGPASSWORD; psql -h 127.0.0.1 -p $pgport -U otel_monitor -d postgres -Atc 'SELECT current_user'" | grep -qx otel_monitor \
+grep -qx otel_monitor < <(printf '%s\n' "$monpw" | ti "read -r PGPASSWORD; export PGPASSWORD; psql -h 127.0.0.1 -p $pgport -U otel_monitor -d postgres -Atc 'SELECT current_user'") \
   || fail "otel_monitor cannot log in over 127.0.0.1:$pgport"
 
 # c. the upstream package, checked against the release's checksum, installed with apt

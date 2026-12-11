@@ -89,7 +89,7 @@ check() {
     "$user" "$pw" "$target" "$mode" "$sql" |
     ssh "${SSH_OPTS[@]}" "$OBSERVER_HOST" \
       "sudo -u oracle env ORACLE_HOME=$OBSERVER_ORACLE_HOME $OBSERVER_ORACLE_HOME/bin/sqlplus -s -L /nolog" 2>&1)" || {
-    echo "[$OBSERVER_HOST] login $user@$target $mode failed: $(echo "$out" | grep -m1 ORA- || echo "$out" | head -1)" >&2
+    echo "[$OBSERVER_HOST] login $user@$target $mode failed: $(grep -m1 ORA- <<<"$out" || head -n1 <<<"$out")" >&2
     fail=1; return 0; }
   log "$OBSERVER_HOST" "$user@$target ${mode:+$mode }-> $(echo "$out" | xargs)"
 }

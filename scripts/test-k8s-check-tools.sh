@@ -23,7 +23,7 @@ kind_v=$(pin kind) kubectl_v=$(pin kubectl) helm_v=$(pin helm)
 # a tree the scripts can run from: lab/k8s, mise.k8s.toml, packs unused
 tree=$work/tree
 mkdir -p "$tree/lab"
-cp -r "$repo/lab/k8s" "$tree/lab/k8s"
+cp -R "$repo/lab/k8s" "$tree/lab/k8s"
 cp "$repo/mise.k8s.toml" "$tree/"
 check=$tree/lab/k8s/scripts/check-tools.sh
 up=$tree/lab/k8s/scripts/up.sh

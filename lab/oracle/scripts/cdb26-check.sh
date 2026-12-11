@@ -69,7 +69,7 @@ rcv="$(awk '/^  oracledb:$/ {on=1; print; next} on && /^  [^ ]/ {exit} on' "$obs
 interval="$(printf '%s\n' "$rcv" | sed -n 's/^    collection_interval: \([0-9][0-9]*\)s$/\1/p')"
 [ -n "$interval" ] || { echo "cdb26-check: no collection_interval in the oracledb block of $obs" >&2; exit 1; }
 for k in endpoint service username password; do
-  printf '%s\n' "$rcv" | grep -q "^    $k: " || { echo "cdb26-check: no $k in the oracledb block of $obs" >&2; exit 1; }
+  grep -q "^    $k: " <<<"$rcv" || { echo "cdb26-check: no $k in the oracledb block of $obs" >&2; exit 1; }
 done
 
 addr="$(ssh -G "$CDB_HOST" | awk '$1 == "hostname" {print $2}')"
@@ -97,7 +97,7 @@ out="$(printf 'whenever sqlerror exit failure\nconnect "%s"/"%s"@//localhost:%s/
   "$MON_USER" "$MON_PW" "$LISTENER_PORT" "$NEW_SID" \
   "select 'v\$con_sysstat=' || (select count(distinct con_id) from v\$con_sysstat) || ' v\$containers=' || (select count(*) from v\$containers) from dual;" |
   ssh "${SSH_OPTS[@]}" "$CDB_HOST" "sudo -u oracle env ORACLE_HOME=$home $home/bin/sqlplus -s -L /nolog" 2>&1)" || {
-  echo "cdb26-check: login $MON_USER@$NEW_SID failed: $(echo "$out" | grep -m1 ORA- || echo "$out" | head -1); if the user existed with another password, rerun with --reset-passwords" >&2
+  echo "cdb26-check: login $MON_USER@$NEW_SID failed: $(grep -m1 ORA- <<<"$out" || head -n1 <<<"$out"); if the user existed with another password, rerun with --reset-passwords" >&2
   exit 1; }
 log "$CDB_HOST" "$MON_USER@$NEW_SID -> $(echo "$out" | xargs)"
 seen=${out#*v\$con_sysstat=}; seen=${seen%% *}; all=${out##*v\$containers=}; all=${all%%[!0-9]*}
@@ -147,7 +147,7 @@ ref_home="$(oh "$CDB_HOST" "$REF_SID")"
 out="$(printf 'whenever sqlerror exit failure\nconnect "%s"/"%s"@//localhost:%s/%s\nset head off feedback off pages 0\nselect 1 from dual;\nexit\n' \
   "$MON_USER" "$MON_PW" "$LISTENER_PORT" "$REF_SID" |
   ssh "${SSH_OPTS[@]}" "$CDB_HOST" "sudo -u oracle env ORACLE_HOME=$ref_home $ref_home/bin/sqlplus -s -L /nolog" 2>&1)" || {
-  echo "cdb26-check: login $MON_USER@$REF_SID failed: $(echo "$out" | grep -m1 ORA- || echo "$out" | head -1); not starting the reference receiver (provision.sh --reset-passwords converges the password)" >&2
+  echo "cdb26-check: login $MON_USER@$REF_SID failed: $(grep -m1 ORA- <<<"$out" || head -n1 <<<"$out"); not starting the reference receiver (provision.sh --reset-passwords converges the password)" >&2
   exit 1; }
 
 collect new "$NEW_SID"

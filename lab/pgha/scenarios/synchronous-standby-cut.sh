@@ -48,7 +48,7 @@ sampler() {
   done
 }
 # sync_listed: true when the newest sample lists member $1 with state sync
-sync_listed() { tail -n 1 "$SAMP_DIR/s" 2>/dev/null | grep -Eq "[|,]$1:sync"; }
+sync_listed() { grep -Eq "[|,]$1:sync" < <(tail -n 1 "$SAMP_DIR/s" 2>/dev/null); }
 
 fault2_add() {
   local a=$1 b=$2 n
@@ -78,7 +78,7 @@ fault2_del() {
 }
 fault2_present() {
   local n
-  for n in "${NODES[@]}"; do rn "$n" nft list tables | grep -qx 'table inet obenhub_fault2' && return 0; done
+  for n in "${NODES[@]}"; do grep -qx 'table inet obenhub_fault2' < <(rn "$n" nft list tables) && return 0; done
   return 1
 }
 fault2_drops() { # total packets dropped by obenhub_fault2 on the node

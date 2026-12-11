@@ -110,7 +110,7 @@ refill_summary() {
        attempts: (($t | last // "") | capture("attempts=(?<a>[0-9]+)").a // "0" | tonumber),
        skipped_max_or_memory: ([$t[] | select(test("note=(max|memory)"))] | length)}' <<<"$j"
 }
-ramp_done() { ramp_log | grep -q '^ramp done '; }
+ramp_done() { local j; j=$(ramp_log) || return 1; grep -q '^ramp done ' <<<"$j"; }
 # procs_state: "<current> <limit>" of the processes resource of the primary
 procs_state() { ora_sql "$PRIMARY_SID" <<<"SELECT current_utilization || ' ' || limit_value FROM v\$resource_limit WHERE resource_name = 'processes';" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
 procs_back() { local s; s=$(procs_state) && [[ ${s%% *} =~ ^[0-9]+$ ]] && [ "${s%% *}" -le $((BASE_PROCS + 10)) ]; }

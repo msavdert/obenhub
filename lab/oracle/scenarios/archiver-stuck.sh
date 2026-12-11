@@ -130,7 +130,7 @@ lab_precondition() {
   sync_ok || { PRE_ERR="the pair is not SYNCHRONIZED (protection level and fast-start failover status)"; return 1; }
   f=$(dg "$PRIMARY_SID" 'show fast_start failover') || { PRE_ERR="cannot read fast-start failover from the broker"; return 1; }
   grep -q -E '^ *Stuck Archiver +NO *$' <<<"$f" || { PRE_ERR="the fast-start failover health condition Stuck Archiver is not NO (a stuck archiver could fail the primary over): $(grep -E 'Stuck Archiver' <<<"$f" | tr -s ' ')"; return 1; }
-  grep -A1 'Oracle Error Conditions' <<<"$f" | grep -q '(none)' || { PRE_ERR="fast-start failover has Oracle error conditions configured"; return 1; }
+  grep -q '(none)' < <(grep -A1 'Oracle Error Conditions' <<<"$f") || { PRE_ERR="fast-start failover has Oracle error conditions configured"; return 1; }
   s=$(dest1) || { PRE_ERR="cannot read V\$ARCHIVE_DEST of $PRIMARY_SID"; return 1; }
   [ "$s" = 'VALID -' ] || { PRE_ERR="local archive destination 1 of $PRIMARY_SID is '$s', not VALID"; return 1; }
   s=$(unarchived) || { PRE_ERR="cannot read V\$LOG of $PRIMARY_SID"; return 1; }

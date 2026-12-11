@@ -65,7 +65,7 @@ if [ "${cnpg_sha}" != "${CNPG_MANIFEST_SHA256}" ]; then
   exit 1
 fi
 
-if ! kind get clusters 2>/dev/null | grep -qx "${name}"; then
+if ! grep -qx "${name}" < <(kind get clusters 2>/dev/null); then
   # kind known-issues values: https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files
   watches="$(sysctl -n fs.inotify.max_user_watches)"
   instances="$(sysctl -n fs.inotify.max_user_instances)"

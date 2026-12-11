@@ -139,7 +139,7 @@ write_evidence() {
 backend_up() {
   local gpw
   mkdir -p "$tmp/deploy" "$tmp/lab/mon"
-  cp -r "$repo/deploy/compose" "$tmp/deploy/"
+  cp -R "$repo/deploy/compose" "$tmp/deploy/"
   ln -s "$repo/packs" "$tmp/packs"
   ln -s "$repo/lab/mon/grafana" "$tmp/lab/mon/grafana"
   gpw="$(openssl rand -hex 12)"

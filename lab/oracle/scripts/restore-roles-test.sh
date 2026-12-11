@@ -10,9 +10,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T=$(mktemp -d)
 trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/lab/oracle" "$T/lab/pgha"
-cp -r "$here/../../scenarios" "$T/lab/"
+cp -R "$here/../../scenarios" "$T/lab/"
 cp "$here/../../pgha/lab-config.sh" "$T/lab/pgha/"
-cp -r "$here/../scenarios" "$here/../scripts" "$T/lab/oracle/"
+cp -R "$here/../scenarios" "$here/../scripts" "$T/lab/oracle/"
 cp "$here/../pair.example.sh" "$T/lab/oracle/pair.sh"
 # shellcheck source=lab/oracle/scripts/restore-roles.sh
 . "$T/lab/oracle/scripts/restore-roles.sh"

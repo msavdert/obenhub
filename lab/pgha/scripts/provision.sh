@@ -437,7 +437,7 @@ for n in $want; do phase_collector "$n"; done
 # only when the script or the unit file changed.
 phase_scenarios() {
   local n="$1" changed=0
-  if ! rn "$n" dpkg-query -W -f '${Status}' nftables 2>/dev/null | grep -q 'install ok installed'; then
+  if ! grep -q 'install ok installed' < <(rn "$n" dpkg-query -W -f '${Status}' nftables 2>/dev/null); then
     rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables
     log "$n" "installed nftables"
