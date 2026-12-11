@@ -22,7 +22,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       - run: mise run check
 
   release-evidence:
@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       # affected-scenarios.sh needs yq (pinned in mise.toml) and python3 3.11+
       # (tomllib; the runner's own python3, without it a TOML change counts as ALL)
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: yq
       - name: Every lab has a full suite for this code
