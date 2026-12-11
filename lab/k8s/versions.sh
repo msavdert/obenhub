@@ -17,24 +17,27 @@ KIND_NODE_IMAGE=kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd
 # CloudNativePG release manifest at its release tag. The release's
 # cnpg-<version>-checksums.txt lists only the kubectl-cnpg archives, not the
 # manifest, so CNPG_MANIFEST_SHA256 is the sha256 of the manifest downloaded
-# from CNPG_MANIFEST_URL on 2026-11-22 (the same bytes as the release asset
-# cnpg-1.30.2.yaml). A new CNPG_VERSION needs a new sha256: up.sh fails until
-# it is updated (`curl -fsSL "$CNPG_MANIFEST_URL" | sha256sum`, after reading
-# the diff). The kubectl-cnpg plugin is pinned in mise.k8s.toml at the same
-# version; scripts/check-tools.sh fails when they differ.
+# from CNPG_MANIFEST_URL on 2026-12-10 (the same bytes as the release asset
+# cnpg-1.30.3.yaml, compared with cmp). A new CNPG_VERSION needs a new
+# sha256: up.sh fails until it is updated (`curl -fsSL "$CNPG_MANIFEST_URL" |
+# sha256sum`, after reading the diff). The kubectl-cnpg plugin is pinned in
+# mise.k8s.toml at the same version; scripts/check-tools.sh fails when they
+# differ.
 # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.+)$
-CNPG_VERSION=1.30.2
+CNPG_VERSION=1.30.3
 CNPG_MANIFEST_URL="https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v${CNPG_VERSION}/releases/cnpg-${CNPG_VERSION}.yaml"
-CNPG_MANIFEST_SHA256=ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c
+CNPG_MANIFEST_SHA256=31b9ff24a7e69de6d2742ffc7f3bfb0363da0a98f5f1495bc625a2ee48177251
 
-# PostgreSQL 18 operand: DefaultImageName at tag v1.30.2 of
+# PostgreSQL 19 operand: DefaultImageName at tag v1.30.3 of
 # pkg/versions/versions.go in cloudnative-pg/cloudnative-pg is
-# ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie (read 2026-11-22); the
-# v1.30.1 default was 18.6-system-trixie. The digest is the multi-arch index
-# digest, read from the registry with `docker buildx imagetools inspect` on
-# 2026-11-30 (Renovate batch, checked again in its audit).
+# ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie (read 2026-12-10);
+# 19.0 is the newest 19 minor in the registry tag list of that day (the
+# dated 19.0-<timestamp>-system-trixie tags are rebuilds of 19.0). The digest
+# is the multi-arch index digest, read from the registry with `docker buildx
+# imagetools inspect` on 2026-12-10. Moving from 18 to 19 is a manual stage
+# decision: renovate.json disables major updates of this image.
 # renovate: datasource=docker
-PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
 
 # Collector Helm chart opentelemetry-collector, release tag
 # opentelemetry-collector-<version> of open-telemetry/opentelemetry-helm-charts
