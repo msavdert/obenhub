@@ -2,7 +2,7 @@
 
 A kind cluster (one control plane, three workers, cluster name `obenhub`)
 running the CloudNativePG operator and one `Cluster` named `pg` in namespace
-`obenhub`: three PostgreSQL 18 instances, one per worker (required pod
+`obenhub`: three PostgreSQL 19 instances, one per worker (required pod
 anti-affinity on `kubernetes.io/hostname`), 1Gi each on kind's default
 StorageClass, database `app`. Collectors in the cluster push to a backend
 Compose project on the box (`obenhub-k8s`).
@@ -155,7 +155,7 @@ client acknowledges rows.
   the role-changing scenarios fail when one of those rows is not on the new
   primary.
 - `switchover`: `kubectl cnpg promote` (the plugin pinned in `mise.k8s.toml`; it
-  sets `status.targetPrimary` on the Cluster, per its source at v1.30.1, see
+  sets `status.targetPrimary` on the Cluster, per its source at v1.30.3, see
   `promote_to` in `scenarios/lib.sh`).
 - `fenced`: the annotation `cnpg.io/fencedInstances` set directly on the
   Cluster. The fenced pod's exporter keeps serving

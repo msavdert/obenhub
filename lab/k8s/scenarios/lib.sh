@@ -83,7 +83,7 @@ first_replica() {
   local p; p=$(leader_name) || return 1
   cluster_json | jq -r --arg p "$p" '[.status.instancesStatus.healthy[]? | select(. != $p)] | sort | .[0] // empty'
 }
-# timeline of the Cluster: status.timelineID (CloudNativePG 1.30.1 API)
+# timeline of the Cluster: status.timelineID (CloudNativePG 1.30.3 API, kubectl explain cluster.status.timelineID)
 timeline() { cluster_json | jq -r '.status.timelineID // empty'; }
 # three ready instances, phase healthy, current == target primary, one
 # primary that is writable and two replicas streaming from it
@@ -156,10 +156,14 @@ lab_precondition() {
 # --- role change evidence (switchover.sh, primary-deleted.sh) -----------------
 # promote_to POD: make POD the primary with `kubectl cnpg promote CLUSTER POD`,
 # the method CloudNativePG documents (kubectl-plugin.md, "Promote"). The plugin
-# is pinned in mise.k8s.toml at CNPG_VERSION. Read at v1.30.1,
+# is pinned in mise.k8s.toml at CNPG_VERSION. Read at v1.30.3,
 # internal/cmd/plugin/promote/promote.go: it returns early when POD is already
-# status.targetPrimary, refuses a fenced POD, requires the Pod to exist, then
-# sets status.targetPrimary, targetPrimaryTimestamp, phase "Switchover in
+# status.targetPrimary, refuses a fenced POD, requires the Pod to exist,
+# refuses a Pod that is not ready when no switchover or failover is under way,
+# and during a switchover refuses every POD but the current primary (that one
+# needs --force and cancels the switchover; after a canceled switchover any
+# POD needs --force; failover cases are not covered here); then it sets
+# status.targetPrimary, targetPrimaryTimestamp, phase "Switchover in
 # progress" and phaseReason on the Cluster status (optimistic lock); the
 # operator does the rest. It does not wait; callers wait for the Cluster.
 promote_to() {
