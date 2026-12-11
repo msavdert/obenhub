@@ -34,10 +34,22 @@ spec:
   postgresql:
     parameters:
       max_slot_wal_keep_size: 1GB
+  # CloudNativePG 1.31 revokes CONNECT from PUBLIC on postgres, template1 and
+  # the application database of a new initdb cluster (release notes 1.31.0,
+  # "CONNECT is revoked from PUBLIC"); only cnpg_metrics_exporter, the owner
+  # and superusers keep it. The monitoring role below connects to postgres
+  # and app, so CONNECT on both goes to the built-in pg_monitor, which the
+  # role is a member of (the roles do not exist yet at bootstrap, pg_monitor
+  # does). The init SQL runs after the revoke and only on a new data
+  # directory: an existing cluster keeps the privileges it has.
   bootstrap:
     initdb:
       database: app
       owner: app
+      postInitSQL:
+        - GRANT CONNECT ON DATABASE postgres TO pg_monitor
+      postInitApplicationSQL:
+        - GRANT CONNECT ON DATABASE app TO pg_monitor
   # The monitoring role of the Collectors (lab/k8s/otel): pg_monitor, as
   # lab/pgha/files/post-bootstrap.sh creates it. The Secret is made by
   # scripts/up.sh (random password, never written to the repository). A

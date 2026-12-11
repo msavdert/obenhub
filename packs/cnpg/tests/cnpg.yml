@@ -227,3 +227,106 @@ tests:
         groupname: cnpg
         alertname: CNPGClusterNameMissing
         exp_alerts: []
+
+  # --- replicas diverged (CloudNativePG 1.31) ---------------------------------
+  # Series shape from the exporter source at v1.31.0 (the lab ran 1.31.0 from
+  # 2026-12-11): cnpg_collector_replicas_diverged is the cluster-wide count of
+  # status.divergedInstances on every instance whose PostgreSQL answers; the
+  # diverged replica (pg-3) is fenced and keeps its last value.
+  - name: a diverged replica fires after the hold, once per cluster, and resolves when it is rebuilt
+    interval: 15s
+    input_series:
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x8 1x16 0x40'
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-2"}'
+        values: '0x8 1x16 0x40'
+      # the diverged replica: fenced from 2m, its gauge keeps the 1 until it is destroyed
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-3"}'
+        values: '0x8 1x16 _x40'
+      - series: 'cnpg_collector_fencing_on{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-3"}'
+        values: '0x8 1x16 _x40'
+      - series: 'cnpg_collector_fencing_on{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x64'
+      - series: 'cnpg_collector_fencing_on{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-2"}'
+        values: '0x64'
+    alert_rule_test:
+      - eval_time: 2m30s   # count 1 since 2m15s (0x8 is 9 samples), 15 s into the 1m hold
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts: []
+      - eval_time: 4m   # one alert for the cluster, not one per instance
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts:
+          - exp_labels: {severity: warning, k8s.namespace.name: obenhub, obenhub.cluster.name: pg}
+            exp_annotations:
+              summary: 1 replica(s) of cluster pg (obenhub) diverged from the primary
+              description: "CloudNativePG reports replicas that replayed WAL past the fork of the current primary's timeline (cnpg_collector_replicas_diverged, status.divergedInstances of the Cluster). The operator fences each of them and drops its replication slot; it stays fenced until its volume is replaced. Name them with kubectl get cluster CLUSTER -n NAMESPACE -o jsonpath='{.status.divergedInstances}' and rebuild each with kubectl cnpg destroy CLUSTER INSTANCE -n NAMESPACE."
+              runbook_url: https://msavdert.github.io/obenhub/reference/cnpg-pack-alerts/#cnpgreplicasdiverged
+      - eval_time: 7m   # rebuilt at 6m: the count is 0 again
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts: []
+
+  - name: a count that lasts less than the hold, a healthy cluster and stopped series are silent
+    interval: 15s
+    input_series:
+      # pg: the count is 1 for 45 s only
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x8 1x3 0x50'
+      # other: always 0
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="other",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x64'
+      # third: the count is 1 and then the pod is deleted: the series end
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="third",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x8 1x8 _x50'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts: []
+
+  - name: a stale count on an instance fenced for another reason does not keep the alert up
+    interval: 15s
+    input_series:
+      # the diverged replica was rebuilt at 3m: pg-1 reports 0 again; pg-2 was fenced
+      # by hand at 1m while the count was 1 and keeps that value
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x4 1x8 0x48'
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-2"}'
+        values: '0x4 1x60'
+      - series: 'cnpg_collector_fencing_on{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-2"}'
+        values: '0x4 1x60'
+      - series: 'cnpg_collector_fencing_on{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '0x64'
+    alert_rule_test:
+      - eval_time: 12m   # pg-1 says 0, pg-2 is fenced and says 1
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts: []
+
+  - name: a count without any fencing series still fires
+    interval: 15s
+    input_series:
+      # no cnpg_collector_fencing_on series at all (an exporter that does not
+      # serve it): the unless leaves the count as it is
+      - series: 'cnpg_collector_replicas_diverged{k8s.namespace.name="obenhub",obenhub.cluster.name="pg",service.instance.id="pg-1"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: cnpg
+        alertname: CNPGReplicasDiverged
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: CNPGReplicasDiverged
+              k8s.namespace.name: obenhub
+              obenhub.cluster.name: pg
+            exp_annotations:
+              summary: '1 replica(s) of cluster pg (obenhub) diverged from the primary'
+              description: "CloudNativePG reports replicas that replayed WAL past the fork of the current primary's timeline (cnpg_collector_replicas_diverged, status.divergedInstances of the Cluster). The operator fences each of them and drops its replication slot; it stays fenced until its volume is replaced. Name them with kubectl get cluster CLUSTER -n NAMESPACE -o jsonpath='{.status.divergedInstances}' and rebuild each with kubectl cnpg destroy CLUSTER INSTANCE -n NAMESPACE."
+              runbook_url: https://msavdert.github.io/obenhub/reference/cnpg-pack-alerts/#cnpgreplicasdiverged

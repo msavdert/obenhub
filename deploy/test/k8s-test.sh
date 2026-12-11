@@ -254,6 +254,12 @@ spec:
   imageName: $pg_image
   storage:
     size: 1Gi
+  bootstrap:
+    initdb:
+      postInitSQL:
+        - GRANT CONNECT ON DATABASE postgres TO pg_monitor
+      postInitApplicationSQL:
+        - GRANT CONNECT ON DATABASE app TO pg_monitor
 YAML
       then applied=true; break; fi
       sleep 10   # the operator's webhook can lag its rollout
@@ -391,11 +397,15 @@ for m in k8s.pod.phase k8s.pod.cpu.time; do
   log "series $m of pod $primary: $n"
   [ "$n" -gt 0 ] || fail "no $m series of pod $primary in VictoriaMetrics"
 done
-nl=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=k8s.pod.name:$primary k8s.namespace.name:$db_ns _time:30m | stats count() c" | jq -r '.c // "0"')
+# the log queries cover the whole run: the settle wait follows the longest
+# for: of the loaded packs (30 minutes since host's disk-queue rule, #193), so a
+# fixed _time:30m missed the SELECT 1/0 issued before it
+win="$(( $(date +%s) - t0 + 120 ))s"
+nl=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=k8s.pod.name:$primary k8s.namespace.name:$db_ns _time:$win | stats count() c" | jq -r '.c // "0"')
 log "container log records of pod $primary in VictoriaLogs: $nl"
 [ "${nl:-0}" -gt 0 ] || fail "no container log record of pod $primary in VictoriaLogs"
 # the record of the deliberate SELECT 1/0 above, so a quiet database cannot pass by other lines
-nz=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=k8s.pod.name:$primary k8s.namespace.name:$db_ns _time:30m \"division by zero\" | stats count() c" | jq -r '.c // "0"')
+nz=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=k8s.pod.name:$primary k8s.namespace.name:$db_ns _time:$win \"division by zero\" | stats count() c" | jq -r '.c // "0"')
 log "records of the SELECT 1/0 error of pod $primary: $nz"
 [ "${nz:-0}" -gt 0 ] || fail "no 'division by zero' log record of pod $primary in VictoriaLogs"
 EVIDENCE_EXTRA=$(jq -c --argjson n "${nl:-0}" '.target.container_log_records_of_primary = $n' <<<"$EVIDENCE_EXTRA")
@@ -403,7 +413,7 @@ if [ "$target" = cnpg ]; then
   ncu=$(curl -fsS --max-time 20 "$vm/api/v1/query" --data-urlencode "query=count(last_over_time({__name__=\"cnpg_collector_up\",\"obenhub.cluster.name\"=\"$dbname\"}[2m]))" | jq -r '.data.result[0].value[1] // "0"')
   log "series cnpg_collector_up of cluster $dbname: $ncu"
   [ "$ncu" = "${#pg_pods[@]}" ] || fail "cnpg_collector_up series: $ncu, want ${#pg_pods[@]}"
-  nj=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=service.name:postgresql obenhub.cluster.name:$dbname _time:30m | stats count() c" | jq -r '.c // "0"')
+  nj=$(curl -fsS --max-time 20 "$vl/select/logsql/query" --data-urlencode "query=service.name:postgresql obenhub.cluster.name:$dbname _time:$win | stats count() c" | jq -r '.c // "0"')
   log "parsed PostgreSQL log records of cluster $dbname in VictoriaLogs: $nj"
   [ "${nj:-0}" -gt 0 ] || fail "no parsed PostgreSQL log record (service.name postgresql) of cluster $dbname in VictoriaLogs"
   EVIDENCE_EXTRA=$(jq -c --argjson n "${nj:-0}" '.target.cnpg_parsed_postgresql_log_records = $n' <<<"$EVIDENCE_EXTRA")

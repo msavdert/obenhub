@@ -69,7 +69,9 @@ receivers:
           queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-slow.yaml}
   # The instance manager's exporter (container port `metrics`, 9187, plain HTTP)
   # for operator state only: cnpg_collector_* and cnpg_last_error. The three
-  # series the exporter's HELP marks Deprecated (backup timestamps) and the Go
+  # series the exporter's HELP marks Deprecated (backup timestamps), the min and
+  # max values of cnpg_collector_sync_replicas (deprecated in CloudNativePG
+  # 1.31.0, removal in 1.33.0; the HELP text of the series says so) and the Go
   # runtime series are dropped.
   receiver_creator/obenhub-cnpg:
     watch_observers: [k8s_observer/obenhub]
@@ -90,6 +92,9 @@ receivers:
                     action: keep
                   - source_labels: [__name__]
                     regex: cnpg_collector_(first_recoverability_point|last_available_backup_timestamp|last_failed_backup_timestamp)
+                    action: drop
+                  - source_labels: [__name__, value]
+                    regex: cnpg_collector_sync_replicas;(min|max)
                     action: drop
   # The container logs of the instance pods, as CloudNativePG writes them
   # (JSON lines under /var/log/pods). The Collector's user must be able to read
