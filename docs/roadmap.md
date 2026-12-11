@@ -497,7 +497,11 @@ runbook section. Starts after release 0.23.0, beside the homelab target.
       (2026-12-02).
 - [x] Tier 1, outage or data loss (ten signal groups; group 10 is not
       pack-free, ADR 0010); done 2026-12-06, release 0.24.0
-- [ ] Tier 2, performance diagnosis (nine signal groups)
+- [x] Tier 2, performance diagnosis (nine signal groups); done 2026-12-11,
+      full suite `oracle-20261210T191557Z-67b8016` 33 of 33. Redo
+      allocation retries (group 9) ship as a metric and a panel without an
+      alert: the alert fired on a trickle of 1-2 retries a minute in a
+      suite and was dropped (#302)
 - [ ] Tier 3, hygiene on a slow interval (nine signal groups)
 
 ## Managed Oracle
