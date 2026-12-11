@@ -136,7 +136,7 @@ done
 # currentPrimary equals targetPrimary; the monitoring role reconciled. The Pod
 # checks catch a roll the operator has not started yet (the phase still reads
 # healthy for a while after the apply). A healthy lab passes in about 5 s.
-# Field names read with `kubectl explain cluster.status` on CNPG 1.30.3.
+# Field names read with `kubectl explain cluster.status` on CNPG 1.31.0.
 operator_image="$(k -n cnpg-system get deployment cnpg-controller-manager -o jsonpath='{.spec.template.spec.containers[0].image}')"
 cluster_ready() {
   local want ready image spimg role phase_now healthy primary target pods name del pgimg initimg n=0

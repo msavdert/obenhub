@@ -17,20 +17,21 @@ KIND_NODE_IMAGE=kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd
 # CloudNativePG release manifest at its release tag. The release's
 # cnpg-<version>-checksums.txt lists only the kubectl-cnpg archives, not the
 # manifest, so CNPG_MANIFEST_SHA256 is the sha256 of the manifest downloaded
-# from CNPG_MANIFEST_URL on 2026-12-10 (the same bytes as the release asset
-# cnpg-1.30.3.yaml, compared with cmp). A new CNPG_VERSION needs a new
+# from CNPG_MANIFEST_URL on 2026-12-11 (the same bytes as the release asset
+# cnpg-1.31.0.yaml, compared with cmp). A new CNPG_VERSION needs a new
 # sha256: up.sh fails until it is updated (`curl -fsSL "$CNPG_MANIFEST_URL" |
 # sha256sum`, after reading the diff). The kubectl-cnpg plugin is pinned in
 # mise.k8s.toml at the same version; scripts/check-tools.sh fails when they
 # differ.
 # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg extractVersion=^v(?<version>.+)$
-CNPG_VERSION=1.30.3
+CNPG_VERSION=1.31.0
 CNPG_MANIFEST_URL="https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v${CNPG_VERSION}/releases/cnpg-${CNPG_VERSION}.yaml"
-CNPG_MANIFEST_SHA256=31b9ff24a7e69de6d2742ffc7f3bfb0363da0a98f5f1495bc625a2ee48177251
+CNPG_MANIFEST_SHA256=8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520
 
-# PostgreSQL 19 operand: DefaultImageName at tag v1.30.3 of
+# PostgreSQL 19 operand: DefaultImageName at tags v1.30.3 and v1.31.0 of
 # pkg/versions/versions.go in cloudnative-pg/cloudnative-pg is
-# ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie (read 2026-12-10);
+# ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie (read 2026-12-10 and
+# 2026-12-11; the digest below re-read on 2026-12-11, unchanged);
 # 19.0 is the newest 19 minor in the registry tag list of that day (the
 # dated 19.0-<timestamp>-system-trixie tags are rebuilds of 19.0). The digest
 # is the multi-arch index digest, read from the registry with `docker buildx

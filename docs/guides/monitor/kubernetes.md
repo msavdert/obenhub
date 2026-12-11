@@ -53,6 +53,17 @@ Statements panels are empty here too (the test enables no
 count is recorded in the line as `collector_log_error_lines` and printed, not
 asserted; what it said is not recorded). The host dashboard was not run.
 
+**CloudNativePG 1.31.0** (2026-12-11, the uncommitted tree of the change that
+moved to 1.31.0, so `git_dirty` in `deploy/results/runs.jsonl`): passed in
+2192 s against operator 1.31.0 and PostgreSQL 19.0, with the two `GRANT
+CONNECT` statements of the Cluster below. After a 1920 s settle (the longest
+`for:` of the loaded packs is now 30 minutes) only `Watchdog` fired, the
+dead-man receiver got it six times, the `SELECT 1/0` record was in
+VictoriaLogs, 50 panels had data, 18 were empty and 1 accepted empty, none
+failed. The first run that day failed only because the log queries still
+looked back a fixed 30 minutes, shorter than the settle; they now cover the
+whole run.
+
 What the test does not exercise: see "Limitations" below. The ones that matter
 most: one node, no failover, no TLS to a StatefulSet's PostgreSQL, no
 `pg_stat_statements` on either target, the host dashboard.
@@ -336,7 +347,11 @@ kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeo
 
 The Cluster is the smallest a user writes: two instances, the operand image the
 lab pins (`PG_IMAGE` of the same file; the operator's default image is a tag,
-not a digest) and a volume. Everything else is CloudNativePG's default,
+not a digest) and a volume, plus two `GRANT`s: from 1.31.0 CloudNativePG
+revokes `CONNECT` from `PUBLIC` on the databases it creates, so the monitoring
+role of step 2 (a member of `pg_monitor`) reaches `postgres` and `app` only
+through a grant, which the init SQL gives to `pg_monitor` (an existing Cluster
+keeps what it has). Everything else is CloudNativePG's default,
 including its exporter on port 9187 and its default monitoring queries. The
 namespace is `db`. Five Kubernetes panels of the CloudNativePG dashboard
 (container restarts and readiness, pod CPU, memory and network) read the
@@ -357,6 +372,12 @@ spec:
   imageName: $PG_IMAGE
   storage:
     size: 1Gi
+  bootstrap:
+    initdb:
+      postInitSQL:
+        - GRANT CONNECT ON DATABASE postgres TO pg_monitor
+      postInitApplicationSQL:
+        - GRANT CONNECT ON DATABASE app TO pg_monitor
 YAML
 kubectl -n db get cluster pgdemo -w   # until "Cluster in healthy state", 2 ready instances
 ```

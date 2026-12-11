@@ -710,7 +710,7 @@
     },
     {
       "id": 11,
-      "title": "Synchronous replicas and switchover flag",
+      "title": "Synchronous replicas (observed against expected) and switchover flag",
       "type": "timeseries",
       "datasource": {
         "type": "victoriametrics-metrics-datasource",
@@ -728,7 +728,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "vm"
           },
-          "expr": "cnpg_collector_sync_replicas",
+          "expr": "cnpg_collector_sync_replicas{value=~\"observed|expected\"}",
           "refId": "A",
           "range": true,
           "instant": false,
@@ -765,7 +765,7 @@
           "mode": "multi"
         }
       },
-      "description": "cnpg_collector_sync_replicas (min, max, expected, observed) and cnpg_collector_manual_switchover_required. All 0 while the lab does not configure synchronous replication (assumption: read from the series, not from the Cluster manifest)."
+      "description": "cnpg_collector_sync_replicas, value observed (standbys attached to the primary as sync or quorum; present on the primary only) against value expected (the configured number), and cnpg_collector_manual_switchover_required. The min and max values are deprecated (removal in CloudNativePG 1.33.0) and the Collector drops them. With quorum replication observed can exceed expected, so read a shortfall as observed < expected. Both 0 while the lab does not configure synchronous replication (assumption: read from the series, not from the Cluster manifest)."
     },
     {
       "id": 12,
@@ -1204,6 +1204,55 @@
         "enableLogDetails": true
       },
       "description": "Everything Alertmanager delivered to the sink, including the Watchdog."
+    },
+    {
+      "id": 21,
+      "title": "Diverged replicas",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 66,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "cnpg_collector_replicas_diverged",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "cnpg_collector_replicas_diverged: replicas whose WAL went past the point where the current primary's timeline forked away (CloudNativePG 1.31, Cluster status divergedInstances). The operator fences such a replica and, once it is contained, keeps it listed until its volume is replaced (kubectl cnpg destroy), so the value stays above 0 until then. Each instance whose PostgreSQL answers sets the same cluster-wide count; a fenced instance does not update it and keeps its last value. CNPGReplicasDiverged fires after 1 m above 0; no lab scenario produces a diverged replica, so the alert is unit-tested only. 0 on a healthy cluster; no series before CloudNativePG 1.31."
     }
   ]
 }

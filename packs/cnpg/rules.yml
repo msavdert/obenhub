@@ -93,3 +93,50 @@ groups:
           summary: 'Instance {{ (index $labels "service.instance.id") }} of cluster {{ (index $labels "obenhub.cluster.name") }} ({{ (index $labels "k8s.namespace.name") }}) is fenced'
           description: "CloudNativePG reports the instance fenced (cnpg_collector_fencing_on 1) for a minute: the operator stopped PostgreSQL in the pod, which stays Running but not ready. Check the cnpg.io/fencedInstances annotation on the Cluster."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/cnpg/#cnpginstancefenced
+
+      # A replica diverged from the primary's timeline (CloudNativePG 1.31):
+      # it replayed WAL past the point where the current primary's timeline
+      # forked away from it, which happens when the promoted replica was not
+      # the most advanced one. Such a replica can never follow the primary and
+      # holds writes that were discarded at the promotion. Source, read at tag
+      # v1.31.0 (2026-12-11): the exporter sets cnpg_collector_replicas_diverged
+      # to len(Cluster.status.divergedInstances)
+      # (pkg/management/postgres/webserver/metricserver/pg_collector.go,
+      # collectReplicasDiverged); the operator adds an entry when an instance
+      # reports a divergence, fences the instance and drops its replication
+      # slot, and removes the entry only when its data volume was replaced
+      # (`kubectl cnpg destroy`, the PVC UID changes) or removed, so the value
+      # stays above 0 until the replica is rebuilt
+      # (internal/controller/diverged_replicas.go). Replica clusters report
+      # none. The metric does not exist before 1.31: on older operators the
+      # alert is silent for lack of a series.
+      # The value is the same cluster-wide count on every instance whose
+      # PostgreSQL answers; a fenced instance does not update it and keeps its
+      # last value (updateInstanceMetrics returns on IsFenced), so a fenced
+      # instance's series is left out: a stale 1 on an instance fenced for
+      # another reason must not keep the alert up after the diverged replica
+      # was rebuilt. The diverged replica is itself fenced, so the alert reads
+      # the other instances.
+      # The 1 minute hold rides over a status entry that appears and
+      # disappears: an entry that is not yet parked is removed when the
+      # instance reports no divergence. Quiet when the series stop (no
+      # sample). Warning: the cluster serves from its primary, the replica is
+      # lost until rebuilt.
+      # No lab scenario produces a diverged replica (the release notes say it
+      # can happen when the promoted replica is not the most advanced one),
+      # so this alert is covered by unit tests only
+      # (packs/cnpg/tests/cnpg.yml); packs/cnpg/README.md says so.
+      - alert: CNPGReplicasDiverged
+        expr: |
+          max by (k8s.namespace.name, obenhub.cluster.name) (
+            cnpg_collector_replicas_diverged
+              unless on(service.instance.id, k8s.namespace.name, obenhub.cluster.name)
+            (cnpg_collector_fencing_on == 1)
+          ) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} replica(s) of cluster {{ (index $labels "obenhub.cluster.name") }} ({{ (index $labels "k8s.namespace.name") }}) diverged from the primary'
+          description: "CloudNativePG reports replicas that replayed WAL past the fork of the current primary's timeline (cnpg_collector_replicas_diverged, status.divergedInstances of the Cluster). The operator fences each of them and drops its replication slot; it stays fenced until its volume is replaced. Name them with kubectl get cluster CLUSTER -n NAMESPACE -o jsonpath='{.status.divergedInstances}' and rebuild each with kubectl cnpg destroy CLUSTER INSTANCE -n NAMESPACE."
+          runbook_url: https://msavdert.github.io/obenhub/reference/cnpg-pack-alerts/#cnpgreplicasdiverged

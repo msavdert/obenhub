@@ -35,3 +35,17 @@ CloudNativePG reports the instance fenced (cnpg_collector_fencing_on 1) for a mi
 ```text
 cnpg_collector_fencing_on == 1
 ```
+
+## CNPGReplicasDiverged
+
+CloudNativePG reports replicas that replayed WAL past the fork of the current primary's timeline (cnpg_collector_replicas_diverged, status.divergedInstances of the Cluster). The operator fences each of them and drops its replication slot; it stays fenced until its volume is replaced. Name them with kubectl get cluster CLUSTER -n NAMESPACE -o jsonpath='{.status.divergedInstances}' and rebuild each with kubectl cnpg destroy CLUSTER INSTANCE -n NAMESPACE.
+
+**warning**, for 1m
+
+```text
+max by (k8s.namespace.name, obenhub.cluster.name) (
+  cnpg_collector_replicas_diverged
+    unless on(service.instance.id, k8s.namespace.name, obenhub.cluster.name)
+  (cnpg_collector_fencing_on == 1)
+) > 0
+```

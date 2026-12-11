@@ -146,8 +146,9 @@ config:
     # CloudNativePG's instance manager exporter (container port `metrics`,
     # 9187, plain HTTP) on every instance pod of this node, for operator
     # state only: cnpg_collector_* and cnpg_last_error. The three series the
-    # exporter's HELP marks Deprecated (backup timestamps) and the Go runtime
-    # series are dropped.
+    # exporter's HELP marks Deprecated (backup timestamps), the min and max
+    # values of cnpg_collector_sync_replicas (deprecated in CloudNativePG
+    # 1.31.0, removal in 1.33.0) and the Go runtime series are dropped.
     receiver_creator/cnpg:
       watch_observers: [k8s_observer]
       receivers:
@@ -167,6 +168,9 @@ config:
                       action: keep
                     - source_labels: [__name__]
                       regex: cnpg_collector_(first_recoverability_point|last_available_backup_timestamp|last_failed_backup_timestamp)
+                      action: drop
+                    - source_labels: [__name__, value]
+                      regex: cnpg_collector_sync_replicas;(min|max)
                       action: drop
   processors:
     # Same attribute names as lab/pgha/files/otelcol.yaml.tmpl; the instance is

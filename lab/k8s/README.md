@@ -83,10 +83,11 @@ kind cluster                                   box (Compose project obenhub-k8s)
 - CloudNativePG's exporter (container port `metrics`, 9187, plain HTTP):
   the same `k8s_observer` starts a `prometheus` receiver per instance pod,
   which keeps `cnpg_collector_*` and `cnpg_last_error`: operator state
-  (fencing, switchover required, replica mode, nodes used) and figures the
+  (fencing, switchover required, replica mode, nodes used, diverged replicas) and figures the
   pack does not collect (`pg_wal` directory, archive status, WAL generation,
   large-object pages) and drops the three backup timestamps the exporter marks
-  Deprecated. The Cluster sets `monitoring.disableDefaultQueries`, so the
+  Deprecated and the `min` and `max` values of `cnpg_collector_sync_replicas`
+  (deprecated in 1.31.0). The Cluster sets `monitoring.disableDefaultQueries`, so the
   exporter does not run its default queries, which repeat the pack.
   `service.name` is `cnpg-instance-manager`; `k8s_attributes` already names
   the operator pod `cloudnative-pg` after its `app.kubernetes.io/name` label.
@@ -155,8 +156,16 @@ client acknowledges rows.
   the role-changing scenarios fail when one of those rows is not on the new
   primary.
 - `switchover`: `kubectl cnpg promote` (the plugin pinned in `mise.k8s.toml`; it
-  sets `status.targetPrimary` on the Cluster, per its source at v1.30.3, see
+  sets `status.targetPrimary` on the Cluster, per its source at v1.31.0, see
   `promote_to` in `scenarios/lib.sh`).
+- Shutdown time: `smartShutdownTimeout` defaults to 0 from CloudNativePG
+  1.31.0 (the operator source at v1.31.0). The Cluster created under 1.30
+  keeps its stored 180 across the in-place upgrade, so a primary restart there waits
+  up to 180 s for the load client's connection (194.6 s without writes in
+  the in-place upgrade of 2026-12-11, cause inferred, not isolated). No
+  scenario reads the value; `switchover` and `primary-deleted` run on
+  whichever the Cluster holds, so their timings on a rebuilt Cluster (0,
+  fast shutdown at once) and on an upgraded one (180) are not comparable.
 - `fenced`: the annotation `cnpg.io/fencedInstances` set directly on the
   Cluster. The fenced pod's exporter keeps serving
   `cnpg_collector_fencing_on`, which `CNPGInstanceFenced` reads; its pack
