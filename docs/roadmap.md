@@ -554,10 +554,13 @@ PRs, each with a full k8s suite. Release notes read 2026-12-10
 [1.31](https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/)); every
 item below is from those notes, not yet checked in the lab.
 
-- [ ] 1.30.3 (operator and plugin; `lab/k8s/versions.sh`,
+- [x] 1.30.3 (operator and plugin; `lab/k8s/versions.sh`,
       `mise.k8s.toml`): stricter `kubectl cnpg promote`, which the
       `switchover` scenario uses; PostgreSQL 19 support, so the k8s lab's
-      `PG_IMAGE` moves from 18.7 to a 19 image
+      `PG_IMAGE` moves from 18.7 to a 19 image. Done 2026-12-11 (#306,
+      19.0); full suite `k8s-20261211T041803Z-d7d35a6` 8 of 8. The
+      stricter promote is two refusals (a Pod that is not ready; any Pod
+      but the primary during a switchover) that no scenario reaches
 - [ ] 1.31.0: `cnpg_collector_sync_replicas` min and max are deprecated
       (removal in 1.33) and the `cnpg` dashboard panel that reads them
       moves to `observed` against `expected`; the new
