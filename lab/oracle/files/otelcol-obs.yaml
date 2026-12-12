@@ -16,7 +16,9 @@
 #                       highest version count of a statement from V$SQLAREA,
 #                       sequences with no or a small cache from the CDB_
 #                       views, statements with several plans from V$SQL; ADR
-#                       0010 tier 2), primary only
+#                       0010 tier 2; Scheduler jobs failed, broken or running
+#                       long from the CDB_SCHEDULER_ views, tier 3), primary
+#                       only
 #   oracledb/primary_topquery
 #                       the db.server.top_query event of the primary (top
 #                       statements by elapsed-time delta, with their plan hash

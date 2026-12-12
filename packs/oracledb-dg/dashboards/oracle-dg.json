@@ -2686,6 +2686,167 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 47,
+      "title": "Scheduler jobs with failed runs in the last hour, per job",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 196,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.failed_runs[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}.{{oracledb.scheduler.job.name}}"
+        }
+      ],
+      "description": "Data only during a scenario: no series while no job of an application owner has a run with STATUS FAILED in the last hour. Runs of DBA_SCHEDULER_JOB_RUN_DETAILS logged in the last hour, per job, Oracle-maintained owners left out, the 20 most recent jobs per container, collected every 5 minutes (alert OracleSchedulerJobFailed). STOPPED runs are not counted. The runbook has the query that reads the error of a run.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 48,
+      "title": "Scheduler jobs in state BROKEN (value 1), per job",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 204,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.broken[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}.{{oracledb.scheduler.job.name}}"
+        }
+      ],
+      "description": "Data only during a scenario: no series while no job of an application owner is BROKEN (disabled by the Scheduler after max_failures failed runs) or at its MAX_FAILURES. DBA_SCHEDULER_JOBS, at most 20 per container, collected every 5 minutes (alert OracleSchedulerJobBroken).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 49,
+      "title": "Running Scheduler jobs that reached their MAX_RUN_DURATION (or 15 minutes): elapsed time and the maximum",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 204,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.elapsed[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}.{{oracledb.scheduler.job.name}} elapsed"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.max_run_duration[10m]) > 0)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}.{{oracledb.scheduler.job.name}} max run duration"
+        }
+      ],
+      "description": "Data only during a scenario: a job has a series only while it runs and has already reached its own MAX_RUN_DURATION, or 900 s when it has none (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME, DBA_SCHEDULER_JOBS MAX_RUN_DURATION, collected every 5 minutes). The alert OracleSchedulerJobRunningLong fires above the maximum, or above 4 hours for a job with none. The Scheduler does not stop a job at MAX_RUN_DURATION, it raises job_over_max_dur.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

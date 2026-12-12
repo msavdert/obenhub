@@ -32,6 +32,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleOpenCursorsNearLimit | `obenhub.oracledb.open_cursors_ratio.limit` |  | 0.9 | `1` | above the limit |
 | OraclePGANearLimit | `obenhub.oracledb.pga_ratio.limit` |  | 0.85 | `1` | above the limit |
 | OracleParallelDowngradedToSerial | `obenhub.oracledb.parallel_serial_downgrade.limit` |  | 5 | `{execution}` | above the limit |
+| OracleSchedulerJobRunningLong | `obenhub.oracledb.scheduler_job_run.limit` |  | 14400 | `s` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -745,6 +746,49 @@ In every 5 minute window for 10 minutes more than 5 executions (unless the lab s
 ```text
 sum by (service.instance.id, obenhub.cluster.name) (increase(oracledb.parallel_operations_downgraded_to_serial[5m]))
   > on() group_left() (obenhub.oracledb.parallel_serial_downgrade.limit or on() vector(5))
+```
+
+## OracleSchedulerJobFailed
+
+A run of the job failed (STATUS FAILED in DBA_SCHEDULER_JOB_RUN_DETAILS, 19c Database Reference) within the last hour, for 10 minutes: the series is read every 5 minutes, for jobs of application owners (Oracle-maintained owners are left out), the 20 most recent per container. The run details hold the error: ERROR# and ERRORS of the run, and ADDITIONAL_INFO. A job that fails repeatedly goes BROKEN after its max_failures (OracleSchedulerJobBroken). STOPPED runs are not counted.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.failed_runs[10m])) > 0
+```
+
+## OracleSchedulerJobBroken
+
+The Scheduler has disabled the job after it reached its max_failures (STATE BROKEN in DBA_SCHEDULER_JOBS, 19c Database Reference); it does not run again until it is enabled with DBMS_SCHEDULER.ENABLE (after the cause is fixed) or dropped. DBA_SCHEDULER_JOB_RUN_DETAILS has the error of the failed runs. Jobs of Oracle-maintained owners are not read; at most 20 jobs per container.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.broken[10m])) > 0
+```
+
+## OracleSchedulerJobRunningLong
+
+The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (
+  (
+    last_over_time(oracledb.scheduler.job.elapsed[10m])
+      > on (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.max_run_duration[10m]) > 0)
+  )
+  or
+  (
+    (
+      last_over_time(oracledb.scheduler.job.elapsed[10m])
+        > on() group_left() (obenhub.oracledb.scheduler_job_run.limit or on() vector(14400))
+    )
+      unless on (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.max_run_duration[10m]) > 0)
+  )
+)
 ```
 
 ## OracleInternalError
