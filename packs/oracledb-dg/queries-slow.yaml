@@ -245,7 +245,29 @@
 # the CDB_USERS read runs in the other containers), 1.07 to 1.37 s as seen by SQL*Plus
 # (m2.log: 1.37, 1.07 and 1.08 s); it scans every cursor and grows with the shared pool (no measurement above
 # 3400 cursors: unverified), so it is read every 5 minutes with the slow tier.
+# Those cost figures are of the first version, which joined V$SQL to CDB_USERS directly.
+# Session memory, measured 2026-12-11 on CDB19 (obenhub-runs/pgaleak: report.md has the per-run
+# series, architect-obs-20261211T2230.txt the lab session, lab.log the samples after the fix). The
+# plan of the first version was NESTED LOOPS SEMI with the V$SQL rows (X$KGLCURSOR_CHILD) as the
+# outer side and a CONTAINERS(DBA_USERS) parallel query as the inner side, so the recursive
+# statement sql_id cykkd85d9x3v9 (SELECT ... FROM SYS.DBA_USERS WHERE ORACLE_MAINTAINED='N') ran in
+# the session for the rows of V$SQL, and the session's PGA grew with every run of this query: 3171 KB
+# at login and 19939 KB after 12 runs of it alone in a fresh SYSDG session (0.4 to 3 MB per run), with
+# 49 open cursors of that recursive statement in V$OPEN_CURSOR, against a flat 3.2 to 5.2 MB for every
+# other query of this file. The one connection of this receiver lives as long as the Collector: the
+# lab's session (logon 2026-12-10) held 339 MB, all in the V$PROCESS_MEMORY category "Other", while
+# total PGA allocated was 1150 MB against a PGA_AGGREGATE_TARGET of 768 MB and OraclePGAOverAllocation
+# fired. After the rewrite and a Collector restart the new session stayed at 2.4 to 3.3 MB for 7 slow
+# cycles, total PGA allocated fell to 665 to 737 MB, the over allocation count stopped rising and the
+# alert resolved (one 35 minute observation; that the old query alone pushed the instance over the
+# target is inferred from these figures). The CDB_USERS rows are now read once, into a materialized
+# subquery, and joined to V$SQL: the same rows (also checked with the filter inverted, which gives
+# non-zero counts), 0.13 to 0.24 s per run against 0.79 to 1.17 s. Why Oracle keeps that memory after
+# the nested loop is not established (unverified).
 - sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
     SELECT
       d.db_unique_name AS "oracledb.database.unique_name",
       c.name AS "oracledb.container.name",
@@ -256,7 +278,7 @@
     LEFT JOIN (
       SELECT q.con_id, q.sql_id, COUNT(DISTINCT q.plan_hash_value) AS plans
       FROM v$sql q
-      JOIN cdb_users u ON u.con_id = q.con_id AND u.username = q.parsing_schema_name AND u.oracle_maintained = 'N'
+      JOIN u ON u.con_id = q.con_id AND u.username = q.parsing_schema_name
       WHERE q.plan_hash_value <> 0
       GROUP BY q.con_id, q.sql_id
     ) x ON x.con_id = c.con_id
