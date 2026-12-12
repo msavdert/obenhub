@@ -220,7 +220,11 @@ g=http://127.0.0.1:33000
 e=lab/pgha/mon/.env
 scripts/check-panels.sh packs/patroni/dashboards/patroni.json $g $e
 scripts/check-panels.sh packs/host/dashboards/host.json $g $e
-scripts/check-panels.sh packs/postgresql/dashboards/postgresql.json $g $e pgha-1 pgha
+# the PostgreSQL dashboard is checked on the current Patroni leader: primary-only series
+# (autovacuum, sequences, invalid indexes) exist there alone, and a suite can leave any node leading
+leader=$(curl -fsS http://127.0.0.1:38428/api/v1/query --data-urlencode 'query=patroni_primary == 1' | jq -r '.data.result[0].metric["service.instance.id"] // empty')
+echo "PostgreSQL dashboard on the Patroni leader: ${leader:?no Patroni leader in VictoriaMetrics}"
+scripts/check-panels.sh packs/postgresql/dashboards/postgresql.json $g $e "$leader" pgha
 """
 
 [tasks."lab:oracle:panels"]
