@@ -31,6 +31,21 @@ owner_count() { in_pdb <<<"SELECT COUNT(*) FROM dba_users WHERE username = '$OWN
 # open transactions and sessions of the lab, read from the CDB root as the receiver reads them (CON_ID 3 is PDB19, read 2026-12-05)
 pdb_con_id() { ora_sql "$PRIMARY_SID" <<<"SELECT con_id FROM v\$containers WHERE name = '$PDB';" | tr -d '[:space:]'; }
 txn_count() { ora_sql "$PRIMARY_SID" <<<"SELECT COUNT(*) FROM v\$transaction WHERE con_id = $CON;" | tr -d '[:space:]'; }
+# txn_holders: "transactions: <n>, holders: <username>|<module>|<program>; ..." of the sessions with a transaction in the PDB, and the open scheduler window (the automated maintenance tasks run their jobs in it: a 19c SATURDAY_WINDOW opened at 06:00 UTC and one of its jobs, SYS through DBMS_SCHEDULER, held a transaction of PDB19 when parallel-downgrade began in suite oracle-20261212T000652Z-6e9d8c8)
+txn_holders() {
+  ora_sql "$PRIMARY_SID" <<<"SELECT 'transactions: ' || COUNT(*) || ', holders: ' || CASE WHEN COUNT(*) = 0 THEN 'none' ELSE NVL(LISTAGG(s.username || '|' || s.module || '|' || s.program, '; ' ON OVERFLOW TRUNCATE) WITHIN GROUP (ORDER BY s.sid), 'no session row') END FROM v\$transaction t LEFT JOIN v\$session s ON s.taddr = t.addr WHERE t.con_id = $CON;
+SELECT 'open window: ' || NVL(MAX(window_name), 'none') FROM dba_scheduler_windows WHERE active = 'TRUE';" | tr -d '\r' | sed 's/^ *//; s/ *$//' | grep . | paste -sd ' ' -
+}
+# txn_quiet: no transaction of the PDB (TXN_N keeps the last reading; a failed read is not a number)
+txn_quiet() { TXN_N=$(txn_count); [ "$TXN_N" = 0 ]; }
+# age_quiet: the newest sample (within 2 minutes) of the receiver's oldest transaction and oldest active call of the PDB is 0 for both (AGE_SERIES names the first that is not)
+age_quiet() {
+  local s
+  for s in oracledb.transaction.oldest_age oracledb.call.oldest_active_age; do
+    AGE_SERIES=$s
+    [ "$(vm_query "max(last_over_time($s{service.instance.id=\"$PRIMARY_SID\",oracledb.container.name=\"$PDB\"}[2m]))")" = 0 ] 2>/dev/null || return 1
+  done
+}
 module_sessions() { ora_sql "$PRIMARY_SID" <<<"SELECT COUNT(*) FROM v\$session WHERE module = '$MODULE';" | tr -d '[:space:]'; }
 # "<status>|<last_call_et>|<state>|<wait_class>|<event>|<taddr is set>" of the lab session
 session_row() {
@@ -58,12 +73,16 @@ long_preflight() {
   [ -n "$s" ] || { PRE_ERR="cannot read the state of the unit $UNIT on $PRIMARY_HOST (ssh or systemctl failed)"; return 1; }
   [ "$s" = not-found ] || { PRE_ERR="the unit $UNIT already exists on $PRIMARY_HOST (load state $s; stop it first)"; return 1; }
   [ "$(owner_count)" = 0 ] || { PRE_ERR="the user $OWNER already exists in $PDB: not ours, not touched"; return 1; }
-  [ "$(txn_count)" = 0 ] || { PRE_ERR="V\$TRANSACTION already holds a transaction of $PDB: not ours, the scenario needs a quiet container"; return 1; }
   [ "$(module_sessions)" = 0 ] || { PRE_ERR="a session with MODULE $MODULE already exists"; return 1; }
   for s in oracledb.transaction.oldest_age oracledb.call.oldest_active_age; do
     [ "$(vm_query "count(last_over_time($s{service.instance.id=\"$PRIMARY_SID\",oracledb.container.name=\"$PDB\"}[2m]))")" = 1 ] 2>/dev/null || { PRE_ERR="the receiver reports no $s for $PDB of $PRIMARY_SID (mise run lab:oracle:collector)"; return 1; }
-    [ "$(vm_query "max(last_over_time($s{service.instance.id=\"$PRIMARY_SID\",oracledb.container.name=\"$PDB\"}[2m]))")" = 0 ] 2>/dev/null || { PRE_ERR="$s of $PDB is not 0 before the run: another session is open (not ours, not touched)"; return 1; }
   done
+  # a transaction or call that is not ours (an automated maintenance job in an open scheduler window, a manual session) usually ends within minutes: wait for it before refusing, never touch it
+  txn_quiet || [[ $TXN_N =~ ^[0-9]+$ ]] || { PRE_ERR="cannot count the transactions of $PDB in V\$TRANSACTION (ssh or sqlplus failed): '$TXN_N'"; return 1; }
+  wait_until 600 "no transaction of $PDB in V\$TRANSACTION" txn_quiet || { PRE_ERR="V\$TRANSACTION still holds a transaction of $PDB after 10 minutes (last count '$TXN_N', empty when the read failed; $(txn_holders)): not ours, not touched, the scenario needs a quiet container"; return 1; }
+  wait_until 300 "newest oldest-transaction and oldest-active-call samples of $PDB at 0 in the receiver" age_quiet || { PRE_ERR="$AGE_SERIES of $PDB is not 0 before the run ($(txn_holders)): another session is open (not ours, not touched)"; return 1; }
+  # a foreign session held through the waits above may have fired an alert since the shared pre-flight found Alertmanager clean: check it again
+  wait_until "$SETTLE_TIMEOUT" "only Watchdog active in Alertmanager (after the waits for a quiet $PDB)" am_clean || { PRE_ERR="Alertmanager not clean after the waits for a quiet $PDB: $(am_active | tr '\n' ' ')"; return 1; }
   # the lab limits the scenario is written for (inventory.yml): the series are recorded by the lab's vmalert
   for s in transaction_age active_call_age; do
     [ "$(vm_query "obenhub.oracledb.$s.limit{severity=\"warning\"}")" = "$LIM_WARN" ] && [ "$(vm_query "obenhub.oracledb.$s.limit{severity=\"critical\"}")" = "$LIM_CRIT" ] 2>/dev/null \
