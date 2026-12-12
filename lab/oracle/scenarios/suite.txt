@@ -30,4 +30,5 @@ sequence-contention
 sql-plan-change
 open-cursors-exhausted
 parallel-downgrade
+scheduler-job-failing
 control

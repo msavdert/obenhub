@@ -7806,3 +7806,404 @@ tests:
       - expr: ALERTS{alertname="OracleParallelDowngradedToSerial",service.instance.id="FIVE", alertstate=~"pending|firing"}
         eval_time: 60m
         exp_samples: []
+
+  # --- Scheduler jobs failed, broken or running long (ADR 0010 tier 3, group 1).
+  # Three gauges of the slow receiver (queries-slow.yaml), one sample every 5 minutes, so the tests run at 5m.
+  # The shapes are my own: the lab has not produced them yet (no scenario trial before the lab phase of the group).
+  # last_over_time[10m] spans two samples, for: 10m is the window: pending at 9m, firing at 10m pins the hold
+  # (for 5m fires at 5m, for 15m not at 10m), the series that stops at 25m pins the window (still firing at 34m, gone
+  # at 36m: [5m] would drop it at 30m, [15m] keep it to 40m) and the series that ends after one sample is the burst
+  # that must not fire.
+
+  - name: "scheduler job failed: a job with a value above 0 fires warning after the 10 minute hold; a value of 0 and a series that ends after one sample (the burst) do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_ONE"}'
+        values: '1x20'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_THREE"}'
+        values: '3x20'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_ZERO"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_BURST"}'
+        values: '1 _x19'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_THREE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_THREE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_ZERO", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "scheduler job failed: one missed 5 minute collection does not break the hold, a job whose series stops drops out after the 10 minute window, and two jobs of two owners are two alerts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_GAP"}'
+        values: '1 1 _ 1 1 1 1 1 1 1 1 1'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_STOP"}'
+        values: '2x5 _x20'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_A"}'
+        values: '1x20'
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_OTHER_OWNER",oracledb.scheduler.job.name="J_A"}'
+        values: '1x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_GAP", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 34m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 36m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobFailed", oracledb.scheduler.job.name="J_A", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSchedulerJobFailed", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_OTHER_OWNER", oracledb.scheduler.job.name="J_A", severity="warning"}'
+            value: 1
+
+  - name: "scheduler job broken: a job with a value above 0 fires warning after the 10 minute hold; a value of 0 and a series that ends after one sample (the burst) do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_ONE"}'
+        values: '1x20'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_THREE"}'
+        values: '3x20'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_ZERO"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_BURST"}'
+        values: '1 _x19'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_ONE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_THREE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_THREE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_ZERO", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "scheduler job broken: one missed 5 minute collection does not break the hold, a job whose series stops drops out after the 10 minute window, and two jobs of two owners are two alerts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_GAP"}'
+        values: '1 1 _ 1 1 1 1 1 1 1 1 1'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_STOP"}'
+        values: '2x5 _x20'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_A"}'
+        values: '1x20'
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_OTHER_OWNER",oracledb.scheduler.job.name="J_A"}'
+        values: '1x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_GAP", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 34m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 36m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_STOP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobBroken", oracledb.scheduler.job.name="J_A", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="J_A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSchedulerJobBroken", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_OTHER_OWNER", oracledb.scheduler.job.name="J_A", severity="warning"}'
+            value: 1
+
+  - name: "OracleSchedulerJobFailed: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.failed_runs{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_THREE"}'
+        values: '3x20'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobFailed
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_SCHED_OWNER
+              oracledb.scheduler.job.name: J_THREE
+              severity: warning
+            exp_annotations:
+              summary: 'Scheduler job LAB_SCHED_OWNER.J_THREE in PDB19 on Oracle instance CDB19 failed 3 time(s) in the last hour'
+              description: "A run of the job failed (STATUS FAILED in DBA_SCHEDULER_JOB_RUN_DETAILS, 19c Database Reference) within the last hour, for 10 minutes: the series is read every 5 minutes, for jobs of application owners (Oracle-maintained owners are left out), the 20 most recent per container. The run details hold the error: ERROR# and ERRORS of the run, and ADDITIONAL_INFO. A job that fails repeatedly goes BROKEN after its max_failures (OracleSchedulerJobBroken). STOPPED runs are not counted."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobfailed
+
+  - name: "OracleSchedulerJobBroken: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.broken{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="J_ONE"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobBroken
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobBroken
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_SCHED_OWNER
+              oracledb.scheduler.job.name: J_ONE
+              severity: warning
+            exp_annotations:
+              summary: 'Scheduler job LAB_SCHED_OWNER.J_ONE in PDB19 on Oracle instance CDB19 is BROKEN'
+              description: "The Scheduler has disabled the job after it reached its max_failures (STATE BROKEN in DBA_SCHEDULER_JOBS, 19c Database Reference); it does not run again until it is enabled with DBMS_SCHEDULER.ENABLE (after the cause is fixed) or dropped. DBA_SCHEDULER_JOB_RUN_DETAILS has the error of the failed runs. Jobs of Oracle-maintained owners are not read; at most 20 jobs per container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobbroken
+
+  # OracleSchedulerJobRunningLong: a job with MAX_RUN_DURATION is compared with it (3600 s: 3601 fires, 3600 exactly does not, so
+  # > and not >=), a job without one (the max series is 0) with 14400 s (14401 fires, 14400 and 7200 do not), an own maximum of
+  # 36000 s wins over the 4 hour default (20000 s does not fire), an own maximum of 600 s fires at 1000 s, a job whose
+  # max series is absent is read as one without a maximum, and a job over the limit in one sample only (the burst) does not fire.
+  - name: "scheduler job running long: elapsed over the job's own max_run_duration or, with none, over 4 hours fires warning once per job after the hold; the edges, a larger own maximum, a burst and a job under the limit do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OVER"}'
+        values: '3601x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OVER"}'
+        values: '3600x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_EDGE"}'
+        values: '3600x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_EDGE"}'
+        values: '3600x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_OVER"}'
+        values: '14401x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_OVER"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_EDGE"}'
+        values: '14400x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_EDGE"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_LOW"}'
+        values: '7200x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_DEF_LOW"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OWN_BIG"}'
+        values: '20000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OWN_BIG"}'
+        values: '36000x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OWN_SMALL"}'
+        values: '1000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_OWN_SMALL"}'
+        values: '600x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_NOMAX"}'
+        values: '20000x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_BURST"}'
+        values: '20000 _x19'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_BURST"}'
+        values: '0 _x19'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_OVER", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_OVER", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_OVER", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_OVER", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_OVER", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_OVER", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_EDGE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_DEF_OVER", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_DEF_OVER", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_DEF_EDGE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_DEF_LOW", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_OWN_BIG", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_OWN_SMALL", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_OWN_SMALL", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_NOMAX", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_NOMAX", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_BURST", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "scheduler job running long: one missed collection does not break the hold, a job whose series stops drops out after the 10 minute window"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_GAP"}'
+        values: '20000 20000 _ 20000 20000 20000 20000 20000 20000 20000 20000 20000'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_GAP"}'
+        values: '0 0 _ 0 0 0 0 0 0 0 0 0'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_STOP"}'
+        values: '5000x5 _x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_STOP"}'
+        values: '3600x5 _x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_GAP", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_STOP", alertstate=~"pending|firing"}
+        eval_time: 34m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="R_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_STOP", alertstate=~"pending|firing"}
+        eval_time: 36m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", oracledb.scheduler.job.name="R_STOP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "OracleSchedulerJobRunningLong: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_ANN"}'
+        values: '18000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="R_ANN"}'
+        values: '3600x20'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobRunningLong
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleSchedulerJobRunningLong
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_SCHED_OWNER
+              oracledb.scheduler.job.name: R_ANN
+              severity: warning
+            exp_annotations:
+              summary: 'Scheduler job LAB_SCHED_OWNER.R_ANN in PDB19 on Oracle instance CDB19 has been running for 5h 0m 0s'
+              description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobrunninglong

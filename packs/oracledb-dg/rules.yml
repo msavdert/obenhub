@@ -33,6 +33,7 @@
 # unit obenhub.oracledb.open_cursors_ratio.limit 1
 # unit obenhub.oracledb.pga_ratio.limit 1
 # unit obenhub.oracledb.parallel_serial_downgrade.limit {execution}
+# unit obenhub.oracledb.scheduler_job_run.limit s
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1747,3 +1748,96 @@ groups:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} ran {{ $value | humanize }} parallel executions serial in the last 5 minutes'
           description: "In every 5 minute window for 10 minutes more than 5 executions (unless the lab sets obenhub.oracledb.parallel_serial_downgrade.limit) were requested in parallel and ran serial because there were not enough parallel execution servers (V$SYSSTAT 'Parallel operations downgraded to serial', 19c Database Reference). The partial downgrades (1 to 99 percent) are on the dashboard. V$PX_PROCESS_SYSSTAT 'Servers Highwater' equal to PARALLEL_MAX_SERVERS means the instance ran out of servers; raising the parameter or running fewer parallel statements at once is the owner's decision."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleparalleldowngradedtoserial
+
+      # ADR 0010 tier 3, group 1 (Scheduler jobs failed, broken or running long), first signal: a job
+      # of an application owner whose run failed in the last hour. oracledb.scheduler.job.failed_runs is
+      # the number of runs with STATUS FAILED in CDB_SCHEDULER_JOB_RUN_DETAILS logged in the last hour,
+      # per job, Oracle-maintained owners left out, the 20 most recent jobs per container
+      # (queries-slow.yaml, one sample every 5 minutes; the query header has the sources). Severity
+      # warning, and not info: the pack has no info tier, nothing routes it (grep of the repository,
+      # 2026-12-11), and a failed run is work that did not happen; not critical, which this pack keeps
+      # for an outage or data loss. Any failed run counts (a project choice, assumption: a job that
+      # fails once is already a finding, the hour window and the 20 rows bound the noise; a lab or
+      # site that wants more tolerance has no override here by design, because the signal is a
+      # fact of the log and not a measure). A failed run is a fact that does not retract, so the
+      # series stays for the hour window whatever the job does next; the hold is 10 minutes, the
+      # same as the window of last_over_time, so that one sample of a series that then goes stale
+      # (a run logged just before the window edge, a PDB closed) cannot fire it. last_over_time[10m]
+      # spans two samples of the 5 minute receiver, so one missed collection does not break the
+      # hold. The alert resolves when the last failed run is older than an hour (plus up to two
+      # intervals), not when the job succeeds again: a job that fails once a day raises it for
+      # about an hour a day. STOPPED runs are not counted (STOP_JOB is an act of a person, 19c
+      # Administrator's Guide). Scenario: scheduler-job-failing (lab/oracle).
+      - alert: OracleSchedulerJobFailed
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.failed_runs[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Scheduler job {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.scheduler.job.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} failed {{ $value | humanize }} time(s) in the last hour'
+          description: "A run of the job failed (STATUS FAILED in DBA_SCHEDULER_JOB_RUN_DETAILS, 19c Database Reference) within the last hour, for 10 minutes: the series is read every 5 minutes, for jobs of application owners (Oracle-maintained owners are left out), the 20 most recent per container. The run details hold the error: ERROR# and ERRORS of the run, and ADDITIONAL_INFO. A job that fails repeatedly goes BROKEN after its max_failures (OracleSchedulerJobBroken). STOPPED runs are not counted."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobfailed
+
+      # ADR 0010 tier 3, group 1, second signal: a job the Scheduler has disabled after too many failures.
+      # oracledb.scheduler.job.broken is 1 for a job in STATE BROKEN (or with FAILURE_COUNT at its
+      # MAX_FAILURES), the state a job changes to once it "exceeded the number of failures defined by the
+      # max_failures job attribute" (19c Administrator's Guide, job_broken), and it stays until someone
+      # runs DBMS_SCHEDULER.ENABLE or drops the job. Severity warning for the reason above: the work of
+      # the job has stopped, which is more than the failed run of OracleSchedulerJobFailed but is not an
+      # outage of the database. The 10 minute hold and last_over_time[10m] as the first signal: a job
+      # dropped just after a sample drops out after the window and cannot fire. Scenario:
+      # scheduler-job-failing (lab/oracle).
+      - alert: OracleSchedulerJobBroken
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.broken[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Scheduler job {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.scheduler.job.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is BROKEN'
+          description: "The Scheduler has disabled the job after it reached its max_failures (STATE BROKEN in DBA_SCHEDULER_JOBS, 19c Database Reference); it does not run again until it is enabled with DBMS_SCHEDULER.ENABLE (after the cause is fixed) or dropped. DBA_SCHEDULER_JOB_RUN_DETAILS has the error of the failed runs. Jobs of Oracle-maintained owners are not read; at most 20 jobs per container."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobbroken
+
+      # ADR 0010 tier 3, group 1, third signal: a job that runs longer than it should.
+      # oracledb.scheduler.job.elapsed is ELAPSED_TIME of DBA_SCHEDULER_RUNNING_JOBS in seconds and
+      # oracledb.scheduler.job.max_run_duration the job's MAX_RUN_DURATION in seconds, 0 when it has none
+      # (queries-slow.yaml: only jobs of application owners that have already reached their own
+      # maximum, or 900 s when they have none, have a series). A job with MAX_RUN_DURATION is compared
+      # with it: the Scheduler does not end the job at that time, it raises job_over_max_dur (19c
+      # Administrator's Guide), so the series is the sign. A job without one is compared with 4 hours
+      # (14400 s, a project choice, assumption: no Oracle figure; a nightly batch above 4 hours is
+      # long and an hour-long job is not; overridable through obenhub.oracledb.scheduler_job_run.limit,
+      # seconds). Severity warning: a long job holds locks, undo and temp and can run into the next
+      # window, but it can also be deliberate (the owner sets MAX_RUN_DURATION for the jobs where it is
+      # not); the pack has no info tier (see OracleSchedulerJobFailed). The hold is 10 minutes with
+      # last_over_time[10m]: a sample of a job that then ends stays readable for 10 minutes, so the
+      # hold equals the window and one sample cannot fire it; a job that keeps running is sampled
+      # every 5 minutes and fires 10 minutes after it crossed. Gate: a job without a series
+      # (not running, short, or Oracle-maintained) cannot fire. A series with max_run_duration 0, or none,
+      # is read by the second branch only, one with a maximum by the first (the unless drops it from the
+      # second), so a job never fires twice; max by gives both branches the same labels. Scenario:
+      # scheduler-job-failing (lab/oracle).
+      - alert: OracleSchedulerJobRunningLong
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (
+            (
+              last_over_time(oracledb.scheduler.job.elapsed[10m])
+                > on (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.max_run_duration[10m]) > 0)
+            )
+            or
+            (
+              (
+                last_over_time(oracledb.scheduler.job.elapsed[10m])
+                  > on() group_left() (obenhub.oracledb.scheduler_job_run.limit or on() vector(14400))
+              )
+                unless on (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.scheduler.job.name) (last_over_time(oracledb.scheduler.job.max_run_duration[10m]) > 0)
+            )
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Scheduler job {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.scheduler.job.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }}'
+          description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobrunninglong

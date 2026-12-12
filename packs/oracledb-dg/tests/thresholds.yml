@@ -891,3 +891,73 @@ tests:
       - expr: ALERTS{alertname="OracleParallelDowngradedToSerial", service.instance.id=~"pd-eq|pd-between", alertstate=~"pending|firing"}
         eval_time: 40m
         exp_samples: []
+
+  # ADR 0010 tier 3, group 1: the default of OracleSchedulerJobRunningLong for a job without MAX_RUN_DURATION
+  # (4 hours, 14400 s) and its override. The samples are one per 5 minutes, so these two tests run at 5m. rl-eq is
+  # exactly at the limit and must not fire (> and not >=); rl-own has a MAX_RUN_DURATION of 36000 s and 20000 s
+  # elapsed, over the default and under its own maximum: the limit series does not apply to it.
+  - name: defaults scheduler job running long - the limit series absent, 14401 s fires, 14400 s exactly and 7200 s do not, a job under its own larger maximum does not
+    interval: 5m
+    input_series:
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-hi",oracledb.database.unique_name="rl-hi",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '14401x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-hi",oracledb.database.unique_name="rl-hi",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-eq",oracledb.database.unique_name="rl-eq",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '14400x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-eq",oracledb.database.unique_name="rl-eq",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-lo",oracledb.database.unique_name="rl-lo",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '7200x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-lo",oracledb.database.unique_name="rl-lo",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own",oracledb.database.unique_name="rl-own",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '20000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own",oracledb.database.unique_name="rl-own",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '36000x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="rl-hi", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="JOB", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", service.instance.id=~"rl-eq|rl-lo|rl-own", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: override scheduler job running long - the limit series recorded at 36000, 40000 s is above it, 30000 s (over the default 14400) and 36000 s exactly are not, a job with its own maximum ignores it
+    interval: 5m
+    input_series:
+      - series: 'obenhub.oracledb.scheduler_job_run.limit'
+        values: '36000x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-above",oracledb.database.unique_name="rl-above",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '40000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-above",oracledb.database.unique_name="rl-above",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-between",oracledb.database.unique_name="rl-between",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '30000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-between",oracledb.database.unique_name="rl-between",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-eq2",oracledb.database.unique_name="rl-eq2",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '36000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-eq2",oracledb.database.unique_name="rl-eq2",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '0x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own2",oracledb.database.unique_name="rl-own2",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '40000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own2",oracledb.database.unique_name="rl-own2",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '50000x20'
+      - series: 'oracledb.scheduler.job.elapsed{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own3",oracledb.database.unique_name="rl-own3",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '4000x20'
+      - series: 'oracledb.scheduler.job.max_run_duration{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="rl-own3",oracledb.database.unique_name="rl-own3",oracledb.container.name="PDB19",oracledb.user.name="LAB_SCHED_OWNER",oracledb.scheduler.job.name="JOB"}'
+        values: '3600x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="rl-above", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="JOB", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSchedulerJobRunningLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="rl-own3", oracledb.container.name="PDB19", oracledb.user.name="LAB_SCHED_OWNER", oracledb.scheduler.job.name="JOB", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSchedulerJobRunningLong", service.instance.id=~"rl-between|rl-eq2|rl-own2", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

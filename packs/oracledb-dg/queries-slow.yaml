@@ -287,3 +287,174 @@
   metrics:
     - {metric_name: oracledb.sql.multi_plan.count, value_column: multi_plan, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{statement}", description: "SQL_IDs with two or more distinct PLAN_HASH_VALUE values among their child cursors in V$SQL, per open container, Oracle-maintained parsing schemas and plan-less children left out, 0 when none; collected every 5 minutes"}
     - {metric_name: oracledb.sql.max_plan_count, value_column: max_plans, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{plan}", description: "Highest number of distinct PLAN_HASH_VALUE values of one SQL_ID in V$SQL, per open container, same filters as oracledb.sql.multi_plan.count, 0 when none; collected every 5 minutes"}
+
+# Scheduler jobs failed, broken or running long (ADR 0010 tier 3, group 1). Three queries over
+# the Scheduler's dictionary views, read from the root for every open container like the
+# queries above (CDB_ twins of DBA_SCHEDULER_JOB_RUN_DETAILS, DBA_SCHEDULER_JOBS and
+# DBA_SCHEDULER_RUNNING_JOBS; the CDB_ form holds the DBA_ columns plus CON_ID, the
+# convention shown by the reads above). Sources, 19c Database Reference pages
+# https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_SCHEDULER_JOB_RUN_DETAILS.html,
+# ALL_SCHEDULER_JOBS.html, ALL_SCHEDULER_RUNNING_JOBS.html and ALL_SCHEDULER_JOB_LOG.html (the DBA_
+# pages say their columns are those of the ALL_ views), fetched 2026-12-11 by curl, text read from
+# the HTML (obenhub-runs/t3g1/ref/): every column used below is in them. Lab read of 2026-12-12
+# (CDB19 19.33, obenhub-runs/t3g1/p1a-sysdg.log, p1c-queries.log, p1d-cost.log, m4-queries-live.log):
+# SYSDG reads the three CDB_ views without a grant (no ORA-00942), they return rows for PDB19 from the
+# root, scripts/test-pack-sql-oracle.py passes the three queries on CDB19, CDB19B and CDB26
+# (p1e-packsql.log), and each statement ran 0.19, 0.43 and 0.44 s on average of 5 runs with no job in a
+# bad state (about 900 buffer gets, V$SQL).
+#
+# Owners: Oracle-maintained owners are left out of all three with CDB_USERS.ORACLE_MAINTAINED =
+# 'N' (19c Database Reference, DBA_USERS), the filter of the foreign key query: the maintenance
+# window's automatic tasks and the jobs Oracle installs belong to SYS and similar owners and are not
+# the operator's to fix. The ORA$AT_* autotask jobs (ORA$AT_OS_OPT_SY_n, ORA$AT_SA_SP_n, ORA$AT_SQ_SQ_n)
+# are owned by SYS in the run details of the root and of PDB19 (p1b-sysdg.log: 15 to 19 runs of each
+# kind since 2026-11-30 or 2026-12-01, all SUCCEEDED), so they are left out. As with every read below the join
+# reads CDB_USERS once, into a materialized subquery: the multi-plan query above grew the Collector
+# session's PGA when the same join was written inline, and so these three read it once.
+# Cardinality (ADR 0009): never a series per run. Each query keeps the top 20 rows per container
+# (ROW_NUMBER over CON_ID) and only for jobs in a bad state, so a database whose jobs all run well has no
+# series and one with a broken batch has at most 20 per container; a series is one job, not one run.
+# The job name is an identifier the operator chose, so a schema that creates a job per task under
+# generated names (one-shot jobs) can start a new series for each: bounded by the 20 rows and by the
+# window below, not by a fixed set (assumption: application jobs have stable names).
+#
+# 1. Failed runs. A row of DBA_SCHEDULER_JOB_RUN_DETAILS has STATUS, "Status of the job run", and
+# the ALL_SCHEDULER_JOB_LOG page lists the values for a job run operation: SUCCEEDED, FAILED ("job run
+# failed") and STOPPED ("job run was stopped"). Only FAILED is counted. The Administrator's Guide
+# (19c, "Monitoring Job State with Events Raised by the Scheduler", fetched 2026-12-11) names the
+# STOPPED case as the job raising job_stopped "by a call to STOP_JOB", an act of a person or program,
+# and the failure of a run as job_failed "by throwing an error or by abnormally terminating"; a
+# stopped run is not a fault by itself, so it is left out (a database shutdown that ends a run is a
+# different case that the run details were not read for: unverified). The window is the last hour of
+# LOG_DATE ("Date of the log entry"; for a run it is the time the run ended: a job that started at
+# 15:35:35 and failed after 20 s has LOG_DATE 15:35:55, RUN_DURATION 20 s, m5.log and m6.log): a job
+# that failed longer ago has no series, so a failed run raises the
+# alert for at most one hour plus the staleness of the series, and a weekly job that failed is
+# visible for an hour, then in the runbook query only. The window is in the SQL, not overridable
+# in a rule. A run is only seen here when it is logged: in the lab the jobs read LOGGING_LEVEL OFF
+# at the job and the class DEFAULT_JOB_CLASS RUNS, and their failed runs were logged (m6.log, m7.log); a
+# job in a class with logging off and a job-level OFF is not tested (unverified), so it may not be
+# seen here (19c Database Reference, ALL_SCHEDULER_JOBS, LOGGING_LEVEL: OFF, RUNS, FULL). The run details of a dropped job stay in the log, so a
+# job that failed and was then dropped (auto_drop) still shows as failed. ERROR# is not an attribute
+# (one more dimension for the same job); the runbook query reads ERRORS for a job.
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      f.owner AS "oracledb.user.name",
+      f.job_name AS "oracledb.scheduler.job.name",
+      f.failed_runs AS "failed_runs",
+      ROUND(EXTRACT(DAY FROM f.age) * 86400 + EXTRACT(HOUR FROM f.age) * 3600 + EXTRACT(MINUTE FROM f.age) * 60 + EXTRACT(SECOND FROM f.age)) AS "last_failure_age"
+    FROM (
+      SELECT r.con_id, r.owner, r.job_name, r.failed_runs, r.age,
+        ROW_NUMBER() OVER (PARTITION BY r.con_id ORDER BY r.age, r.owner, r.job_name) AS rn
+      FROM (
+        SELECT j.con_id, j.owner, j.job_name, COUNT(*) AS failed_runs, SYSTIMESTAMP - MAX(j.log_date) AS age
+        FROM cdb_scheduler_job_run_details j
+        JOIN u ON u.con_id = j.con_id AND u.username = j.owner
+        WHERE j.status = 'FAILED' AND j.log_date > SYSTIMESTAMP - INTERVAL '1' HOUR
+        GROUP BY j.con_id, j.owner, j.job_name
+      ) r
+    ) f
+    JOIN v$containers c ON c.con_id = f.con_id
+    CROSS JOIN v$database d
+    WHERE f.rn <= 20
+  metrics:
+    - {metric_name: oracledb.scheduler.job.failed_runs, value_column: failed_runs, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: "{run}", description: "Runs of a Scheduler job with STATUS FAILED logged in the last hour (CDB_SCHEDULER_JOB_RUN_DETAILS), per container, owner and job, Oracle-maintained owners left out, the 20 most recent jobs per container; no series for a job with none; collected every 5 minutes"}
+    - {metric_name: oracledb.scheduler.job.last_failure_age, value_column: last_failure_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: s, description: "Seconds since the newest FAILED run of a Scheduler job was logged, same jobs as oracledb.scheduler.job.failed_runs; collected every 5 minutes"}
+
+# 2. Broken jobs. "BROKEN" is a value of STATE ("Current state of the job", ALL_SCHEDULER_JOBS),
+# the state a job changes to when it "exceeded the number of failures defined by the max_failures
+# job attribute" and has been disabled (Administrator's Guide, job_broken event, fetched
+# 2026-12-11); MAX_FAILURES is the "number of times the job will be allowed to fail before being
+# marked broken" and FAILURE_COUNT the "number of times the job has failed to run". The second
+# condition, FAILURE_COUNT at or over a non-zero MAX_FAILURES, covers a job that reached the limit
+# without STATE reading BROKEN (for example a state not yet updated); in the lab STATE read BROKEN,
+# ENABLED FALSE, FAILURE_COUNT 3 and MAX_FAILURES 3 together after the third failure (m2.log) and a
+# job with MAX_FAILURES 2 and the default auto_drop TRUE was still BROKEN 55 s after it broke, when
+# it was read last (m6.log, m7.log: whether it is dropped later was not watched, unverified); a
+# FAILURE_COUNT at the limit with another STATE was not seen (unverified). A row is a job in a bad state, not
+# the inventory of jobs: no broken job, no series. A job that has been disabled by hand
+# (ENABLED FALSE) is left out while its FAILURE_COUNT is below a non-zero MAX_FAILURES; one disabled
+# by hand at or over the limit is counted by the second condition (not tried, unverified). 20 rows per container, ordered by owner and
+# name (a job set that large is a different problem than any one job).
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      b.owner AS "oracledb.user.name",
+      b.job_name AS "oracledb.scheduler.job.name",
+      1 AS "broken",
+      NVL(b.failure_count, 0) AS "failure_count"
+    FROM (
+      SELECT j.con_id, j.owner, j.job_name, j.failure_count,
+        ROW_NUMBER() OVER (PARTITION BY j.con_id ORDER BY j.owner, j.job_name) AS rn
+      FROM cdb_scheduler_jobs j
+      JOIN u ON u.con_id = j.con_id AND u.username = j.owner
+      WHERE j.state = 'BROKEN' OR (j.max_failures > 0 AND j.failure_count >= j.max_failures)
+    ) b
+    JOIN v$containers c ON c.con_id = b.con_id
+    CROSS JOIN v$database d
+    WHERE b.rn <= 20
+  metrics:
+    - {metric_name: oracledb.scheduler.job.broken, value_column: broken, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: "{job}", description: "1 for a Scheduler job in STATE BROKEN, or with FAILURE_COUNT at its MAX_FAILURES (CDB_SCHEDULER_JOBS), per container, owner and job, Oracle-maintained owners left out, at most 20 per container; no series for a job that is not; collected every 5 minutes"}
+    - {metric_name: oracledb.scheduler.job.failure_count, value_column: failure_count, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: "{failure}", description: "FAILURE_COUNT of a Scheduler job counted by oracledb.scheduler.job.broken; collected every 5 minutes"}
+
+# 3. Running long. ELAPSED_TIME of DBA_SCHEDULER_RUNNING_JOBS is the "Elapsed time since the
+# Scheduler job was started" (INTERVAL DAY(3) TO SECOND(2)) and MAX_RUN_DURATION of
+# DBA_SCHEDULER_JOBS the "maximum amount of time for which the job will be allowed to run"
+# (INTERVAL DAY(3) TO SECOND(0), NULL when none). The Scheduler does not end the job at that
+# time: it raises job_over_max_dur, an event that is always enabled (Administrator's Guide, same
+# section), so a job past its maximum is still running and the series is the only sign.
+# A row is a running job (a chain step has a JOB_SUBNAME; the steps are folded into the job
+# with MAX) that is long: its elapsed time is at least its own MAX_RUN_DURATION when it has one, else at
+# least 900 s (three collections: a floor that keeps ordinary short jobs out of the series; an
+# assumption, no Oracle figure). The rule compares the two values and holds the 4 hour default for a job
+# with no maximum; the floor only decides which jobs have a series, so every threshold of a rule must
+# be at or above 900 s for a job with no maximum. The sample is the elapsed time at collection, so a job
+# that started and ended between two collections is never seen (a job under 5 minutes is not the
+# subject). 20 rows per container, longest first. max_run_duration is 0 when the job has none.
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      x.owner AS "oracledb.user.name",
+      x.job_name AS "oracledb.scheduler.job.name",
+      ROUND(x.elapsed) AS "elapsed",
+      ROUND(x.max_run) AS "max_run"
+    FROM (
+      SELECT e.con_id, e.owner, e.job_name, e.elapsed, e.max_run,
+        ROW_NUMBER() OVER (PARTITION BY e.con_id ORDER BY e.elapsed DESC, e.owner, e.job_name) AS rn
+      FROM (
+        SELECT g.con_id, g.owner, g.job_name, g.elapsed, NVL(m.max_run, 0) AS max_run
+        FROM (
+          SELECT r.con_id, r.owner, r.job_name,
+            MAX(EXTRACT(DAY FROM r.elapsed_time) * 86400 + EXTRACT(HOUR FROM r.elapsed_time) * 3600 + EXTRACT(MINUTE FROM r.elapsed_time) * 60 + EXTRACT(SECOND FROM r.elapsed_time)) AS elapsed
+          FROM cdb_scheduler_running_jobs r
+          JOIN u ON u.con_id = r.con_id AND u.username = r.owner
+          GROUP BY r.con_id, r.owner, r.job_name
+        ) g
+        LEFT JOIN (
+          SELECT s.con_id, s.owner, s.job_name,
+            EXTRACT(DAY FROM s.max_run_duration) * 86400 + EXTRACT(HOUR FROM s.max_run_duration) * 3600 + EXTRACT(MINUTE FROM s.max_run_duration) * 60 + EXTRACT(SECOND FROM s.max_run_duration) AS max_run
+          FROM cdb_scheduler_jobs s
+          WHERE s.max_run_duration IS NOT NULL
+        ) m ON m.con_id = g.con_id AND m.owner = g.owner AND m.job_name = g.job_name
+      ) e
+      WHERE e.elapsed >= CASE WHEN e.max_run > 0 THEN e.max_run ELSE 900 END
+    ) x
+    JOIN v$containers c ON c.con_id = x.con_id
+    CROSS JOIN v$database d
+    WHERE x.rn <= 20
+  metrics:
+    - {metric_name: oracledb.scheduler.job.elapsed, value_column: elapsed, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: s, description: "Elapsed time of a running Scheduler job (CDB_SCHEDULER_RUNNING_JOBS) that has reached its MAX_RUN_DURATION, or 900 s when it has none, per container, owner and job, Oracle-maintained owners left out, the 20 longest per container; collected every 5 minutes"}
+    - {metric_name: oracledb.scheduler.job.max_run_duration, value_column: max_run, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: s, description: "MAX_RUN_DURATION in seconds of a job counted by oracledb.scheduler.job.elapsed, 0 when the job has none; collected every 5 minutes"}
