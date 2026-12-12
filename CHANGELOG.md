@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.25.1](https://github.com/msavdert/obenhub/compare/v0.25.0...v0.25.1) (2026-12-12)
+
+
+### Bug fixes
+
+* **lab:** check the pgha PostgreSQL dashboard on the current Patroni leader ([#314](https://github.com/msavdert/obenhub/issues/314)) ([d05378e](https://github.com/msavdert/obenhub/commit/d05378e2ad865897d5adf22ca4d031b09e38cc98))
+* **oracle:** read CDB_USERS once in the multi-plan query, stop the Collector session's PGA growth ([#313](https://github.com/msavdert/obenhub/issues/313)) ([6e9d8c8](https://github.com/msavdert/obenhub/commit/6e9d8c88b93e9abe9364f63dd70404600679d04a))
+* **oracle:** wait for a foreign transaction in the long-scenario pre-flight ([#315](https://github.com/msavdert/obenhub/issues/315)) ([714b8ca](https://github.com/msavdert/obenhub/commit/714b8ca0ee5b503803468d3a921f45b93ccc0012))
+
+
+### Documentation
+
+* **k8s:** evidence of full suite 7497923, CloudNativePG 1.31.0 done ([#311](https://github.com/msavdert/obenhub/issues/311)) ([adbab52](https://github.com/msavdert/obenhub/commit/adbab528c644ee764e9490d4508144f641403d35))
+* **k8s:** evidence of full suite d7d35a6, CloudNativePG 1.30.3 done ([#307](https://github.com/msavdert/obenhub/issues/307)) ([62b21ec](https://github.com/msavdert/obenhub/commit/62b21ec62e7aa2ed16571613dbb83a3821914ee1))
+* **lab:** evidence of the post-update full chain at adbab52 ([#312](https://github.com/msavdert/obenhub/issues/312)) ([b197dc2](https://github.com/msavdert/obenhub/commit/b197dc2e071240efccf26cc98b011e1c62411c5e))
+
 ## [0.25.0](https://github.com/msavdert/obenhub/compare/v0.24.0...v0.25.0) (2026-12-11)
 
 
