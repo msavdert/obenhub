@@ -1756,7 +1756,7 @@
           "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
         }
       ],
-      "description": "Enabled foreign keys whose columns are not the leading columns of any index of the child table (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS, collected every 5 minutes, Oracle-maintained schemas left out). Such a key makes a delete or update of a parent key lock the whole child table, the usual cause of TM contention. No series for an owner with none. A finding, not an alert: the runbook has the query that lists the keys of one owner.",
+      "description": "Data only during a scenario in the lab: outside tm-lock-unindexed-fk no lab schema has an unindexed foreign key. Enabled foreign keys whose columns are not the leading columns of any index of the child table (CDB_CONSTRAINTS, CDB_CONS_COLUMNS, CDB_IND_COLUMNS, collected every 5 minutes, Oracle-maintained schemas left out). Such a key makes a delete or update of a parent key lock the whole child table, the usual cause of TM contention. No series for an owner with none. A finding, not an alert: the runbook has the query that lists the keys of one owner.",
       "fieldConfig": {
         "defaults": {
           "custom": {
