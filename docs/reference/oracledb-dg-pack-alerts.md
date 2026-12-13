@@ -791,6 +791,26 @@ max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, orac
 )
 ```
 
+## OracleUnusableIndex
+
+The index, or a partition or subpartition of it, has STATUS UNUSABLE (DBA_INDEXES, DBA_IND_PARTITIONS, DBA_IND_SUBPARTITIONS, 19c Database Reference) for 10 minutes: the series is read every 5 minutes, for indexes of application owners (Oracle-maintained owners are left out), the first 20 per container. With skip_unusable_indexes TRUE (the default) a query that could have used a non-unique index runs with another plan and no error; INSERT and DELETE on a table with an unusable unique index fail with ORA-01502 (measured on 19c in the lab). ALTER INDEX ... REBUILD (or REBUILD PARTITION, REBUILD SUBPARTITION) makes it usable again; in the lab, ALTER TABLE ... MOVE without UPDATE INDEXES was the cause.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.index.name) (last_over_time(oracledb.index.unusable.count[10m])) > 0
+```
+
+## OracleInvalidObjects
+
+The owner has objects with STATUS INVALID (DBA_INVALID_OBJECTS, 19c Database Reference) that were not recompiled for an hour; Oracle recompiles an invalid object when it is next used, so one that stays invalid has a compile error or a missing dependency (DBA_ERRORS has the text; the dashboard lists the owner and type). The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). UTL_RECOMP or ALTER ... COMPILE after the cause is fixed.
+
+**info**, for 1h
+
+```text
+sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.object.invalid.count[10m])) > 0
+```
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support.

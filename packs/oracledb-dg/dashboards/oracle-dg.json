@@ -2847,6 +2847,106 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 50,
+      "title": "Invalid objects of application owners, per owner and object type",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 212,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.object.type) (last_over_time(oracledb.object.invalid.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}} {{oracledb.object.type}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside invalid-objects-unusable-index no lab schema has an invalid object. Objects with STATUS INVALID (CDB_INVALID_OBJECTS, collected every 5 minutes), Oracle-maintained owners left out, one series per container, owner and object type, none for an owner and type with none. Oracle recompiles an invalid object when it is next used; OracleInvalidObjects (info) fires for an owner that still has one after an hour. DBA_ERRORS has the compile error.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 51,
+      "title": "Unusable indexes of application owners (table: unusable entries per index, last and highest value)",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 212,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name, oracledb.index.name) (last_over_time(oracledb.index.unusable.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}.{{oracledb.index.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside invalid-objects-unusable-index no lab schema has an unusable index. The table reduces each series of the last hour to its last and highest value (Grafana reduce transformation; the layout was not looked at in a browser, unverified). Value is the number of unusable entries of the index (the index itself, each unusable partition, each unusable subpartition: CDB_INDEXES, CDB_IND_PARTITIONS, CDB_IND_SUBPARTITIONS, collected every 5 minutes), Oracle-maintained owners left out, the first 20 per container. The alert OracleUnusableIndex fires after 10 minutes. The series of an index that was rebuilt stays for 10 minutes (last_over_time).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull",
+              "max"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

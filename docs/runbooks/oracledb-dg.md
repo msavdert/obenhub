@@ -936,6 +936,58 @@ Seen in the lab:
 
 - oracle: `scheduler-job-failing` (trial 2026-12-12 on CDB19 19.33, rules and Collector configuration deployed from a worktree; the first of two trials failed only on a missing helper function of the scenario script, its alerts were right): in `PDB19` the schema-only user `LAB_SCHED_OWNER` (`CREATE JOB` only) owned `LAB_SCHED_FAIL` (raises ORA-20001 every minute, `max_failures` 3) and `LAB_SCHED_LONG` (sleeps 2400 s, `max_run_duration` 60 s). `LAB_SCHED_LONG` was not stopped at 60 s: `oracledb.scheduler.job.elapsed` peaked at 943 s with `max_run_duration` 60. The alert was delivered 995 s after the start in the second trial (902.9 s in the first) and resolved 594.2 s after the revert started (first trial: 596 s for this alert, 611.2 s for the last of the three). No `OracleLongActiveCall` fired, no series of another owner appeared, the Collector log had no error-level line, lag stayed 0 (logs `obenhub-runs/t3g1/trial1.log` and `trial2.log`).
 
+## OracleUnusableIndex
+
+An index of an application owner, or a partition or subpartition of one, has `STATUS` `UNUSABLE` and has had it for 10 minutes: `oracledb.index.unusable.count` is the number of unusable entries of one index (the index itself in `CDB_INDEXES`, each unusable partition in `CDB_IND_PARTITIONS`, each unusable subpartition in `CDB_IND_SUBPARTITIONS`), per container, owner and index, read every 5 minutes (`queries-slow.yaml`; the `CDB_` forms of [DBA_INDEXES](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_INDEXES.html), [DBA_IND_PARTITIONS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_IND_PARTITIONS.html) and [DBA_IND_SUBPARTITIONS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_IND_SUBPARTITIONS.html), 19c Database Reference, whose pages say their columns are those of the `ALL_` views). Oracle-maintained owners are left out with `CDB_USERS.ORACLE_MAINTAINED`, at most 20 indexes per container have a series (ordered by owner and index name), and the alert is per primary database: the mounted standby cannot read the `CDB_` views (ORA-01219) and no receiver reads it.
+
+What it costs, measured on 19c in the lab (`skip_unusable_indexes` TRUE, the default): a query that could use an unusable non-unique index runs with a full table scan and raises no error, so the only sign is time (the plan went from `INDEX RANGE SCAN` to `TABLE ACCESS FULL`); an `INSERT` and a `DELETE` on a table whose unique (primary key) index is unusable fail with ORA-01502, and an `UPDATE` of a column that is in no index did not (`m2.log`). A unique index that is unusable therefore stops the application's writes, a non-unique one slows its reads.
+
+Look first: which indexes, and why.
+
+```sql
+SELECT owner, index_name, table_name, status, partitioned FROM dba_indexes WHERE status = 'UNUSABLE' AND owner NOT IN (SELECT username FROM dba_users WHERE oracle_maintained = 'Y');
+SELECT index_owner, index_name, partition_name, status FROM dba_ind_partitions WHERE status = 'UNUSABLE';
+SELECT index_owner, index_name, subpartition_name, status FROM dba_ind_subpartitions WHERE status = 'UNUSABLE';
+SELECT name, value FROM v$parameter WHERE name = 'skip_unusable_indexes';
+```
+
+(Read in the container of the index: connect to the PDB, or add `CON_ID` through the `CDB_` views from the root. A partitioned index has `STATUS` `N/A` in `DBA_INDEXES`; its state is in the two partition views.) The cause in the lab was `ALTER TABLE ... MOVE` without `UPDATE INDEXES`, which made the primary key index and a non-unique one unusable together (`m2.log`); a partition operation without `UPDATE INDEXES` or a failed rebuild are other possible causes that the lab did not try (unverified). After the cause is clear:
+
+```sql
+ALTER INDEX owner.index_name REBUILD;
+ALTER INDEX owner.index_name REBUILD PARTITION partition_name;
+ALTER INDEX owner.index_name REBUILD SUBPARTITION subpartition_name;
+```
+
+(Each form made the lab's index, partition or subpartition usable again, `m7.log`; `REBUILD ONLINE` was used for the non-unique index. The next collection no longer has the series, the alert resolves after the 10 minute window.) Do not set `skip_unusable_indexes` to FALSE to find the queries that need the index: it turns every such query into an error.
+
+Do not: rebuild a large index in the business day without a plan (an offline rebuild blocks writes to the table, unverified here); a bulk load that sets indexes unusable on purpose is an exception the alert cannot know, so rebuild straight after it.
+
+Seen in the lab:
+
+- oracle: `invalid-objects-unusable-index` (trial 2026-12-13 on CDB19 19.33, rules and Collector configuration deployed from a worktree, suite mode (a smoke run, `suite` null in its row: no suite run has included the scenario yet): in `PDB19` the schema-only user `LAB_INV_OWNER` owned `ITEMS` (5000 rows) with the primary key index `ITEMS_PK` and the non-unique `ITEMS_CODE_IX`; `ALTER TABLE ITEMS MOVE` without `UPDATE INDEXES` made both `UNUSABLE` (3.9 s inject) and an `INSERT` then failed with ORA-01502. The alert was delivered 775.4 s after the start (one alert per index; the 5 minute receiver and the 10 minute hold) and resolved 595.8 s after the revert started; `oracledb.index.unusable.count` peaked at 1 for each index, no series of another owner appeared, the Collector log had no error-level line, lag stayed 0 (`trial1.log`).)
+
+## OracleInvalidObjects
+
+An application owner has objects with `STATUS` `INVALID` that were not recompiled for an hour (info): `oracledb.object.invalid.count` is the number of such objects per container, owner and object type (`PROCEDURE`, `VIEW`, `PACKAGE BODY` and so on), read every 5 minutes from `CDB_INVALID_OBJECTS` (`queries-slow.yaml`; [DBA_INVALID_OBJECTS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_INVALID_OBJECTS.html), 19c Database Reference: it "describes all invalid objects in the database" and leaves out old versions of object types), the rule sums the types of one owner. `CDB_OBJECTS` with `STATUS = 'INVALID'` was the alternative; on the lab's data the two cost the same, and the invalid-objects view is the one that is defined for this purpose (`p1d-cost-populated.log`). Oracle-maintained owners are left out by the owner, not by the `ORACLE_MAINTAINED` column of the object: objects that someone created in `SYS` or `AUDSYS` carry `N` (713 and 31 in the lab, `p1f.log`) and would otherwise be counted. A series is one owner and one type, never one object, so the alert names the owner, and the dashboard the type; the objects are in the query below.
+
+Severity is info, the lowest tier, on purpose: Oracle recompiles an invalid object the next time it is used, so an invalid object is not by itself a fault. In the lab, a procedure and a view whose column was dropped turned `INVALID` at once and stayed so after a call and a select had failed (ORA-06550 with PLS-00905 and ORA-04063, `m2.log`); after the column was added again the procedure stayed `INVALID` until it was compiled, and the view until it was selected (`m7.log`). A lasting invalid object is therefore a compile error or a missing dependency, which a person has to fix; the hour is a project choice (assumption: a deployment recompiles its objects well within an hour).
+
+Look first: which objects and what the compiler says.
+
+```sql
+SELECT owner, object_name, object_type, status, last_ddl_time FROM dba_invalid_objects WHERE owner NOT IN (SELECT username FROM dba_users WHERE oracle_maintained = 'Y') ORDER BY owner, object_type, object_name;
+SELECT owner, name, type, line, text FROM dba_errors WHERE owner = :owner AND name = :object_name ORDER BY sequence;
+```
+
+(Read in the container of the object: connect to the PDB, or add `CON_ID` through the `CDB_` views from the root. `DBA_ERRORS` holds the compile error of the last compilation: `ORA-00904: "EXTRA": invalid identifier` for the lab objects.) After the cause is fixed, compile the object (`ALTER PROCEDURE owner.name COMPILE`, `ALTER VIEW owner.name COMPILE`, `ALTER PACKAGE owner.name COMPILE BODY`) or let `UTL_RECOMP` do the schema; the lab's procedure was `VALID` after `ALTER PROCEDURE ... COMPILE` (`m7.log`).
+
+Do not: grant or create objects to make an error go away without reading `DBA_ERRORS`, and do not treat an invalid object that nobody uses as an incident: drop it with its owner's agreement.
+
+Seen in the lab:
+
+- oracle: `invalid-objects-unusable-index` (trial 2026-12-13 on CDB19 19.33, same run as above: after `ALTER TABLE ITEMS DROP COLUMN EXTRA` the procedure `ITEMS_EXTRA_SUM` and the view `ITEMS_V` of `LAB_INV_OWNER` were `INVALID`, and still `INVALID` after a call (ORA-06550, PLS-00905) and a select (ORA-04063); `DBA_ERRORS` read `ORA-00904: "EXTRA": invalid identifier`. `oracledb.object.invalid.count` was 1 for `PROCEDURE` and 1 for `VIEW`, and the rule had the owner pending in the first trial (suite mode does not wait for the hour hold). In the second trial (`INVALID_FIRE=1`, which waits for the hour) `OracleInvalidObjects` was delivered 3755.6 s after the start (`OracleUnusableIndex` 756 s after the start in the same run) and resolved 611.0 s after the revert started; no other alert fired, the Collector log had no error-level line and lag stayed 0 (`trial2.log`).)
+
 ## Top SQL and statements with several plans
 
 Not an alert (ADR 0010 tier 2, group 7): two signals read when someone asks "which statement is expensive" or "did a plan change". No rule reads them: several plans for one statement are by design where adaptive cursor sharing is used ("The adaptive cursor sharing feature enables a single statement that contains bind variables to use multiple execution plans", 19c SQL Tuning Guide, [Adaptive Cursor Sharing](https://docs.oracle.com/en/database/oracle/oracle-database/19/tgsql/improving-rwp-cursor-sharing.html), read 2026-12-09 through a page fetch), so a gauge of them would stay above 0 on a healthy database, and the top statements are a log stream of a signal at stability development (ADR 0009 decision 3). This section is the only runbook section that is not an alert; `scripts/check-alert-docs.py` lists it as such.

@@ -8207,3 +8207,325 @@ tests:
               summary: 'Scheduler job LAB_SCHED_OWNER.R_ANN in PDB19 on Oracle instance CDB19 has been running for 5h 0m 0s'
               description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobrunninglong
+
+  # --- Invalid objects and unusable indexes (ADR 0010 tier 3, group 2).
+  # Two gauges of the slow receiver (queries-slow.yaml), one sample every 5 minutes, so the tests run at 5m.
+  # The shapes are my own: they follow the lab figures of the group (obenhub-runs/t3g2) but the series of
+  # a real run are not replayed. OracleUnusableIndex: last_over_time[10m] spans two samples, for: 10m is the
+  # window: pending at 9m, firing at 10m pins the hold (for 5m fires at 5m, for 15m not at 10m), the series that
+  # stops after its sample at 20m pins the window (still firing at 34m, gone at 36m: [5m] would drop it
+  # earlier, [15m] keep it longer), a value of 0 pins the edge (> 0, not >= 0) and the series that ends
+  # after one sample is the burst that must not fire. OracleInvalidObjects: the same shape with the hold
+  # of one hour (pending at 59m, firing at 60m; a series that ends at 45m never fires; the window
+  # pin is on the sample at 70m: firing at 84m, gone at 86m) and the sum over the object types of one owner.
+  - name: "unusable index: an index with a value above 0 fires warning after the 10 minute hold; a value of 0 and a series that ends after one sample (the burst) do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_ONE"}'
+        values: '1x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_TWO"}'
+        values: '2x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_ZERO"}'
+        values: '0x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_BURST"}'
+        values: '1 _x19'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_ONE", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_ONE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_ONE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_ONE", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_TWO", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_TWO", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_ZERO", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_BURST", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_BURST", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_BURST", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "unusable index: one missed 5 minute collection does not break the hold, an index whose series stops drops out after the 10 minute window, and the same index name of two owners or containers is two alerts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_GAP"}'
+        values: '1 1 _ 1 1 1 1 1 1 1 1 1'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_STOP"}'
+        values: '2x5 _x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_A"}'
+        values: '1x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_OTHER_OWNER",oracledb.index.name="IX_A"}'
+        values: '1x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_A"}'
+        values: '1x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_GAP", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_STOP", alertstate=~"pending|firing"}
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_STOP", alertstate=~"pending|firing"}
+        eval_time: 34m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_STOP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_STOP", alertstate=~"pending|firing"}
+        eval_time: 36m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_STOP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_A", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_OTHER_OWNER", oracledb.index.name="IX_A", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_A", severity="warning"}'
+            value: 1
+
+  - name: "OracleUnusableIndex: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_ANN"}'
+        values: '3x20'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleUnusableIndex
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleUnusableIndex
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_INV_OWNER
+              oracledb.index.name: IX_ANN
+              severity: warning
+            exp_annotations:
+              summary: 'Index LAB_INV_OWNER.IX_ANN in PDB19 on Oracle instance CDB19 is unusable (3 entries)'
+              description: "The index, or a partition or subpartition of it, has STATUS UNUSABLE (DBA_INDEXES, DBA_IND_PARTITIONS, DBA_IND_SUBPARTITIONS, 19c Database Reference) for 10 minutes: the series is read every 5 minutes, for indexes of application owners (Oracle-maintained owners are left out), the first 20 per container. With skip_unusable_indexes TRUE (the default) a query that could have used a non-unique index runs with another plan and no error; INSERT and DELETE on a table with an unusable unique index fail with ORA-01502 (measured on 19c in the lab). ALTER INDEX ... REBUILD (or REBUILD PARTITION, REBUILD SUBPARTITION) makes it usable again; in the lab, ALTER TABLE ... MOVE without UPDATE INDEXES was the cause."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleunusableindex
+
+  - name: "unusable index: two series of one index that differ only in an unlisted label (a second database unique name) are one alert, and the larger value decides"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_DUP"}'
+        values: '1x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19X",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_DUP"}'
+        values: '0x20'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleUnusableIndex", oracledb.index.name="IX_DUP", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleUnusableIndex", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_INV_OWNER", oracledb.index.name="IX_DUP", severity="warning"}'
+            value: 1
+
+  - name: "OracleUnusableIndex: two positive series of one index that differ only in an unlisted label (a second database unique name) are one alert whose value is the larger one, not the sum"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_SUM"}'
+        values: '1x20'
+      - series: 'oracledb.index.unusable.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19X",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.index.name="IX_SUM"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleUnusableIndex
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_INV_OWNER
+              oracledb.index.name: IX_SUM
+              severity: warning
+            exp_annotations:
+              summary: 'Index LAB_INV_OWNER.IX_SUM in PDB19 on Oracle instance CDB19 is unusable (2 entries)'
+              description: "The index, or a partition or subpartition of it, has STATUS UNUSABLE (DBA_INDEXES, DBA_IND_PARTITIONS, DBA_IND_SUBPARTITIONS, 19c Database Reference) for 10 minutes: the series is read every 5 minutes, for indexes of application owners (Oracle-maintained owners are left out), the first 20 per container. With skip_unusable_indexes TRUE (the default) a query that could have used a non-unique index runs with another plan and no error; INSERT and DELETE on a table with an unusable unique index fail with ORA-01502 (measured on 19c in the lab). ALTER INDEX ... REBUILD (or REBUILD PARTITION, REBUILD SUBPARTITION) makes it usable again; in the lab, ALTER TABLE ... MOVE without UPDATE INDEXES was the cause."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleunusableindex
+
+  - name: "invalid objects: an owner with invalid objects fires info after the one hour hold; the types of one owner are summed into one alert; a value of 0, a series that ends before the hour (45 minutes) and a burst do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_ONE",oracledb.object.type="PROCEDURE"}'
+        values: '1x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SUM",oracledb.object.type="PROCEDURE"}'
+        values: '1x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SUM",oracledb.object.type="VIEW"}'
+        values: '2x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_ZERO",oracledb.object.type="PROCEDURE"}'
+        values: '0x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SHORT",oracledb.object.type="PROCEDURE"}'
+        values: '1x10 _x20'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_BURST",oracledb.object.type="PROCEDURE"}'
+        values: '1 _x29'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 59m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 120m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SUM", alertstate=~"pending|firing"}
+        eval_time: 59m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SUM", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
+        eval_time: 120m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 120m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 120m
+        exp_samples: []
+
+  - name: "invalid objects: one missed 5 minute collection does not break the hour hold, an owner whose series stops drops out after the 10 minute window, and two owners or containers are two alerts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_GAP",oracledb.object.type="PROCEDURE"}'
+        values: '1x5 _ 1x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_STOP",oracledb.object.type="VIEW"}'
+        values: '2x15 _x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_A",oracledb.object.type="PACKAGE BODY"}'
+        values: '1x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_B",oracledb.object.type="PACKAGE BODY"}'
+        values: '1x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="LAB_A",oracledb.object.type="PACKAGE BODY"}'
+        values: '1x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_GAP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 83m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 84m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 86m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 120m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name=~"LAB_A|LAB_B", alertstate="firing"}
+        eval_time: 65m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info"}'
+            value: 1
+
+  - name: "OracleInvalidObjects: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.object.type="PROCEDURE"}'
+        values: '2x30'
+      - series: 'oracledb.object.invalid.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_INV_OWNER",oracledb.object.type="VIEW"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 59m
+        groupname: oracledb-dg
+        alertname: OracleInvalidObjects
+        exp_alerts: []
+      - eval_time: 65m
+        groupname: oracledb-dg
+        alertname: OracleInvalidObjects
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_INV_OWNER
+              severity: info
+            exp_annotations:
+              summary: 'Owner LAB_INV_OWNER in PDB19 on Oracle instance CDB19 has 3 invalid object(s) for an hour'
+              description: "The owner has objects with STATUS INVALID (DBA_INVALID_OBJECTS, 19c Database Reference) that were not recompiled for an hour; Oracle recompiles an invalid object when it is next used, so one that stays invalid has a compile error or a missing dependency (DBA_ERRORS has the text; the dashboard lists the owner and type). The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). UTL_RECOMP or ALTER ... COMPILE after the cause is fixed."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinvalidobjects

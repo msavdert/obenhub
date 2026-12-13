@@ -31,4 +31,5 @@ sql-plan-change
 open-cursors-exhausted
 parallel-downgrade
 scheduler-job-failing
+invalid-objects-unusable-index
 control
