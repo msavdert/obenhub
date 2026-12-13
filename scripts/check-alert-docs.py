@@ -48,10 +48,12 @@ def headings(path):
 
 # Runbook sections that are no alert: a signal the lab induces and asserts without a rule (ADR 0010
 # group 7: top SQL and statements with several plans, a log event and an inventory; an alert on
-# several plans would be permanently on wherever adaptive cursor sharing is in use). pack -> headings.
+# several plans would be permanently on wherever adaptive cursor sharing is in use) and sections that
+# explain a signal whose alert no scenario can wait for (ADR 0010 tier 3 group 3: OracleStaleStatistics
+# holds 26 hours, so its runbook_url is the reference page). pack -> headings.
 # Their "Seen in the lab" bullets are checked like an alert's, except that the scenario must exist and
 # must expect no alert.
-DIAGNOSTIC_SECTIONS = {"oracledb-dg": ["Top SQL and statements with several plans"]}
+DIAGNOSTIC_SECTIONS = {"oracledb-dg": ["Top SQL and statements with several plans", "Stale optimizer statistics"]}
 
 SEEN = re.compile(r"^- ([\w-]+): (.*?)(?: \(|$)")
 

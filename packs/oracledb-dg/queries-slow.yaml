@@ -592,3 +592,97 @@
     WHERE x.rn <= 20
   metrics:
     - {metric_name: oracledb.index.unusable.count, value_column: unusable, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.index.name"], value_type: int, data_type: gauge, unit: "{segment}", description: "Unusable entries of one index (CDB_INDEXES, CDB_IND_PARTITIONS, CDB_IND_SUBPARTITIONS: the index itself, each unusable partition, each unusable subpartition) per container, owner and index, Oracle-maintained owners left out, at most 20 per container; no series for an index that is usable; collected every 5 minutes"}
+
+# Stale optimizer statistics (ADR 0010 tier 3, group 3), one query on the slow receiver, from the root for every
+# open container like the queries above. Sources: 19c Database Reference pages DBA_TAB_STATISTICS (its columns are
+# the same as ALL_TAB_STATISTICS), ALL_TAB_STATISTICS, DBA_TAB_MODIFICATIONS, DBA_AUTOTASK_CLIENT, DBA_USERS; PL/SQL
+# Packages and Types Reference DBMS_STATS (FLUSH_DATABASE_MONITORING_INFO, LOCK_SCHEMA_STATS, STALE_PERCENT); SQL
+# Tuning Guide "Gathering Optimizer Statistics" and "Optimizer Statistics Concepts", all fetched 2026-12-13 by
+# curl, text read from the HTML (obenhub-runs/t3g3/ref/). Lab reads and trials of 2026-12-13 on CDB19 19.33 (the
+# logs are in obenhub-runs/t3g3/): p1-sysdg.log, p2.log, m1.log, m2.log.
+# Grant: SYSDG, the Collector's login, reads CDB_TAB_STATISTICS from the root without a grant (p1-sysdg.log, no
+# ORA-00942), so ADR 0008 decision 4 adds none. The mounted standby cannot read the CDB_ views (ORA-01219, measured
+# for group 2, obenhub-runs/t3g2/p1b-stby.log) and this receiver reads the primary only, so each finding is one set
+# of series for one database.
+# Owners: CDB_USERS.ORACLE_MAINTAINED = 'N', read once into a materialized subquery (the #313 pattern). The lab as it is
+# has no table of such an owner in any container (p1-sysdg.log: 0 rows), so the three signals are empty outside the
+# scenario. Oracle-maintained owners have 84 TABLE rows with STALE_STATS YES in the same read, which the owner filter
+# leaves out; FIXED TABLE rows (dictionary tables of X$ views, no owner of ours) are left out by OBJECT_TYPE.
+# What the columns mean, from the pages above and measured (m1.log, one statement each):
+# - STALE_STATS (YES, NO or NULL when there are no statistics, M0) is "based on data in the DBA_TAB_MODIFICATIONS view
+#   and the STALE_PERCENT preference" (SQL Tuning Guide); the default of STALE_PERCENT is 10 (same page, and
+#   DBMS_STATS.GET_PREFS on PDB19: 10, M1b). Measured on a 5000 row table: 499 rows updated NO, 500 NO, 501 YES, so a
+#   table is stale when strictly more than 10 percent of its rows changed (M2, M3, M4).
+# - No flush is needed in 19c: the SQL Tuning Guide and the DBMS_STATS page say that since 12.2 the views are obtained
+#   from disk and memory, and DBA_TAB_MODIFICATIONS showed the 500 updates and STALE_STATS YES at 501 before any call of
+#   FLUSH_DATABASE_MONITORING_INFO (M3m, M4); the call changed nothing (M5). The Collector therefore reads the state of
+#   the moment, not of a flush; how often the instance flushes by itself was not measured and does not matter here.
+# - Partitioned tables: the view has one row per table, partition and subpartition (OBJECT_TYPE). A partition can be
+#   stale while the table row is not: 2100 distinct rows of 9000 updated, all in one partition of 3000 (23 percent of the table,
+#   70 percent of the partition; DBA_TAB_MODIFICATIONS counted 2800 updates because the first 700 rows were updated twice) gave the
+#   partition YES and the table row NO (M7, M8); 700 updated rows (8 percent of the table, 23 percent of that partition) also
+#   gave the partition YES and the table NO (M6). The automatic job gathers stale partitions, so a table counts as
+#   stale when ANY of its rows (table, partition or subpartition) is YES, and it is counted once (COUNT DISTINCT on the
+#   table name): the signal is "a table with stale statistics", not the number of its partitions.
+# - Missing statistics: LAST_ANALYZED IS NULL on the TABLE row (M0: a new table, an empty table and a partitioned table
+#   and its partitions all have NULL, and STALE_STATS NULL). A global temporary table has none either (SCOPE SHARED,
+#   LAST_ANALYZED NULL, m2.log N2), so it is counted: a project choice, the signal is a panel and no alert reads it.
+#   A table in the recycle bin had no row in the view (m2.log N2, N3: dropped table present in DBA_RECYCLEBIN, absent here).
+# - Locked: STATTYPE_LOCKED (DATA, CACHE, ALL) is set by DBMS_STATS.LOCK_TABLE_STATS. DBMS_STATS (LOCK_SCHEMA_STATS) says
+#   procedures that work on many objects, such as GATHER_SCHEMA_STATS, skip a locked object and the single-object ones
+#   raise an error. Measured: a locked table with 2500 of 5000 rows updated is STALE_STATS YES and STATTYPE_LOCKED ALL (M6),
+#   GATHER_SCHEMA_STATS with options GATHER AUTO left its LAST_ANALYZED unchanged and gathered the tables with no statistics
+#   (M9), GATHER_TABLE_STATS on it failed with ORA-20005 (the error after M9, FAILED in M10). That the automatic job skips it too
+#   is inferred from this and from its purpose (statistics "missing or stale", SQL Tuning Guide), not measured: the lab's
+#   job was not run on a locked table. A table that is locked and stale is, by that inference, one the job will not fix.
+# - The automatic job: DBA_AUTOTASK_CLIENT lists 'auto optimizer stats collection' ENABLED in the root and PDB19 (p1-sysdg.log).
+#   High-frequency collection (AUTO_TASK_STATUS) is OFF in the lab (p2.log); the SQL Tuning Guide says to set it ON to
+#   enable it, so OFF is the default (inferred); with it ON a stale table would be gathered within 15 minutes and
+#   the alert below would not fire. Jobs ran in PDB19 in the maintenance windows: the lab windows are weeknights 22:00
+#   for 4 hours and the weekend 06:00 for 20 hours in the Scheduler's default time zone PST8PDT, which is 06:00 and 14:00 UTC
+#   (p4.log; earlier comments of this repository say UTC for the same clock times, which p4.log does not support); on
+#   weekends the history shows a job about every 4 hours inside the window (DBA_AUTOTASK_JOB_HISTORY, p2.log, p3.log). A table that is still stale a day after the change has been
+#   through at least one window's job and is outside it: locked, failing, or the job disabled.
+# Cardinality: one row per container and owner that has a stale or a missing table, three counts, at most the number of
+# owners with such a table (assumption: application owners, tens; no row limit, an owner is not a generated name); no
+# per-table series (ADR 0009). An owner with only locked or healthy tables has no row.
+# Cost: see the group 3 paragraph of the pack README (measured on CDB19 as SYSDG, p1d-cost-empty.log, 40 runs: 390.8 ms elapsed,
+# 268.8 ms CPU, 18297 buffer gets, 254 disk reads per run, with no table of a non-Oracle-maintained owner). The cost is the
+# view, not the stale column or the owner filter (p1d-cost-variants.log, 40 runs each, same session, empty lab): the query with
+# the two stale counts replaced by 0 cost 365.4 ms and 18065 gets, an IN subquery instead of the join 386.7 ms and 18243 gets,
+# a LEADING/USE_NL hint 744.6 ms and 42489 gets. It scales with the tables of the whole
+# container, Oracle-maintained ones included (assumption: not measured on a larger dictionary).
+# With the three lab tables of the scenario (trial1.log, p1d-cost-populated.log, 40 runs): 407.5 ms, 274.9 ms CPU, 18290 gets.
+# PGA of the Collector's slow-receiver session (pga-trend.log, 1 sample a minute, session sid 144 serial 55704, started at the deploy
+# 17:07 UTC with this query and the group 1 and 2 queries): used 3.45 MB at the start and 3.52 MB 39 minutes later (one step of 0.07 MB), allocated 3.70 MB
+# growing to 4.76 MB and pga_max_mem from 6.76 to 8.45 MB in the same time; the used-memory staircase seen on t3g2's session (obenhub-runs/t3g2/pga-trend.log) did not appear in
+# this window. No session on main's configuration was sampled for comparison and 39 minutes is short, so this shows no growth of the
+# used PGA in the window, not that group 3 leaves the PGA unchanged.
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      t.owner AS "oracledb.user.name",
+      t.stale AS "stale",
+      t.missing AS "missing",
+      t.locked_stale AS "locked_stale"
+    FROM (
+      SELECT s.con_id, s.owner,
+        COUNT(DISTINCT CASE WHEN s.stale_stats = 'YES' THEN s.table_name END) AS stale,
+        COUNT(DISTINCT CASE WHEN s.object_type = 'TABLE' AND s.last_analyzed IS NULL THEN s.table_name END) AS missing,
+        COUNT(DISTINCT CASE WHEN s.stale_stats = 'YES' AND s.stattype_locked IS NOT NULL THEN s.table_name END) AS locked_stale
+      FROM cdb_tab_statistics s
+      JOIN u ON u.con_id = s.con_id AND u.username = s.owner
+      WHERE s.object_type IN ('TABLE', 'PARTITION', 'SUBPARTITION')
+      GROUP BY s.con_id, s.owner
+    ) t
+    JOIN v$containers c ON c.con_id = t.con_id
+    CROSS JOIN v$database d
+    WHERE t.stale > 0 OR t.missing > 0
+  metrics:
+    - {metric_name: oracledb.table.stats_stale.count, value_column: stale, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables with stale optimizer statistics (CDB_TAB_STATISTICS STALE_STATS YES on the table, a partition or a subpartition, each table once) per container and owner, Oracle-maintained owners left out; no series for an owner with no stale and no unanalyzed table; collected every 5 minutes"}
+    - {metric_name: oracledb.table.stats_missing.count, value_column: missing, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables with no optimizer statistics (CDB_TAB_STATISTICS LAST_ANALYZED NULL on the table row, global temporary tables included) per container and owner, Oracle-maintained owners left out; no series for an owner with no stale and no unanalyzed table; collected every 5 minutes"}
+    - {metric_name: oracledb.table.stats_locked_stale.count, value_column: locked_stale, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables whose statistics are stale (as oracledb.table.stats_stale.count) and locked (STATTYPE_LOCKED not null), which the automatic statistics job skips, per container and owner; collected every 5 minutes"}

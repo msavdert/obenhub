@@ -811,6 +811,16 @@ The owner has objects with STATUS INVALID (DBA_INVALID_OBJECTS, 19c Database Ref
 sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.object.invalid.count[10m])) > 0
 ```
 
+## OracleStaleStatistics
+
+The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS STALE_STATS YES: more than STALE_PERCENT, 10 by default, of the rows changed since the last gather, 19c Database Reference and SQL Tuning Guide) that the automatic statistics job did not gather in a day. The usual causes are locked statistics (STATTYPE_LOCKED, the dashboard counts them: DBMS_STATS.UNLOCK_TABLE_STATS), a failing or disabled automatic job (DBA_AUTOTASK_CLIENT, DBA_AUTOTASK_JOB_HISTORY) and a window too short for the job. The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). The 26 hours are counted per owner: an owner whose busy tables go stale in turn can stay above 0 although the job keeps gathering (compare the tables over time in DBA_OPTSTAT_OPERATIONS). Gather with DBMS_STATS.GATHER_TABLE_STATS or GATHER_SCHEMA_STATS. The runbook section \"Stale optimizer statistics\" lists the queries.
+
+**info**, for 26h
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_stale.count[10m])) > 0
+```
+
 ## OracleInternalError
 
 The alert log of the database recorded an ORA-00600 (internal error) or ORA-07445 (a process died on an exception) in the last 15 minutes. Read the entry and the trace file it names; the first argument in brackets identifies the cause for Oracle Support.
