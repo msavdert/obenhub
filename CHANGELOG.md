@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.26.0](https://github.com/msavdert/obenhub/compare/v0.25.1...v0.26.0) (2026-12-13)
+
+
+### Features
+
+* **oracle:** alert on failing, broken and over-long Scheduler jobs ([#319](https://github.com/msavdert/obenhub/issues/319)) ([4bd4df9](https://github.com/msavdert/obenhub/commit/4bd4df9cd40b4492270b8ae9f02b206b6d17d92e))
+
+
+### Bug fixes
+
+* **oracle:** mark the unindexed foreign key panel as scenario-only data ([#317](https://github.com/msavdert/obenhub/issues/317)) ([e7f5f99](https://github.com/msavdert/obenhub/commit/e7f5f99bd46e0eeb326648eee4deee66721e41f4))
+
+
+### Documentation
+
+* **oracle:** evidence of full suite 4bd4df9 ([#320](https://github.com/msavdert/obenhub/issues/320)) ([428d109](https://github.com/msavdert/obenhub/commit/428d109354e8f310a845cd3c73eb02c124f69fa4))
+
 ## [0.25.1](https://github.com/msavdert/obenhub/compare/v0.25.0...v0.25.1) (2026-12-12)
 
 
