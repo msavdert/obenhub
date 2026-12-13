@@ -1,0 +1,220 @@
+# OracleStaleStatistics (ADR 0010 tier 3, group 3). Its own file because of the 26 hour hold: the tests
+# run 26 to 42 hours of simulated time, and at the 15 s evaluation interval of oracledb-dg.yml they more than doubled
+# the oracle rules-test (20 to 44 minutes, t3g2 check.log against t3g3 check.log). The gauge is one sample every 5 minutes (input
+# series interval 5m) and the rule is evaluated every 1 minute here, so the hold edge stays distinguishable
+# (pending at 25h59m, firing at 26h) and the 10 minute window is still two samples.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  # --- Stale optimizer statistics (ADR 0010 tier 3, group 3).
+  # One gauge of the slow receiver (queries-slow.yaml), one sample every 5 minutes, so the tests run at 5m. The hold
+  # is 26 hours: 312 samples. The shapes are my own, not replays of a run (the lab cannot hold 26 hours in a suite).
+  # Pinned: the hold (pending at 25h59m, firing at 26h: for 25h fires at 25h, for 27h is still pending at 26h), the edge
+  # (a value of 0 does not fire: > 0, not >= 0; a value of 1 does), the window (the series ends after its sample at
+  # 26h40m: still firing at 26h49m, gone at 26h51m: [5m] would drop it earlier, [15m] keep it longer; a gap of one
+  # missed sample keeps the hold, a gap of two restarts it: pending again at 26h, firing 26h after the restart), and the cases that must NOT fire (a series that ends
+  # before the hold, a burst of one sample, the missing and locked-and-stale gauges alone).
+  - name: "stale statistics: an owner with stale tables fires info after the 26 hour hold; a value of 0, a series that ends before the hold, a burst and two missed samples in a row do not, one missed sample does"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_ONE"}'
+        values: '1x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_ZERO"}'
+        values: '0x500'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_SHORT"}'
+        values: '3x180 _x330'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_BURST"}'
+        values: '1 _x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_GAP1"}'
+        values: '1x100 _ 1x300'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_GAP2"}'
+        values: '1x100 _ _ 1x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 25h59m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
+        eval_time: 30h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
+        eval_time: 40h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 15h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
+        eval_time: 30h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 0m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP1", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP1", alertstate=~"pending|firing"}
+        eval_time: 30h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
+        eval_time: 34h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
+        eval_time: 34h40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+            value: 1
+
+  - name: "stale statistics: a series that stops drops out after the 10 minute window, and the same owner in two containers, or two owners, are separate alerts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_STOP"}'
+        values: '2x320 _x100'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_A"}'
+        values: '1x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_B"}'
+        values: '1x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="LAB_A"}'
+        values: '1x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 26h40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 26h49m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 26h51m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
+        eval_time: 30h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name=~"LAB_A|LAB_B", alertstate="firing"}
+        eval_time: 26h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info"}'
+            value: 1
+
+  - name: "stale statistics: tables without statistics and locked stale tables alone do not fire; the stale gauge does"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.table.stats_missing.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_MISS"}'
+        values: '5x500'
+      - series: 'oracledb.table.stats_locked_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_LOCKED"}'
+        values: '4x500'
+      - series: 'oracledb.table.stats_locked_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_BOTH"}'
+        values: '4x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_BOTH"}'
+        values: '4x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_MISS", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_MISS", alertstate=~"pending|firing"}
+        eval_time: 40h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_LOCKED", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_LOCKED", alertstate=~"pending|firing"}
+        eval_time: 40h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BOTH", alertstate=~"pending|firing"}
+        eval_time: 26h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BOTH", severity="info"}'
+            value: 1
+
+  - name: "OracleStaleStatistics: labels and annotations of the firing alert"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_STALE_OWNER"}'
+        values: '3x400'
+    alert_rule_test:
+      - eval_time: 25h59m
+        groupname: oracledb-dg
+        alertname: OracleStaleStatistics
+        exp_alerts: []
+      - eval_time: 26h5m
+        groupname: oracledb-dg
+        alertname: OracleStaleStatistics
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_STALE_OWNER
+              severity: info
+            exp_annotations:
+              summary: 'Owner LAB_STALE_OWNER in PDB19 on Oracle instance CDB19 has 3 table(s) with stale optimizer statistics for 26 hours'
+              description: "The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS STALE_STATS YES: more than STALE_PERCENT, 10 by default, of the rows changed since the last gather, 19c Database Reference and SQL Tuning Guide) that the automatic statistics job did not gather in a day. The usual causes are locked statistics (STATTYPE_LOCKED, the dashboard counts them: DBMS_STATS.UNLOCK_TABLE_STATS), a failing or disabled automatic job (DBA_AUTOTASK_CLIENT, DBA_AUTOTASK_JOB_HISTORY) and a window too short for the job. The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). The 26 hours are counted per owner: an owner whose busy tables go stale in turn can stay above 0 although the job keeps gathering (compare the tables over time in DBA_OPTSTAT_OPERATIONS). Gather with DBMS_STATS.GATHER_TABLE_STATS or GATHER_SCHEMA_STATS. The runbook section \"Stale optimizer statistics\" lists the queries."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclestalestatistics
+
+  - name: "OracleStaleStatistics: two positive series of one owner that differ only in an unlisted label (a second database unique name) are one alert whose value is the larger one, not the sum"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_DUP"}'
+        values: '1x400'
+      - series: 'oracledb.table.stats_stale.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19X",oracledb.container.name="PDB19",oracledb.user.name="LAB_DUP"}'
+        values: '2x400'
+    alert_rule_test:
+      - eval_time: 26h5m
+        groupname: oracledb-dg
+        alertname: OracleStaleStatistics
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              service.instance.id: CDB19
+              oracledb.container.name: PDB19
+              oracledb.user.name: LAB_DUP
+              severity: info
+            exp_annotations:
+              summary: 'Owner LAB_DUP in PDB19 on Oracle instance CDB19 has 2 table(s) with stale optimizer statistics for 26 hours'
+              description: "The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS STALE_STATS YES: more than STALE_PERCENT, 10 by default, of the rows changed since the last gather, 19c Database Reference and SQL Tuning Guide) that the automatic statistics job did not gather in a day. The usual causes are locked statistics (STATTYPE_LOCKED, the dashboard counts them: DBMS_STATS.UNLOCK_TABLE_STATS), a failing or disabled automatic job (DBA_AUTOTASK_CLIENT, DBA_AUTOTASK_JOB_HISTORY) and a window too short for the job. The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). The 26 hours are counted per owner: an owner whose busy tables go stale in turn can stay above 0 although the job keeps gathering (compare the tables over time in DBA_OPTSTAT_OPERATIONS). Gather with DBMS_STATS.GATHER_TABLE_STATS or GATHER_SCHEMA_STATS. The runbook section \"Stale optimizer statistics\" lists the queries."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclestalestatistics

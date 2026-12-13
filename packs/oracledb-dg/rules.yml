@@ -1894,3 +1894,41 @@ groups:
           summary: 'Owner {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} invalid object(s) for an hour'
           description: "The owner has objects with STATUS INVALID (DBA_INVALID_OBJECTS, 19c Database Reference) that were not recompiled for an hour; Oracle recompiles an invalid object when it is next used, so one that stays invalid has a compile error or a missing dependency (DBA_ERRORS has the text; the dashboard lists the owner and type). The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). UTL_RECOMP or ALTER ... COMPILE after the cause is fixed."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinvalidobjects
+
+      # ADR 0010 tier 3, group 3 (stale optimizer statistics). oracledb.table.stats_stale.count is the
+      # number of tables of an application owner whose statistics are stale (CDB_TAB_STATISTICS STALE_STATS
+      # YES on the table, a partition or a subpartition, each table once), per container and owner,
+      # Oracle-maintained owners left out (queries-slow.yaml, one sample every 5 minutes; the query header has the
+      # sources and the lab figures). Severity info, like OracleInvalidObjects: a table with stale statistics is
+      # normal between two runs of the automatic statistics job (a change of more than STALE_PERCENT, 10 percent,
+      # of its rows makes it stale; measured on 19c in the lab, m1.log of obenhub-runs/t3g3), and the job
+      # runs in every daily maintenance window (weeknights 22:00 for 4 hours, weekends 06:00 for 20
+      # hours in the lab, PST8PDT, queries-slow.yaml header), so a table that is still stale 26 hours later (a day and 2 hours of margin, a
+      # project choice, assumption) has been through at least one job and is outside its reach: its
+      # statistics are locked, the gather fails, the job is disabled or the window is too short for it. The hold is 26 hours with last_over_time[10m] covering one missed
+      # collection (two samples), so a series that stops (the table gathered, the user dropped) leaves after
+      # 10 minutes and the hold starts again if it returns. vmalert in the lab has -remoteWrite.url and no
+      # -remoteRead.url (lab/mon/compose.base.yaml), so it does not restore the pending state after a restart
+      # (assumption, from those flags: vmalert's own documentation was not read): a restart of vmalert
+      # starts the 26 hours again. Known limit: the hold is per owner, not per table. An owner with several busy
+      # tables that go stale in turn (volatile tables go stale quickly, SQL Tuning Guide) stays above 0 for 26 hours while
+      # the job gathers each of them: look at the per-table query of the runbook section and at DBA_OPTSTAT_OPERATIONS
+      # to see whether the same tables stay stale or different ones. No alert reads oracledb.table.stats_missing.count (a new or empty table
+      # has no statistics until the first window) or oracledb.table.stats_locked_stale.count: a locked
+      # table that is stale is a subset of the stale ones and fires this alert after the same 26 hours, and
+      # locking is a deliberate choice (SQL Tuning Guide, "Locking and Unlocking Optimizer Statistics" for volatile tables),
+      # so a shorter hold on it would page for what somebody chose; both are dashboard panels. With the
+      # high-frequency task on (AUTO_TASK_STATUS ON, 15 minutes) a stale table is gathered soon and this alert
+      # rarely fires. Per primary by construction (the receiver reads the primary only). The suite cannot wait 26
+      # hours: the scenario asserts the series and the rule pending, the hold is pinned by the unit tests.
+      # Scenario: stale-statistics (lab/oracle).
+      - alert: OracleStaleStatistics
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_stale.count[10m])) > 0
+        for: 26h
+        labels:
+          severity: info
+        annotations:
+          summary: 'Owner {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} table(s) with stale optimizer statistics for 26 hours'
+          description: "The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS STALE_STATS YES: more than STALE_PERCENT, 10 by default, of the rows changed since the last gather, 19c Database Reference and SQL Tuning Guide) that the automatic statistics job did not gather in a day. The usual causes are locked statistics (STATTYPE_LOCKED, the dashboard counts them: DBMS_STATS.UNLOCK_TABLE_STATS), a failing or disabled automatic job (DBA_AUTOTASK_CLIENT, DBA_AUTOTASK_JOB_HISTORY) and a window too short for the job. The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). The 26 hours are counted per owner: an owner whose busy tables go stale in turn can stay above 0 although the job keeps gathering (compare the tables over time in DBA_OPTSTAT_OPERATIONS). Gather with DBMS_STATS.GATHER_TABLE_STATS or GATHER_SCHEMA_STATS. The runbook section \"Stale optimizer statistics\" lists the queries."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclestalestatistics

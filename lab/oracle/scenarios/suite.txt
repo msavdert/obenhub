@@ -32,4 +32,5 @@ open-cursors-exhausted
 parallel-downgrade
 scheduler-job-failing
 invalid-objects-unusable-index
+stale-statistics
 control

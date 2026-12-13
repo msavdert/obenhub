@@ -2947,6 +2947,156 @@
           }
         }
       ]
+    },
+    {
+      "id": 52,
+      "title": "Tables with stale optimizer statistics, per container and owner",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 220,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_stale.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside stale-statistics no lab schema has a table of an application owner. CDB_TAB_STATISTICS, collected every 5 minutes, Oracle-maintained owners left out, one series per container and owner, none for an owner with no stale and no unanalyzed table. A table is stale when STALE_STATS is YES on the table, a partition or a subpartition (more than STALE_PERCENT, 10 by default, of the rows changed), each table counted once. The automatic statistics job gathers it in the next maintenance window; OracleStaleStatistics (info) fires for an owner whose tables stay stale for 26 hours.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 53,
+      "title": "Tables without optimizer statistics, per container and owner",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 220,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_missing.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside stale-statistics no lab schema has a table of an application owner. CDB_TAB_STATISTICS, collected every 5 minutes, Oracle-maintained owners left out, one series per container and owner, none for an owner with no stale and no unanalyzed table. LAST_ANALYZED is NULL on the table row; global temporary tables are counted. A new table has none until the next gather (the automatic job or DBMS_STATS); no alert reads this series.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 54,
+      "title": "Tables with stale and locked optimizer statistics, per container and owner",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 228,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_locked_stale.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside stale-statistics no lab schema has a table of an application owner. CDB_TAB_STATISTICS, collected every 5 minutes, Oracle-maintained owners left out, one series per container and owner, none for an owner with no stale and no unanalyzed table. STATTYPE_LOCKED is not null and STALE_STATS is YES: DBMS_STATS skips a locked table in schema-wide gathers, so only an unlock and a gather, or a deliberate lock, explain it. They are also in the stale panel and in OracleStaleStatistics; no alert of their own, because a lock is a deliberate choice.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }
