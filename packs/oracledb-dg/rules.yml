@@ -1754,8 +1754,8 @@ groups:
       # the number of runs with STATUS FAILED in CDB_SCHEDULER_JOB_RUN_DETAILS logged in the last hour,
       # per job, Oracle-maintained owners left out, the 20 most recent jobs per container
       # (queries-slow.yaml, one sample every 5 minutes; the query header has the sources). Severity
-      # warning, and not info: the pack has no info tier, nothing routes it (grep of the repository,
-      # 2026-12-11), and a failed run is work that did not happen; not critical, which this pack keeps
+      # warning, and not info: a failed run is work that did not happen (when this rule was written, 2026-12-11,
+      # the pack had no info tier; OracleInvalidObjects added one); not critical, which this pack keeps
       # for an outage or data loss. Any failed run counts (a project choice, assumption: a job that
       # fails once is already a finding, the hour window and the 20 rows bound the noise; a lab or
       # site that wants more tolerance has no override here by design, because the signal is a
@@ -1810,7 +1810,7 @@ groups:
       # long and an hour-long job is not; overridable through obenhub.oracledb.scheduler_job_run.limit,
       # seconds). Severity warning: a long job holds locks, undo and temp and can run into the next
       # window, but it can also be deliberate (the owner sets MAX_RUN_DURATION for the jobs where it is
-      # not); the pack has no info tier (see OracleSchedulerJobFailed). The hold is 10 minutes with
+      # not); warning, like OracleSchedulerJobFailed. The hold is 10 minutes with
       # last_over_time[10m]: a sample of a job that then ends stays readable for 10 minutes, so the
       # hold equals the window and one sample cannot fire it; a job that keeps running is sampled
       # every 5 minutes and fires 10 minutes after it crossed. Gate: a job without a series
@@ -1841,3 +1841,56 @@ groups:
           summary: 'Scheduler job {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.scheduler.job.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }}'
           description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobrunninglong
+
+      # ADR 0010 tier 3, group 2 (invalid objects and unusable indexes), first signal: an index of an
+      # application owner that cannot be used. oracledb.index.unusable.count is the number of unusable
+      # entries of one index (the index, its partitions, its subpartitions) in CDB_INDEXES,
+      # CDB_IND_PARTITIONS and CDB_IND_SUBPARTITIONS, per container, owner and index, Oracle-maintained
+      # owners left out, the first 20 per container (queries-slow.yaml, one sample every 5 minutes; the query
+      # header has the sources and the lab figures). Severity warning: an unusable index is silent for
+      # a non-unique one (queries run with a full scan, skip_unusable_indexes TRUE, the default) and an
+      # error for a unique one (INSERT and DELETE fail with ORA-01502), both measured in the lab (m2.log of
+      # obenhub-runs/t3g2), so the work of the application is slower or stopped, but it is not an outage of the
+      # database. Any unusable entry counts (a project choice, assumption: a value above 0 is already a
+      # finding, an index that is unusable on purpose during a bulk load is the exception and is repaired
+      # afterwards). The hold is 10 minutes, two samples of the 5 minute receiver, and last_over_time[10m]
+      # covers one missed collection, so one sample of a series that then goes stale (an index rebuilt in
+      # between, a PDB closed) cannot fire it; a rebuild that is still running at the second sample is
+      # the false positive the hold does not remove. The alert is per primary database by construction:
+      # the receiver reads the primary only and the mounted standby cannot read the CDB_ views (ORA-01219,
+      # p1b-stby.log), so it never fires twice. Scenario: invalid-objects-unusable-index (lab/oracle).
+      - alert: OracleUnusableIndex
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name, oracledb.index.name) (last_over_time(oracledb.index.unusable.count[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Index {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.index.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is unusable ({{ $value | humanize }} entries)'
+          description: "The index, or a partition or subpartition of it, has STATUS UNUSABLE (DBA_INDEXES, DBA_IND_PARTITIONS, DBA_IND_SUBPARTITIONS, 19c Database Reference) for 10 minutes: the series is read every 5 minutes, for indexes of application owners (Oracle-maintained owners are left out), the first 20 per container. With skip_unusable_indexes TRUE (the default) a query that could have used a non-unique index runs with another plan and no error; INSERT and DELETE on a table with an unusable unique index fail with ORA-01502 (measured on 19c in the lab). ALTER INDEX ... REBUILD (or REBUILD PARTITION, REBUILD SUBPARTITION) makes it usable again; in the lab, ALTER TABLE ... MOVE without UPDATE INDEXES was the cause."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleunusableindex
+
+      # ADR 0010 tier 3, group 2, second signal: an application owner has invalid objects that stay invalid.
+      # oracledb.object.invalid.count is the number of objects with STATUS INVALID in CDB_INVALID_OBJECTS
+      # per container, owner and object type, Oracle-maintained owners left out; the rule sums the types per
+      # container and owner (queries-slow.yaml). Severity info, the lowest tier: Oracle recompiles an invalid
+      # object on its next use, so an invalid object is often harmless and a lasting one is a compile error or a
+      # missing dependency, which only a person can fix (measured in the lab: a procedure and a view
+      # whose column was dropped stayed INVALID after a call and a select had failed, m2.log; after the
+      # column was back they stayed INVALID until compiled or used, m7.log). The hold is 1 hour, a project
+      # choice (assumption: a deployment that invalidates objects recompiles them well within an hour, so an
+      # object that is still invalid after an hour was not recompiled by it); last_over_time[10m] covers one missed collection
+      # and lets a series that stops (the object compiled, the user dropped) leave after two samples. Any
+      # invalid object of an application owner counts. The info tier is routed by the Alertmanager default
+      # receiver (deploy/compose/alertmanager.yml, asserted by scripts/test-alertmanager.sh; lab/mon/alertmanager.yml
+      # delivers every notification to VictoriaLogs): nobody is paged by it. Scenario: invalid-objects-unusable-index (lab/oracle).
+      - alert: OracleInvalidObjects
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.object.invalid.count[10m])) > 0
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: 'Owner {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} invalid object(s) for an hour'
+          description: "The owner has objects with STATUS INVALID (DBA_INVALID_OBJECTS, 19c Database Reference) that were not recompiled for an hour; Oracle recompiles an invalid object when it is next used, so one that stays invalid has a compile error or a missing dependency (DBA_ERRORS has the text; the dashboard lists the owner and type). The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). UTL_RECOMP or ALTER ... COMPILE after the cause is fixed."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleinvalidobjects

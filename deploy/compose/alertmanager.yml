@@ -7,7 +7,9 @@
 # vmalert rewrites dots in label names to underscores when it notifies
 # Alertmanager (lab/mon/alertmanager.yml: verified on the wire, v1.155.0), so
 # routing uses the underscored names. Severities in the packs: critical,
-# warning, and none (Watchdog only).
+# warning, info (OracleInvalidObjects only; no route of its own, so it goes to
+# `default`, which delivers to VictoriaLogs like every receiver), and none
+# (Watchdog only).
 # No inhibit rules: suppression is written into the rule expressions
 # (lab/mon/alertmanager.yml: vmalert's startsAt predates group_wait, so an
 # inhibit races with delivery; found in lab/slice1, 2026-11-06).

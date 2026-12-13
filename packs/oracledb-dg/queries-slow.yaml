@@ -458,3 +458,137 @@
   metrics:
     - {metric_name: oracledb.scheduler.job.elapsed, value_column: elapsed, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: s, description: "Elapsed time of a running Scheduler job (CDB_SCHEDULER_RUNNING_JOBS) that has reached its MAX_RUN_DURATION, or 900 s when it has none, per container, owner and job, Oracle-maintained owners left out, the 20 longest per container; collected every 5 minutes"}
     - {metric_name: oracledb.scheduler.job.max_run_duration, value_column: max_run, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.scheduler.job.name"], value_type: int, data_type: gauge, unit: s, description: "MAX_RUN_DURATION in seconds of a job counted by oracledb.scheduler.job.elapsed, 0 when the job has none; collected every 5 minutes"}
+
+# Invalid objects and unusable indexes (ADR 0010 tier 3, group 2), two queries on the slow receiver, from the
+# root for every open container like the queries above. Sources: 19c Database Reference pages
+# https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/DBA_INVALID_OBJECTS.html,
+# DBA_OBJECTS.html, DBA_INDEXES.html, DBA_IND_PARTITIONS.html, DBA_IND_SUBPARTITIONS.html, DBA_USERS.html
+# and ALL_OBJECTS.html (DBA_OBJECTS, DBA_INDEXES and the two partition views say "its columns are the same
+# as those in ALL_..."), fetched 2026-12-12 by curl, text read from the HTML (obenhub-runs/t3g2/ref/).
+# Lab read of 2026-12-12 (CDB19 19.33, as SYSDG, the Collector's login: obenhub-runs/t3g2/p1a-sysdg.log,
+# query output in q1-live.log, partitions in m34.log): SYSDG reads CDB_INVALID_OBJECTS, CDB_INDEXES, CDB_IND_PARTITIONS and
+# CDB_IND_SUBPARTITIONS from the root without a grant (no ORA-00942), so ADR 0008 decision 4 adds none.
+# The mounted standby cannot read them (ORA-01219: database or pluggable database not open, SELECT on
+# CDB_INVALID_OBJECTS and CDB_INDEXES, obenhub-runs/t3g2/p1b-stby.log), and this receiver reads the primary
+# only, so a finding is one series set for one database; after a role change it follows the new primary.
+# Owners: as the queries above, CDB_USERS.ORACLE_MAINTAINED = 'N' (19c Database Reference, DBA_USERS), read once
+# into a materialized subquery (the #313 pattern: the same join written inline grew the Collector session's PGA).
+# The owner is the filter, not the ORACLE_MAINTAINED column of the object (CDB_INVALID_OBJECTS has one): on CDB19
+# 713 objects of SYS in CDB$ROOT and 31 in PDB19 and 9 of AUDSYS carry ORACLE_MAINTAINED = 'N' (objects someone
+# created in an Oracle-maintained schema, p1f.log), which are not an application owner's to fix and would be
+# counted by the object flag; no application owner's object carries 'Y' (p1f.log). Deliberate: an object
+# a person created in SYS is left out.
+# On CDB19 the lab as it is has no invalid object and no unusable index of any owner, Oracle-maintained or not
+# (p1a-sysdg.log: 149926 objects in CDB_OBJECTS, all VALID; 5652 indexes VALID and 278 N/A, 722 index
+# partitions USABLE, no row of CDB_IND_SUBPARTITIONS), so the signals are empty outside the scenario and the
+# alerts have nothing to ignore.
+#
+# Cost, measured on CDB19 as SYSDG, 40 runs of each query with no invalid object and no unusable index
+# (p1d-cost-empty.log): invalid objects 148 ms elapsed, 24 ms CPU, 860 buffer gets, 254 disk reads per run;
+# unusable indexes 142 ms, 30 ms CPU, 1636 buffer gets, 254 disk reads; with two invalid objects and four unusable
+# index entries (the manual trial, 60 runs each, p1d-cost-populated.log): 112 ms and 894 gets, 120 ms and 1665 gets.
+# The disk reads come with the materialized CDB_USERS: the variant of the invalid-objects query that reads
+# CDB_INVALID_OBJECTS alone (ORACLE_MAINTAINED of the object, no CDB_USERS) had 0 disk reads over 5 runs
+# (p1d-cost-populated.log, QINVOM, 516 gets); why the materialized read goes to disk was not looked into
+# (unverified). The Collector session's PGA is not flat: with these two queries deployed it grew from 3.95 to 5.52 MB
+# in 34 minutes and to 9.71 MB in 100 minutes (about 0.058 MB a minute over the 100); a session on main's
+# configuration, without them, grew from 4.2 to 5.58 MB in 36 minutes (+1.38 MB, about 0.038 MB a minute), and that
+# control is shorter than the deployed run, so a difference in rate is not ruled out. Group 2 is not shown to be the
+# cause, and not cleared either. In fresh sqlplus sessions the two queries held the PGA flat after the first run and
+# opened no recursive cursor (pga-trend.log, pga-fresh-session.log, pga-fresh-cursors.log; the pack README has the figures).
+# 1. Invalid objects. CDB_INVALID_OBJECTS, not CDB_OBJECTS WHERE STATUS = 'INVALID': the 19c page says the view
+# "describes all invalid objects in the database" and "eliminates old versions of object types", so a type whose
+# prior versions are invalid but whose current version is valid is not listed; CDB_OBJECTS would count those
+# (not tested: the lab has no type with an invalid old version, unverified). Where the lab has data the two
+# agree and cost the same: 894 against 905 buffer gets per run and 112 against 96 ms on the same two
+# invalid objects (p1d-cost-populated.log, 60 runs of each, about 255 disk reads per run in both). A series is one owner and one object type (the types of VARCHAR2(23) are a fixed list, PROCEDURE, VIEW, PACKAGE BODY, ...),
+# never an object: the series count is the number of owners with an invalid object times the types they have
+# (assumption: the application owners, tens; a database with hundreds of owners was not measured); the rule
+# sums over the types per owner. An object that is invalid is not necessarily broken: Oracle recompiles it when it is
+# next used, and recompilation fails only when there is a compile error or a missing dependency (measured in
+# the scenario: a procedure and a view whose column was dropped stayed INVALID after a call and a select
+# had each failed with ORA-06550 and ORA-04063, m2.log); the alert therefore holds an hour.
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      i.owner AS "oracledb.user.name",
+      i.object_type AS "oracledb.object.type",
+      i.invalid AS "invalid"
+    FROM (
+      SELECT o.con_id, o.owner, o.object_type, COUNT(*) AS invalid
+      FROM cdb_invalid_objects o
+      JOIN u ON u.con_id = o.con_id AND u.username = o.owner
+      GROUP BY o.con_id, o.owner, o.object_type
+    ) i
+    JOIN v$containers c ON c.con_id = i.con_id
+    CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.object.invalid.count, value_column: invalid, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.object.type"], value_type: int, data_type: gauge, unit: "{object}", description: "Objects with STATUS INVALID (CDB_INVALID_OBJECTS) per container, owner and object type, Oracle-maintained owners left out; no series for an owner and type with none; collected every 5 minutes"}
+
+# 2. Unusable indexes. STATUS of an index is VALID, UNUSABLE or N/A (19c Database Reference, ALL_INDEXES, as
+# DBA_INDEXES says; the lab holds only VALID and N/A before the scenario, p1a-sysdg.log): N/A is a
+# partitioned index, whose state is in CDB_IND_PARTITIONS (USABLE, UNUSABLE, N/A for a composite-partitioned
+# index) and CDB_IND_SUBPARTITIONS (USABLE or UNUSABLE). Measured on CDB19 (m34.log, m3.sql and m4.sql): a local index
+# with two of three partitions unusable is N/A in CDB_INDEXES and has two UNUSABLE rows in
+# CDB_IND_PARTITIONS; a local index on a range-hash table with two of four subpartitions unusable has two
+# UNUSABLE rows in CDB_IND_SUBPARTITIONS and N/A in both of the others. The value is the number of unusable
+# entries of one index (the index itself counts 1, a partition or subpartition counts 1 each), so a rebuild
+# of one partition shows as a drop of the count. A series is one index (owner and name), at most 20 per container, ordered by
+# owner and index name: the order is stable, so a series does not come and go as counts change, but the limit
+# cuts by name: an owner with more than 20 unusable indexes in one container hides the indexes of owners that sort
+# after it, and nothing in the series says the limit was hit (a database in that state has a different problem than
+# any one index, and the first 20 already fire OracleUnusableIndex); the cardinality
+# is bounded by the row limit, an index name is chosen by the operator, so a schema that creates and breaks
+# indexes under generated names starts a new series for each, bounded by the limit and by the window (assumption:
+# application index names are stable). Domain indexes have a separate state (DOMIDX_STATUS, not read here).
+# An index that is UNUSABLE for a while on purpose (a bulk load that drops its indexes' maintenance,
+# ALTER TABLE ... MOVE before a REBUILD) is a series for as long as it lasts; the rule holds 10 minutes.
+# Why it matters (measured, m2.log, CDB19 with skip_unusable_indexes TRUE, the default): a query that could
+# use an unusable non-unique index runs, with a full table scan (EXPLAIN PLAN: INDEX RANGE SCAN before,
+# TABLE ACCESS FULL after the table was moved without UPDATE INDEXES) and no error, so the only sign is
+# time; an INSERT and a DELETE on a table whose unique (primary key) index is unusable fail with ORA-01502,
+# an UPDATE of a column that is in no index did not. A CDB_INDEXES row of the recycle bin (BIN$) is
+# not special-cased: a dropped table's indexes were not seen unusable (not tested, unverified).
+- sql: |
+    WITH u AS (
+      SELECT /*+ MATERIALIZE */ con_id, username FROM cdb_users WHERE oracle_maintained = 'N'
+    )
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      x.owner AS "oracledb.user.name",
+      x.index_name AS "oracledb.index.name",
+      x.unusable AS "unusable"
+    FROM (
+      SELECT g.con_id, g.owner, g.index_name, g.unusable,
+        ROW_NUMBER() OVER (PARTITION BY g.con_id ORDER BY g.owner, g.index_name) AS rn
+      FROM (
+        SELECT s.con_id, s.owner, s.index_name, COUNT(*) AS unusable
+        FROM (
+          SELECT i.con_id, i.owner, i.index_name
+          FROM cdb_indexes i
+          JOIN u ON u.con_id = i.con_id AND u.username = i.owner
+          WHERE i.status = 'UNUSABLE'
+          UNION ALL
+          SELECT p.con_id, p.index_owner, p.index_name
+          FROM cdb_ind_partitions p
+          JOIN u ON u.con_id = p.con_id AND u.username = p.index_owner
+          WHERE p.status = 'UNUSABLE'
+          UNION ALL
+          SELECT sp.con_id, sp.index_owner, sp.index_name
+          FROM cdb_ind_subpartitions sp
+          JOIN u ON u.con_id = sp.con_id AND u.username = sp.index_owner
+          WHERE sp.status = 'UNUSABLE'
+        ) s
+        GROUP BY s.con_id, s.owner, s.index_name
+      ) g
+    ) x
+    JOIN v$containers c ON c.con_id = x.con_id
+    CROSS JOIN v$database d
+    WHERE x.rn <= 20
+  metrics:
+    - {metric_name: oracledb.index.unusable.count, value_column: unusable, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.index.name"], value_type: int, data_type: gauge, unit: "{segment}", description: "Unusable entries of one index (CDB_INDEXES, CDB_IND_PARTITIONS, CDB_IND_SUBPARTITIONS: the index itself, each unusable partition, each unusable subpartition) per container, owner and index, Oracle-maintained owners left out, at most 20 per container; no series for an index that is usable; collected every 5 minutes"}
