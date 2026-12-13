@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.27.0](https://github.com/msavdert/obenhub/compare/v0.26.0...v0.27.0) (2026-12-13)
+
+
+### Features
+
+* **oracle:** alert on invalid objects and unusable indexes ([#321](https://github.com/msavdert/obenhub/issues/321)) ([de057d4](https://github.com/msavdert/obenhub/commit/de057d462e2165a3c47596736d8e2c370b85bc1d))
+
+
+### Documentation
+
+* **oracle:** evidence of full suite de057d4 ([#323](https://github.com/msavdert/obenhub/issues/323)) ([8332930](https://github.com/msavdert/obenhub/commit/8332930c1be8dca8af30ab8e3023a49e995a7516))
+
 ## [0.26.0](https://github.com/msavdert/obenhub/compare/v0.25.1...v0.26.0) (2026-12-13)
 
 
