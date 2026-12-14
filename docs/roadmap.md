@@ -612,7 +612,10 @@ labs are reset between runs, this target is not.
 - [ ] The `postgresql`, `cnpg` and `collector` packs against it for a few
       weeks: which default thresholds fire without a fault. Running since
       2026-12-06; the first weekly record is week 2026-W50
-      (`mise run target:homelab:window`, ADR 0011 decision 5)
+      (`mise run target:homelab:window`, ADR 0011 decision 5). W50 is
+      recorded (coverage 0.999; three absence alerts, all from a planned
+      reboot of the Proxmox host, which restarted the homelab nodes and the
+      box that runs the target's store)
 
 Measured on 2026-12-06, the day of the install: a pod in `obenhub` reaches
 the box gateway; the `postgresql` pack's receiver and SQL queries return
