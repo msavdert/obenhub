@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.0](https://github.com/msavdert/obenhub/compare/v0.27.0...v0.28.0) (2026-12-14)
+
+
+### Features
+
+* **oracle:** alert on stale optimizer statistics ([#324](https://github.com/msavdert/obenhub/issues/324)) ([e306862](https://github.com/msavdert/obenhub/commit/e306862621f74cb45a4b3ca3de372c6988877364))
+
+
+### Documentation
+
+* **oracle:** evidence of full suite e306862 ([#326](https://github.com/msavdert/obenhub/issues/326)) ([315542f](https://github.com/msavdert/obenhub/commit/315542fc0f5199c538249831ada338146f7ddb24))
+
 ## [0.27.0](https://github.com/msavdert/obenhub/compare/v0.26.0...v0.27.0) (2026-12-13)
 
 
