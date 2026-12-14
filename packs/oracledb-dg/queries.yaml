@@ -218,3 +218,69 @@
   metrics:
     - {metric_name: oracledb.archive_dest.valid, value_column: valid, attribute_columns: ["oracledb.database.unique_name", "oracledb.archive_dest.id", "oracledb.archive_dest.destination", "oracledb.archive_dest.status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the archive destination status is VALID (the local destination, or a remote redo destination on the primary)"}
     - {metric_name: oracledb.archive_dest.gapped, value_column: gap, attribute_columns: ["oracledb.database.unique_name", "oracledb.archive_dest.id", "oracledb.archive_dest.destination", "oracledb.archive_dest.gap_status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the destination reports a redo gap (GAP_STATUS other than NO GAP)"}
+
+# Guaranteed restore points (ADR 0010 tier 3, group 4): one row per database and container that has at
+# least one, from V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE = 'YES'. Sources: 19c Database Reference
+# V$RESTORE_POINT, V$RECOVERY_FILE_DEST; SQL Language Reference CREATE and DROP RESTORE POINT; Backup and
+# Recovery User's Guide "Using Flashback Database and Restore Points"; Data Guard Concepts and Administration
+# "Replicating Restore Points from Primary to Standby" and "Managing a Snapshot Standby Database", fetched
+# 2026-12-14 (obenhub-runs/t3g4/ref/). Lab reads and trials of 2026-12-14 on CDB19 and CDB19_STBY 19.33 (logs
+# in obenhub-runs/t3g4/): p1-primary.log, m1b.log to m1d.log, m2.log.
+# Why a guaranteed one matters: "Files in the fast recovery area are not eligible for deletion or reuse if they
+# are required to satisfy a guaranteed restore point", so its flashback logs are not released under space
+# pressure and "the database performs as if it has encountered a disk full condition" when nothing else can be
+# deleted (Backup and Recovery User's Guide, same page). A forgotten one grows the recovery area with every
+# changed block (OracleRecoveryAreaFull and OracleArchiverStuck are the late signals).
+# Read on both roles, in this file (15 s, every database of the pair), not on the slow receiver: the slow
+# receiver reads the primary only and a guaranteed restore point can be created on a physical standby too
+# ("create a guaranteed restore point on a primary or physical standby database", same guide), and a snapshot
+# standby is converted back with Flashback Database (Data Guard guide 10.11.2; that the conversion creates a
+# guaranteed restore point of its own is from memory, unverified, not read and not tried). The cost is that of a
+# fixed view: 0.7 ms elapsed, 0.6 ms CPU and 0 buffer gets per run on CDB19 with none (40 runs,
+# p1d-cost-empty-primary.log), 0.8 ms on the mounted CDB19_STBY (p1d-cost-empty-standby.log), 5.3 ms and 4.7 ms CPU
+# on the primary with a CDB and a PDB guaranteed restore point (p1d-cost-populated-primary.log, 40 runs), 0.6 ms
+# on the standby with two replicated ones (p1d-cost-populated-standby.log); a read of C##OBENHUB_DG AS SYSDG on
+# the mounted standby works, no grant is needed.
+# Replicated restore points: a restore point created on an open primary appears on the standby as NAME_PRIMARY,
+# "the corresponding replicated restore point is always a normal restore point" (Data Guard guide 10.7), and
+# measured: GUARANTEE_FLASHBACK_DATABASE NO, STORAGE_SIZE 0, REPLICATED YES, a few seconds after the creation
+# (m1b.log, m2.log). The filter GUARANTEE_FLASHBACK_DATABASE = 'YES' leaves them out, so the standby has a series
+# only for a restore point created on the standby itself. Not tried on a standby (nothing is created there).
+# Containers: CON_ID 0 is "pertain to the entire CDB" (V$RESTORE_POINT page) and V$CONTAINERS has no row for it:
+# a CDB restore point (created in the root) is labelled CDB (measured: CON_ID 0), a PDB restore point (created in
+# PDB19) has CON_ID 3 and the container name of the PDB (m1c.log). A PDB restore point guarantees a flashback of
+# that PDB only, "such a restore point can prevent required flashback logs in the multitenant container database (CDB) from being reused" (guide).
+# Cardinality: one row per database and container, at most the number of containers plus one; the restore point
+# NAME is user text and unbounded and is never a label (ADR 0009); a count above 1 hides the others in the
+# oldest age and the sum.
+# STORAGE_SIZE is "Approximate number of bytes of disk space currently tied up supporting this restore point, and
+# which would no longer be tied up if this restore point is the oldest restore point and it is dropped"
+# (V$RESTORE_POINT page). Measured with FLASHBACK_ON YES (the lab; Flashback is not switched): 200 MB at the
+# creation, before any DML, 200 MB after the first 200000-row update of a 50 MB table, 400 MB after the second half
+# and still 400 MB after a third update of all rows, in steps of one flashback log (200 MB; recovery area used
+# +190 MB per step, m1b.log); the whole figure was attributed to the NEWER of two restore points (the PDB one, the
+# older CDB one 0, m1c.log, m2.log), so it is summed per container and never read per restore point. A guaranteed
+# restore point without FLASHBACK ON logs "the first time a data file block is modified after the time of the
+# guaranteed restore point" (guide): not measured, the lab has FLASHBACK_ON YES on both databases.
+# Age: now minus TIME, TIME being "Wall-clock time when the restore point was created" (TIMESTAMP(9), no zone);
+# the lab VMs run in UTC and CAST(SYSTIMESTAMP AS DATE) minus CAST(TIME AS DATE) was 0 s at the creation and 26 s
+# after 26 s (m1b.log). A server in a zone with daylight saving time may be an hour off for the length of the
+# change over (unverified, not tried). The recovery area limit and use are not read here: the pack already has
+# oracledb.recovery_area.limit, usage and reclaimable (packs/oracledb-backup/queries.yaml, both databases).
+# No row when there is none: the series are absent outside the scenario.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      NVL(c.name, 'CDB') AS "oracledb.container.name",
+      COUNT(*) AS "restore_points",
+      MAX(ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(r.time AS DATE)) * 86400)) AS "oldest_age",
+      SUM(r.storage_size) AS "storage"
+    FROM v$restore_point r
+    CROSS JOIN v$database d
+    LEFT JOIN v$containers c ON c.con_id = r.con_id
+    WHERE r.guarantee_flashback_database = 'YES'
+    GROUP BY d.db_unique_name, NVL(c.name, 'CDB')
+  metrics:
+    - {metric_name: oracledb.restore_point.guaranteed.count, value_column: restore_points, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{restore_point}", description: "Guaranteed restore points (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES) per database and container; container CDB is a restore point of the whole CDB (CON_ID 0). Replicated restore points on a standby are normal ones and not counted. No series when there is none"}
+    - {metric_name: oracledb.restore_point.guaranteed.oldest_age, value_column: oldest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Age of the oldest guaranteed restore point of the container (now minus V$RESTORE_POINT.TIME)"}
+    - {metric_name: oracledb.restore_point.guaranteed.storage, value_column: storage, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "Sum of STORAGE_SIZE of the guaranteed restore points of the container: flashback log space tied up for them in the recovery area (approximate; Oracle attributes it to one of the restore points)"}

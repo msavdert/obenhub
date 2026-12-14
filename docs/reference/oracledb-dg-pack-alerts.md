@@ -33,6 +33,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OraclePGANearLimit | `obenhub.oracledb.pga_ratio.limit` |  | 0.85 | `1` | above the limit |
 | OracleParallelDowngradedToSerial | `obenhub.oracledb.parallel_serial_downgrade.limit` |  | 5 | `{execution}` | above the limit |
 | OracleSchedulerJobRunningLong | `obenhub.oracledb.scheduler_job_run.limit` |  | 14400 | `s` | above the limit |
+| OracleGuaranteedRestorePointOld | `obenhub.oracledb.restore_point_age.limit` |  | 86400 | `s` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -819,6 +820,17 @@ The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS ST
 
 ```text
 max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.table.stats_stale.count[10m])) > 0
+```
+
+## OracleGuaranteedRestorePointOld
+
+The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES, 19c Database Reference) is older than 86400 seconds unless the lab sets obenhub.oracledb.restore_point_age.limit, for 10 minutes. It keeps the flashback logs needed to flash back to it, and Oracle does not delete or reuse those under space pressure (19c Backup and Recovery User's Guide), so the recovery area use grows with every changed block until the restore point is dropped; a full area stops archiving (OracleArchiverStuck, OracleRecoveryAreaFull). Drop it with DROP RESTORE POINT when the upgrade or test it protects is done, or keep it on purpose and raise the limit. CDB means a restore point of the whole CDB. The runbook has the query that lists them and the space held.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.oldest_age[1m]))
+  > on() group_left() (obenhub.oracledb.restore_point_age.limit or on() vector(86400))
 ```
 
 ## OracleInternalError

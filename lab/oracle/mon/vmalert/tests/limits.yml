@@ -138,3 +138,8 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19-A", severity="warning"}'
             value: 1
+      - expr: obenhub.oracledb.restore_point_age.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.restore_point_age.limit'
+            value: 120

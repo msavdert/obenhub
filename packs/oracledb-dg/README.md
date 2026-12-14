@@ -9,6 +9,8 @@ receiver's namespace `oracledb.*`; `scripts/check-pack-names.py` fails when a
 name equals an `oracledbreceiver` metric (`upstream-receiver-metrics.txt`,
 contrib v0.164.0).
 
+Guaranteed restore points (ADR 0010 tier 3, group 4) are one query at the end of `queries.yaml`, read on both databases every 15 seconds: count, oldest age and summed `STORAGE_SIZE` of the `V$RESTORE_POINT` rows with `GUARANTEE_FLASHBACK_DATABASE` `YES`, per database and container (`CDB` is a restore point of the whole CDB). It is in the fast file because a guaranteed restore point can be created on a physical standby and the slow receiver reads the primary only; the restore points a primary replicates are normal ones and not counted. Cost on CDB19 as `SYSDG`: 0.7 ms and no buffer gets with none, 5.3 ms with two (`p1d-cost-*.log` of obenhub-runs/t3g4, 40 runs each). The recovery area limit and use are the existing `oracledb.recovery_area.*` metrics of the backup pack. `OracleGuaranteedRestorePointOld` fires above 86400 seconds; the 120 seconds the lab uses is recorded only in the lab's `inventory.yml` (`obenhub.oracledb.restore_point_age.limit`), not in the pack.
+
 `queries-primary.yaml` holds the queries that only the primary can answer
 (the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
 and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the

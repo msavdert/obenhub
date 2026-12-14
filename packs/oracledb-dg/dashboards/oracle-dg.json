@@ -3097,6 +3097,206 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 55,
+      "title": "Guaranteed restore points, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 236,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside guaranteed-restore-point the lab has no guaranteed restore point, so there is no series (V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE YES, read every 15 seconds on both databases of the pair; the restore points a primary replicates to its standby are normal ones and are not counted). Container CDB is a restore point of the whole CDB (CON_ID 0), a PDB name is a restore point of that PDB. Each one keeps the flashback logs it needs in the recovery area until it is dropped; OracleGuaranteedRestorePointOld fires when the oldest is over a day.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 56,
+      "title": "Age of the oldest guaranteed restore point, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 236,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.oldest_age[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside guaranteed-restore-point the lab has no guaranteed restore point, so there is no series (V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE YES, read every 15 seconds on both databases of the pair; the restore points a primary replicates to its standby are normal ones and are not counted). Container CDB is a restore point of the whole CDB (CON_ID 0), a PDB name is a restore point of that PDB. The alert threshold is 86400 seconds (obenhub.oracledb.restore_point_age.limit overrides it; the lab records 120 s).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 57,
+      "title": "Recovery area space held by guaranteed restore points, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 244,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.storage[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside guaranteed-restore-point the lab has no guaranteed restore point, so there is no series (V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE YES, read every 15 seconds on both databases of the pair; the restore points a primary replicates to its standby are normal ones and are not counted). Container CDB is a restore point of the whole CDB (CON_ID 0), a PDB name is a restore point of that PDB. The sum of STORAGE_SIZE, flashback log space tied up for them (approximate; Oracle attributes it to one of several restore points, so only the sum is meaningful; it moves in steps of one flashback log, 200 MB in the lab).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 58,
+      "title": "Share of the recovery area held by guaranteed restore points",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 244,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.restore_point.guaranteed.storage[1m])) / max by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.recovery_area.limit[2m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside guaranteed-restore-point the lab has no guaranteed restore point, so there is no series (V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE YES, read every 15 seconds on both databases of the pair; the restore points a primary replicates to its standby are normal ones and are not counted). Container CDB is a restore point of the whole CDB (CON_ID 0), a PDB name is a restore point of that PDB. The space held divided by the recovery area limit (oracledb.recovery_area.limit, oracledb-backup pack, read every 60 seconds). No alert of its own: the held space is part of the use that OracleRecoveryAreaFull compares with the limit, and the age is what the operator acts on.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }
