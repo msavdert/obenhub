@@ -34,6 +34,7 @@
 # unit obenhub.oracledb.pga_ratio.limit 1
 # unit obenhub.oracledb.parallel_serial_downgrade.limit {execution}
 # unit obenhub.oracledb.scheduler_job_run.limit s
+# unit obenhub.oracledb.restore_point_age.limit s
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1932,3 +1933,39 @@ groups:
           summary: 'Owner {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} table(s) with stale optimizer statistics for 26 hours'
           description: "The owner has tables whose optimizer statistics are stale (DBA_TAB_STATISTICS STALE_STATS YES: more than STALE_PERCENT, 10 by default, of the rows changed since the last gather, 19c Database Reference and SQL Tuning Guide) that the automatic statistics job did not gather in a day. The usual causes are locked statistics (STATTYPE_LOCKED, the dashboard counts them: DBMS_STATS.UNLOCK_TABLE_STATS), a failing or disabled automatic job (DBA_AUTOTASK_CLIENT, DBA_AUTOTASK_JOB_HISTORY) and a window too short for the job. The series is read every 5 minutes for application owners only (Oracle-maintained owners are left out). The 26 hours are counted per owner: an owner whose busy tables go stale in turn can stay above 0 although the job keeps gathering (compare the tables over time in DBA_OPTSTAT_OPERATIONS). Gather with DBMS_STATS.GATHER_TABLE_STATS or GATHER_SCHEMA_STATS. The runbook section \"Stale optimizer statistics\" lists the queries."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclestalestatistics
+
+      # ADR 0010 tier 3, group 4 (guaranteed restore points). oracledb.restore_point.guaranteed.oldest_age is
+      # the age in seconds of the oldest guaranteed restore point of a container of a database, from
+      # V$RESTORE_POINT (queries.yaml, read on both roles every 15 seconds, no series when there is none;
+      # container CDB is a restore point of the whole CDB, CON_ID 0; the query header has the sources and the
+      # lab figures). A guaranteed restore point keeps the flashback logs it needs: "Files in the fast recovery
+      # area are not eligible for deletion or reuse if they are required to satisfy a guaranteed restore point"
+      # (19c Backup and Recovery User's Guide), so it holds recovery area space that grows with every changed
+      # block and is never reclaimed under space pressure, until it is dropped. It is meant for a window such as
+      # an upgrade or a test, so the threshold is a day (86400 s, a project choice, assumption: no Oracle figure;
+      # overridable through obenhub.oracledb.restore_point_age.limit, seconds; the lab records 120). Severity
+      # warning, not info: the held space is not reclaimable and the consequence is a stalled archiver, which
+      # OracleArchiverStuck and OracleRecoveryAreaFull (oracledb-backup pack, 85 percent of the unreclaimable
+      # area) only report when it has happened; this alert comes days earlier and has one clear action (drop the
+      # restore point or finish the work). It can be deliberate (a snapshot standby kept for days, unverified
+      # that it holds one), so it is not critical. The hold is 10 minutes and last_over_time[1m] covers three
+      # missed 15 second samples: a restore point that is dropped leaves the rule after one minute, and the age
+      # only grows, so the hold is a guard against a flapping read, not a measurement of anything. The age is
+      # per container, the oldest of its restore points; a second, younger one is not seen separately (the
+      # runbook lists them). A second alert on the space held (oracledb.restore_point.guaranteed.storage against
+      # oracledb.recovery_area.limit) is not worth it: the held space is part of the recovery area use that
+      # OracleRecoveryAreaFull already compares with the limit, a measured 400 MB for a 50 MB table updated
+      # three times (m1b.log of obenhub-runs/t3g4) is 2 percent of the lab's 20 GB, and what matters is the
+      # age; the held fraction is a dashboard panel. Scenario: guaranteed-restore-point (lab/oracle; suite mode
+      # asserts the series and the rule pending at the lab limit, GRP_FIRE=1 waits for it to fire).
+      - alert: OracleGuaranteedRestorePointOld
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.oldest_age[1m]))
+            > on() group_left() (obenhub.oracledb.restore_point_age.limit or on() vector(86400))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A guaranteed restore point in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
+          description: "The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES, 19c Database Reference) is older than 86400 seconds unless the lab sets obenhub.oracledb.restore_point_age.limit, for 10 minutes. It keeps the flashback logs needed to flash back to it, and Oracle does not delete or reuse those under space pressure (19c Backup and Recovery User's Guide), so the recovery area use grows with every changed block until the restore point is dropped; a full area stops archiving (OracleArchiverStuck, OracleRecoveryAreaFull). Drop it with DROP RESTORE POINT when the upgrade or test it protects is done, or keep it on purpose and raise the limit. CDB means a restore point of the whole CDB. The runbook has the query that lists them and the space held."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleguaranteedrestorepointold

@@ -33,4 +33,5 @@ parallel-downgrade
 scheduler-job-failing
 invalid-objects-unusable-index
 stale-statistics
+guaranteed-restore-point
 control

@@ -1,0 +1,226 @@
+# OracleGuaranteedRestorePointOld (ADR 0010 tier 3, group 4). The gauge is read every 15 seconds (queries.yaml), so
+# the tests use 15s samples and a 15s evaluation. The rule: the oldest age of a container above the limit
+# (obenhub.oracledb.restore_point_age.limit or 86400 s) for 10 minutes, window last_over_time[1m]. The shapes are my
+# own, not replays of a run: the age rises 15 s a step, as the real series does, unless a case says otherwise.
+# Pinned: the threshold edge (86400 exactly does not fire, 86401 does), the hold (first sample above the limit at
+# 405 s: pending at 990 s, firing at 1005 s, so for 9m45s and for 10m15s both fail), the window (a series that ends is
+# still firing 45 s after its last sample and gone 60 s after (the window is left-open, (t-1m, t]); a gap of 2 minutes ends the alert and the hold starts
+# again), the cases that must NOT fire (an age below the limit, a young restore point in the same database, a burst
+# of one sample, the count and the storage alone), one container does not hide another, and the overridden limit
+# (a recorded limit of 7200 s replaces the default, the lab value 120 s fires a restore point of 3 minutes).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "restore point age: above 86400 s for 10 minutes fires, exactly 86400 s, an age below, a burst of one sample and the count and storage series alone do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '86000+15x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19"}'
+        values: '86400x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GT",oracledb.database.unique_name="GT",oracledb.container.name="PDB19"}'
+        values: '86401x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="YOUNG",oracledb.database.unique_name="YOUNG",oracledb.container.name="PDB19"}'
+        values: '3600+15x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.container.name="PDB19"}'
+        values: '90000 _x400'
+      - series: 'oracledb.restore_point.guaranteed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONLYCOUNT",oracledb.database.unique_name="ONLYCOUNT",oracledb.container.name="PDB19"}'
+        values: '3x400'
+      - series: 'oracledb.restore_point.guaranteed.storage{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONLYSTORAGE",oracledb.database.unique_name="ONLYSTORAGE",oracledb.container.name="PDB19"}'
+        values: '800000000000x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 390s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 405s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 990s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 1005s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="EQ", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="YOUNG", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 15s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id=~"ONLYCOUNT|ONLYSTORAGE", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples: []
+
+  - name: "restore point age: a series that ends leaves the rule after the 1 minute window, a gap of 2 minutes ends the alert and restarts the hold, one missed sample does not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19"}'
+        values: '90000x80 _x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP",oracledb.database.unique_name="GAP",oracledb.container.name="PDB19"}'
+        values: '90000x40 _x8 90000x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19"}'
+        values: '90000x40 _ 90000x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 645s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 660s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 720s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 735s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1320s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1335s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "restore point age: one alert per container, the CDB restore point and a PDB one are separate, a young container does not fire with an old one beside it"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="CDB"}'
+        values: '90000x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB19"}'
+        values: '90000x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB20"}'
+        values: '600x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="A",oracledb.container.name="PDB19"}'
+        values: '90000x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="B",oracledb.container.name="PDB19"}'
+        values: '100x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="A",oracledb.container.name="PDB19"}'
+        values: '50000x200'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="B",oracledb.container.name="PDB19"}'
+        values: '40000x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="TWO", alertstate="firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="CDB", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="PAIR1", alertstate="firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PAIR1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="PAIR2", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+
+  - name: "restore point age override: a recorded limit of 7200 s replaces the default, 7200 s exactly does not fire, 7201 s does, an age of 3 hours fires where the default would not"
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.restore_point_age.limit'
+        values: '7200x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19"}'
+        values: '7201x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19"}'
+        values: '7200x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="THREEH",oracledb.database.unique_name="THREEH",oracledb.container.name="PDB19"}'
+        values: '10800x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="UNDER",oracledb.database.unique_name="UNDER",oracledb.container.name="PDB19"}'
+        values: '7000x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="OVER", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OVER", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="THREEH", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="THREEH", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id=~"AT|UNDER", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+
+  - name: "restore point age lab value: the lab records 120 s, an age of 121 s fires after the hold, 120 s and 119 s do not"
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.restore_point_age.limit'
+        values: '120x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABOVER",oracledb.database.unique_name="LABOVER",oracledb.container.name="PDB19"}'
+        values: '121x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABAT",oracledb.database.unique_name="LABAT",oracledb.container.name="PDB19"}'
+        values: '120x400'
+      - series: 'oracledb.restore_point.guaranteed.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABUNDER",oracledb.database.unique_name="LABUNDER",oracledb.container.name="PDB19"}'
+        values: '119x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="LABOVER", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="LABOVER", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id="LABOVER", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleGuaranteedRestorePointOld", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="LABOVER", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleGuaranteedRestorePointOld", service.instance.id=~"LABAT|LABUNDER", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []

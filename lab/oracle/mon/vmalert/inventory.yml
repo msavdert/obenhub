@@ -86,3 +86,9 @@ groups:
       # scenario slow-redo-and-reads reaches about 94 %. 0.7 sits between with room on both sides.
       - record: obenhub.oracledb.commit_latency.limit
         expr: vector(0.7)
+      # Guaranteed restore points (ADR 0010 tier 3 group 4): 120 s, so the scenario guaranteed-restore-point
+      # sees OracleGuaranteedRestorePointOld pending about 2.5 minutes after it creates one and, with
+      # GRP_FIRE=1, firing after the 10 minute hold; the production default is a day. The lab has no
+      # restore point of its own, so nothing else crosses it.
+      - record: obenhub.oracledb.restore_point_age.limit
+        expr: vector(120)
