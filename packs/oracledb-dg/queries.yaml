@@ -284,3 +284,62 @@
     - {metric_name: oracledb.restore_point.guaranteed.count, value_column: restore_points, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{restore_point}", description: "Guaranteed restore points (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES) per database and container; container CDB is a restore point of the whole CDB (CON_ID 0). Replicated restore points on a standby are normal ones and not counted. No series when there is none"}
     - {metric_name: oracledb.restore_point.guaranteed.oldest_age, value_column: oldest_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Age of the oldest guaranteed restore point of the container (now minus V$RESTORE_POINT.TIME)"}
     - {metric_name: oracledb.restore_point.guaranteed.storage, value_column: storage, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "Sum of STORAGE_SIZE of the guaranteed restore points of the container: flashback log space tied up for them in the recovery area (approximate; Oracle attributes it to one of the restore points)"}
+
+# Datafiles against db_files (ADR 0010 tier 3, group 5): one row per container from V$DATAFILE, with the instance's
+# DB_FILES. Sources: 19c Database Reference DB_FILES, V$DATAFILE, DBA_DATA_FILES, STANDBY_FILE_MANAGEMENT; error help ORA-00059;
+# fetched 2026-12-15 (obenhub-runs/t3g5/ref/). Lab reads of 2026-12-15 on CDB19 and CDB19_STBY 19.33 (logs in obenhub-runs/t3g5/):
+# p1-primary.log, p2-primary.log, p4-*.log, p5-*.log.
+# The limit: "DB_FILES specifies the maximum number of database files that can be opened for this database", default 200,
+# not modifiable without a restart; its minimum is "the largest among the absolute file numbers of the datafiles in the
+# database"; ORA-00059 "maximum number of DB_FILES exceeded", "Increase the value of the DB_FILES parameter and warm start".
+# So the file NUMBER, not only the count, is what DB_FILES bounds: the lab has 11 datafiles and the highest number is 12
+# (V$DATAFILE numbers are CDB-wide and the seed's files are included, p2-primary.log; file 2 is not in use). The query gives both
+# and the rule takes the larger. Whether Oracle reuses the number of a dropped datafile for the next one is not read
+# (unverified); tempfiles are numbered separately (V$TEMPFILE.FILE# starts at 1 again, p2-primary.log) and are not counted
+# here (that DB_FILES leaves them out is inferred from that, unverified). In a CDB DB_FILES is one instance parameter
+# (V$SYSTEM_PARAMETER CON_ID 0, 200 on both lab databases); the 19c page lists it as modifiable in a PDB (the lab's PDB19
+# shows 200, ISPDB_MODIFIABLE TRUE) and what a PDB-level value limits was not read or tried: the signal uses the
+# instance value only (unverified for a PDB that sets its own).
+# Both roles, this file (15 s), not the slow receiver: V$DATAFILE is a fixed view, SYSDG reads it on the mounted standby
+# without a grant (p4-standby-sysdg.log), and the standby needs the same DB_FILES ("they should have the same value",
+# DB_FILES page) and has the same files (11, STANDBY_FILE_MANAGEMENT AUTO creates the primary's additions on it, 19c
+# STANDBY_FILE_MANAGEMENT page), so a standby that is full cannot take the primary's new file and stops applying redo (the
+# stop on a full standby is from the DB_FILES and STANDBY_FILE_MANAGEMENT pages' wording only, not tried). A slow primary-only
+# read would miss exactly that. Cost as SYSDG (cost-run.sql, 80 runs in two batches of 40, same session): 11 ms elapsed, 10 ms
+# CPU, 0 buffer gets on CDB19 (p5-cost-primary.log); 5.6 ms, 4.9 ms CPU, 0 gets on the mounted CDB19_STBY
+# (p5-cost-standby.log).
+# not_online counts the datafiles whose V$DATAFILE.STATUS is neither ONLINE nor SYSTEM, that is OFFLINE, RECOVER or SYSOFF
+# ("Type of file (system or user) and its status", V$DATAFILE page). It is the file-level companion of the tablespace status:
+# a datafile taken offline by itself leaves the tablespace's DBA_TABLESPACES.STATUS as it was (unverified, not tried; DBA_DATA_FILES
+# has its own ONLINE_STATUS column), and RECOVER is already alerted by OracleDatafileNeedsRecovery (V$RECOVER_FILE). Panel only.
+# File numbers (measured 2026-12-15, m1a.log, m1c.log, obenhub-runs/t3g5): a datafile added to PDB19 got the number 100, the next 101 and 102
+# (not the lowest free number: the root and PDB files are 1 to 12), the same on the standby, and a number is not reused after the drop (the
+# recreated file got 101). So highest_number jumps to 100 with the first new file and the measure max(count, highest) reads 100 of 200 = 0.5 in
+# the lab while the scenario's file exists, and it falls back to 12 once the file is dropped. Whether DB_FILES is checked against that number
+# (the DB_FILES page minimum says the largest absolute file number) or against the count is not tried (ORA-00059 needs 200 files or a changed
+# parameter); the rule keeps the stricter reading and says so.
+# PGA of the Collector's SYSDG sessions (pga-trend.log of obenhub-runs/t3g5, one sample a minute, 25 samples a session over the two trials): before the deploy the four aged sessions read 1.62, 2.10, 9.57 and 13.56 MB used (one sample); the four sessions started at the deploy (with this query and the group 4 one) read 2.02, 3.45, 1.54 and 3.01 MB used at the start and 2.02, 3.51, 1.54 and 3.26 MB 24 minutes later (one transient 4.82 MB in one session); not a like-for-like pair (aged against fresh sessions) and 24 minutes is short, so this shows no growth in the window, not that the query leaves the PGA unchanged; which session runs which file was not read.
+# Cardinality: one row per container (3 in the lab, at most the number of PDBs plus 2).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      f.files AS "files",
+      f.not_online AS "not_online",
+      f.highest AS "highest",
+      p.db_files AS "db_files"
+    FROM (
+      SELECT con_id, COUNT(*) AS files,
+        COUNT(CASE WHEN status NOT IN ('ONLINE', 'SYSTEM') THEN 1 END) AS not_online,
+        MAX(file#) AS highest
+      FROM v$datafile
+      GROUP BY con_id
+    ) f
+    JOIN v$containers c ON c.con_id = f.con_id
+    CROSS JOIN v$database d
+    CROSS JOIN (SELECT TO_NUMBER(value) AS db_files FROM v$system_parameter WHERE name = 'db_files' AND con_id = 0) p
+  metrics:
+    - {metric_name: oracledb.datafile.count, value_column: files, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{file}", description: "Datafiles per container (V$DATAFILE; the seed's files included, tempfiles not); the sum over the containers is the instance's count against oracledb.datafile.limit"}
+    - {metric_name: oracledb.datafile.not_online.count, value_column: not_online, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{file}", description: "Datafiles per container whose V$DATAFILE.STATUS is OFFLINE, RECOVER or SYSOFF (not ONLINE or SYSTEM)"}
+    - {metric_name: oracledb.datafile.highest_number, value_column: highest, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{file}", description: "Highest absolute datafile number (V$DATAFILE.FILE#) in the container; DB_FILES cannot be below the highest number in the database (19c DB_FILES page)"}
+    - {metric_name: oracledb.datafile.limit, value_column: db_files, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{file}", description: "The DB_FILES parameter of the instance (V$SYSTEM_PARAMETER, CON_ID 0), repeated on every container row; maximum number of database files that can be opened, fixed until a restart"}

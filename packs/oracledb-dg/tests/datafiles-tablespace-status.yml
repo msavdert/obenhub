@@ -1,0 +1,614 @@
+# OracleDatafilesNearLimit and OracleTablespaceOffline (ADR 0010 tier 3, group 5). The datafile gauges are read every 15
+# seconds (queries.yaml), the tablespace count every 15 seconds (queries-primary.yaml), the evaluation is 15 s. The shapes
+# are my own, not replays of a run. Datafiles: the measure is the larger of the instance's file count (summed over its
+# containers) and its highest file number, divided by DB_FILES, above 0.9 (obenhub.oracledb.datafiles_ratio.limit overrides) for
+# 10 minutes, window last_over_time[1m]. Pinned: the threshold edge (180 of 200 does not fire, 181 does), the count against the
+# highest number (each one alone can fire, the other lower), the sum over containers (no container alone is near the limit),
+# the instance boundary (the other database's files are not added), the hold (pending at 585 s, firing at 600 s), the window
+# (a series that ends leaves the rule 60 s after its last sample, one missed sample does not end it, a gap of 2 minutes does),
+# the cases that must NOT fire (below the edge, no DB_FILES series, files without a limit, the limit alone) and the override
+# (0.5 replaces 0.9: 100 of 200 does not fire, 101 does). Tablespace: an OFFLINE count above 0 of oracledb.tablespace.not_online.count
+# for 10 minutes (15 s, primary only); read only, a count of 0 and the other metrics do not fire; the
+# root and a PDB are separate alerts; the window and the hold as for the datafiles; two series of one container that differ in a label the rule drops.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "datafiles: above 0.9 of DB_FILES for 10 minutes fires, exactly 0.9 and below do not, the count and the highest number each fire alone"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="CDB$ROOT"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB$SEED"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="CDB$ROOT"}'
+        values: '61x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB$SEED"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB19"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB19"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTC",oracledb.database.unique_name="GTC",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB19"}'
+        values: '181x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GTH",oracledb.database.unique_name="GTH",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB19"}'
+        values: '180x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQH",oracledb.database.unique_name="EQH",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB19"}'
+        values: '12x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LAB",oracledb.database.unique_name="LAB",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="CDB$ROOT"}'
+        values: '40x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="CDB$ROOT"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB$SEED"}'
+        values: '40x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB$SEED"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB19"}'
+        values: '40x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB19"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB19"}'
+        values: '100x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GTC", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GTC", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GTC", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GTC", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GTH", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GTH", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GTH", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GTH", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="SPLIT", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="SPLIT", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="SPLIT", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="SPLIT", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id=~"EQ|EQH|LAB", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+
+  - name: "datafiles: files without a DB_FILES series, and a DB_FILES series alone, do not fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOLIM",oracledb.database.unique_name="NOLIM",oracledb.container.name="PDB19"}'
+        values: '500x200'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NOLIM",oracledb.database.unique_name="NOLIM",oracledb.container.name="PDB19"}'
+        values: '500x200'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONLYLIM",oracledb.database.unique_name="ONLYLIM",oracledb.container.name="PDB19"}'
+        values: '200x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id=~"NOLIM|ONLYLIM", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+
+  - name: "datafiles: the files of one database are not added to another's, a second database with the same limit and few files does not fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="CDB$ROOT"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB19"}'
+        values: '110x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRIM",oracledb.database.unique_name="PRIM",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="CDB$ROOT"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB19"}'
+        values: '110x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STBY",oracledb.database.unique_name="STBY",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="CDB$ROOT"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB$SEED"}'
+        values: '60x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB19"}'
+        values: '25x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB19"}'
+        values: '110x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BIG",oracledb.database.unique_name="BIG",oracledb.container.name="PDB19"}'
+        values: '200x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id=~"PRIM|STBY", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="BIG", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BIG", severity="warning"}'
+            value: 1
+
+  - name: "datafiles: a series that ends leaves the rule after the 1 minute window, a gap of 2 minutes ends the alert and restarts the hold, one missed sample does not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19"}'
+        values: '190x80 _x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19"}'
+        values: '190x80 _x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19"}'
+        values: '200x80 _x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDC",oracledb.database.unique_name="ENDC",oracledb.container.name="PDB19"}'
+        values: '190x80 _x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDC",oracledb.database.unique_name="ENDC",oracledb.container.name="PDB19"}'
+        values: '100x500'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDC",oracledb.database.unique_name="ENDC",oracledb.container.name="PDB19"}'
+        values: '200x500'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDH",oracledb.database.unique_name="ENDH",oracledb.container.name="PDB19"}'
+        values: '100x500'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDH",oracledb.database.unique_name="ENDH",oracledb.container.name="PDB19"}'
+        values: '190x80 _x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDH",oracledb.database.unique_name="ENDH",oracledb.container.name="PDB19"}'
+        values: '200x500'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDL",oracledb.database.unique_name="ENDL",oracledb.container.name="PDB19"}'
+        values: '190x500'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDL",oracledb.database.unique_name="ENDL",oracledb.container.name="PDB19"}'
+        values: '190x500'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDL",oracledb.database.unique_name="ENDL",oracledb.container.name="PDB19"}'
+        values: '200x80 _x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP",oracledb.database.unique_name="GAP",oracledb.container.name="PDB19"}'
+        values: '190x40 _x8 190x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP",oracledb.database.unique_name="GAP",oracledb.container.name="PDB19"}'
+        values: '190x40 _x8 190x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP",oracledb.database.unique_name="GAP",oracledb.container.name="PDB19"}'
+        values: '200x40 _x8 200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19"}'
+        values: '190x40 _ 190x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19"}'
+        values: '190x40 _ 190x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19"}'
+        values: '200x40 _ 200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPC",oracledb.database.unique_name="GAPC",oracledb.container.name="PDB19"}'
+        values: '190x40 _ 190x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPC",oracledb.database.unique_name="GAPC",oracledb.container.name="PDB19"}'
+        values: '100x500'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPC",oracledb.database.unique_name="GAPC",oracledb.container.name="PDB19"}'
+        values: '200x500'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPH",oracledb.database.unique_name="GAPH",oracledb.container.name="PDB19"}'
+        values: '100x500'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPH",oracledb.database.unique_name="GAPH",oracledb.container.name="PDB19"}'
+        values: '190x40 _ 190x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPH",oracledb.database.unique_name="GAPH",oracledb.container.name="PDB19"}'
+        values: '200x500'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPL",oracledb.database.unique_name="GAPL",oracledb.container.name="PDB19"}'
+        values: '190x500'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPL",oracledb.database.unique_name="GAPL",oracledb.container.name="PDB19"}'
+        values: '190x500'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPL",oracledb.database.unique_name="GAPL",oracledb.container.name="PDB19"}'
+        values: '200x40 _ 200x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDC", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDC", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDC", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDH", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDH", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDH", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDL", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDL", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="ENDL", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 645s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 660s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 735s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1320s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1335s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAPC", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPC", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAPH", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPH", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="GAPL", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPL", severity="warning"}'
+            value: 1
+
+  - name: "datafiles override: a recorded ratio limit of 0.5 replaces 0.9, exactly 0.5 does not fire, 0.505 does, 0.6 fires where the default would not"
+    interval: 15s
+    input_series:
+      - series: 'obenhub.oracledb.datafiles_ratio.limit'
+        values: '0.5x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19"}'
+        values: '100x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19"}'
+        values: '101x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="CDB$ROOT"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="CDB$ROOT"}'
+        values: '7x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="CDB$ROOT"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB$SEED"}'
+        values: '3x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB$SEED"}'
+        values: '8x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB$SEED"}'
+        values: '200x400'
+      - series: 'oracledb.datafile.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB19"}'
+        values: '4x400'
+      - series: 'oracledb.datafile.highest_number{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB19"}'
+        values: '120x400'
+      - series: 'oracledb.datafile.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB19"}'
+        values: '200x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="OVER", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OVER", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="SIXTY", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleDatafilesNearLimit", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="SIXTY", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleDatafilesNearLimit", service.instance.id="AT", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples: []
+
+  - name: "tablespace offline: an OFFLINE count above 0 for 10 minutes fires, READ ONLY, a count of 0 and the datafile series alone do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RO",oracledb.database.unique_name="RO",oracledb.container.name="PDB19",oracledb.tablespace.status="READ ONLY"}'
+        values: '1x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '0x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '2x400'
+      - series: 'oracledb.datafile.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DFONLY",oracledb.database.unique_name="DFONLY",oracledb.container.name="PDB19"}'
+        values: '1x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 585s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 3000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="TWO", alertstate=~"pending|firing"}
+        eval_time: 600s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id=~"RO|ZERO|DFONLY", alertstate=~"pending|firing"}
+        eval_time: 3000s
+        exp_samples: []
+
+  - name: "tablespace offline: the root and a PDB are separate alerts, a READ ONLY row beside an OFFLINE one does not fire for another container, the back-online case ends the alert after the window"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="MULTI",oracledb.database.unique_name="MULTI",oracledb.container.name="CDB$ROOT",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="MULTI",oracledb.database.unique_name="MULTI",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="MULTI",oracledb.database.unique_name="MULTI",oracledb.container.name="PDB20",oracledb.tablespace.status="READ ONLY"}'
+        values: '1x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BACK",oracledb.database.unique_name="BACK",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x80'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BACK",oracledb.database.unique_name="BACK",oracledb.container.name="PDB19",oracledb.tablespace.status="READ ONLY"}'
+        values: '_x81 1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="MULTI", alertstate="firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MULTI", oracledb.container.name="CDB$ROOT", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MULTI", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="BACK", alertstate=~"pending|firing"}
+        eval_time: 1200s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BACK", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="BACK", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BACK", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="BACK", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+
+  - name: "tablespace offline: a series that ends leaves the rule after the 1 minute window, a gap of 2 minutes ends the alert and restarts the hold, one missed sample does not, a burst of one sample does not fire"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x80 _x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP",oracledb.database.unique_name="GAP",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x40 _x8 1x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x40 _ 1x400'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1 _x400'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1245s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 1260s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 645s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 660s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 735s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1320s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP", alertstate=~"pending|firing"}
+        eval_time: 1335s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 1000s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 1500s
+        exp_samples: []
+
+  - name: "tablespace offline: two series of one container that differ in a label the rule drops (a renamed database) give one alert, an OFFLINE 1 beside a 0 fires"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="A",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="B",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '0x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="A",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x200'
+      - series: 'oracledb.tablespace.not_online.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="B",oracledb.container.name="PDB19",oracledb.tablespace.status="OFFLINE"}'
+        values: '1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="PAIR1", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PAIR1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleTablespaceOffline", service.instance.id="PAIR2", alertstate=~"pending|firing"}
+        eval_time: 700s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleTablespaceOffline", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PAIR2", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1

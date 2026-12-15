@@ -921,3 +921,36 @@
     GROUP BY d.db_unique_name, c.component
   metrics:
     - {metric_name: oracledb.sga.resize.count, value_column: resizes, attribute_columns: ["oracledb.database.unique_name", "oracledb.sga.component"], value_type: int, data_type: gauge, unit: "{operation}", description: "Completed GROW and SHRINK operations of an SGA component that ended in the last hour (V$SGA_RESIZE_OPS), per component with memory, 0 when none"}
+
+# Tablespaces that are not ONLINE (ADR 0010 tier 3, group 5): one row per container and status from CDB_TABLESPACES, primary only (a mounted
+# standby cannot read the CDB_ views, ORA-01219, measured for group 2), every 15 s, read from the root. Sources: 19c Database Reference
+# DBA_TABLESPACES (STATUS: ONLINE, OFFLINE, READ ONLY) and DBA_TABLESPACE_USAGE_METRICS, fetched 2026-12-15 (obenhub-runs/t3g5/ref/); lab
+# trial of 2026-12-15 on CDB19 19.33 (m1a.log, m1c.log in obenhub-runs/t3g5).
+# Why not the stock oracledb.tablespace.status (ADR 0003: upstream first): measured, a tablespace that is OFFLINE (OFFLINE NORMAL) or READ ONLY
+# has NULL USED_SPACE and TABLESPACE_SIZE in CDB_TABLESPACE_USAGE_METRICS (m1a.log, m1c.log: 128 and 640 blocks while ONLINE, null when OFFLINE and
+# when READ ONLY), and the receiver (contrib v0.166.0 scraper.go) parses USED_SPACE before it records the state and skips the tablespace on
+# the parse error, so the stock metric has no series for exactly the states this signal is about. An upstream candidate: record the state
+# before the usage parse, or read the usage view with a null-safe join.
+# The tablespace name is not a label: a count per container and status keeps the series count at containers times two (ADR 0009); the runbook
+# has the query that names them. The seed is closed READ ONLY and CDB_ views list no row for it (p1-primary.log), a closed PDB has none either.
+# READ ONLY is a normal state of archive and transportable tablespaces: the series is there, no alert reads it. No row when every tablespace
+# is ONLINE (the lab outside the scenario). Cost as SYSDG on CDB19, 40 runs: 17.6 ms elapsed, 8.9 ms CPU, 3 buffer gets (p8-cost-ts-primary.log).
+# Interval: 15 s, the receiver sql_query/primary_account this file belongs to, against the 5 minute slow receiver that ADR 0010 names for tier 3
+# (architect decision after audit round 2, 2026-12-15). An OFFLINE tablespace is not hygiene but an outage for the objects in it: "Users trying
+# to access tables in an offline tablespace receive an error" (19c Concepts, Logical Storage Structures, obenhub-runs/t3g5/ref/
+# cncpt_logical_storage_structures.txt), so the signal is read at the interval of the other outage signals; a 5 minute read would add up to 5
+# minutes to a 10 minute hold. The cost is 17.6 ms and 3 buffer gets a read (above), and no row is returned while every tablespace is ONLINE.
+# PGA of the Collector's SYSDG sessions (pga-trend.log of obenhub-runs/t3g5, one sample a minute, 25 samples a session over the two trials): before the deploy the four aged sessions read 1.62, 2.10, 9.57 and 13.56 MB used (one sample); the four sessions started at the deploy (with this query and the group 4 one) read 2.02, 3.45, 1.54 and 3.01 MB used at the start and 2.02, 3.51, 1.54 and 3.26 MB 24 minutes later (one transient 4.82 MB in one session); not a like-for-like pair (aged against fresh sessions) and 24 minutes is short, so this shows no growth in the window, not that the query leaves the PGA unchanged; which session runs which file was not read.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      t.status AS "oracledb.tablespace.status",
+      COUNT(*) AS "tablespaces"
+    FROM cdb_tablespaces t
+    JOIN v$containers c ON c.con_id = t.con_id
+    CROSS JOIN v$database d
+    WHERE t.status <> 'ONLINE'
+    GROUP BY d.db_unique_name, c.name, t.status
+  metrics:
+    - {metric_name: oracledb.tablespace.not_online.count, value_column: tablespaces, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.tablespace.status"], value_type: int, data_type: gauge, unit: "{tablespace}", description: "Tablespaces per container whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY (attribute oracledb.tablespace.status); no series when every tablespace is ONLINE; primary only"}

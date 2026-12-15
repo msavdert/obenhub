@@ -34,6 +34,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleParallelDowngradedToSerial | `obenhub.oracledb.parallel_serial_downgrade.limit` |  | 5 | `{execution}` | above the limit |
 | OracleSchedulerJobRunningLong | `obenhub.oracledb.scheduler_job_run.limit` |  | 14400 | `s` | above the limit |
 | OracleGuaranteedRestorePointOld | `obenhub.oracledb.restore_point_age.limit` |  | 86400 | `s` | above the limit |
+| OracleDatafilesNearLimit | `obenhub.oracledb.datafiles_ratio.limit` |  | 0.9 | `1` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -831,6 +832,37 @@ The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE
 ```text
 max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.restore_point.guaranteed.oldest_age[1m]))
   > on() group_left() (obenhub.oracledb.restore_point_age.limit or on() vector(86400))
+```
+
+## OracleDatafilesNearLimit
+
+The larger of the instance's datafile count and its highest datafile number (V$DATAFILE, seed included) is above 90 % of DB_FILES (V$SYSTEM_PARAMETER), unless the lab sets obenhub.oracledb.datafiles_ratio.limit, for 10 minutes. At DB_FILES a new datafile fails with ORA-00059, and raising DB_FILES needs a restart of every instance (19c Database Reference). Check the count per container in the dashboard, drop unused tablespaces or plan the parameter change (set it the same on the standby).
+
+**warning**, for 10m
+
+```text
+(
+  (
+    sum by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.count[1m]))
+      > on(service.instance.id, obenhub.cluster.name)
+    max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.highest_number[1m]))
+  )
+  or
+  max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.highest_number[1m]))
+)
+  / on(service.instance.id, obenhub.cluster.name)
+max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.limit[1m]))
+  > on() group_left() (obenhub.oracledb.datafiles_ratio.limit or on() vector(0.9))
+```
+
+## OracleTablespaceOffline
+
+At least one tablespace of the container has STATUS OFFLINE in CDB_TABLESPACES (19c Database Reference) for 10 minutes: its objects cannot be used and the statements that touch them fail. List them with the query in the runbook, bring them back with ALTER TABLESPACE ... ONLINE (a file that needs media recovery first appears in V$RECOVER_FILE and in OracleDatafileNeedsRecovery), or drop them, or leave it if it was taken offline on purpose and is about to return. READ ONLY tablespaces are not alerted.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.tablespace.not_online.count{oracledb.tablespace.status="OFFLINE"}[1m])) > 0
 ```
 
 ## OracleInternalError
