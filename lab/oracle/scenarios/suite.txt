@@ -35,4 +35,5 @@ invalid-objects-unusable-index
 stale-statistics
 guaranteed-restore-point
 tablespace-offline
+sysaux-growth
 control

@@ -686,3 +686,83 @@
     - {metric_name: oracledb.table.stats_stale.count, value_column: stale, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables with stale optimizer statistics (CDB_TAB_STATISTICS STALE_STATS YES on the table, a partition or a subpartition, each table once) per container and owner, Oracle-maintained owners left out; no series for an owner with no stale and no unanalyzed table; collected every 5 minutes"}
     - {metric_name: oracledb.table.stats_missing.count, value_column: missing, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables with no optimizer statistics (CDB_TAB_STATISTICS LAST_ANALYZED NULL on the table row, global temporary tables included) per container and owner, Oracle-maintained owners left out; no series for an owner with no stale and no unanalyzed table; collected every 5 minutes"}
     - {metric_name: oracledb.table.stats_locked_stale.count, value_column: locked_stale, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{table}", description: "Tables whose statistics are stale (as oracledb.table.stats_stale.count) and locked (STATTYPE_LOCKED not null), which the automatic statistics job skips, per container and owner; collected every 5 minutes"}
+# SYSAUX occupants and the unified audit trail (ADR 0010 tier 3, group 6). SYSAUX full is already covered: the stock
+# receiver's oracledb.tablespace_size.usage and .limit (30 s, labels tablespace_name and oracle.db.pdb) include SYSAUX of
+# every container and OracleTablespaceUsageHigh compares them with the autoextend limit (rules.yml), so these two queries add
+# what the tablespace series cannot say: which occupant holds the space, and how big the audit trail is.
+# - Occupants: V$SYSAUX_OCCUPANTS "displays SYSAUX tablespace occupant information", SPACE_USAGE_KBYTES is the "current space
+#   usage of the occupant (in KB)" (19c Reference 9.94, ref/refrn_V_SYSAUX_OCCUPANTS.txt; the Administrator's Guide 13.12.1
+#   names it for monitoring). The view shows the current container only: from the root it has 32 rows with CON_ID 1, from PDB19 32
+#   rows with CON_ID 3 (q1-sysaux-occupants-root.log, q2.log). The CONTAINERS clause reads it across containers: "lets you query
+#   data in the specified table or view across all containers in a CDB" and returns "all rows ... in the CDB root and in all open
+#   PDBs, except PDBs that are open in RESTRICTED mode" (SQL Language Reference, SELECT, containers_clause,
+#   ref/sqlrf_SELECT_containers_clause.txt), so a container that is closed or restricted has no series. The same page says the
+#   view "must be in your own schema": CONTAINERS(sys.v_$sysaux_occupants) nevertheless returned the root and PDB19 for C##OBENHUB_DG
+#   AS SYSDG on CDB19 (q4.log) and for SYSDBA on CDB19B and CDB26, while CONTAINERS(v$sysaux_occupants) returned the root only
+#   (q3.log): the SYS.V_$ name is used on that measurement, a behaviour beyond the documented rule, not a documented one. ASSUMPTION:
+#   measured as SYSDG on CDB19 only (as SYSDBA on CDB19B and CDB26, p1e-packsql.log), not as SYSDG on CDB19B or CDB26. If a release
+#   enforces the rule the query fails (ORA-00942 or similar) and the receiver logs an error for it: oracledb.sysaux.occupant.usage then has
+#   no series, while the audit trail query and the stock tablespace series are unaffected. No new grant.
+#   Occupant names are not user text: components register them when they are installed (Administrator's Guide 13.12, "These components
+#   can use the SYSAUX tablespace, and their installation provides the means of establishing their occupancy", ref/admin_sysaux.txt),
+#   32 rows on CDB19 and CDB19B and 35 on CDB26 (q-occ-counts.log). The label oracledb.sysaux.occupant is therefore bounded by what is
+#   installed, not by a list fixed in the manual: series = occupants x open containers (ADR 0009 decision 1 allows a vendor vocabulary); every row is kept,
+#   zero-size occupants too, so a series never appears or vanishes with its size: 32 series per open container.
+#   The sum of the occupants is not the tablespace use: root 1235.7 MB against 1860 MB used, PDB19 551.3 against 692 MB (q10.log),
+#   the rest is segments no occupant claims (inferred; a user table in SYSAUX is one, the sysaux-growth scenario measures it).
+#   Licensing: SM/AWR and SM/ADVISOR are occupants of pack features, but this reads their size from the dictionary view of SYSAUX,
+#   not a Diagnostics or Tuning Pack view or DBMS_WORKLOAD_REPOSITORY (ADR 0010 decision 1: the Licensing Information manual names
+#   no V$SYSAUX_OCCUPANTS); the manual was read through that ADR's 2026-12-02 search, not again for this view (unverified for it).
+#   Cost as SYSDG on CDB19 (p1d-cost-primary.log, 40 runs): 81 ms elapsed, 77.3 ms CPU, 71935 buffer gets, 0.5 disk reads, two containers.
+#   Primary only: on the mounted standby the view fails (ORA-13525 and ORA-01219 as SYSDG and as SYSDBA, q8-standby-sysdg.log,
+#   q8-standby-sysdba.log) and CONTAINERS and CDB_SEGMENTS fail with ORA-01219 (q7-standby.log); a physical standby holds the same
+#   blocks as the primary once applied (Data Guard Concepts), so the primary's reading stands for it (inferred, not read on the standby).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      o.occupant_name AS "oracledb.sysaux.occupant",
+      o.space_usage_kbytes * 1024 AS "used"
+    FROM containers(sys.v_$sysaux_occupants) o
+    JOIN v$containers c ON c.con_id = o.con_id
+    CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.sysaux.occupant.usage, value_column: used, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.sysaux.occupant"], value_type: int, data_type: gauge, unit: By, description: "Space used by one SYSAUX occupant (V$SYSAUX_OCCUPANTS SPACE_USAGE_KBYTES, bytes) per open container, every occupant registered by the installed components (32 on the lab's 19c, 35 on 26ai), none left out; collected every 5 minutes"}
+# - Audit trail: the unified audit trail is the table AUDSYS.AUD$UNIFIED, "stored in the SYSAUX tablespace by default", movable with
+#   DBMS_AUDIT_MGMT.SET_AUDIT_TRAIL_LOCATION (Security Guide, ref/dbseg_audsys.txt lines 35 and 73), so the size is every segment
+#   of the owner AUDSYS wherever it lives (CDB_SEGMENTS, "DBA_SEGMENTS describes the storage allocated for all segments in the database",
+#   ref/refrn_DBA_SEGMENTS.txt), the table partitions and the LOB segments. In the root this equals the AUDSYS occupant (143785984 B in
+#   CDB_SEGMENTS against 140416 KB in V$SYSAUX_OCCUPANTS, q4.log, q1-sysaux-occupants-root.log). One row per open container (the seed, closed or mounted containers and PDBs open in RESTRICTED mode left out: CONTAINERS()-based CDB_ views skip a restricted PDB, SQL Language Reference, containers_clause, so without V$CONTAINERS.RESTRICTED = 'NO' (column present on CDB19, r4-restricted.log) its row would be a false 0, not run with a restricted PDB),
+#   0 for a container with no AUDSYS segment: the query starts from V$CONTAINERS and left-joins the sums, so a container without one still has a series.
+#   The lab is in mixed mode (V$OPTION 'Unified Auditing' FALSE, audit_trail DB, SYS.AUD$ empty, q5.log) and still has 47130 unified
+#   records in the root (which policy writes them was not examined); traditional SYS.AUD$ and FGA_LOG$ are not read: not part of the
+#   unified trail, not measured. The oldest record time (MIN(EVENT_TIMESTAMP) of UNIFIED_AUDIT_TRAIL) is left out on purpose: its
+#   plan is a TABLE ACCESS FULL of AUD$UNIFIED under the view (q9.log), 4564 buffer gets and 87.8 ms at 47130 rows (p1d-cost-primary.log),
+#   so its cost grows with the very thing monitored and the 5 minute tier would scan a large trail twelve times an hour; the size
+#   and its daily growth say the same thing. No audit policy is created or changed (ADR 0010 decision 4).
+#   Cost as SYSDG on CDB19 (e1-cost.log, 160 runs of the query as written): 132.8 ms elapsed, 116 ms CPU, 37968 buffer gets (the inner-join version it replaced cost 69.1 ms and 19195 gets, p1d-cost-primary.log; the outer join doubles the reads of CDB_SEGMENTS, a MATERIALIZE variant kept the gets but read 257 blocks from disk a run, AUD3 in e1-cost.log, 188.7 ms elapsed but 66.9 ms CPU); it scales with the segments
+#   of the whole CDB (CDB_SEGMENTS), as the other CDB_ queries of this file do.
+#   The PGA, panel and trial figures below and in the runbook were taken with the first form of the audit trail query (inner join, before the
+#   LEFT JOIN, the RESTRICTED filter and the E1 cost change); only the occupant query and the audit trail's size column are unchanged by it.
+#   PGA of the Collector's slow-receiver session (pga-trend.log, one sample a minute): before this deploy the session on main's
+#   configuration plus group 5's (sid 178 serial 11342) read 3.45 MB used, 4.57 allocated, 8.2 max (pga-before.log); the session
+#   started by the deploy (sid 145 serial 63925, with these two queries) read 4.84 MB used, 6.13 allocated, 11.07 max, with the used
+#   and allocated figures flat for 9 samples (8 minutes, a trial inside) and max 11.2 MB from the sixth. Not a like-for-like pair
+#   (an aged session against a fresh one with more queries): the slow session holds about 1.4 MB more used, no growth was seen in 8 minutes.
+#   Both queries ran as SYSDBA on CDB19, CDB19B and CDB26 (p1e-packsql.log: ok on all three); as SYSDG only on CDB19.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(s.bytes, 0) AS "size"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT con_id, SUM(bytes) AS bytes
+      FROM cdb_segments
+      WHERE owner = 'AUDSYS'
+      GROUP BY con_id
+    ) s ON s.con_id = c.con_id
+    WHERE c.open_mode IN ('READ WRITE', 'READ ONLY') AND c.restricted = 'NO' AND c.name <> 'PDB$SEED'
+  metrics:
+    - {metric_name: oracledb.audit_trail.size, value_column: size, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "Size of all segments owned by AUDSYS (the unified audit trail, CDB_SEGMENTS, bytes) per open container; collected every 5 minutes"}

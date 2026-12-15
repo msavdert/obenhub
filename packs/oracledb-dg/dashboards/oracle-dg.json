@@ -3519,6 +3519,276 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 70,
+      "title": "SYSAUX space per occupant, the 10 largest series",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 268,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "topk(10, max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.sysaux.occupant) (last_over_time(oracledb.sysaux.occupant.usage[10m])))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} {{oracledb.sysaux.occupant}}"
+        }
+      ],
+      "description": "V$SYSAUX_OCCUPANTS SPACE_USAGE_KBYTES in bytes, read across the open containers of the primary every 5 minutes (CONTAINERS clause); the occupants are registered by the installed components (32 on the lab's 19c, 35 on 26ai), and every one has a series, so this shows the 10 largest of them over all containers. SM/AWR and SM/ADVISOR are occupants of licensed pack features: only their size is read, from V$SYSAUX_OCCUPANTS, no pack view. The standby is not read (its view fails while the database is mounted).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 71,
+      "title": "SYSAUX use per container, and the part no occupant claims",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 268,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (label_replace(max by (obenhub.cluster.name, service.instance.id, oracle.db.pdb) (oracledb.tablespace_size.usage{tablespace_name=\"SYSAUX\"}), \"oracledb.container.name\", \"$1\", \"oracle.db.pdb\", \"(.*)\"))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} used"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (label_replace(max by (obenhub.cluster.name, service.instance.id, oracle.db.pdb) (oracledb.tablespace_size.usage{tablespace_name=\"SYSAUX\"}), \"oracledb.container.name\", \"$1\", \"oracle.db.pdb\", \"(.*)\")) - on(obenhub.cluster.name, service.instance.id, oracledb.container.name) sum by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.sysaux.occupant.usage[10m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} not held by an occupant"
+        }
+      ],
+      "description": "Used: oracledb.tablespace_size.usage of SYSAUX from the stock receiver (30 seconds); the alert on it being full is OracleTablespaceUsageHigh. Not held by an occupant: that use minus the sum of oracledb.sysaux.occupant.usage (5 minutes), the segments V$SYSAUX_OCCUPANTS does not attribute (on the lab 624 MB in the root and 140 MB in PDB19 when measured, obenhub-runs/t3g6/q10.log). A user table created in SYSAUX raises this line and the used line and no occupant.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 72,
+      "title": "Unified audit trail size, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 276,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.audit_trail.size[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}}"
+        }
+      ],
+      "description": "All segments owned by AUDSYS (the table AUD$UNIFIED and its LOBs, CDB_SEGMENTS), bytes, per open container, every 5 minutes. The trail lives in SYSAUX unless DBMS_AUDIT_MGMT.SET_AUDIT_TRAIL_LOCATION moved it. Traditional SYS.AUD$ is not read. No audit policy is created or changed by the pack and no alert reads this size: the manual gives no threshold, SYSAUX full is covered by OracleTablespaceUsageHigh.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 73,
+      "title": "SYSAUX and audit trail growth over 24 hours, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 276,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (delta(label_replace(max by (obenhub.cluster.name, service.instance.id, oracle.db.pdb) (oracledb.tablespace_size.usage{tablespace_name=\"SYSAUX\"}), \"oracledb.container.name\", \"$1\", \"oracle.db.pdb\", \"(.*)\")[1d:5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} SYSAUX"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (delta(oracledb.audit_trail.size[1d]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} audit trail"
+        }
+      ],
+      "description": "The daily record of segment growth without DBA_HIST_SEG_STAT (Diagnostics Pack): the change of the series over the last 24 hours, read at each point, from the series the lab keeps (7 days). It needs 24 hours of data to be complete and shows the growth of the whole tablespace and of the trail, not of one segment: a per-segment series would have no bound (ADR 0009). Negative when space was released.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 74,
+      "title": "SYSAUX occupants that grew most over 24 hours",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 284,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "topk(5, max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.sysaux.occupant) (delta(oracledb.sysaux.occupant.usage[1d])))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} {{oracledb.sysaux.occupant}}"
+        }
+      ],
+      "description": "The 5 largest changes over the last 24 hours of oracledb.sysaux.occupant.usage (every occupant of every open container, 5 minute samples). It needs 24 hours of data to be complete.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }
