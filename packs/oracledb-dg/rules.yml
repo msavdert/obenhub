@@ -35,6 +35,7 @@
 # unit obenhub.oracledb.parallel_serial_downgrade.limit {execution}
 # unit obenhub.oracledb.scheduler_job_run.limit s
 # unit obenhub.oracledb.restore_point_age.limit s
+# unit obenhub.oracledb.datafiles_ratio.limit 1
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -1969,3 +1970,63 @@ groups:
           summary: 'A guaranteed restore point in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
           description: "The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES, 19c Database Reference) is older than 86400 seconds unless the lab sets obenhub.oracledb.restore_point_age.limit, for 10 minutes. It keeps the flashback logs needed to flash back to it, and Oracle does not delete or reuse those under space pressure (19c Backup and Recovery User's Guide), so the recovery area use grows with every changed block until the restore point is dropped; a full area stops archiving (OracleArchiverStuck, OracleRecoveryAreaFull). Drop it with DROP RESTORE POINT when the upgrade or test it protects is done, or keep it on purpose and raise the limit. CDB means a restore point of the whole CDB. The runbook has the query that lists them and the space held."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleguaranteedrestorepointold
+
+      # Datafiles against db_files (ADR 0010 tier 3, group 5). oracledb.datafile.count (V$DATAFILE per container, summed
+      # over the containers: DB_FILES is one instance parameter), oracledb.datafile.highest_number and oracledb.datafile.limit
+      # (DB_FILES) come from queries.yaml on both databases (15 s; the query header has the sources and the lab figures).
+      # "DB_FILES specifies the maximum number of database files that can be opened for this database" and its minimum is
+      # "the largest among the absolute file numbers of the datafiles" (19c Database Reference), so the measure is the larger
+      # of the instance's file count and its highest file number; ORA-00059 "maximum number of DB_FILES exceeded" is the
+      # failure of the file that does not fit (error help), and the cure is a larger DB_FILES and a restart (the page: "you
+      # must shut down and restart all instances"), so the warning has to come while there is room to plan one. Ratio 0.9 is a
+      # project choice (assumption: no Oracle figure; with the default 200 it leaves 20 files), overridable through
+      # obenhub.oracledb.datafiles_ratio.limit. Severity warning: nothing is lost until the next ADD DATAFILE, CREATE
+      # TABLESPACE or PDB fails; no critical tier. The hold is 10 minutes and last_over_time[1m] covers three missed 15 second
+      # samples; the count only moves when someone adds or drops a file, so the hold is a guard against a flapping read. Read on
+      # the standby as well (the same files, STANDBY_FILE_MANAGEMENT AUTO creates the primary's additions there). Unit test only:
+      # DB_FILES is static (a restart), the lab has 11 files of 200 and no limit override is recorded, because a ratio
+      # near the lab's 0.06 would hold the alert pending in every other scenario; the scenario tablespace-offline asserts
+      # the series and the ratio, not the alert. A PDB-level DB_FILES (the page lists the parameter as modifiable in a PDB) is not read.
+      - alert: OracleDatafilesNearLimit
+        expr: |
+          (
+            (
+              sum by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.count[1m]))
+                > on(service.instance.id, obenhub.cluster.name)
+              max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.highest_number[1m]))
+            )
+            or
+            max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.highest_number[1m]))
+          )
+            / on(service.instance.id, obenhub.cluster.name)
+          max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.datafile.limit[1m]))
+            > on() group_left() (obenhub.oracledb.datafiles_ratio.limit or on() vector(0.9))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses {{ $value | humanizePercentage }} of DB_FILES'
+          description: "The larger of the instance's datafile count and its highest datafile number (V$DATAFILE, seed included) is above 90 % of DB_FILES (V$SYSTEM_PARAMETER), unless the lab sets obenhub.oracledb.datafiles_ratio.limit, for 10 minutes. At DB_FILES a new datafile fails with ORA-00059, and raising DB_FILES needs a restart of every instance (19c Database Reference). Check the count per container in the dashboard, drop unused tablespaces or plan the parameter change (set it the same on the standby)."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafilesnearlimit
+
+      # Tablespaces that are not ONLINE (ADR 0010 tier 3, group 5). oracledb.tablespace.not_online.count (queries-primary.yaml, primary only,
+      # every 15 s) is the number of tablespaces per container whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY (19c Database Reference,
+      # DBA_TABLESPACES), attribute oracledb.tablespace.status. It is a custom query because the stock oracledb.tablespace.status cannot
+      # report them: measured 2026-12-15, an OFFLINE or READ ONLY tablespace has null usage columns and the receiver skips it (query header).
+      # Only OFFLINE alerts. An OFFLINE tablespace makes every object in it unusable until it is brought back, which is the point; but a DBA
+      # takes one offline on purpose for maintenance or a transport, so the hold is 10 minutes (assumption, not tuned) and the severity
+      # warning. READ ONLY is a normal state of archive and transportable tablespaces and is a dashboard panel only. The alert is per
+      # container, not per tablespace: the name is not a label (ADR 0009); the runbook has the query that lists them. A mounted standby
+      # cannot read CDB_ views (ORA-01219, measured for group 2), so a tablespace taken offline on the primary is seen on the primary
+      # only; its file is RECOVER on the standby (measured 2026-12-15, m1b-standby.log) and oracledb.datafile.not_online.count shows
+      # that on the standby. Scenario: tablespace-offline (lab/oracle; suite mode asserts the series and the rule pending, TS5_FIRE=1
+      # waits for it to fire).
+      - alert: OracleTablespaceOffline
+        expr: max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.tablespace.not_online.count{oracledb.tablespace.status="OFFLINE"}[1m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A tablespace of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is OFFLINE'
+          description: "At least one tablespace of the container has STATUS OFFLINE in CDB_TABLESPACES (19c Database Reference) for 10 minutes: its objects cannot be used and the statements that touch them fail. List them with the query in the runbook, bring them back with ALTER TABLESPACE ... ONLINE (a file that needs media recovery first appears in V$RECOVER_FILE and in OracleDatafileNeedsRecovery), or drop them, or leave it if it was taken offline on purpose and is about to return. READ ONLY tablespaces are not alerted."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceoffline

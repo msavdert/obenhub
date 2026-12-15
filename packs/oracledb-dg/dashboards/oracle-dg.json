@@ -3297,6 +3297,228 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 59,
+      "title": "Datafiles against DB_FILES, per instance",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 252,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.datafile.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} files"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.datafile.highest_number[1m]))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} highest file number"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.datafile.limit[1m]))",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} DB_FILES"
+        }
+      ],
+      "description": "V$DATAFILE read every 15 seconds on both databases of the pair (seed's files included, tempfiles not): the instance's datafile count, its highest absolute file number and DB_FILES (V$SYSTEM_PARAMETER). DB_FILES bounds both (its minimum is the largest file number, 19c Database Reference); at the limit a new datafile fails with ORA-00059 and raising it needs a restart. OracleDatafilesNearLimit fires when the larger of the first two is above 90 percent of DB_FILES for 10 minutes. The lab has 11 files of 200.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 60,
+      "title": "Datafiles per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 252,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.datafile.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Datafiles per container (V$DATAFILE, every 15 seconds, both databases); PDB$SEED is the seed PDB. The scenario tablespace-offline adds one file to PDB19 for a few minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 61,
+      "title": "Tablespaces not ONLINE, per container and status",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 260,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.tablespace.status) (last_over_time(oracledb.tablespace.not_online.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.tablespace.status}}"
+        }
+      ],
+      "description": "Tablespaces whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY, per container (queries-primary.yaml, every 15 seconds, primary only: the mounted standby cannot read the CDB_ views), no series when every tablespace is ONLINE, so the panel is empty on a healthy lab. OracleTablespaceOffline fires for OFFLINE after 10 minutes; READ ONLY is not alerted. The stock oracledb.tablespace.status cannot be used: it has no series for an offline or read only tablespace (their usage columns are null). Data only during the scenario tablespace-offline.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 62,
+      "title": "Datafiles not ONLINE or SYSTEM, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 260,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.datafile.not_online.count[1m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Datafiles whose V$DATAFILE.STATUS is OFFLINE, RECOVER or SYSOFF (every 15 seconds, both databases): the primary's and the standby's own view of a file taken offline. RECOVER is also alerted by OracleDatafileNeedsRecovery (primary only); there is no alert on this count.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }
