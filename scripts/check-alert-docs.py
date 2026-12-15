@@ -50,10 +50,17 @@ def headings(path):
 # group 7: top SQL and statements with several plans, a log event and an inventory; an alert on
 # several plans would be permanently on wherever adaptive cursor sharing is in use) and sections that
 # explain a signal whose alert no scenario can wait for (ADR 0010 tier 3 group 3: OracleStaleStatistics
-# holds 26 hours, so its runbook_url is the reference page). pack -> headings.
+# holds 26 hours, so its runbook_url is the reference page; ADR 0010 tier 3 group 6: SYSAUX and audit
+# trail size, no alert because OracleTablespaceUsageHigh covers SYSAUX full and no threshold is cited). pack -> headings.
 # Their "Seen in the lab" bullets are checked like an alert's, except that the scenario must exist and
 # must expect no alert.
-DIAGNOSTIC_SECTIONS = {"oracledb-dg": ["Top SQL and statements with several plans", "Stale optimizer statistics"]}
+DIAGNOSTIC_SECTIONS = {
+    "oracledb-dg": [
+        "Top SQL and statements with several plans",
+        "Stale optimizer statistics",
+        "SYSAUX and audit trail size",
+    ]
+}
 
 SEEN = re.compile(r"^- ([\w-]+): (.*?)(?: \(|$)")
 
