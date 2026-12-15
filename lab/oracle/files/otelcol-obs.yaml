@@ -19,8 +19,10 @@
 #                       0010 tier 2; Scheduler jobs failed, broken or running
 #                       long from the CDB_SCHEDULER_ views, invalid objects
 #                       and unusable indexes and tables with stale or no
-#                       optimizer statistics from the CDB_ views, tier 3),
-#                       primary only
+#                       optimizer statistics from the CDB_ views, tier 3;
+#                       SYSAUX occupants and the unified audit trail size,
+#                       group 6; idle application sessions from V$SESSION and
+#                       CDB_USERS, group 8), primary only
 #   oracledb/primary_topquery
 #                       the db.server.top_query event of the primary (top
 #                       statements by elapsed-time delta, with their plan hash

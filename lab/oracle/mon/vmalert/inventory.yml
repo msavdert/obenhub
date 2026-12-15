@@ -92,3 +92,10 @@ groups:
       # restore point of its own, so nothing else crosses it.
       - record: obenhub.oracledb.restore_point_age.limit
         expr: vector(120)
+      # Idle sessions (ADR 0010 tier 3 group 8): 60 s, so the scenario idle-session sees OracleSessionIdleLong
+      # pending at the first 5 minute sample taken after its session has been idle for 60 s (a sample taken sooner
+      # reads less and the next one is 5 minutes later) and, with IDLE8_FIRE=1, firing after the 10 minute hold;
+      # the production default is a day. The lab's own sessions are Oracle-maintained or the project's and are not
+      # counted, so nothing else crosses it.
+      - record: obenhub.oracledb.session_idle.limit
+        expr: vector(60)

@@ -1,0 +1,272 @@
+# OracleSessionIdleLong (ADR 0010 tier 3, group 8). The gauge is read every 5 minutes (queries-slow.yaml), so the
+# input series have a 5m interval; the rule is evaluated every 15 s here so that its 10 minute hold is pinned to the
+# second (for 9m45s and 10m15s both fail). The rule: the longest idle time of a container above the limit
+# (obenhub.oracledb.session_idle.limit or 86400 s) for 10 minutes, window last_over_time[10m]. The shapes are my own,
+# not replays of a run: the idle time rises 300 s a step, as the real series does, unless a case says otherwise.
+# Pinned: the threshold edge (86400 exactly does not fire, 86401 does), the hold (first sample above the limit at
+# 20 minutes: pending at 29m45s, firing at 30m), the window (a series that ends is still firing 9m45s after its
+# last sample and gone at 10m; one missed 5 minute sample keeps the alert, two end it and the hold starts again), the
+# drop from 3.5 times the limit to 0 ends the alert at the first 0 sample (the window is last_over_time, not avg or max), the
+# cases that must NOT fire (an age below the limit, a burst of one sample followed by 0, the count alone, a 0 series),
+# one container does not hide another, and the overridden limit (a recorded limit of 7200 s replaces the default,
+# the lab value 60 s fires a session idle for 2 minutes).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "idle session: above 86400 s for 10 minutes fires info, exactly 86400 s, an age below, a burst of one sample, a 0 series and the count series alone do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '85500+300x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19"}'
+        values: '86400x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GT",oracledb.database.unique_name="GT",oracledb.container.name="PDB19"}'
+        values: '86401x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="YOUNG",oracledb.database.unique_name="YOUNG",oracledb.container.name="PDB19"}'
+        values: '3600+300x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.container.name="PDB19"}'
+        values: '90000 0x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.container.name="PDB19"}'
+        values: '0x30'
+      - series: 'oracledb.session.idle.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONLYCOUNT",oracledb.database.unique_name="ONLYCOUNT",oracledb.container.name="PDB19"}'
+        values: '3x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="CDB19", alertstate=~"pending|firing"}
+        eval_time: 90m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="EQ", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 9m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="YOUNG", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="ONLYCOUNT", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "idle session: a series that ends leaves the rule after the 10 minute window, one missed 5 minute sample keeps the alert, two end it and restart the hold"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19"}'
+        values: '90000x18 _x40'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19"}'
+        values: '90000x6 _ 90000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP2",oracledb.database.unique_name="GAP2",oracledb.container.name="PDB19"}'
+        values: '90000x6 _ _ 90000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DROP",oracledb.database.unique_name="DROP",oracledb.container.name="PDB19"}'
+        values: '300000x5 0x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 99m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="DROP", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DROP", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="DROP", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DROP", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="DROP", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="DROP", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "idle session: one alert per container, the root and a PDB are separate, a young container does not fire with an old one beside it, the larger of two series of one container counts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="CDB$ROOT"}'
+        values: '90000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB19"}'
+        values: '90000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB20"}'
+        values: '600x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="A",oracledb.container.name="PDB19"}'
+        values: '90000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR1",oracledb.database.unique_name="B",oracledb.container.name="PDB19"}'
+        values: '100x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="A",oracledb.container.name="PDB19"}'
+        values: '50000x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PAIR2",oracledb.database.unique_name="B",oracledb.container.name="PDB19"}'
+        values: '40000x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="TWO", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="CDB$ROOT", severity="info"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="PAIR1", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PAIR1", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="PAIR2", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: "idle session override: a recorded limit of 7200 s replaces the default, 7200 s exactly does not fire, 7201 s does, an age of 3 hours fires where the default would not"
+    interval: 5m
+    input_series:
+      - series: 'obenhub.oracledb.session_idle.limit'
+        values: '7200x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19"}'
+        values: '7201x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19"}'
+        values: '7200x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="THREEH",oracledb.database.unique_name="THREEH",oracledb.container.name="PDB19"}'
+        values: '10800x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="UNDER",oracledb.database.unique_name="UNDER",oracledb.container.name="PDB19"}'
+        values: '7000x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="OVER", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OVER", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="THREEH", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="THREEH", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id=~"AT|UNDER", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: "idle session lab value: the lab records 60 s, an age of 61 s fires after the hold, 60 s and 59 s do not"
+    interval: 5m
+    input_series:
+      - series: 'obenhub.oracledb.session_idle.limit'
+        values: '60x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABOVER",oracledb.database.unique_name="LABOVER",oracledb.container.name="PDB19"}'
+        values: '61x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABAT",oracledb.database.unique_name="LABAT",oracledb.container.name="PDB19"}'
+        values: '60x30'
+      - series: 'oracledb.session.idle.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LABUNDER",oracledb.database.unique_name="LABUNDER",oracledb.container.name="PDB19"}'
+        values: '59x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="LABOVER", alertstate=~"pending|firing"}
+        eval_time: 9m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="LABOVER", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id="LABOVER", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSessionIdleLong", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="LABOVER", oracledb.container.name="PDB19", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleSessionIdleLong", service.instance.id=~"LABAT|LABUNDER", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

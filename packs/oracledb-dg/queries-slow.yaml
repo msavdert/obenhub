@@ -766,3 +766,89 @@
     WHERE c.open_mode IN ('READ WRITE', 'READ ONLY') AND c.restricted = 'NO' AND c.name <> 'PDB$SEED'
   metrics:
     - {metric_name: oracledb.audit_trail.size, value_column: size, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: By, description: "Size of all segments owned by AUDSYS (the unified audit trail, CDB_SEGMENTS, bytes) per open container; collected every 5 minutes"}
+# Idle user sessions (ADR 0010 tier 3, group 8: sessions idle for more than a day). Per open container
+# the number of idle application sessions and the longest idle time. An idle session holds a server
+# process and its PGA, and its open transaction if it has one (undo and row locks; that case is
+# OracleLongTransaction's, this signal counts the session whether or not it holds one); a
+# connection pool or a forgotten client that leaks sessions shows up here days before
+# OracleResourceLimitSaturation (sessions, processes) does.
+# Sources (19c Database Reference, V$SESSION, ref/refrn_V_SESSION.txt of obenhub-runs/t3g8):
+# - STATUS INACTIVE is a session "which is inactive and either has no configured limits or has not
+#   yet exceeded the configured limits"; SNIPED is "an inactive session that has exceeded some
+#   configured limits (for example, resource limits specified for the resource manager consumer
+#   group or idle_time specified in the user's profile). Such sessions will not be allowed to
+#   become active again" (CREATE PROFILE: the session ends when its client next makes a call). A sniped session
+#   is still a process until then, so both count. SNIPED is not measured: the lab has no IDLE_TIME
+#   profile on an application user (p1-primary.log) and phase 1 changes nothing; unverified that
+#   LAST_CALL_ET keeps counting for it.
+# - LAST_CALL_ET: "If the session STATUS is currently INACTIVE, then the value represents the elapsed
+#   time (in seconds) since the session has become inactive." That is the idle time (the group 7 query
+#   of queries-primary.yaml reads the ACTIVE half of the same column).
+# Which sessions are left out (read in the lab, p1-primary.log, p3-primary.log):
+# - TYPE BACKGROUND, by TYPE = 'USER'.
+# - Oracle-maintained users, by the join to CDB_USERS with ORACLE_MAINTAINED = 'N': SYS (the Data
+#   Guard observer's dgmgrl session, a DBA's sqlplus), SYSTEM and SYSDG (the Collector's login and the
+#   Data Guard tools) are 'Y'. The username PUBLIC of the log transport sessions has no row in CDB_USERS
+#   (p3-primary.log), so the join leaves it out too. A DBA's own SYS session idle for a week is therefore
+#   not counted: the price of the rule, chosen because the Data Guard sessions of SYS and PUBLIC are
+#   idle by design; stated in the runbook.
+# - The project's own users by name in the WHERE clause (C##OBENHUB_ and OBENHUB_, the rule of
+#   oracledb.application_user.open above), never a label: the Collector's C##OBENHUB_MON sessions are
+#   INACTIVE between scrapes.
+# - RMAN and Data Pump sessions by the predicate of oracledb.transaction.oldest_age in queries-primary.yaml.
+# - What the ORACLE_MAINTAINED = 'N' rule hides: every session of an Oracle-maintained user, SYS and SYSTEM included, so a
+#   DBA's forgotten sqlplus as SYS or SYSTEM is not counted, and neither is a session of any other account Oracle marks as
+#   maintained; whether application-tier accounts shipped with Oracle products (ORDS, APEX public users) carry the flag was
+#   not read and is unverified.
+# - Not excluded and not measured: parallel execution server sessions (the lab ran no parallel statement while the query was
+#   read; whether a slave of an application user is TYPE USER and ever INACTIVE for long is unverified).
+# The standby is not read, on purpose, and the measurement says why: its V$SESSION lists TYPE USER
+# sessions with LAST_CALL_ET 65412 s (18 hours, growing) that are the primary's log transport sessions
+# (2 INACTIVE, USERNAME PUBLIC) and the recovery slaves PR00 to PR04 (ACTIVE, no username)
+# (p2-standby.log), which a standby read would report as idle for more than a day; and CDB_USERS fails on a
+# mounted standby (ORA-01219, same log). The slow receiver reads the primary only. What it misses:
+# an idle application session on a read-only open standby (Active Data Guard; the lab's standby is mounted).
+# Metric names: oracledb.session.idle.* are project names under the receiver's namespace (ADR 0006); the
+# receiver's list has only oracledb.sessions.usage and .limit (upstream-receiver-metrics.txt), and
+# oracledb.session.count above is by client and has neither status nor idle time.
+# Cardinality: one row per open container (0 and 0 when none qualifies, as oracledb.call.oldest_active_age),
+# so a count of 0 is a measured zero; no username, program or machine label (ADR 0009).
+# Cost (CDB19 primary as SYSDG, 40 runs each, p4-cost-final.log, p4-cost-final-populated.log): 9.5 ms elapsed,
+# 8.3 ms CPU and 0 buffer gets as written; with the join made to find 5 sessions (ORACLE_MAINTAINED 'Y' in a test copy)
+# 14.6 ms, 10.5 ms CPU, 2 gets (only 0 and 5 qualifying sessions were measured: how the cost grows with hundreds or thousands of
+# idle sessions is not measured). The same query with the CDB_USERS read forced into a MATERIALIZE subquery (the #313 form)
+# cost 107.5 ms, 858 gets and 254 temp reads (p4-cost-primary.log), so the join is written inline; a bare V$SESSION group
+# 0.8 ms. PGA of a fresh SYSDG session over 40 runs of this form: 1.51 MB used before, 2.02 MB after the first run and
+# after the 10th and the 40th (p4-pga-variants.log): flat after the first run. The Collector slow session's PGA before and after
+# the deploy (pga-trend.log of obenhub-runs/t3g8, one sample a minute for the four SYSDG sessions): before, on main's configuration, with the Collector's sessions 10 minutes old: 1.47, 1.94, 2.82 and 3.45 MB used; after the deploy (new sessions, 32 samples over 32 minutes, both trials inside): 1.47, 1.94, 2.82 to 3.13 and 3.70 MB used, flat to one step of 0.31 MB in one session. Which of them is the slow receiver's session was not identified (cursor text is truncated in V$OPEN_CURSOR); not like-for-like (aged against fresh) and 32 minutes is short.
+# The query also parses and returns one row per open container on CDB19B (19c) and CDB26 as SYSDBA (p5-other-sids.log);
+# scripts/test-pack-sql-oracle.py runs it on all three: ok on each (p6-packsql.log; its one mismatch is query 4 on CDB26, on main already).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      NVL(t.sessions, 0) AS "sessions",
+      NVL(t.oldest_idle, 0) AS "oldest_idle"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    LEFT JOIN (
+      SELECT s.con_id, COUNT(*) AS sessions, MAX(s.last_call_et) AS oldest_idle
+      FROM v$session s
+      JOIN cdb_users u ON u.con_id = s.con_id AND u.username = s.username AND u.oracle_maintained = 'N'
+      WHERE s.type = 'USER'
+        AND s.status IN ('INACTIVE', 'SNIPED')
+        AND s.username NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+        AND s.username NOT LIKE 'OBENHUB\_%' ESCAPE '\'
+        AND NOT (
+          LOWER(NVL(s.program, ' ')) LIKE 'rman@%'
+          OR LOWER(NVL(s.program, ' ')) LIKE 'ude@%'
+          OR LOWER(NVL(s.program, ' ')) LIKE 'udi@%'
+          OR REGEXP_LIKE(NVL(s.program, ' '), '\((DM|DW)[0-9][0-9]\)$')
+          OR NVL(s.module, ' ') LIKE 'Data Pump %'
+        )
+      GROUP BY s.con_id
+    ) t ON t.con_id = c.con_id
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%'
+  metrics:
+    - {metric_name: oracledb.session.idle.count, value_column: sessions, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{session}", description: "Idle application sessions (V$SESSION TYPE USER, STATUS INACTIVE or SNIPED) per open container; Oracle-maintained users, the project's own users, RMAN and Data Pump are left out. 0 when none"}
+    - {metric_name: oracledb.session.idle.oldest_age, value_column: oldest_idle, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Longest idle time (V$SESSION.LAST_CALL_ET of an INACTIVE or SNIPED session: seconds since it became inactive) among the idle application sessions of the container; 0 when none"}
