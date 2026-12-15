@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.0](https://github.com/msavdert/obenhub/compare/v0.28.0...v0.29.0) (2026-12-15)
+
+
+### Features
+
+* **oracle:** alert on old guaranteed restore points ([#329](https://github.com/msavdert/obenhub/issues/329)) ([2a2f68a](https://github.com/msavdert/obenhub/commit/2a2f68a1681eb374123fc12525403cf278e0358d))
+
+
+### Documentation
+
+* **homelab:** observation record of week 2026-W50 ([#327](https://github.com/msavdert/obenhub/issues/327)) ([323fbf0](https://github.com/msavdert/obenhub/commit/323fbf051fbda141bbc99305b904f62762368bda))
+* **oracle:** evidence of full suite 2a2f68a ([#330](https://github.com/msavdert/obenhub/issues/330)) ([4f51d91](https://github.com/msavdert/obenhub/commit/4f51d9125ba0fb8ea43882801f56e31ddcae0b85))
+
 ## [0.28.0](https://github.com/msavdert/obenhub/compare/v0.27.0...v0.28.0) (2026-12-14)
 
 
