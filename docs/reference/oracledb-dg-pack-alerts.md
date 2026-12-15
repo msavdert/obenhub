@@ -35,6 +35,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleSchedulerJobRunningLong | `obenhub.oracledb.scheduler_job_run.limit` |  | 14400 | `s` | above the limit |
 | OracleGuaranteedRestorePointOld | `obenhub.oracledb.restore_point_age.limit` |  | 86400 | `s` | above the limit |
 | OracleDatafilesNearLimit | `obenhub.oracledb.datafiles_ratio.limit` |  | 0.9 | `1` | above the limit |
+| OracleSessionIdleLong | `obenhub.oracledb.session_idle.limit` |  | 86400 | `s` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -863,6 +864,17 @@ At least one tablespace of the container has STATUS OFFLINE in CDB_TABLESPACES (
 
 ```text
 max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.tablespace.not_online.count{oracledb.tablespace.status="OFFLINE"}[1m])) > 0
+```
+
+## OracleSessionIdleLong
+
+The longest idle time of an application session of the container (V$SESSION STATUS INACTIVE or SNIPED, LAST_CALL_ET, 19c Database Reference) is over 86400 seconds unless the lab sets obenhub.oracledb.session_idle.limit, for 10 minutes. An idle session holds a server process and its PGA; sessions that are never closed by their client or pool end in OracleResourceLimitSaturation (sessions, processes) when the limit is reached. Oracle-maintained users (SYS, SYSTEM, SYSDG), the project's own users, RMAN and Data Pump are not counted. If the session holds an open transaction, OracleLongTransaction is the alert that matters. Find it with the runbook query, then close the client, or kill the session (ALTER SYSTEM KILL SESSION) or set IDLE_TIME in the user's profile (CREATE PROFILE, 19c SQL Language Reference).
+
+**info**, for 10m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.session.idle.oldest_age[10m]))
+  > on() group_left() (obenhub.oracledb.session_idle.limit or on() vector(86400))
 ```
 
 ## OracleInternalError

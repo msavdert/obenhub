@@ -36,6 +36,7 @@
 # unit obenhub.oracledb.scheduler_job_run.limit s
 # unit obenhub.oracledb.restore_point_age.limit s
 # unit obenhub.oracledb.datafiles_ratio.limit 1
+# unit obenhub.oracledb.session_idle.limit s
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -2030,3 +2031,33 @@ groups:
           summary: 'A tablespace of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is OFFLINE'
           description: "At least one tablespace of the container has STATUS OFFLINE in CDB_TABLESPACES (19c Database Reference) for 10 minutes: its objects cannot be used and the statements that touch them fail. List them with the query in the runbook, bring them back with ALTER TABLESPACE ... ONLINE (a file that needs media recovery first appears in V$RECOVER_FILE and in OracleDatafileNeedsRecovery), or drop them, or leave it if it was taken offline on purpose and is about to return. READ ONLY tablespaces are not alerted."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceoffline
+
+      # ADR 0010 tier 3, group 8 (sessions idle for more than a day). oracledb.session.idle.oldest_age is
+      # the longest idle time in seconds (V$SESSION.LAST_CALL_ET of an INACTIVE or SNIPED USER session,
+      # 19c Database Reference) of an application session of a container, 0 when none; the slow receiver
+      # reads it from the primary every 5 minutes (queries-slow.yaml, which has the sources, the sessions
+      # left out and the cost). The standby is not read: its transport and recovery sessions are over a day
+      # old by design. An idle session holds a server process and its PGA; the usual cause is a client or
+      # pool that does not close its connections, which ends in OracleResourceLimitSaturation (sessions,
+      # processes) only when the limit is reached, so this is the early signal. Severity info: one idle
+      # session breaks nothing, and the case that does harm, an idle session holding an open transaction
+      # (undo, row locks), is OracleLongTransaction's (warning at 30 minutes), which reads V$TRANSACTION
+      # and does not depend on the session being idle. The threshold is a day (86400 s, a project choice,
+      # assumption: no Oracle figure; overridable through obenhub.oracledb.session_idle.limit, seconds; the
+      # lab records 60). Hold 10 minutes and last_over_time[10m]: samples come every 5 minutes, so the
+      # window covers one missed sample (a gap of two ends the alert and restarts the hold); the series is
+      # 0, not absent, when no session qualifies, so a closed session drops out at the next sample, not after
+      # the window. The idle time is of the oldest session per container; the runbook lists the sessions.
+      # A profile IDLE_TIME below the threshold does not hide the signal: an expired session is SNIPED
+      # until its client calls (query header). Scenario: idle-session (lab/oracle).
+      - alert: OracleSessionIdleLong
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.session.idle.oldest_age[10m]))
+            > on() group_left() (obenhub.oracledb.session_idle.limit or on() vector(86400))
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: 'An application session in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been idle for {{ $value | humanizeDuration }}'
+          description: "The longest idle time of an application session of the container (V$SESSION STATUS INACTIVE or SNIPED, LAST_CALL_ET, 19c Database Reference) is over 86400 seconds unless the lab sets obenhub.oracledb.session_idle.limit, for 10 minutes. An idle session holds a server process and its PGA; sessions that are never closed by their client or pool end in OracleResourceLimitSaturation (sessions, processes) when the limit is reached. Oracle-maintained users (SYS, SYSTEM, SYSDG), the project's own users, RMAN and Data Pump are not counted. If the session holds an open transaction, OracleLongTransaction is the alert that matters. Find it with the runbook query, then close the client, or kill the session (ALTER SYSTEM KILL SESSION) or set IDLE_TIME in the user's profile (CREATE PROFILE, 19c SQL Language Reference)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesessionidlelong

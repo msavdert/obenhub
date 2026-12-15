@@ -28,3 +28,5 @@ groups:
         expr: vector(0.7)
       - record: obenhub.oracledb.restore_point_age.limit
         expr: vector(120)
+      - record: obenhub.oracledb.session_idle.limit
+        expr: vector(60)

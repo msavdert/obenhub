@@ -3789,6 +3789,106 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 80,
+      "title": "Idle application sessions, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 292,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.idle.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "Sessions that are connected and waiting for the client (V$SESSION TYPE USER, STATUS INACTIVE or SNIPED, read from the primary every 5 minutes; Oracle-maintained users such as SYS, SYSTEM and SYSDG, the project's own users, RMAN and Data Pump are not counted). A container with no idle session reads 0. The standby is not read. Each holds a server process and its PGA; OracleSessionIdleLong fires when the oldest is idle for more than a day.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 81,
+      "title": "Longest idle time of an application session, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 292,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.session.idle.oldest_age[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        }
+      ],
+      "description": "LAST_CALL_ET of the longest idle session: seconds since it became inactive (V$SESSION TYPE USER, STATUS INACTIVE or SNIPED, read from the primary every 5 minutes; Oracle-maintained users such as SYS, SYSTEM and SYSDG, the project's own users, RMAN and Data Pump are not counted). A container with no idle session reads 0. The standby is not read. The alert threshold is 86400 seconds (obenhub.oracledb.session_idle.limit overrides it; the lab records 60 s).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

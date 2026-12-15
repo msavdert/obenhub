@@ -143,3 +143,8 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.restore_point_age.limit'
             value: 120
+      - expr: obenhub.oracledb.session_idle.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.session_idle.limit'
+            value: 60
