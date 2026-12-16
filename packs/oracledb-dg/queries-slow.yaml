@@ -852,3 +852,122 @@
   metrics:
     - {metric_name: oracledb.session.idle.count, value_column: sessions, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: "{session}", description: "Idle application sessions (V$SESSION TYPE USER, STATUS INACTIVE or SNIPED) per open container; Oracle-maintained users, the project's own users, RMAN and Data Pump are left out. 0 when none"}
     - {metric_name: oracledb.session.idle.oldest_age, value_column: oldest_idle, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name"], value_type: int, data_type: gauge, unit: s, description: "Longest idle time (V$SESSION.LAST_CALL_ET of an INACTIVE or SNIPED session: seconds since it became inactive) among the idle application sessions of the container; 0 when none"}
+# Failed logins (ADR 0010 tier 3, group 7): failed LOGON records of the unified audit trail in a fixed 15 minute window, per open
+# container and class. Nothing is enabled or changed: ADR 0010 decision 4 forbids an audit policy change, and none is needed.
+# Oracle pages cited below (19c, read 2026-12-16), under https://docs.oracle.com/en/database/oracle/oracle-database/19/ : Security Guide
+# dbseg/introduction-to-auditing.html, dbseg/auditing-activities-predefined-unified-audit-policies.html,
+# dbseg/managing-unified-audit-trail.html; Reference refrn/UNIFIED_AUDIT_TRAIL.html; PL/SQL Packages arpls/DBMS_AUDIT_MGMT.html.
+# - The records already exist. AUDIT_UNIFIED_ENABLED_POLICIES lists ORA_LOGON_FAILURES (failure only) and ORA_SECURECONFIG on the
+#   lab's CDB19, both BY USER ALL USERS (obenhub-runs/t3g7/p3-root-sysdba.log); the 19c Security Guide says "you will see the
+#   ORA_SECURECONFIG and ORA_LOGON_FAILURES policies enabled by default" and that a new database in mixed mode (V$OPTION 'Unified
+#   Auditing' FALSE, the lab) has them enabled (Security Guide, introduction-to-auditing: "Typically you will see the ORA_SECURECONFIG and ORA_LOGON_FAILURES policies enabled by default"); ORA_LOGON_FAILURES is "CREATE AUDIT POLICY
+#   ORA_LOGON_FAILURES ACTIONS LOGON", enabled WHENEVER NOT SUCCESSFUL, "failed logons only"
+#   (Security Guide, auditing-activities-predefined-unified-audit-policies). The lab trail holds failed LOGON rows (RETURN_CODE 1017 in
+#   both containers, 1031 and 28001 in the root; p2-root-sysdba.log). A database whose administrator disabled the policy has no
+#   rows: the series then read 0, not absent, which is indistinguishable from "no failed logins": stated in the runbook.
+# - Columns: ACTION_NAME, RETURN_CODE (the ORA error number, 0 for success), DBUSERNAME, EVENT_TIMESTAMP_UTC ("timestamp of the creation
+#   of the audit trail entry in UTC", 19c Reference, UNIFIED_AUDIT_TRAIL). CDB_UNIFIED_AUDIT_TRAIL
+#   adds CON_ID by the CDB_ convention (shown by the reads, p2-root-sysdba.log; the 19c Reference has no page of its own for it: the
+#   fetch of that page returned 404, unverified as a documented view). The count of the root's own sessions is per container
+#   because the trail of each PDB is read by CONTAINERS (PDB19 failures appear with CON_ID 3 only).
+# - Window and partition pruning. The base table AUDSYS.AUD$UNIFIED is range partitioned on EVENT_TIMESTAMP with a one month
+#   interval (DBA_PART_TABLES, DBA_PART_KEY_COLUMNS, p7-ddl.log; the default interval is one month, DBMS_AUDIT_MGMT
+#   ALTER_PARTITION_INTERVAL, arpls/DBMS_AUDIT_MGMT: "The default setting is for one month"). The stored value is UTC: the view UNIFIED_AUDIT_TRAIL exposes
+#   EVENT_TIMESTAMP_UTC as the stored column and EVENT_TIMESTAMP as FROM_TZ(stored, '00:00') AT LOCAL (view text, p8-viewddl.log).
+#   So a predicate on EVENT_TIMESTAMP_UTC reaches the partition key: the plan inside PDB19 shows PARTITION RANGE ITERATOR with
+#   Pstart KEY and the filter EVENT_TIMESTAMP >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - 15 minutes (p11-plan-pdb.log), against PARTITION
+#   RANGE ALL without it. The unpruned scan of the same trail read 1872 buffer gets in PDB19 and 4048 in the root, the pruned one
+#   267 and 380 (p12-inner-pdb.log, p12-inner-root.log, 53 and 1270 LOGON failures, 47328 trail rows): there is no index, so the
+#   cost is the size of the partition(s) the window touches (the current month, two at a month boundary) and grows with the month's
+#   audit volume; it does not grow with the whole trail. The time zone does not matter: UTC on both sides.
+#   The window is 15 minutes, three collection intervals: every sample reports "failures in the last 15 minutes", so a failure is
+#   counted in three consecutive samples (an overlap by design, a gauge, not a counter: do not sum a window over time), a missed
+#   sample loses nothing, and a burst whose failures all fall within seconds is whole in the window of three consecutive
+#   samples, or of two when a sample falls inside the burst. Failures spread over several minutes are
+#   never all inside one window longer than 15 minutes: the sample counts only those of the last 15 minutes. Records are written when the login fails: since 12.2 the queued-write mode is
+#   deprecated and "audit records always [are] written to a relational table in the AUDSYS schema" (Security Guide, "Managing
+#   the unified audit trail", managing-unified-audit-trail), so the lag between the failure and its
+#   visibility is the commit of the audit insert: measured in phase 2, the 3 rows of a manual run were readable 0.44 s after the logins returned
+#   (obenhub-runs/t3g7/p2/manual-logins.log), 15 rows 17 s after the first login (the 15 logins take 16 s).
+#   The view also reads X$UNIFIED_AUDIT_TRAIL (the plan's first UNION ALL branch), which is not described in the manual
+#   (unverified what it holds). Purge: DBMS_AUDIT_MGMT.CLEAN_AUDIT_TRAIL removes records ("Periodically archive and purge the audit
+#   trail data", introduction-to-auditing); a purge older than 15 minutes does not touch the window; the series reads what the
+#   trail holds, so one that purges everything every minute would hide failures (not seen on the lab: its trail holds records from 2026-11-30).
+# - Classes (a fixed list, ADR 0009: 4 per container): bad_credentials ORA-01017, locked ORA-28000, expired ORA-28001, every other
+#   return code (ORA-01031 insufficient privileges of a SYS login without SYSDBA, ORA-01045, ORA-12xxx and so on). The class
+#   label is the only attribute besides the container: NEVER the user name, host, program or terminal (ADR 0009 decision 1; the
+#   trail holds them, the runbook has the query). One row per class and open container so a count of 0 is a measured zero. A container open in RESTRICTED mode has no series (V$CONTAINERS.RESTRICTED = 'YES' is left out because
+#   the CONTAINERS clause skips a restricted PDB, SQL Language Reference, so its 0 would be false; the same rule as oracledb.audit_trail.size): a
+#   missing series is not a quiet container. Not run with a restricted container.
+#   ORA-28000 (account locked) was never seen in the lab trail (the account-locked scenario locks the account with its
+#   second failure and makes no later attempt); that Oracle audits a login on a locked account with RETURN_CODE 28000 is
+#   ASSUMED, not measured (phase 2 cannot test it with the LAB_FL7 profile either: FAILED_LOGIN_ATTEMPTS UNLIMITED).
+# - Whose failures are left out: the project's own users (DBUSERNAME like C##OBENHUB_ and OBENHUB_, the rule of
+#   oracledb.application_user.open): the Collector's own logins are C##OBENHUB_MON and C##OBENHUB_DG (28001 and 1017 appear in
+#   the lab trail from the password-expired scenario and from wrong-password tests, p3-root-sysdba.log); a Collector login that
+#   fails repeatedly is a collection problem with its own alerts (OracleMonitoringAccountNotOpen) and would otherwise flood this
+#   count. The price: guessing the password of a C##OBENHUB_* or OBENHUB_* account is not seen here, by this metric or this alert. A NULL DBUSERNAME is kept (NVL), it is a
+#   real failed login (1017 with an empty name: 378 rows in the lab, from the log transport and dgmgrl logins of
+#   the Data Guard pair, p3-root-sysdba.log). The lab's own background: SYS ORA-01031 from dgmgrl on the observer VM and ORA-01017
+#   with no user name from the pair. The largest sliding 15 minute count over the whole trail (window ending at each failure, same
+#   exclusion and codes as the query; obenhub-runs/t3g7/r1/i1.log) is 29 in CDB$ROOT, on 2026-12-01 while the pair was set up (no
+#   scenario), 24 in fsfo-failover runs (2026-12-03 and 12-10), 21 on 12-07 and 15 on the other days; PDB19 has 3 at most outside
+#   this group's scenario (r1/i1b.log). The lab limit of 40 is above all of them (margin 11 over the highest).
+# - Read as C##OBENHUB_DG AS SYSDG (the slow receiver's login): UNIFIED_AUDIT_TRAIL and CDB_UNIFIED_AUDIT_TRAIL are readable with no
+#   role and no grant: the session has no role (SESSION_ROLES empty) and holds SELECT ANY DICTIONARY (p4-primary-sysdg.log,
+#   p6-sysdg-privs.log), so AUDIT_VIEWER ("view and analyze audit data", 19c Security Guide, introduction-to-auditing)
+#   is not needed on this lab; AUDIT_VIEWER does not give a plain account SELECT ANY DICTIONARY, so an account other than SYSDG
+#   would need it (not tested: no such account was used).
+# - Primary only. On the mounted standby the trail cannot be read (ORA-01219 as SYSDG, p4-standby-sysdg.log). A failed login
+#   against the standby is not recorded in a table there ("If the database is not writable, then audit records are written to
+#   ... operating system files", introduction-to-auditing), so the primary-only slow receiver misses failed logins on the
+#   standby, which the project's Collector does not read at all. A read-only open (Active Data Guard) standby is not measured.
+# - Cost as SYSDG on CDB19 primary, 40 runs (p2/cost-final.log of obenhub-runs/t3g7): 21.4 ms elapsed, 19.3 ms CPU, 637 buffer gets, 0 disk
+#   reads, 8 rows. The first form (without the hint) took 157 to 185 ms and about 5030 gets: its plan is a NESTED LOOPS OUTER over the
+#   8 rows of container x class with the class predicate pushed into the CONTAINERS view ("VIEW PUSHED PREDICATE"), so the parallel
+#   coordinator, which scans the trail in every container, STARTED 8 times (DBMS_XPLAN.DISPLAY_CURSOR ALLSTATS LAST, p2/plana.log
+#   operation 17, Starts 8). The hint NO_PUSH_PRED(t) keeps the aggregate unpushed: one start (p2/final-plan.log, Starts 1), 21.4 ms. The
+#   query with no time predicate looked cheaper in the first measurement (112 ms and 276 gets) only because an identical remote
+#   statement without SYSTIMESTAMP is not re-executed while the trail does not change: 20 runs added 0 'table scan blocks gotten' and
+#   16 gets a run (p2/gets2.log; a result cache is the inferred reason, not checked), and the 276 average is one real scan plus 39 hits.
+#   With the predicate each run scans (SYSTIMESTAMP is not cacheable), but only the partition(s) of the window: 637 gets a run here.
+#   Without the predicate and with the cache defeated by a changing trail the scan reads the whole trail (1872 gets in PDB19, 4048 in
+#   the root, p12-*.log of phase 1, at 47328 rows), so the predicate pays off as soon as the trail spans more than the current month,
+#   and the trial lab's trail (one month of 3 partitions, most rows in 2) is too small to show it as a saving: at this size the
+#   pruned and the unpruned scan cost about the same (not determined beyond that). PGA of a fresh SYSDG session over 41 runs of the
+#   final text: 1.51 MB used before, 1.63 after the first run, 1.88 after the 11th and the 41st (p2/pga-final.log): flat from the 11th.
+#   The Collector's SYSDG sessions, one sample a minute for 81 minutes after the deploy (p2/pga-summary.log; the slow receiver's session is not
+#   identified: the four new sessions read 1.47 to 2.21, 1.94 to 2.04, 3.07 to 3.57 and 4.72 to 5.15 MB used, the last with a 10.96 MB high-water
+#   mark): the four sessions before the deploy read 1.47, 1.94, 3.07 and 5.15 MB used (aged against fresh, so not like-for-like), none grew.
+#   Delay: the records are in the trail within a second of the failed login (0.44 s after the last of 3 logins returned, p2/manual-logins.log), so the
+#   series sees a login at the next 5 minute sample: about 235 s after the last login in the run on the final script (p3/trial-row.jsonl), at most one interval.
+- sql: |
+    SELECT /*+ NO_PUSH_PRED(t) */
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      k.cls AS "oracledb.logon.failure.class",
+      NVL(t.failures, 0) AS "failures"
+    FROM v$containers c
+    CROSS JOIN v$database d
+    CROSS JOIN (
+      SELECT 'bad_credentials' AS cls FROM dual UNION ALL
+      SELECT 'locked' FROM dual UNION ALL
+      SELECT 'expired' FROM dual UNION ALL
+      SELECT 'other' FROM dual
+    ) k
+    LEFT JOIN (
+      SELECT con_id,
+        CASE return_code WHEN 1017 THEN 'bad_credentials' WHEN 28000 THEN 'locked' WHEN 28001 THEN 'expired' ELSE 'other' END AS cls,
+        COUNT(*) AS failures
+      FROM cdb_unified_audit_trail
+      WHERE action_name = 'LOGON'
+        AND return_code <> 0
+        AND event_timestamp_utc >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '15' MINUTE
+        AND NVL(dbusername, ' ') NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+        AND NVL(dbusername, ' ') NOT LIKE 'OBENHUB\_%' ESCAPE '\'
+      GROUP BY con_id,
+        CASE return_code WHEN 1017 THEN 'bad_credentials' WHEN 28000 THEN 'locked' WHEN 28001 THEN 'expired' ELSE 'other' END
+    ) t ON t.con_id = c.con_id AND t.cls = k.cls
+    WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%' AND c.restricted = 'NO'
+  metrics:
+    - {metric_name: oracledb.logon.failed.count, value_column: failures, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.logon.failure.class"], value_type: int, data_type: gauge, unit: "{logon}", description: "Failed logins (unified audit trail, ACTION_NAME LOGON, RETURN_CODE not 0) in the last 15 minutes, per open container (not one open in RESTRICTED mode) and class (bad_credentials ORA-01017, locked ORA-28000, expired ORA-28001, other); the project's own users are left out; a sliding window, so one failure is counted in three consecutive 5 minute samples; 0 when none"}

@@ -1,0 +1,247 @@
+# OracleFailedLoginsHigh (ADR 0010 tier 3, group 7). The gauge is read every 5 minutes (queries-slow.yaml: failed logins in the
+# last 15 minutes, one series per class and container), so the input series have a 5m interval; the rule is evaluated every 15 s
+# here so that its 5 minute hold is pinned to the second. The rule: the sum over the classes of a container above the limit
+# (obenhub.oracledb.failed_logins.limit or 100) for 5 minutes, window last_over_time[10m]. The shapes are my own, not replays
+# of a run. Pinned: the threshold edge (a sum of exactly 100 does not fire, 101 does), the sum across classes (two classes that
+# are each below 100 fire together; one class alone fires), the hold (first sample above at 0: pending at 4m45s, firing at 5m;
+# a burst of one sample followed by 0 never fires), the real shape of a burst (a 15 minute window makes three samples: 0, 150,
+# 150, 150, 0: pending, firing at the second sample, gone at the first 0 sample, not before: the window is last_over_time, not
+# avg or max), the window (a series that ends is still firing 9m45s after its last sample and gone at 10m; one missed 5 minute
+# sample keeps the alert, two end it and the hold starts again), the cases that must NOT fire (99 and 100, a 0 series, a
+# sum below the limit spread over four classes), one container does not hide another, and the overridden limit (a recorded
+# limit of 40 replaces the default: 41 fires, 40 does not, 60 fires where the default would not).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "failed logins: a sum above 100 for 5 minutes fires warning; 100 exactly, 99, a 0 series and four classes summing to 100 do not; the sum across classes counts"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GT",oracledb.database.unique_name="GT",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '101x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GT",oracledb.database.unique_name="GT",oracledb.container.name="PDB19",oracledb.logon.failure.class="other"}'
+        values: '0x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '60x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.container.name="PDB19",oracledb.logon.failure.class="other"}'
+        values: '40x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LOW",oracledb.database.unique_name="LOW",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '99x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '0x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.container.name="PDB19",oracledb.logon.failure.class="locked"}'
+        values: '0x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="FOUR",oracledb.database.unique_name="FOUR",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '25x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="FOUR",oracledb.database.unique_name="FOUR",oracledb.container.name="PDB19",oracledb.logon.failure.class="locked"}'
+        values: '25x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="FOUR",oracledb.database.unique_name="FOUR",oracledb.container.name="PDB19",oracledb.logon.failure.class="expired"}'
+        values: '25x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="FOUR",oracledb.database.unique_name="FOUR",oracledb.container.name="PDB19",oracledb.logon.failure.class="other"}'
+        values: '25x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '60x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SPLIT",oracledb.database.unique_name="SPLIT",oracledb.container.name="PDB19",oracledb.logon.failure.class="expired"}'
+        values: '50x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id=~"EQ|LOW|ZERO|FOUR", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="SPLIT", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="SPLIT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="SPLIT", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="SPLIT", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "failed logins: a real burst (three samples of the 15 minute window) fires at the second sample and is gone at the first 0 sample; a burst of one sample never fires"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '0 0 150 150 150 0x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.container.name="PDB19",oracledb.logon.failure.class="other"}'
+        values: '0x35'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONE",oracledb.database.unique_name="ONE",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '0 0 150 0x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 24m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="ONE", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="ONE", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ONE", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "failed logins: a series that ends leaves the rule after the 10 minute window, one missed 5 minute sample keeps the alert, two end it and restart the hold"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '150x6 _x40'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '150x5 _ 150x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP2",oracledb.database.unique_name="GAP2",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '150x5 _ _ 150x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "failed logins: one alert per container, the root and a PDB are separate, a quiet container does not fire with a busy one beside it"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="CDB$ROOT",oracledb.logon.failure.class="bad_credentials"}'
+        values: '150x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '150x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="TWO",oracledb.database.unique_name="TWO",oracledb.container.name="PDB20",oracledb.logon.failure.class="bad_credentials"}'
+        values: '30x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="TWO", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="CDB$ROOT", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="TWO", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "failed logins override: a recorded limit of 40 replaces the default, 40 exactly does not fire, 41 does, 60 fires where the default would not"
+    interval: 5m
+    input_series:
+      - series: 'obenhub.oracledb.failed_logins.limit'
+        values: '40x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OVER",oracledb.database.unique_name="OVER",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '41x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="AT",oracledb.database.unique_name="AT",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '40x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="SIXTY",oracledb.database.unique_name="SIXTY",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '60x30'
+      - series: 'oracledb.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="UNDER",oracledb.database.unique_name="UNDER",oracledb.container.name="PDB19",oracledb.logon.failure.class="bad_credentials"}'
+        values: '39x30'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="OVER", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OVER", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id="SIXTY", alertstate=~"pending|firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleFailedLoginsHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="SIXTY", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleFailedLoginsHigh", service.instance.id=~"AT|UNDER", alertstate=~"pending|firing"}
+        eval_time: 15m
+        exp_samples: []

@@ -37,6 +37,7 @@
 # unit obenhub.oracledb.restore_point_age.limit s
 # unit obenhub.oracledb.datafiles_ratio.limit 1
 # unit obenhub.oracledb.session_idle.limit s
+# unit obenhub.oracledb.failed_logins.limit {logon}
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -2061,3 +2062,37 @@ groups:
           summary: 'An application session in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been idle for {{ $value | humanizeDuration }}'
           description: "The longest idle time of an application session of the container (V$SESSION STATUS INACTIVE or SNIPED, LAST_CALL_ET, 19c Database Reference) is over 86400 seconds unless the lab sets obenhub.oracledb.session_idle.limit, for 10 minutes. An idle session holds a server process and its PGA; sessions that are never closed by their client or pool end in OracleResourceLimitSaturation (sessions, processes) when the limit is reached. Oracle-maintained users (SYS, SYSTEM, SYSDG), the project's own users, RMAN and Data Pump are not counted. If the session holds an open transaction, OracleLongTransaction is the alert that matters. Find it with the runbook query, then close the client, or kill the session (ALTER SYSTEM KILL SESSION) or set IDLE_TIME in the user's profile (CREATE PROFILE, 19c SQL Language Reference)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesessionidlelong
+
+      # ADR 0010 tier 3, group 7 (failed logins from the unified audit trail). oracledb.logon.failed.count is the
+      # number of failed LOGON records (RETURN_CODE not 0) of the container in the last 15 minutes, by class
+      # (bad_credentials, locked, expired, other), read from the primary every 5 minutes (queries-slow.yaml, which
+      # has the sources, the policy that writes the records, the window and its cost). The rule sums the classes of a
+      # container and fires above the limit: a password-guessing or spraying client, or an application with a wrong
+      # password, shows as a burst of ORA-01017 long before any account locks. The threshold is the project's own
+      # (assumption: the 19c pages read for it give no count and no benchmark was read; 100 failures in 15
+      # minutes is about one every nine seconds; overridable through obenhub.oracledb.failed_logins.limit, a count;
+      # the lab records 40, above the largest sliding 15 minute count of its own background, 29, queries-slow.yaml). The window of
+      # the query is 15 minutes (three samples), so a burst whose failures fall within seconds is above the limit in three
+      # consecutive samples, or in two when a sample falls inside the burst (failures spread over minutes are counted as they stand in the window):
+      # the hold of 5 minutes needs two, and last_over_time[10m] covers one missed sample (a gap
+      # of two ends the alert, as OracleSessionIdleLong). It resolves with the first sample after the burst has left
+      # the window (15 to 20 minutes after it); the audit records stay, nothing is purged. The sum is not the same
+      # thing as OracleApplicationAccountNotOpen, which reads the state of one account (DBA_USERS LOCKED(TIMED) or
+      # EXPIRED) and so sees a lockout of two attempts; this alert sees volume, including attempts that lock nothing
+      # (FAILED_LOGIN_ATTEMPTS UNLIMITED, unknown user names, many accounts a few times each). The two overlap on a
+      # guessing attack against one account that locks it; each is still the only one that sees the other cases.
+      # The Collector's own logins (C##OBENHUB_*) and the project's OBENHUB_* users are not counted (queries-slow.yaml).
+      # Severity warning: it says someone or something is failing to log in, not that anything is down.
+      # The standby is not read. Scenario: failed-logins (lab/oracle; suite mode asserts the series, FL7_FIRE=1 waits
+      # for the alert and its resolution).
+      - alert: OracleFailedLoginsHigh
+        expr: |
+          sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.logon.failed.count[10m]))
+            > on() group_left() (obenhub.oracledb.failed_logins.limit or on() vector(100))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} failed logins in the last 15 minutes in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}'
+          description: "The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than 100 unless the lab sets obenhub.oracledb.failed_logins.limit, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000 (never seen in the lab), expired ORA-28001, other); who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclefailedloginshigh

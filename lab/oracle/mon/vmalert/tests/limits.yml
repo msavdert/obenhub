@@ -148,3 +148,8 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.session_idle.limit'
             value: 60
+      - expr: obenhub.oracledb.failed_logins.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.failed_logins.limit'
+            value: 40

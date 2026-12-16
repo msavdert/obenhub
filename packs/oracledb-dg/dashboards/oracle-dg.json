@@ -3889,6 +3889,117 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 90,
+      "title": "Failed logins in the last 15 minutes, per container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 300,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (obenhub.cluster.name, service.instance.id, oracledb.container.name) (last_over_time(oracledb.logon.failed.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(obenhub.oracledb.failed_logins.limit or on() vector(100))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "alert limit"
+        }
+      ],
+      "description": "Failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default) in the last 15 minutes, summed over the classes, read from the primary every 5 minutes; the project's own users (C##OBENHUB_*, OBENHUB_*) are not counted. A sliding window, so one failure appears in three consecutive points. OracleFailedLoginsHigh fires above the limit (100 unless the lab sets obenhub.oracledb.failed_logins.limit) for 5 minutes. The standby is not read.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 91,
+      "title": "Failed logins in the last 15 minutes, by class",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 300,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.logon.failure.class) (last_over_time(oracledb.logon.failed.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.container.name}} {{oracledb.logon.failure.class}}"
+        }
+      ],
+      "description": "The same count split by class: bad_credentials (ORA-01017), locked (ORA-28000, assumed: not seen in the lab), expired (ORA-28001), other (every other return code, for example ORA-01031 of a SYS login without SYSDBA). Four series per container, 0 when none. Who and from where is not a label: read CDB_UNIFIED_AUDIT_TRAIL (runbook).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }
