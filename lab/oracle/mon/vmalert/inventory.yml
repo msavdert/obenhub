@@ -106,3 +106,9 @@ groups:
       # makes 15, which stays under it. The production default is 100.
       - record: obenhub.oracledb.failed_logins.limit
         expr: vector(40)
+      # Redo group members (ADR 0010 tier 3 group 9): the lab's three online redo groups have one member each on
+      # CDB19 and on CDB19_STBY (m5 logs of obenhub-runs/t3g9, 2026-12-15), against the Administrator's Guide
+      # recommendation to multiplex. The lab tolerates 3 single member groups so that OracleStandardViolated is not
+      # held in every scenario; a fourth group, or any other standard, still alerts.
+      - record: obenhub.oracledb.redo_single_member.limit
+        expr: vector(3)

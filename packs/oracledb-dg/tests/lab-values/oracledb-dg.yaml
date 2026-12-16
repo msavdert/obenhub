@@ -32,3 +32,5 @@ groups:
         expr: vector(60)
       - record: obenhub.oracledb.failed_logins.limit
         expr: vector(40)
+      - record: obenhub.oracledb.redo_single_member.limit
+        expr: vector(3)

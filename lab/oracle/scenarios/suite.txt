@@ -38,4 +38,5 @@ tablespace-offline
 sysaux-growth
 idle-session
 failed-logins
+parameter-drift
 control

@@ -153,3 +153,8 @@ tests:
         exp_samples:
           - labels: 'obenhub.oracledb.failed_logins.limit'
             value: 40
+      - expr: obenhub.oracledb.redo_single_member.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.oracledb.redo_single_member.limit'
+            value: 3

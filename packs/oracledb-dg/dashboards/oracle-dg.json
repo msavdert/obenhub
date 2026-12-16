@@ -4000,6 +4000,254 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 95,
+      "title": "Configuration standards (table: violations per standard, last and highest value)",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 308,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.standard.name) (last_over_time(oracledb.standard.violation.count[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.standard.name}}"
+        }
+      ],
+      "description": "Violations of seven standards of the 19c documentation (the sources are in the header of queries-slow.yaml), read from the primary every 5 minutes; 0 means the standard holds. redo_group_single_member counts online redo groups with fewer than two members: the lab has three on CDB19 and tolerates 3 (obenhub.oracledb.redo_single_member.limit), so it reads 3 and does not alert. The table reduces each series of the last hour to its last and highest value (Grafana reduce transformation; the layout was not looked at in a browser, unverified). The standby is not read.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull",
+              "max"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "title": "Parameters whose value changed in the last 6 hours",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 308,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "last_over_time(oracledb.parameter.value[10m]) and on (obenhub.cluster.name, service.instance.id, oracledb.parameter.name) ((max_over_time(oracledb.parameter.value[6h]) - min_over_time(oracledb.parameter.value[6h])) > 0)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.parameter.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: outside parameter-drift no listed parameter changes. Value in effect (V$SYSTEM_PARAMETER, CON_ID 0) of the listed numeric or boolean parameters whose value in the last 6 hours was not always the same (highest minus lowest sample above 0; a new series, as after a first deployment, and a constant value show nothing; a change made and reverted between two samples shows nothing), from the primary every 5 minutes; the unit is that of the parameter (bytes, seconds, minutes, a count), so the lines do not share a scale. A change is a step. PDB level overrides and the standby are not read. OracleParameterChanged (info) is the alert.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 97,
+      "title": "Parameters that differ from the server parameter file (table: 1 = value in effect differs from the file)",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 316,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.parameter.name) (last_over_time(oracledb.parameter.drifted[10m])) > 0",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.parameter.name}}"
+        }
+      ],
+      "description": "Data only during a scenario in the lab: the listed parameters match the server parameter file (27 series with drift 0 on the lab databases; 28 with the first list, measured 2026-12-15). A series appears here when ALTER SYSTEM ... SCOPE=MEMORY or SCOPE=SPFILE made the value in effect and the file differ, or a parameter that is not in the file is no longer at its default. The value is lost at the next restart (SCOPE=MEMORY) or not in use yet (SCOPE=SPFILE).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull",
+              "max"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 98,
+      "title": "Database release (table: one row per release seen in the last day)",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 316,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.version) (last_over_time(oracledb.instance.version[1d]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.version}}"
+        }
+      ],
+      "description": "V$INSTANCE.VERSION_FULL of the primary instance, read every 5 minutes; one row per release seen in the last day, so two rows mean the release changed within a day (the label is the release, the value is 1). OracleParameterChanged reports a release seen in the last 15 minutes that was not seen in the day before, while some release was. The standby is not read.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull",
+              "max"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 99,
+      "title": "Newest successful patch (DBA_REGISTRY_SQLPATCH, root container)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 316,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id) (last_over_time(oracledb.sqlpatch.latest_id[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        }
+      ],
+      "description": "PATCH_ID of the newest row of DBA_REGISTRY_SQLPATCH with STATUS SUCCESS (by ACTION_TIME, then PATCH_ID; ACTION is APPLY or ROLLBACK in the 19c Reference, so the status is the only filter), read from the primary every 5 minutes; a step is datapatch having finished a patch operation. The lab reads 40057600 (the Data Pump bundle patch of 19.33). The standby cannot be read (ORA-01219 on a mounted database).",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

@@ -971,3 +971,175 @@
     WHERE c.name <> 'PDB$SEED' AND c.open_mode LIKE 'READ%' AND c.restricted = 'NO'
   metrics:
     - {metric_name: oracledb.logon.failed.count, value_column: failures, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.logon.failure.class"], value_type: int, data_type: gauge, unit: "{logon}", description: "Failed logins (unified audit trail, ACTION_NAME LOGON, RETURN_CODE not 0) in the last 15 minutes, per open container (not one open in RESTRICTED mode) and class (bad_credentials ORA-01017, locked ORA-28000, expired ORA-28001, other); the project's own users are left out; a sliding window, so one failure is counted in three consecutive 5 minute samples; 0 when none"}
+
+# Parameter and standards drift, version change (ADR 0010 tier 3, group 9). Four queries, all read from
+# the primary every 5 minutes; the standby is not read (see "Primary only" below).
+#
+# 1. oracledb.parameter.value and .drifted: 27 numeric or boolean initialization parameters on a fixed
+#    list, from V$SYSTEM_PARAMETER at CON_ID 0 (the instance-wide value; PDB level overrides are not read,
+#    so an ALTER SYSTEM ... CONTAINER=pdb is not seen; V$SYSTEM_PARAMETER has rows for CON_ID 2 and 3 on the
+#    lab, 25 names each, read in m4-primary.log; whether an override creates or changes one was not measured) and
+#    V$SPPARAMETER (the server parameter file; CON_ID 1 only on the lab, m1-primary.log). The parameter name is
+#    the label, the value is the gauge: a change is a step. Values of strings and paths are never labels or
+#    values (ADR 0009); the list is fixed in the SQL, so the series count is 27 per database, not what a
+#    DBA happens to set. Types 1 (boolean), 3 (integer) and 6 (big integer) only
+#    (V$SYSTEM_PARAMETER.TYPE, 19c Database Reference, ref/refrn_V_SYSTEM_PARAMETER.txt). Why each parameter is
+#    listed, from its page in the 19c Database Reference "Initialization Parameters" (ref/init_*.txt of
+#    obenhub-runs/t3g9; the Reference gives a recommendation for few of them, so most are listed to make a
+#    change visible, not to judge it):
+#   archive_lag_target: named in ADR 0010 item 9; 0 disables the time-based log switch, 1800 is the typical value, above 7200 is of little use
+#   log_archive_max_processes: ARCn processes; fewer archivers slow the archiving that Data Guard transport waits on
+#   log_archive_min_succeed_dest: destinations that must succeed before an online log is reusable
+#   fast_start_mttr_target: crash recovery time target; the log_checkpoint_timeout standard below reads it
+#   db_flashback_retention_target: how far back flashback may go; sizes the recovery area use
+#   control_file_record_keep_time: days a reusable control file record is kept (backup metadata)
+#   log_checkpoint_timeout: incremental checkpoint distance in seconds; 0 is covered by a standard below
+#   log_checkpoint_interval: incremental checkpoint distance in redo blocks
+#   undo_retention: named in ADR 0010 item 9; the Reference advises to leave the default unless flashback queries need more
+#   sga_target: total SGA; changes move the memory the instance uses
+#   sga_max_size: upper bound of the SGA, static
+#   pga_aggregate_target: target of the aggregate PGA of all server processes
+#   pga_aggregate_limit: PGA hard limit; oracledb.pga.limit shows the value, nothing detects a change
+#   memory_target: AMM switch; 0 in the lab, a non-zero value would change how SGA and PGA are managed
+#   shared_pool_size: minimum shared pool when SGA_TARGET is set
+#   db_cache_size: minimum buffer cache when SGA_TARGET is set
+#   log_buffer: redo buffer, static
+#   processes: process limit; the receiver metric oracledb.processes.limit shows it, nothing detects a change
+#   sessions: session limit, derived from PROCESSES unless set; same remark
+#   open_cursors: per-session open cursor limit; oracledb.session.cursor.limit shows it
+#   session_cached_cursors: session cursor cache size, DEFERRED in ALTER SYSTEM
+#   db_files: datafile limit; oracledb.datafile.limit shows it
+#   parallel_max_servers: ceiling of parallel execution processes
+#   cpu_count: CPUs Oracle may use; Resource Manager and many derived defaults follow it
+#   resource_limit: profile resource limits enforced (IDLE_TIME, password limits depend on it)
+#   db_writer_processes: DBWn count, static
+#   dg_broker_start: the broker is running; its change is a Data Guard state change
+#    Left out on purpose: db_recovery_file_dest_size (its value is already collected on both databases as oracledb.recovery_area.limit, packs/oracledb-backup/queries.yaml, and the scenario archiver-stuck lowers it with SCOPE=MEMORY, which would keep OracleParameterChanged active 15 to 20 minutes after that scenario); job_queue_processes (80 on the primary, 4000 on the standby, both ISDEFAULT TRUE:
+#    a derived default that differs by role or host, m2-primary.log, m2-standby.log); parameters the Data Guard
+#    broker rewrites (fal_server, log_archive_dest_n and their states are strings and are not in a numeric list);
+#    transactions and dml_locks (derived from sessions and processes); every hidden parameter.
+#    Drift (the second metric): the value in effect against the server parameter file. V$SPPARAMETER rows
+#    with ISSPECIFIED TRUE and SID '*' or the instance name are compared with DISPLAY_VALUE, uppercase, on both
+#    sides (19c Reference: V$SPPARAMETER "Parameter value in a user-friendly format"; the instance specific row wins).
+#    A parameter that is not in the file is drifted when ISDEFAULT is FALSE. Why DISPLAY_VALUE and not VALUE:
+#    comparing VALUE as text over all parameters gave four false positives on the primary and three on the
+#    standby (audit_trail DB against db, enable_pluggable_database TRUE against true, control_files and
+#    log_archive_dest_2 as lists, m3-primary.log); with the list only and DISPLAY_VALUE there is none on either
+#    database (m7 logs, 10 and 9 specified numeric parameters all equal, 27 rows with drift 0 on both after the removal of db_recovery_file_dest_size, 28 when measured). DEFAULT_VALUE
+#    is not used: 21 parameters with ISDEFAULT TRUE read a different DEFAULT_VALUE (m4-primary.log). Measured
+#    on the CDB19 primary on 2026-12-16 (manual1.log): undo_retention (not in the file, ISDEFAULT TRUE) stayed ISDEFAULT TRUE
+#    after ALTER SYSTEM SET undo_retention = 901 SCOPE=MEMORY, so the drift arm does not see a memory change of a
+#    parameter that is not in the file (the value arm does), and ISMODIFIED stays MODIFIED after the restore.
+# 2. oracledb.standard.violation.count: seven standards, each from a statement of the 19c documentation:
+#    redo_group_single_member: Administrator's Guide 11.2.1 "Oracle recommends that you multiplex your redo log files" (V$LOG.MEMBERS < 2, groups counted).
+#    control_file_single: Administrator's Guide, managing control files, "Oracle strongly recommends that your database has a minimum of two control files and that they are located on separate physical disks" (V$CONTROLFILE rows; the separate disks are not checked).
+#    db_block_checksum_off: Reference DB_BLOCK_CHECKSUM, "Oracle recommends that you set DB_BLOCK_CHECKSUM to TYPICAL"; only OFF or FALSE is flagged (OFF checks the SYSTEM tablespace only), FULL is stricter and not flagged.
+#    statistics_level_basic: Reference STATISTICS_LEVEL, BASIC disables AWR snapshots, ADDM and more, "Oracle strongly recommends that you do not disable these important features".
+#    undo_management_manual: Reference UNDO_MANAGEMENT, "In a CDB, the UNDO_MANAGEMENT initialization parameter must be set to AUTO".
+#    log_checkpoint_timeout_off: Reference LOG_CHECKPOINT_TIMEOUT, "setting the value to 0 is not recommended unless FAST_START_MTTR_TARGET is set" (violated when both are 0).
+#    standby_file_management_not_auto: Data Guard Concepts, creating a physical standby, parameter table, "Set to AUTO so when data files are added to or dropped from the primary database, corresponding changes are made automatically to the standby database" (only when LOG_ARCHIVE_CONFIG is set).
+#    ARCHIVE_LAG_TARGET is not a standard: its Reference page calls 1800 "typical, or recommended" only for keeping a standby's lag bounded by time, and the lab's synchronous pair has 0. JOB_QUEUE_PROCESSES "at least twice the number of open containers" (Reference) is not a standard either, for the role dependent value above.
+#    The lab violates redo_group_single_member permanently: three groups of one member on CDB19 and on CDB19_STBY (m5-primary.log, m5-standby.log); the rule has a per-standard tolerated count that the lab records (inventory.yml) so that the alert is not held in every scenario.
+# 3. oracledb.instance.version: V$INSTANCE.VERSION_FULL as a label (19c Reference: "Database version", ref/refrn_V_INSTANCE.txt; 19.33.0.0.0 on both lab databases). A release is a label because it is text with
+#    one value per database; the series is born and ends at a change, bounded by the releases the database ever runs.
+# 4. oracledb.sqlpatch.latest_id: the PATCH_ID of the newest row of DBA_REGISTRY_SQLPATCH with STATUS SUCCESS (ACTION_TIME, then PATCH_ID; ACTION is APPLY or ROLLBACK, so no ACTION predicate; ref/refrn_DBA_REGISTRY_SQLPATCH.txt).
+#    On the lab the root container has 6 rows including the "APPLY WITH ERRORS (PREV PATCH)" states that datapatch leaves before it succeeds; the newest success reads 40057600 (m6-primary.log).
+#    A rolled back patch is a step too. Patches of PDBs (CDB_REGISTRY_SQLPATCH) are not read.
+# Primary only: the slow receiver reads CDB19 (ora-au-lab) and its view is the primary's. The standby would give the
+# standby's own value for parameters and standards (V$ views answer on a mounted instance: m1-standby.log, 28 rows measured with the first list,
+# 7 standard rows), but DBA_REGISTRY_SQLPATCH fails there (ORA-01219, m6-standby.log). A comparison of the allow-listed
+# values between the two databases in PromQL is therefore not possible with this receiver. What is missed: a parameter or
+# release that differs on the standby, and a patch applied to the standby first (Data Guard standby-first apply). The
+# cheapest existing receivers that read both are sql_query/primary and sql_query/standby (queries.yaml, 15 s); a
+# parameter query there would cost the 23 ms below every 15 s on each database (about 20 times the load of this tier),
+# and it would still show job_queue_processes-like permanent differences, so it is proposed, not built.
+# After a switchover or failover the receiver still reads the same host, now a standby: every V$ query here still
+# answers, DBA_REGISTRY_SQLPATCH does not (ORA-01219, which ends that one query's series, not the others); the
+# parameter values of the host do not change with the role (m2 logs: only job_queue_processes differed, and it is not listed).
+# Cost (CDB19 primary as SYSDG, 40 runs each, cost-second.log and cost-first.log of obenhub-runs/t3g9): parameters 23 ms elapsed,
+# 21.7 ms CPU, 0 buffer gets (the V$ views are in memory); standards 12.3 ms, 0 gets; version 0.5 ms; patch id 0.5 ms, 3 gets. About 36 ms
+# per 5 minutes in all. PGA of a fresh SYSDG session over 40 rounds of the four queries (pga-fresh.log): 2.27 MB used before,
+# 2.37 after round 1, 2.5 after rounds 10 and 40: flat from round 10 on. The Collector's SYSDG sessions (pga-trend.log, one sample a minute for
+# 42 minutes around the deploy and the trial, 2026-12-16): the slow session (sid 392) read 10.1 MB used in the first sample (35.2 MB high-water mark of the session, cause not
+# investigated) and 2.0 MB at the end, memory returned; no session grew over the period (the others 1.5 to 4.8 MB used at the end, 2.3 to 11.1 MB peak).
+# Metric names: oracledb.parameter.*, oracledb.standard.*, oracledb.instance.version and oracledb.sqlpatch.* are project
+# names under the receiver's namespace (ADR 0006); the receiver's list (upstream-receiver-metrics.txt) has only the limit
+# gauges of processes, sessions, db_files, dml_locks and similar, no parameter value. Attributes oracledb.parameter.name,
+# oracledb.standard.name and oracledb.version (the last has one value per database at a time).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      p.name AS "oracledb.parameter.name",
+      CASE WHEN p.type = 1 THEN CASE WHEN UPPER(p.value) = 'TRUE' THEN 1 ELSE 0 END ELSE TO_NUMBER(p.value) END AS "value",
+      CASE
+        WHEN s.name IS NULL THEN CASE WHEN p.isdefault = 'FALSE' THEN 1 ELSE 0 END
+        WHEN UPPER(s.display_value) <> UPPER(p.display_value) THEN 1
+        ELSE 0
+      END AS "drift"
+    FROM v$database d
+    CROSS JOIN v$instance i
+    JOIN v$system_parameter p ON p.con_id = 0 AND p.type IN (1, 3, 6) AND p.name IN (
+      'archive_lag_target', 'log_archive_max_processes', 'log_archive_min_succeed_dest', 'fast_start_mttr_target',
+      'db_flashback_retention_target', 'control_file_record_keep_time',
+      'log_checkpoint_timeout', 'log_checkpoint_interval', 'undo_retention', 'sga_target', 'sga_max_size',
+      'pga_aggregate_target', 'pga_aggregate_limit', 'memory_target', 'shared_pool_size', 'db_cache_size',
+      'log_buffer', 'processes', 'sessions', 'open_cursors', 'session_cached_cursors', 'db_files',
+      'parallel_max_servers', 'cpu_count', 'resource_limit', 'db_writer_processes', 'dg_broker_start')
+    LEFT JOIN (
+      SELECT name, display_value,
+        ROW_NUMBER() OVER (PARTITION BY name ORDER BY CASE WHEN sid = '*' THEN 1 ELSE 0 END) AS rn
+      FROM v$spparameter
+      WHERE isspecified = 'TRUE' AND ordinal = 1 AND sid IN ('*', (SELECT instance_name FROM v$instance))
+    ) s ON s.name = p.name AND s.rn = 1
+  metrics:
+    - {metric_name: oracledb.parameter.value, value_column: value, attribute_columns: ["oracledb.database.unique_name", "oracledb.parameter.name"], value_type: int, data_type: gauge, unit: "1", description: "Value in effect (V$SYSTEM_PARAMETER CON_ID 0) of one of 27 numeric or boolean initialization parameters on a fixed list (booleans 1 and 0; the unit is that of the parameter: bytes, seconds, minutes, a count); a change is a step; PDB level overrides are not read; collected every 5 minutes from the primary only"}
+    - {metric_name: oracledb.parameter.drifted, value_column: drift, attribute_columns: ["oracledb.database.unique_name", "oracledb.parameter.name"], value_type: int, data_type: gauge, unit: "1", description: "1 when the value in effect of a parameter of the list differs from the server parameter file (V$SPPARAMETER, DISPLAY_VALUE compared), or when it is not in the file and no longer the default (ISDEFAULT FALSE), as after ALTER SYSTEM SET ... SCOPE=MEMORY or SCOPE=SPFILE; 0 otherwise; one series per listed parameter"}
+- sql: |
+    SELECT d.db_unique_name AS "oracledb.database.unique_name", k.standard AS "oracledb.standard.name",
+      CASE k.standard
+        WHEN 'redo_group_single_member' THEN (SELECT COUNT(*) FROM v$log WHERE members < 2)
+        WHEN 'control_file_single' THEN CASE WHEN (SELECT COUNT(*) FROM v$controlfile) < 2 THEN 1 ELSE 0 END
+        WHEN 'db_block_checksum_off' THEN CASE WHEN p.checksum IN ('OFF', 'FALSE') THEN 1 ELSE 0 END
+        WHEN 'statistics_level_basic' THEN CASE WHEN p.stats = 'BASIC' THEN 1 ELSE 0 END
+        WHEN 'undo_management_manual' THEN CASE WHEN p.undo <> 'AUTO' THEN 1 ELSE 0 END
+        WHEN 'log_checkpoint_timeout_off' THEN CASE WHEN p.ckpt_timeout = '0' AND p.mttr = '0' THEN 1 ELSE 0 END
+        WHEN 'standby_file_management_not_auto' THEN CASE WHEN p.sfm <> 'AUTO' AND p.arch_config IS NOT NULL THEN 1 ELSE 0 END
+      END AS "violations"
+    FROM v$database d
+    CROSS JOIN (
+      SELECT
+        MAX(CASE WHEN name = 'db_block_checksum' THEN UPPER(value) END) AS checksum,
+        MAX(CASE WHEN name = 'statistics_level' THEN UPPER(value) END) AS stats,
+        MAX(CASE WHEN name = 'undo_management' THEN UPPER(value) END) AS undo,
+        MAX(CASE WHEN name = 'log_checkpoint_timeout' THEN value END) AS ckpt_timeout,
+        MAX(CASE WHEN name = 'fast_start_mttr_target' THEN value END) AS mttr,
+        MAX(CASE WHEN name = 'standby_file_management' THEN UPPER(value) END) AS sfm,
+        MAX(CASE WHEN name = 'log_archive_config' THEN value END) AS arch_config
+      FROM v$system_parameter
+      WHERE con_id = 0 AND name IN ('db_block_checksum', 'statistics_level', 'undo_management', 'log_checkpoint_timeout',
+        'fast_start_mttr_target', 'standby_file_management', 'log_archive_config')
+    ) p
+    CROSS JOIN (
+      SELECT 'redo_group_single_member' AS standard FROM dual
+      UNION ALL SELECT 'control_file_single' FROM dual
+      UNION ALL SELECT 'db_block_checksum_off' FROM dual
+      UNION ALL SELECT 'statistics_level_basic' FROM dual
+      UNION ALL SELECT 'undo_management_manual' FROM dual
+      UNION ALL SELECT 'log_checkpoint_timeout_off' FROM dual
+      UNION ALL SELECT 'standby_file_management_not_auto' FROM dual
+    ) k
+  metrics:
+    - {metric_name: oracledb.standard.violation.count, value_column: violations, attribute_columns: ["oracledb.database.unique_name", "oracledb.standard.name"], value_type: int, data_type: gauge, unit: "{violation}", description: "Violations of one configuration standard of the Oracle documentation, 0 when the standard holds; the standard is the label (redo_group_single_member counts online redo groups with fewer than two members, the others are 0 or 1); seven fixed standards, each with its source in the query header; collected every 5 minutes from the primary only"}
+- sql: |
+    SELECT d.db_unique_name AS "oracledb.database.unique_name", i.version_full AS "oracledb.version", 1 AS "present"
+    FROM v$instance i
+    CROSS JOIN v$database d
+  metrics:
+    - {metric_name: oracledb.instance.version, value_column: present, attribute_columns: ["oracledb.database.unique_name", "oracledb.version"], value_type: int, data_type: gauge, unit: "1", description: "1, with the release of the instance as a label (V$INSTANCE.VERSION_FULL, for example 19.33.0.0.0); a new release or release update appears as a new series; collected every 5 minutes from the primary only"}
+- sql: |
+    SELECT d.db_unique_name AS "oracledb.database.unique_name",
+      NVL((SELECT MAX(r.patch_id) KEEP (DENSE_RANK LAST ORDER BY r.action_time, r.patch_id)
+            FROM dba_registry_sqlpatch r WHERE r.status = 'SUCCESS'), 0) AS "patch_id"
+    FROM v$database d
+  metrics:
+    - {metric_name: oracledb.sqlpatch.latest_id, value_column: patch_id, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{patch}", description: "PATCH_ID of the newest row with STATUS SUCCESS (by ACTION_TIME, then PATCH_ID; ACTION is APPLY or ROLLBACK for every row in the 19c Reference, so the status is the only filter) of DBA_REGISTRY_SQLPATCH in the root container, 0 when there is none; a step is datapatch having applied or rolled back a patch; collected every 5 minutes from the primary only"}
