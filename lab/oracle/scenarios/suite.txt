@@ -37,4 +37,5 @@ guaranteed-restore-point
 tablespace-offline
 sysaux-growth
 idle-session
+failed-logins
 control

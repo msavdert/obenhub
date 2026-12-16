@@ -99,3 +99,10 @@ groups:
       # counted, so nothing else crosses it.
       - record: obenhub.oracledb.session_idle.limit
         expr: vector(60)
+      # Failed logins (ADR 0010 tier 3 group 7): 40 in 15 minutes, above the most the lab's own background reaches
+      # (largest sliding 15 minute count of the trail: 29 in CDB$ROOT during the setup of the pair, 24 in fsfo-failover runs,
+      # obenhub-runs/t3g7/r1/i1.log) and
+      # below the 50 wrong-password logins of the scenario failed-logins with FL7_FIRE=1; the scenario's suite mode
+      # makes 15, which stays under it. The production default is 100.
+      - record: obenhub.oracledb.failed_logins.limit
+        expr: vector(40)

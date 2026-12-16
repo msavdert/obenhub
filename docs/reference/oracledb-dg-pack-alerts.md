@@ -36,6 +36,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleGuaranteedRestorePointOld | `obenhub.oracledb.restore_point_age.limit` |  | 86400 | `s` | above the limit |
 | OracleDatafilesNearLimit | `obenhub.oracledb.datafiles_ratio.limit` |  | 0.9 | `1` | above the limit |
 | OracleSessionIdleLong | `obenhub.oracledb.session_idle.limit` |  | 86400 | `s` | above the limit |
+| OracleFailedLoginsHigh | `obenhub.oracledb.failed_logins.limit` |  | 100 | `{logon}` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -875,6 +876,17 @@ The longest idle time of an application session of the container (V$SESSION STAT
 ```text
 max by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.session.idle.oldest_age[10m]))
   > on() group_left() (obenhub.oracledb.session_idle.limit or on() vector(86400))
+```
+
+## OracleFailedLoginsHigh
+
+The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than 100 unless the lab sets obenhub.oracledb.failed_logins.limit, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000 (never seen in the lab), expired ORA-28001, other); who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project.
+
+**warning**, for 5m
+
+```text
+sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.logon.failed.count[10m]))
+  > on() group_left() (obenhub.oracledb.failed_logins.limit or on() vector(100))
 ```
 
 ## OracleInternalError
