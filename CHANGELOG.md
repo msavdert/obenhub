@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.30.0](https://github.com/msavdert/obenhub/compare/v0.29.0...v0.30.0) (2026-12-16)
+
+
+### Features
+
+* **oracle:** alert on offline tablespaces and datafiles near db_files ([#331](https://github.com/msavdert/obenhub/issues/331)) ([0223b34](https://github.com/msavdert/obenhub/commit/0223b3461a1e0b7c71af26ba660e2846e808ad87))
+* **oracle:** alert on sessions idle for more than a day ([#334](https://github.com/msavdert/obenhub/issues/334)) ([2363d47](https://github.com/msavdert/obenhub/commit/2363d47e36f08ebb4e07f5efbf08e4660a4b8e6a))
+* **oracle:** collect SYSAUX occupants and unified audit trail size ([#333](https://github.com/msavdert/obenhub/issues/333)) ([f8306d9](https://github.com/msavdert/obenhub/commit/f8306d9069c5809d822ff6c50c1fcbfadbbaed18))
+
+
+### Documentation
+
+* **oracle:** evidence of full suite 2363d47 ([#335](https://github.com/msavdert/obenhub/issues/335)) ([5f4daa3](https://github.com/msavdert/obenhub/commit/5f4daa3ccf1028b5b24bbb648f1a80276f8ae5cc))
+
 ## [0.29.0](https://github.com/msavdert/obenhub/compare/v0.28.0...v0.29.0) (2026-12-15)
 
 
