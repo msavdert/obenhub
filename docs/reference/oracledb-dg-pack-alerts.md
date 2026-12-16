@@ -37,6 +37,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | OracleDatafilesNearLimit | `obenhub.oracledb.datafiles_ratio.limit` |  | 0.9 | `1` | above the limit |
 | OracleSessionIdleLong | `obenhub.oracledb.session_idle.limit` |  | 86400 | `s` | above the limit |
 | OracleFailedLoginsHigh | `obenhub.oracledb.failed_logins.limit` |  | 100 | `{logon}` | above the limit |
+| OracleStandardViolated | `obenhub.oracledb.redo_single_member.limit` |  | 0 | `{group}` | above the limit |
 
 ## OracleClusterNameMissing
 
@@ -887,6 +888,41 @@ The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled
 ```text
 sum by (service.instance.id, obenhub.cluster.name, oracledb.container.name) (last_over_time(oracledb.logon.failed.count[10m]))
   > on() group_left() (obenhub.oracledb.failed_logins.limit or on() vector(100))
+```
+
+## OracleParameterChanged
+
+One of the 27 listed numeric or boolean initialization parameters changed value in the last 15 minutes, or its value in effect differs from the server parameter file (V$SYSTEM_PARAMETER against V$SPPARAMETER, 19c Database Reference), or the database release (V$INSTANCE.VERSION_FULL) seen in the last 15 minutes was not seen in the day before, or the newest successful patch of DBA_REGISTRY_SQLPATCH changed. A change is not a fault: check that it was meant. A value that differs from the file is lost at the next restart (SCOPE=MEMORY) or not in use yet (SCOPE=SPFILE); put them together with ALTER SYSTEM SET ... SCOPE=BOTH or restore the old value. PDB level overrides are not read, and the standby is not read.
+
+**info**, no hold time
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.parameter.name) ((min_over_time(oracledb.parameter.value[15m]) != max_over_time(oracledb.parameter.value[15m])) or (first_over_time(oracledb.parameter.value[15m]) != last_over_time(oracledb.parameter.value[1d] offset 15m)))
+  or
+max by (service.instance.id, obenhub.cluster.name, oracledb.parameter.name) (max_over_time(oracledb.parameter.drifted[10m]) > 0)
+  or
+label_replace(
+  max by (service.instance.id, obenhub.cluster.name) ((min_over_time(oracledb.sqlpatch.latest_id[15m]) != max_over_time(oracledb.sqlpatch.latest_id[15m])) or (first_over_time(oracledb.sqlpatch.latest_id[15m]) != last_over_time(oracledb.sqlpatch.latest_id[1d] offset 15m))),
+  "oracledb.parameter.name", "database patch", "", "")
+  or
+label_replace(
+  max by (service.instance.id, obenhub.cluster.name) (
+    last_over_time(oracledb.instance.version[15m]) unless on (service.instance.id, obenhub.cluster.name, oracledb.version) last_over_time(oracledb.instance.version[1d] offset 15m)
+      and on (service.instance.id, obenhub.cluster.name) last_over_time(oracledb.instance.version[1d] offset 15m)),
+  "oracledb.parameter.name", "database release", "", "")
+```
+
+## OracleStandardViolated
+
+A configuration standard that the 19c documentation recommends is not met for 30 minutes: redo log groups with fewer than two members (Administrator's Guide), fewer than two control files, DB_BLOCK_CHECKSUM OFF, STATISTICS_LEVEL BASIC, UNDO_MANAGEMENT not AUTO, LOG_CHECKPOINT_TIMEOUT and FAST_START_MTTR_TARGET both 0, or STANDBY_FILE_MANAGEMENT not AUTO on a Data Guard database (the label oracledb.standard.name says which; the sources are in the header of queries-slow.yaml). Unless the lab tolerates a count of single member redo groups through obenhub.oracledb.redo_single_member.limit, any count above 0 alerts. Fix the configuration (ALTER DATABASE ADD LOGFILE MEMBER, a second control file in CONTROL_FILES, ALTER SYSTEM SET ...) or leave it if the redundancy is provided below the database (ASM or storage mirroring).
+
+**info**, for 30m
+
+```text
+max by (service.instance.id, obenhub.cluster.name, oracledb.standard.name) (last_over_time(oracledb.standard.violation.count{oracledb.standard.name!="redo_group_single_member"}[10m])) > 0
+  or
+max by (service.instance.id, obenhub.cluster.name, oracledb.standard.name) (last_over_time(oracledb.standard.violation.count{oracledb.standard.name="redo_group_single_member"}[10m]))
+  > on() group_left() (obenhub.oracledb.redo_single_member.limit or on() vector(0))
 ```
 
 ## OracleInternalError

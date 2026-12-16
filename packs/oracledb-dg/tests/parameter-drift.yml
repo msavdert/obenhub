@@ -1,0 +1,1911 @@
+# OracleParameterChanged (ADR 0010 tier 3, group 9). Values are read every 5 minutes (queries-slow.yaml), so the
+# input series have a 5m interval; the rule is evaluated every 15 s. There is no hold (a change is an event), so the
+# state is firing at the first evaluation that sees it. The three arms are pinned separately:
+# value step (min_over_time differs from max_over_time over 15m, or the first sample of the window differs from the last one
+# before it, last_over_time over 1d offset 15m: firing from the sample with the new value for 15 minutes and once, also after a
+# revert, probed at every sample for 60 minutes after it; a new series has no earlier sample and is silent; a gap with the same
+# value is silent, with a new value fires, for any gap under a day), drift (max_over_time over 10m: a persistent 1 holds, the end is 10m after the last 1),
+# patch id (label "database patch", same form as the value) and release (label "database release": a version seen in the
+# last 15m that was not among those of the day before, while the instance had a version then). Every arm is pinned with a
+# new series, gaps of 20, 45 and 90 minutes with the same and with a new value (evaluated at the first sample after the gap)
+# and its clearing time. The shapes are my own, not replays of a run. Limits: a gap over a day loses the old value; a change
+# made and reverted between two samples is not seen; a change that coincides with a change of a series label is not seen; a return to a version seen in the last day is not seen.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "parameter value step: fires for 15 minutes from the sample with the new value; missed samples, a first deploy (new series), a constant value and a gap with the same value do not; the same gaps with a new value do"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STEP",oracledb.database.unique_name="STEP",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="STEP",oracledb.database.unique_name="STEP",oracledb.parameter.name="open_cursors"}'
+        values: '300x46'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="MISS1",oracledb.database.unique_name="MISS1",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _ 901x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="MISS2",oracledb.database.unique_name="MISS2",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _ _ 901x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CONST",oracledb.database.unique_name="CONST",oracledb.parameter.name="undo_retention"}'
+        values: '900x46'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NEWS",oracledb.database.unique_name="NEWS",oracledb.parameter.name="undo_retention"}'
+        values: '_x6 900x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="NEWS2",oracledb.database.unique_name="NEWS2",oracledb.parameter.name="undo_retention"}'
+        values: '_x6 900x3 901x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="END",oracledb.database.unique_name="END",oracledb.parameter.name="undo_retention"}'
+        values: '900x6 _x40'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DOWN",oracledb.database.unique_name="DOWN",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 899x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="HDOWN",oracledb.database.unique_name="HDOWN",oracledb.parameter.name="undo_retention"}'
+        values: '910x2 900x30'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GC36",oracledb.database.unique_name="GC36",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x36 901x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RV5",oracledb.database.unique_name="RV5",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901x0 900x19'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RV10",oracledb.database.unique_name="RV10",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901x1 900x19'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RV20",oracledb.database.unique_name="RV20",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901x3 900x19'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RV40",oracledb.database.unique_name="RV40",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901x7 900x19'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAPFIRE",oracledb.database.unique_name="GAPFIRE",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 901 _x10'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GS4",oracledb.database.unique_name="GS4",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x4 900x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GC4",oracledb.database.unique_name="GC4",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x4 901x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GS9",oracledb.database.unique_name="GS9",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x9 900x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GC9",oracledb.database.unique_name="GC9",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x9 901x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GS18",oracledb.database.unique_name="GS18",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x18 900x8'
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GC18",oracledb.database.unique_name="GC18",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x18 901x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="STEP", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="STEP", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="STEP", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="STEP", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="STEP", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="STEP", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="STEP", alertstate=~"pending|firing"}
+        eval_time: 45m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS1", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS1", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MISS1", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS1", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MISS1", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS1", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS1", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS2", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS2", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MISS2", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS2", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="MISS2", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS2", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="MISS2", alertstate=~"pending|firing"}
+        eval_time: 55m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="CONST", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS", alertstate=~"pending|firing"}
+        eval_time: 30m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS2", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS2", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS2", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="NEWS2", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS2", alertstate=~"pending|firing"}
+        eval_time: 64m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="NEWS2", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="NEWS2", alertstate=~"pending|firing"}
+        eval_time: 65m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="END", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DOWN", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DOWN", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DOWN", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DOWN", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DOWN", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DOWN", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="HDOWN", alertstate=~"pending|firing"}
+        eval_time: 14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="HDOWN", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="HDOWN", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="HDOWN", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="HDOWN", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC36", alertstate=~"pending|firing"}
+        eval_time: 3h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC36", alertstate=~"pending|firing"}
+        eval_time: 3h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC36", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC36", alertstate=~"pending|firing"}
+        eval_time: 3h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC36", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC36", alertstate=~"pending|firing"}
+        eval_time: 3h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV5", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV5", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV10", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV10", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV20", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV20", alertstate=~"pending|firing"}
+        eval_time: 1h50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RV40", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 1h59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 2h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 2h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 2h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RV40", alertstate=~"pending|firing"}
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPFIRE", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPFIRE", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPFIRE", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAPFIRE", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS4", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS4", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS4", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC4", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC4", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC4", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC4", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC4", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS9", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS9", alertstate=~"pending|firing"}
+        eval_time: 1h55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC9", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC9", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC9", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC9", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC9", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS18", alertstate=~"pending|firing"}
+        eval_time: 2h15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS18", alertstate=~"pending|firing"}
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GS18", alertstate=~"pending|firing"}
+        eval_time: 2h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC18", alertstate=~"pending|firing"}
+        eval_time: 1h59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC18", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC18", alertstate=~"pending|firing"}
+        eval_time: 2h14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC18", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC18", alertstate=~"pending|firing"}
+        eval_time: 2h15m
+        exp_samples: []
+
+  - name: "parameter drift: a drifted parameter alerts while it holds and 10 minutes after the last 1, a missed sample keeps it, 0 and a never-drifted series do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.parameter.drifted{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DRIFT",oracledb.database.unique_name="DRIFT",oracledb.parameter.name="open_cursors"}'
+        values: '0x5 1x11 0x40'
+      - series: 'oracledb.parameter.drifted{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DRIFT",oracledb.database.unique_name="DRIFT",oracledb.parameter.name="undo_retention"}'
+        values: '0x58'
+      - series: 'oracledb.parameter.drifted{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="DGAP",oracledb.database.unique_name="DGAP",oracledb.parameter.name="open_cursors"}'
+        values: '0x5 1 _ 1x6 0x40'
+      - series: 'oracledb.parameter.drifted{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.parameter.name="open_cursors"}'
+        values: '0x58'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DRIFT", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 89m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DRIFT", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 94m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DRIFT", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 95m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DRIFT", alertstate=~"pending|firing"}
+        eval_time: 95m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DGAP", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DGAP", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DGAP", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DGAP", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DGAP", alertstate=~"pending|firing"}
+        eval_time: 79m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="DGAP", oracledb.parameter.name="open_cursors", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DGAP", alertstate=~"pending|firing"}
+        eval_time: 80m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="DGAP", alertstate=~"pending|firing"}
+        eval_time: 80m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "patch id: a new value against the last one before the 15 minutes alerts with the label database patch; a new series, a constant value and a gap with the same value do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PATCH",oracledb.database.unique_name="PATCH"}'
+        values: '40057600x5 40100000x40'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PSAME",oracledb.database.unique_name="PSAME"}'
+        values: '40057600x46'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PNEW",oracledb.database.unique_name="PNEW"}'
+        values: '_x6 40057600x40'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PMISS",oracledb.database.unique_name="PMISS"}'
+        values: '40057600x5 _ 40100000x40'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PDOWN",oracledb.database.unique_name="PDOWN"}'
+        values: '40100000x5 40057600x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PHDOWN",oracledb.database.unique_name="PHDOWN"}'
+        values: '40200000x2 40100000x30'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGC36",oracledb.database.unique_name="PGC36"}'
+        values: '40057600x5 _x36 40100000x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRV5",oracledb.database.unique_name="PRV5"}'
+        values: '40057600x5 40100000x0 40057600x19'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRV10",oracledb.database.unique_name="PRV10"}'
+        values: '40057600x5 40100000x1 40057600x19'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRV20",oracledb.database.unique_name="PRV20"}'
+        values: '40057600x5 40100000x3 40057600x19'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PRV40",oracledb.database.unique_name="PRV40"}'
+        values: '40057600x5 40100000x7 40057600x19'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGAPFIRE",oracledb.database.unique_name="PGAPFIRE"}'
+        values: '40057600x5 40100000 _x10'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGS4",oracledb.database.unique_name="PGS4"}'
+        values: '40057600x5 _x4 40057600x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGC4",oracledb.database.unique_name="PGC4"}'
+        values: '40057600x5 _x4 40100000x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGS9",oracledb.database.unique_name="PGS9"}'
+        values: '40057600x5 _x9 40057600x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGC9",oracledb.database.unique_name="PGC9"}'
+        values: '40057600x5 _x9 40100000x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGS18",oracledb.database.unique_name="PGS18"}'
+        values: '40057600x5 _x18 40057600x8'
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGC18",oracledb.database.unique_name="PGC18"}'
+        values: '40057600x5 _x18 40100000x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PATCH", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PATCH", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PATCH", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PATCH", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PATCH", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PATCH", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PATCH", alertstate=~"pending|firing"}
+        eval_time: 45m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PMISS", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PMISS", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PMISS", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PMISS", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PMISS", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PMISS", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PDOWN", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PDOWN", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PDOWN", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PDOWN", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PDOWN", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PDOWN", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PHDOWN", alertstate=~"pending|firing"}
+        eval_time: 14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PHDOWN", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PHDOWN", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PHDOWN", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PHDOWN", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC36", alertstate=~"pending|firing"}
+        eval_time: 3h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC36", alertstate=~"pending|firing"}
+        eval_time: 3h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC36", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC36", alertstate=~"pending|firing"}
+        eval_time: 3h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC36", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC36", alertstate=~"pending|firing"}
+        eval_time: 3h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV5", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV5", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV10", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV10", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV20", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV20", alertstate=~"pending|firing"}
+        eval_time: 1h50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 34m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h19m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h24m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PRV40", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h34m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h54m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 1h59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 2h4m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 2h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 2h9m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PRV40", alertstate=~"pending|firing"}
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGAPFIRE", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGAPFIRE", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGAPFIRE", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGAPFIRE", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PSAME", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PNEW", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PNEW", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PNEW", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PNEW", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS4", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS4", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS4", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC4", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC4", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC4", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC4", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC4", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS9", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS9", alertstate=~"pending|firing"}
+        eval_time: 1h55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC9", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC9", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC9", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC9", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC9", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS18", alertstate=~"pending|firing"}
+        eval_time: 2h15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS18", alertstate=~"pending|firing"}
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGS18", alertstate=~"pending|firing"}
+        eval_time: 2h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC18", alertstate=~"pending|firing"}
+        eval_time: 1h59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC18", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC18", alertstate=~"pending|firing"}
+        eval_time: 2h14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC18", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC18", alertstate=~"pending|firing"}
+        eval_time: 2h15m
+        exp_samples: []
+
+  - name: "release: a version seen now that was not seen in the day before, while some version was, alerts with its own label; a first deploy, one release and a gap with the same version do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="REL",oracledb.database.unique_name="REL",oracledb.version="19.33.0.0.0"}'
+        values: '1x6 _x40'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="REL",oracledb.database.unique_name="REL",oracledb.version="19.34.0.0.0"}'
+        values: '_x7 1x40'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ONEREL",oracledb.database.unique_name="ONEREL",oracledb.version="19.33.0.0.0"}'
+        values: '1x46'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RLATE",oracledb.database.unique_name="RLATE",oracledb.version="19.33.0.0.0"}'
+        values: '_x5 1 _x40'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RLATE",oracledb.database.unique_name="RLATE",oracledb.version="19.34.0.0.0"}'
+        values: '_x8 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC36",oracledb.database.unique_name="RGC36",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x36'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC36",oracledb.database.unique_name="RGC36",oracledb.version="19.34.0.0.0"}'
+        values: '_x42 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGAPFIRE",oracledb.database.unique_name="RGAPFIRE",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x10'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGAPFIRE",oracledb.database.unique_name="RGAPFIRE",oracledb.version="19.34.0.0.0"}'
+        values: '_x6 1 _x10'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RNEW",oracledb.database.unique_name="RNEW",oracledb.version="19.34.0.0.0"}'
+        values: '_x6 1x40'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGS4",oracledb.database.unique_name="RGS4",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x4 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC4",oracledb.database.unique_name="RGC4",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x4'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC4",oracledb.database.unique_name="RGC4",oracledb.version="19.34.0.0.0"}'
+        values: '_x10 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGS9",oracledb.database.unique_name="RGS9",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x9 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC9",oracledb.database.unique_name="RGC9",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x9'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC9",oracledb.database.unique_name="RGC9",oracledb.version="19.34.0.0.0"}'
+        values: '_x15 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGS18",oracledb.database.unique_name="RGS18",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x18 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC18",oracledb.database.unique_name="RGC18",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x18'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC18",oracledb.database.unique_name="RGC18",oracledb.version="19.34.0.0.0"}'
+        values: '_x24 1x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="REL", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="REL", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REL", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="REL", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REL", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="REL", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="REL", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RLATE", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RLATE", alertstate=~"pending|firing"}
+        eval_time: 39m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RLATE", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RLATE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RLATE", alertstate=~"pending|firing"}
+        eval_time: 54m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RLATE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RLATE", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC36", alertstate=~"pending|firing"}
+        eval_time: 3h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC36", alertstate=~"pending|firing"}
+        eval_time: 3h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC36", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC36", alertstate=~"pending|firing"}
+        eval_time: 3h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC36", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC36", alertstate=~"pending|firing"}
+        eval_time: 3h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAPFIRE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAPFIRE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAPFIRE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAPFIRE", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGAPFIRE", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="ONEREL", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 35m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RNEW", alertstate=~"pending|firing"}
+        eval_time: 100m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS4", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS4", alertstate=~"pending|firing"}
+        eval_time: 1h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS4", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC4", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC4", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC4", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC4", alertstate=~"pending|firing"}
+        eval_time: 1h4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC4", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC4", alertstate=~"pending|firing"}
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS9", alertstate=~"pending|firing"}
+        eval_time: 1h15m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS9", alertstate=~"pending|firing"}
+        eval_time: 1h25m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS9", alertstate=~"pending|firing"}
+        eval_time: 1h55m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC9", alertstate=~"pending|firing"}
+        eval_time: 1h14m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC9", alertstate=~"pending|firing"}
+        eval_time: 1h15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC9", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC9", alertstate=~"pending|firing"}
+        eval_time: 1h29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC9", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC9", alertstate=~"pending|firing"}
+        eval_time: 1h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS18", alertstate=~"pending|firing"}
+        eval_time: 2h15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS18", alertstate=~"pending|firing"}
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS18", alertstate=~"pending|firing"}
+        eval_time: 2h40m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC18", alertstate=~"pending|firing"}
+        eval_time: 1h59m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC18", alertstate=~"pending|firing"}
+        eval_time: 2h
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC18", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC18", alertstate=~"pending|firing"}
+        eval_time: 2h14m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC18", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC18", alertstate=~"pending|firing"}
+        eval_time: 2h15m
+        exp_samples: []
+
+  - name: "gap of 20 hours with a new value, value arm: the old value of the day before is still the reference"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.parameter.value{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GC240",oracledb.database.unique_name="GC240",oracledb.parameter.name="undo_retention"}'
+        values: '900x5 _x240 901x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC240", alertstate=~"pending|firing"}
+        eval_time: 20h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC240", alertstate=~"pending|firing"}
+        eval_time: 20h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC240", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC240", alertstate=~"pending|firing"}
+        eval_time: 20h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GC240", oracledb.parameter.name="undo_retention", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="GC240", alertstate=~"pending|firing"}
+        eval_time: 20h45m
+        exp_samples: []
+
+  - name: "gap of 20 hours with a new value, patch arm"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.sqlpatch.latest_id{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="PGC240",oracledb.database.unique_name="PGC240"}'
+        values: '40057600x5 _x240 40100000x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC240", alertstate=~"pending|firing"}
+        eval_time: 20h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC240", alertstate=~"pending|firing"}
+        eval_time: 20h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC240", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC240", alertstate=~"pending|firing"}
+        eval_time: 20h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="PGC240", oracledb.parameter.name="database patch", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="PGC240", alertstate=~"pending|firing"}
+        eval_time: 20h45m
+        exp_samples: []
+
+  - name: "gap of 20 hours, release arm: a new release fires, the same release after the gap does not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC240",oracledb.database.unique_name="RGC240",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x240'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGC240",oracledb.database.unique_name="RGC240",oracledb.version="19.34.0.0.0"}'
+        values: '_x246 1x8'
+      - series: 'oracledb.instance.version{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGS240",oracledb.database.unique_name="RGS240",oracledb.version="19.33.0.0.0"}'
+        values: '1x5 _x240 1x8'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC240", alertstate=~"pending|firing"}
+        eval_time: 20h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC240", alertstate=~"pending|firing"}
+        eval_time: 20h30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC240", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC240", alertstate=~"pending|firing"}
+        eval_time: 20h44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleParameterChanged", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGC240", oracledb.parameter.name="database release", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGC240", alertstate=~"pending|firing"}
+        eval_time: 20h45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS240", alertstate=~"pending|firing"}
+        eval_time: 20h29m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS240", alertstate=~"pending|firing"}
+        eval_time: 20h30m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS240", alertstate=~"pending|firing"}
+        eval_time: 20h30m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleParameterChanged", service.instance.id="RGS240", alertstate=~"pending|firing"}
+        eval_time: 20h40m
+        exp_samples: []

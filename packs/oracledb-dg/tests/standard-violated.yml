@@ -1,0 +1,225 @@
+# OracleStandardViolated (ADR 0010 tier 3, group 9). The count is read every 5 minutes (queries-slow.yaml), so the input
+# series have a 5m interval; the rule is evaluated every 15 s so that the 30 minute hold is pinned to the second. The rule:
+# the count of a standard above 0, and of redo_group_single_member above the count the lab tolerates
+# (obenhub.oracledb.redo_single_member.limit, default 0), window last_over_time[10m], hold 30m. Pinned: the default (a count of 1 or 3 with
+# no record fires), the edge of a recorded count (3 against 3 does not, 4 does), the record of the redo limit does not
+# tolerate another standard, the hold (pending 29m45s, firing 30m), the window (a series that ends is gone 10m after its last sample,
+# one missed sample keeps the alert and the hold, two end it), the cases that must NOT fire (0, a burst of one sample, a count
+# at the tolerated value), and one instance does not hide another. The lab records 3 for redo_group_single_member; tests that
+# need the default carry no record.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "standards without a record: any count above 0 fires after the 30 minute hold, 0 and a burst of one sample do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CTL",oracledb.database.unique_name="CTL",oracledb.standard.name="control_file_single"}'
+        values: '1x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="REDO",oracledb.database.unique_name="REDO",oracledb.standard.name="redo_group_single_member"}'
+        values: '3x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ZERO",oracledb.database.unique_name="ZERO",oracledb.standard.name="control_file_single"}'
+        values: '0x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="BURST",oracledb.database.unique_name="BURST",oracledb.standard.name="control_file_single"}'
+        values: '1 0x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="REDO1",oracledb.database.unique_name="REDO1",oracledb.standard.name="redo_group_single_member"}'
+        values: '1x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ODROP",oracledb.database.unique_name="ODROP",oracledb.standard.name="control_file_single"}'
+        values: '1x8 0x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
+        eval_time: 0s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="REDO", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ZERO", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="REDO1", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO1", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="BURST", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+
+  - name: "standards with the lab record of 3 single member redo groups: 3 does not fire, 4 fires, another standard is not tolerated"
+    interval: 5m
+    input_series:
+      - series: 'obenhub.oracledb.redo_single_member.limit'
+        values: '3x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="EQ",oracledb.database.unique_name="EQ",oracledb.standard.name="redo_group_single_member"}'
+        values: '3x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GT",oracledb.database.unique_name="GT",oracledb.standard.name="redo_group_single_member"}'
+        values: '4x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="OTHER",oracledb.database.unique_name="OTHER",oracledb.standard.name="control_file_single"}'
+        values: '1x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="LESS",oracledb.database.unique_name="LESS",oracledb.standard.name="redo_group_single_member"}'
+        values: '2x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RENDS",oracledb.database.unique_name="RENDS",oracledb.standard.name="redo_group_single_member"}'
+        values: '4x14 _x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGAP1",oracledb.database.unique_name="RGAP1",oracledb.standard.name="redo_group_single_member"}'
+        values: '4x8 _ 4x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RGAP2",oracledb.database.unique_name="RGAP2",oracledb.standard.name="redo_group_single_member"}'
+        values: '4x8 _ _ 4x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RDROP",oracledb.database.unique_name="RDROP",oracledb.standard.name="redo_group_single_member"}'
+        values: '4x8 0x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="RDROP2",oracledb.database.unique_name="RDROP2",oracledb.standard.name="redo_group_single_member"}'
+        values: '10x8 0x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="EQ", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="LESS", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 29m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GT", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="OTHER", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OTHER", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RENDS", alertstate=~"pending|firing"}
+        eval_time: 79m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RENDS", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RENDS", alertstate=~"pending|firing"}
+        eval_time: 80m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP1", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP1", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP2", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP2", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP2", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP2", alertstate=~"pending|firing"}
+        eval_time: 44m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP2", oracledb.standard.name="redo_group_single_member", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP2", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples: []
+
+  - name: "standards window: a series that ends leaves after the 10 minute window, one missed sample keeps the alert, two end it and restart the hold"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="ENDS",oracledb.database.unique_name="ENDS",oracledb.standard.name="control_file_single"}'
+        values: '1x14 _x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP1",oracledb.database.unique_name="GAP1",oracledb.standard.name="control_file_single"}'
+        values: '1x8 _ 1x40'
+      - series: 'oracledb.standard.violation.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="GAP2",oracledb.database.unique_name="GAP2",oracledb.standard.name="control_file_single"}'
+        values: '1x8 _ _ 1x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 79m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 80m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
+        eval_time: 80m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP1", alertstate=~"pending|firing"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 49m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 50m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 50m15s
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 55m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 84m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
+        eval_time: 85m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+            value: 1

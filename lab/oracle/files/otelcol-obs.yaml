@@ -23,7 +23,9 @@
 #                       SYSAUX occupants and the unified audit trail size,
 #                       group 6; idle application sessions from V$SESSION and
 #                       CDB_USERS, group 8; failed logins from the unified
-#                       audit trail, group 7), primary only
+#                       audit trail, group 7; parameters, standards, release
+#                       and patch from V$ views and DBA_REGISTRY_SQLPATCH,
+#                       group 9), primary only
 #   oracledb/primary_topquery
 #                       the db.server.top_query event of the primary (top
 #                       statements by elapsed-time delta, with their plan hash
