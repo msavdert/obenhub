@@ -205,11 +205,13 @@ client acknowledges rows.
   attempt to the end of the first later success), with `outage_episodes`; and
   `promoted_at`, `accepting_connections_at` (the new primary's PostgreSQL log
   in VictoriaLogs) and `first_client_commit_at`, null when no instance was
-  promoted. The run fails when the two outage figures differ by more than
+  promoted (the last one also when no outage was seen: longest gap within one
+  sampling interval). The run fails when the two outage figures differ by more than
   `sampling_interval_seconds` (the writer's constant, `OBENHUB_SAMPLING_INTERVAL`
   in `load/load.yaml`, recorded next to the measured spacing of acknowledged
   writes before the fault: median 0.29 s, p95 0.31 to 0.33 s, longest 0.74 s in
-  the three trials of 2026-12-17), and fails closed on an unreadable or empty log.
+  the three trials of 2026-12-17), and fails closed on an unreadable or empty
+  log and on a load client that went silent.
   No client error after the fault is recorded as `outage_seconds_errors`
   null. The kind nodes and the load client share the box's clock
   (`clock_note`). The analysis is `lab/scenarios/write-accounting.py`, shared

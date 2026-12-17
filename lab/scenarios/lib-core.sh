@@ -185,8 +185,8 @@ wait_until() { # TIMEOUT description command...
 # --- client write accounting (F9) -----------------------------------------------
 # The load client of a failover scenario keeps two logs: the acknowledged log
 # ("EPOCH ID", the original format, other scenarios read it) and an attempt log,
-# one line per attempt: "START_EPOCH END_EPOCH ID ok|err|stopped" (stopped: our
-# own stop of the writer interrupted it; it is in neither count). The analysis
+# one line per attempt: "START_EPOCH END_EPOCH ID ok|err" (an attempt in flight
+# when we stop the writer or read its log is not logged). The analysis
 # is one pure script, lab/scenarios/write-accounting.py (unit tests:
 # test-write-accounting.py), the same for every lab; this file only feeds it
 # and adds the promotion timestamps. Method source: roadmap F9.
@@ -225,7 +225,8 @@ promotion_times() {
   [ -n "$PROMO_ACCEPT" ]
 }
 
-# record_client_writes ATTEMPTS ACKED FAULT_EPOCH INTERVAL TABLE_IDS OLD NEW CLOCK_NOTE
+# record_client_writes ATTEMPTS ACKED FAULT_EPOCH END_EPOCH INTERVAL TABLE_IDS OLD NEW CLOCK_NOTE
+# END_EPOCH: when the writer was stopped, or its log read (writer's clock).
 # TABLE_IDS: file of ids on the new primary, or "" when the table could not be
 # read (committed_unacknowledged is then null and the caller has failed the
 # run). Sets CW_JSON, the value of "client_writes" in the record's extra, and
@@ -234,10 +235,10 @@ promotion_times() {
 # whose log lines are not found. No promotion (NEW empty or equal to OLD): the
 # timestamps are null.
 record_client_writes() {
-  local att=$1 ack=$2 fault=$3 interval=$4 ids=$5 old=$6 new=$7 clock=$8 cw err promo=false
+  local att=$1 ack=$2 fault=$3 end=$4 interval=$5 ids=$6 old=$7 new=$8 clock=$9 cw err promo=false
   local -a idarg=()
   [ -z "$ids" ] || idarg=(--table-ids "$ids")
-  if cw=$(python3 -I "$WRITE_ACCOUNTING" --attempts "$att" --acked "$ack" --fault "$fault" --interval "$interval" "${idarg[@]}" 2>"$att.err"); then
+  if cw=$(python3 -I "$WRITE_ACCOUNTING" --attempts "$att" --acked "$ack" --fault "$fault" --end "$end" --interval "$interval" "${idarg[@]}" 2>"$att.err"); then
     if [ "$(jq -r '.methods_agree' <<<"$cw")" = false ]; then
       FAILS+=("client write accounting: outage by longest gap $(jq -r '.outage_seconds_gap' <<<"$cw") s, by first client error to first later success $(jq -r '.outage_seconds_errors // "never"' <<<"$cw") s ($(jq -r '.outage_episodes' <<<"$cw") episodes): they differ by more than the sampling interval ${interval} s")
     fi

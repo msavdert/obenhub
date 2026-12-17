@@ -42,12 +42,6 @@ class Log:
         for _ in range(n):
             self._one("err", dur, pause)
 
-    def stopped(self, dur=0.05):
-        self._one("stopped", dur, 0.0)
-
-    def idle(self, seconds):
-        self.t += seconds
-
     def _one(self, status, dur, pause):
         start, end, ident = self.t, self.t + dur, self.next_id
         self.next_id += 1
@@ -59,8 +53,10 @@ class Log:
     def failed_ids(self):
         return [a[2] for a in self.attempts if a[3] == "err"]
 
-    def analyse(self, fault, table_ids=None, interval=INTERVAL):
-        return wa.analyse(self.attempts, self.acked, fault, interval, table_ids)
+    def analyse(self, fault, table_ids=None, interval=INTERVAL, end=None):
+        # end: the writer is stopped right after its last attempt, unless given
+        end = self.attempts[-1][1] if end is None else end
+        return wa.analyse(self.attempts, self.acked, fault, end, interval, table_ids)
 
 
 def outage(pre_s=30, err_n=20, post_s=10):
@@ -87,7 +83,7 @@ class Analysis(unittest.TestCase):
         self.assertEqual(r["failed"], 20)
         self.assertEqual(r["attempts"], r["acknowledged"] + r["failed"])
         self.assertEqual(r["sampling_interval_seconds"], INTERVAL)
-        self.assertEqual(r["stopped_by_us"], 0)
+        self.assertNotIn("stopped_by_us", r)
         # the first acknowledged write after the gap closes it
         first_ok_after = min(a[1] for a in log.attempts if a[3] == "ok" and a[0] > fault)
         self.assertAlmostEqual(r["first_client_commit_epoch"], first_ok_after, places=6)
@@ -107,6 +103,114 @@ class Analysis(unittest.TestCase):
         self.assertIsNone(r["writes_resumed"])
         self.assertIsNotNone(r["outage_seconds_gap"])
         self.assertEqual(r["committed_unacknowledged"], None)
+        # the longest gap is the normal spacing: no outage, so no write closes one
+        self.assertLessEqual(r["outage_seconds_gap"], INTERVAL)
+        self.assertIsNone(r["first_client_commit_epoch"])
+        self.assertIsNone(r["first_client_commit_time"])
+        # a pause longer than the interval without an error is an outage seen
+        slow = Log()
+        slow.ok(100)
+        fault = slow.t - 0.1
+        slow.ok(1, dur=3.0)
+        closing = slow.acked[-1][0]
+        slow.ok(40)
+        r = slow.analyse(fault)
+        self.assertIsNone(r["methods_agree"])
+        self.assertAlmostEqual(r["first_client_commit_epoch"], closing, places=6)
+
+    def test_last_ack_before_the_fault_anchors_the_gap(self):
+        # also when that write is more than 5 s before the fault
+        log = Log()
+        log.ok(100)
+        last_ack = log.acked[-1][0]
+        log.err(30)  # 12 s
+        fault = log.t - 2
+        log.ok(40)
+        closing = log.acked[100][0]
+        self.assertGreater(fault - 5, last_ack)
+        r = log.analyse(fault)
+        self.assertAlmostEqual(r["outage_seconds_gap"], closing - last_ack, places=2)
+        self.assertAlmostEqual(r["first_client_commit_epoch"], closing, places=6)
+
+    def test_stall_that_ended_before_the_fault_is_not_the_outage(self):
+        # a 4 s insert that returned 1 s before the fault, then a shorter real outage
+        log = Log()
+        log.ok(100)
+        log.ok(1, dur=4.0)
+        log.ok(4)
+        last_ack = log.acked[-1][0]
+        fault = log.t - 0.1
+        log.err(5)
+        log.ok(40)
+        closing = log.acked[105][0]
+        r = log.analyse(fault)
+        self.assertAlmostEqual(r["outage_seconds_gap"], closing - last_ack, places=2)
+        self.assertAlmostEqual(r["first_client_commit_epoch"], closing, places=6)
+        self.assertTrue(r["methods_agree"])
+
+    def test_attempt_in_flight_at_the_fault(self):
+        # starts before the fault, ends after it with an error: the first failed
+        # attempt since the fault, and the outage starts where it starts
+        log = Log()
+        log.ok(100)
+        log.err(1, dur=4.0)
+        start, end, ident, _ = log.attempts[-1]
+        fault = start + 1.0
+        self.assertTrue(start < fault < end)
+        log.ok(40)
+        r = log.analyse(fault, {ident})
+        self.assertEqual(r["failed_after_fault"], 1)
+        self.assertEqual(r["outage_episodes"], 1)
+        self.assertAlmostEqual(r["first_client_error_epoch"], start, places=6)
+        self.assertAlmostEqual(r["outage_seconds_errors"], 4.0 + 0.3 + 0.05, places=2)
+        self.assertTrue(r["methods_agree"])
+        self.assertEqual(r["committed_unacknowledged_ids_first_200"], [ident])
+
+    def test_errors_longer_than_the_gap_disagree(self):
+        # an acknowledged write without an attempt line in the middle of the error
+        # run splits the gap, not the error measure: errors exceed the gap
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(20)
+        log.acked.append((log.attempts[110][0], 9999))
+        log.ok(40)
+        r = log.analyse(fault)
+        self.assertGreater(r["outage_seconds_errors"], r["outage_seconds_gap"] + INTERVAL)
+        self.assertFalse(r["methods_agree"])
+
+    def test_boundary_of_the_agreement(self):
+        # binary fractions, so the difference of the two measures is exact: the
+        # pause between the last acknowledged write and the first failed attempt
+        for pause, want in ((INTERVAL, True), (INTERVAL + 1 / 64, False)):
+            log = Log()
+            log.ok(99, dur=0.0625, pause=0.1875)
+            log.ok(1, dur=0.0625, pause=pause)
+            fault = log.t
+            log.err(20, dur=0.125, pause=0.25)
+            log.ok(40, dur=0.0625, pause=0.1875)
+            r = log.analyse(fault)
+            self.assertAlmostEqual(r["outage_seconds_gap"] - r["outage_seconds_errors"], pause, places=2)
+            self.assertIs(r["methods_agree"], want, pause)
+
+    def test_writer_dies_silently_after_the_fault(self):
+        # no error is logged, so the two methods cannot disagree: only END shows it
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.ok(4)
+        last = log.attempts[-1][1]
+        with self.assertRaises(wa.BadLog):
+            log.analyse(fault, end=last + 15.5)
+        # within the bound (an attempt in flight, not logged) END closes the gap
+        r = log.analyse(fault, end=last + 8.5)
+        self.assertAlmostEqual(r["outage_seconds_gap"], 8.5, places=3)
+        self.assertIsNone(r["first_client_commit_epoch"])
+        # the bound must hold the longest attempt: 8 s timeout plus the pauses
+        self.assertGreater(wa.MAX_SILENCE, 9)
+        # k8s takes END just before it reads the log: the last attempt may end later
+        r = log.analyse(fault, end=last - 0.2)
+        self.assertLess(r["outage_seconds_gap"], 1)
 
     def test_failed_but_committed(self):
         log, fault = outage(err_n=10)
@@ -181,35 +285,8 @@ class Analysis(unittest.TestCase):
         # the last attempt's end closes the gap: 40 failed attempts of 0.4 s
         self.assertGreater(r["outage_seconds_gap"], 15)
         self.assertIsNone(r["first_client_commit_epoch"])
-
-    def test_attempt_stopped_by_us(self):
-        log, fault = outage()
-        log.stopped()
-        r = log.analyse(fault)
-        plain = outage()[0].analyse(fault)
-        self.assertEqual(r["stopped_by_us"], 1)
-        self.assertEqual(r["attempts"], plain["attempts"])
-        self.assertEqual(r["failed"], plain["failed"])
-        self.assertEqual(r["acknowledged"], plain["acknowledged"])
-        self.assertEqual(r["outage_episodes"], 1)
-        # a stopped attempt between two failed ones does not split the episode
-        mid = Log()
-        mid.ok(100)
-        f = mid.t - 0.1
-        mid.err(3)
-        mid.stopped()
-        mid.err(3)
-        mid.ok(40)
-        self.assertEqual(mid.analyse(f)["outage_episodes"], 1)
-        # a stopped attempt that ends the log is not a failure and not a resume
-        tail = Log()
-        tail.ok(100)
-        tf = tail.t - 0.1
-        tail.err(10)
-        tail.stopped()
-        r = tail.analyse(tf)
-        self.assertEqual(r["failed"], 10)
-        self.assertFalse(r["writes_resumed"])
+        # END taken while the last attempt was in flight (k8s): its end still counts
+        self.assertEqual(log.analyse(fault, end=log.attempts[-3][0])["outage_seconds_gap"], r["outage_seconds_gap"])
 
     def test_fault_at_the_first_attempt(self):
         log = Log()
@@ -269,6 +346,7 @@ class FailClosed(unittest.TestCase):
             "1 2 x ok\n",
             "1 2 -3 ok\n",
             "1 2 3 maybe\n",
+            "1 2 3 stopped\n",
             "2 1 3 ok\n",
             "nan 2 3 ok\n",
             "1 inf 3 ok\n",
@@ -293,23 +371,14 @@ class FailClosed(unittest.TestCase):
     def test_ok_attempt_missing_from_the_acknowledged_log(self):
         log, fault = self.good()
         with self.assertRaises(wa.BadLog):
-            wa.analyse(log.attempts, log.acked[:-1], fault, INTERVAL)
+            wa.analyse(log.attempts, log.acked[:-1], fault, log.t, INTERVAL)
         with self.assertRaises(wa.BadLog):
-            wa.analyse(log.attempts, [], fault, INTERVAL)
+            wa.analyse(log.attempts, [], fault, log.t, INTERVAL)
 
     def test_no_attempt_after_the_fault(self):
         log, _ = self.good()
         with self.assertRaises(wa.BadLog):
             log.analyse(log.t + 100)
-
-    def test_only_stopped_attempts_after_the_fault(self):
-        log = Log()
-        log.ok(40)
-        fault = log.t + 1
-        log.idle(2)
-        log.stopped()
-        with self.assertRaises(wa.BadLog):
-            log.analyse(fault)
 
     def test_bad_interval(self):
         log, fault = self.good()
@@ -343,7 +412,7 @@ class Cli(unittest.TestCase):
         log, fault = outage()
         a, k = self.render(log)
         ids = "".join(f"{x[2]}\n" for x in log.attempts if x[3] == "ok") + f"{log.failed_ids()[0]}\n"
-        p = self.run_cli(a, k, ["--fault", f"{fault:.3f}"], ids)
+        p = self.run_cli(a, k, ["--fault", f"{fault:.3f}", "--end", f"{log.t:.3f}"], ids)
         self.assertEqual(p.returncode, 0, p.stderr)
         r = json.loads(p.stdout)
         self.assertTrue(r["methods_agree"])
@@ -353,10 +422,19 @@ class Cli(unittest.TestCase):
         log, fault = outage()
         a, k = self.render(log)
         for attempts, acked in (("", k), (a + "garbage\n", k), (a, k + "x\n"), (a, "")):
-            p = self.run_cli(attempts, acked, ["--fault", f"{fault:.3f}"])
+            p = self.run_cli(attempts, acked, ["--fault", f"{fault:.3f}", "--end", f"{log.t:.3f}"])
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertEqual(p.stdout, "")
             self.assertIn("write-accounting:", p.stderr)
+
+    def test_end_is_required_and_finite(self):
+        log, fault = outage()
+        a, k = self.render(log)
+        for extra in ([], ["--end", ""], ["--end", "nan"], ["--end", f"{log.t + 60:.3f}"]):
+            p = self.run_cli(a, k, ["--fault", f"{fault:.3f}", *extra])
+            self.assertEqual(p.returncode, 2, extra)
+            self.assertEqual(p.stdout, "")
+            self.assertNotEqual(p.stderr, "")
 
     def test_missing_file(self):
         p = subprocess.run(
@@ -370,6 +448,8 @@ class Cli(unittest.TestCase):
                 "/nonexistent/k",
                 "--fault",
                 "1",
+                "--end",
+                "2",
                 "--interval",
                 "0.5",
             ],

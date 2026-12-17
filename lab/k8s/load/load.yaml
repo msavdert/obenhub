@@ -7,12 +7,13 @@
 # One psql per row, so a failover costs the connections in flight and nothing
 # else. A row counts as acknowledged only when psql exits 0 (the commit
 # returned); its id is then appended to /work/acked as "epoch id". The client
-# does not reuse the id of a failed insert. A scenario reads that file and
+# does not reuse the id of a failed insert, not even after a container restart
+# (/work outlives the container: it goes on from the larger of the table's highest
+# id and the attempt log's). A scenario reads that file and
 # compares it with the table. Housekeeping every 5000 rows: the file keeps the
 # last 50000 lines (about 2.8 hours), the table the last 6 hours.
 # F9: every attempt, failed or not, is also logged to /work/attempts as
-# "start_epoch end_epoch id ok|err" (same housekeeping; "stopped" exists in the
-# format for writers we stop ourselves, this one is never stopped), the input
+# "start_epoch end_epoch id ok|err" (same housekeeping), the input
 # of lab/scenarios/write-accounting.py. OBENHUB_SAMPLING_INTERVAL is the one
 # constant for the writer's cycle in seconds: the pause after an acknowledged
 # attempt is 0.2 s plus the psql start and the insert, so the acknowledged
@@ -51,6 +52,8 @@ spec:
               until timeout 10 "${P[@]}" -c 'CREATE TABLE IF NOT EXISTS load_rows (id bigint PRIMARY KEY, ts timestamptz NOT NULL DEFAULT now())' >/dev/null 2>&1; do sleep 2; done
               until i=$(timeout 10 "${P[@]}" -c 'SELECT coalesce(max(id), 0) FROM load_rows' 2>/dev/null) && [ -n "$i" ]; do sleep 2; done
               touch /work/acked /work/attempts
+              j=$(cut -s -d' ' -f3 /work/attempts | sort -n | tail -n 1)
+              if [ "${j:-0}" -gt "$i" ]; then i=$j; fi
               while true; do
                 i=$((i + 1))
                 a=$(date +%s.%N)

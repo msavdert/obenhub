@@ -152,16 +152,21 @@ healthy again; recorded, never a failure); the outage measured two ways,
 `outage_seconds_errors` (first failed attempt to the first later success), with
 `outage_episodes`; and `promoted_at`, `accepting_connections_at` (the new
 leader's PostgreSQL log in VictoriaLogs) and `first_client_commit_at`, null when
-no node was promoted (`leader-killed` outcome A). The run fails when the two
+no node was promoted (`leader-killed` outcome A); the last one also when no
+outage was seen (longest gap within one sampling interval). The run fails when the two
 outage figures differ by more than `sampling_interval_seconds` (the writer's
 constant, `WRITER_SAMPLING_INTERVAL` in `scenarios/lib.sh`, recorded next to
 the measured spacing of acknowledged writes before the fault: median 0.21 to
 0.25 s, p95 0.29 to 0.32 s, longest 0.71 s in the three trials of 2026-12-17), and fails
-closed on an unreadable or empty log. `clock_note` records whether the box and
+closed on an unreadable or empty log and on a writer that went silent before its
+stop. `clock_note` records whether the box and
 the nodes report NTP synchronisation; no order of events across hosts is
 asserted. In `switchover` a missing acknowledged row fails the run; in
 `network-partition` the isolated leader stays reachable from this box, so
-missing rows are recorded (`writer_missing`), not failed. The analysis is
+missing rows are recorded (`writer_missing`), not failed. `inject_seconds` of
+`switchover` and `network-partition` now includes the writer's warm-up (table,
+connection check, 5 s of writes), so rows from before F9 are not directly
+comparable. The analysis is
 `lab/scenarios/write-accounting.py`, shared with k8s and unit-tested; the
 method is from github.com/Sajish85/client-observed-write-unavailability (MIT,
 paper and CSVs only; nothing is copied).

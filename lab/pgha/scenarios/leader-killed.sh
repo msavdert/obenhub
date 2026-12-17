@@ -131,7 +131,7 @@ finalize() {
   fi
   tl1=$(timeline 2>/dev/null) || tl1=""
   # writer: acknowledged ids against the leader's table, and the client write accounting (F9)
-  if writer_account "$nl" "${FREEZE_EPOCH:-0}" "$OLD"; then
+  if writer_account "$nl" "$FREEZE_EPOCH" "$OLD"; then
     acked=$WR_ACKED missing=$WR_MISSING miss_ids=$WR_MISS_IDS wgap=$WR_GAP
     if [ "$missing" != null ] && [ "$missing" -gt 0 ] && [ "$OUTCOME" = A ]; then
       FAILS+=("outcome A: $missing acknowledged rows missing on the leader $nl (of $acked); ids: ${miss_ids:0:200}")

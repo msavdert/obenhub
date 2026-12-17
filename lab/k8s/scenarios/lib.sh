@@ -194,16 +194,21 @@ acked_rows() { kc exec "$LOAD" -- cat /work/acked | awk -v f="$1" '$1 >= f { pri
 # Read after the cluster is healthy again: the ids on the new primary decide
 # which failed attempts were committed. The attempt log is read before the
 # acknowledged log, so every ok attempt read has its line in the second file
-# (the writer appends to /work/acked first).
+# (the writer appends to /work/acked first). The end of the log is the time just
+# before that read. Without a fault epoch (the inject failed before the fault)
+# there is nothing to account for: CW_JSON stays null.
 # Clocks (recorded, no assertion on the order of events across hosts): the kind
 # nodes are Docker containers on this box and share its kernel clock with the
 # load client pod and the PostgreSQL pods; the log record times come from the
 # Collector on the same host.
 K8S_CLOCK_NOTE="same host: kind nodes are containers on this box and share its kernel clock with the load client and the PostgreSQL pods"
 client_writes_k8s() {
-  local fault=$1 old=$2 new=$3 d interval minid ids=""
+  local fault=$1 old=$2 new=$3 d end interval minid ids=""
+  CW_JSON=null
+  [ -n "$fault" ] || return 0
   d=$(mktemp -d)
   interval=$(kc exec "$LOAD" -- printenv OBENHUB_SAMPLING_INTERVAL 2>/dev/null)
+  end=$(date +%s.%N)
   if [[ $interval =~ ^[0-9]+(\.[0-9]+)?$ ]] \
     && kc exec "$LOAD" -- cat /work/attempts >"$d/attempts" 2>/dev/null \
     && kc exec "$LOAD" -- cat /work/acked >"$d/acked" 2>/dev/null; then
@@ -214,7 +219,7 @@ client_writes_k8s() {
     fi
     # debug copy of the raw logs (ids and times only), off unless CLIENT_LOG_COPY_DIR is set
     if [ -n "${CLIENT_LOG_COPY_DIR:-}" ]; then mkdir -p "$CLIENT_LOG_COPY_DIR" && cp "$d/attempts" "$d/acked" "$CLIENT_LOG_COPY_DIR/" && { [ -z "$ids" ] || cp "$ids" "$CLIENT_LOG_COPY_DIR/table-ids"; }; fi
-    record_client_writes "$d/attempts" "$d/acked" "$fault" "$interval" "$ids" "$old" "$new" "$K8S_CLOCK_NOTE"
+    record_client_writes "$d/attempts" "$d/acked" "$fault" "$end" "$interval" "$ids" "$old" "$new" "$K8S_CLOCK_NOTE"
   else
     FAILS+=("client write accounting: attempt log, acknowledged log or sampling interval (OBENHUB_SAMPLING_INTERVAL) not readable from $LOAD")
     CW_JSON=$(jq -n -c '{error: "load client logs not readable"}')
@@ -253,7 +258,7 @@ role_change_evidence() {
     fi
     rm -f "$have" "$have.raw" "$ids.s"
     # longest gap between two acknowledged writes from the fault on (writer view)
-    wgap=$(kc exec "$LOAD" -- cat /work/acked | awk -v f="$t0" '$1 >= f - 5 { if (p && $1 - p > m) m = $1 - p; p = $1 } END { printf "%.1f", m }')
+    wgap=$(kc exec "$LOAD" -- cat /work/acked | awk -v f="$t0" '{ if (p && $1 >= f - 5 && $1 - p > m) m = $1 - p; p = $1 } END { printf "%.1f", m }')
   else
     FAILS+=("load client result not available (no acknowledged ids, or no primary)")
   fi

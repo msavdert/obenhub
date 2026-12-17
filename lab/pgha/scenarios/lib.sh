@@ -153,8 +153,8 @@ lab_precondition() {
 # node is primary. A row counts as acknowledged only when psql printed
 # "INSERT 0 1" (commit returned). The box keeps two logs in a temp dir (ids and
 # times only, deleted by the scenario): acked ("epoch id", acknowledged rows)
-# and attempts ("start end id ok|err|stopped", one line per attempt, F9;
-# stopped: our own stop_writer interrupted it, in neither count). The password
+# and attempts ("start end id ok|err", one line per attempt, F9; the attempt in
+# flight when stop_writer runs is not logged). The password
 # of the role app (APP_PASSWORD in lab/pgha/.env, gitignored) is passed to the
 # writer's psql through PGPASSWORD of that subshell only; it is never printed,
 # logged or written to a file. The table WTABLE is created as postgres on the
@@ -185,7 +185,7 @@ app_psql() {
 }
 # writer PARENT: ids 1, 2, ... one INSERT each, until PARENT is gone
 writer() {
-  local parent=$1 i=0 pw r a b st
+  local parent=$1 i=0 pw r a b
   pw=$(sed -n 's/^APP_PASSWORD=//p' "$ENV_FILE" | head -n1)
   [ -n "$pw" ] || exit 2
   while kill -0 "$parent" 2>/dev/null; do
@@ -201,8 +201,7 @@ writer() {
       echo "$b $i" >>"$WR_DIR/acked"
       echo "$a $b $i ok" >>"$WR_DIR/attempts"
     else
-      if [ -e "$WR_DIR/stopping" ]; then st=stopped; else st=err; fi
-      echo "$a $b $i $st" >>"$WR_DIR/attempts"
+      echo "$a $b $i err" >>"$WR_DIR/attempts"
       sleep 0.3
     fi
     sleep 0.1
@@ -217,10 +216,10 @@ start_writer() {
 }
 stop_writer() {
   [ -z "$WR_PID" ] && return 0
-  # the flag first: an attempt the kill interrupts is logged "stopped", not "err"
-  : >"$WR_DIR/stopping"
-  # the in-flight psql too (via its timeout), so no insert lands after the count
-  pkill -P "$WR_PID" 2>/dev/null; kill "$WR_PID" 2>/dev/null; wait "$WR_PID" 2>/dev/null
+  # the writer shell is frozen first, so it cannot log the attempt our own kill
+  # interrupts as a client error: the in-flight attempt is not logged. Its psql
+  # is stopped too (via its timeout), so no insert lands after the count.
+  kill -STOP "$WR_PID" 2>/dev/null; pkill -P "$WR_PID" 2>/dev/null; kill -KILL "$WR_PID" 2>/dev/null; wait "$WR_PID" 2>/dev/null
   WR_STOP=$(date +%s.%N)
   WR_PID=""
 }
@@ -251,7 +250,8 @@ clock_note() {
 # writer_account NEW FAULT_EPOCH OLD: after stop_writer, before the writer's
 # temp dir is removed. Compares the acknowledged ids with the table on NEW and
 # records the client write accounting (record_client_writes in lib-core.sh;
-# sets CW_JSON). Sets WR_ACKED, WR_MISSING (null when the table was not read),
+# sets CW_JSON, left null when FAULT_EPOCH is empty: the inject failed before the
+# fault, so there is no outage to account for). Sets WR_ACKED, WR_MISSING (null when the table was not read),
 # WR_MISS_IDS (first 200) and WR_GAP (longest gap between two acknowledged
 # writes in seconds, within [fault - 5 s, writer stop]; the stop closes the last
 # interval, so writes that never resume show as a gap). A table that cannot be
@@ -275,7 +275,8 @@ writer_account() {
   WR_GAP=$(awk -v f="${fault:-0}" -v e="${WR_STOP:-0}" '{ if (p && $1 >= f - 5 && $1 - p > m) m = $1 - p; p = $1 } END { if (p && e > p && e - p > m) m = e - p; printf "%.1f", m }' "$WR_DIR/acked")
   # debug copy of the raw logs (ids and times only), off unless CLIENT_LOG_COPY_DIR is set
   if [ -n "${CLIENT_LOG_COPY_DIR:-}" ]; then mkdir -p "$CLIENT_LOG_COPY_DIR" && cp "$WR_DIR/attempts" "$WR_DIR/acked" "$CLIENT_LOG_COPY_DIR/" && { [ -z "$ids" ] || cp "$ids" "$CLIENT_LOG_COPY_DIR/table-ids"; }; fi
-  record_client_writes "$WR_DIR/attempts" "$WR_DIR/acked" "$fault" "$WRITER_SAMPLING_INTERVAL" "$ids" "$old" "$nl" "$(clock_note)"
+  [ -n "$fault" ] || return 0
+  record_client_writes "$WR_DIR/attempts" "$WR_DIR/acked" "$fault" "$WR_STOP" "$WRITER_SAMPLING_INTERVAL" "$ids" "$old" "$nl" "$(clock_note)"
 }
 
 # Hooks for scenarios shared with stage 3 (lab/scenarios/patroni/switchover.sh) and used

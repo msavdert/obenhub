@@ -47,10 +47,13 @@ cat >>"$work/lib.sh" <<'LIB'
 WR_ACKED=10 WR_MISSING=2 WR_MISS_IDS="7,8"
 CW_JSON='{"methods_agree":true}'
 writer_hook_start() { CALLS="$CALLS start($1)"; }
-writer_hook_finish() { CALLS="$CALLS finish($1,$3,$4)"; [ "$4" != strict ] || FAILS+=("$WR_MISSING of $WR_ACKED missing"); }
+writer_hook_finish() { echo "FAULT_EPOCH=$2"; CALLS="$CALLS finish($1,$3,$4)"; [ "$4" != strict ] || FAILS+=("$WR_MISSING of $WR_ACKED missing"); }
 writer_hook_cleanup() { CALLS="$CALLS cleanup"; return 0; }
 LIB
+before=$(date +%s.%N)
 out=$(bash "$work/switchover.sh" 2>&1)
+fault=$(sed -n 's/^FAULT_EPOCH=//p' <<<"$out")
+if [[ $fault =~ ^[0-9]+\.[0-9]+$ ]] && awk -v a="$before" -v f="$fault" -v b="$(date +%s.%N)" 'BEGIN { exit !(a <= f && f <= b) }'; then ok "with hooks: finish gets the epoch of the fault"; else bad "with hooks: fault epoch '$fault', run started at $before"; fi
 if grep -qx "CALLS= start(n2) ptl finish(n2,n2,strict) cleanup" <<<"$out"; then ok "with hooks: start, switchover, finish (strict), cleanup"; else bad "with hooks calls: $out"; fi
 extra=$(sed -n 's/^EXTRA=//p' <<<"$out")
 if jq -e '.client_writes.methods_agree == true and .writer_acked == 10 and .writer_missing == 2 and .writer_missing_ids_first_200 == "7,8" and .old_leader == "n2" and .seconds_without_primary == 1.5' <<<"$extra" >/dev/null; then ok "with hooks the record keeps its fields and adds the writer's"; else bad "with hooks record: $extra"; fi
@@ -59,4 +62,5 @@ if grep -qx "FAILS=2 of 10 missing" <<<"$out"; then ok "with hooks a missing row
 sed -i 's/^writer_hook_start() {.*/writer_hook_start() { CALLS="$CALLS start"; return 1; }/' "$work/lib.sh"
 out=$(bash "$work/switchover.sh" 2>&1)
 if grep -q "inject failed" <<<"$out" && ! grep -q "ptl" <<<"$out"; then ok "a failed writer start means no switchover"; else bad "failed start: $out"; fi
+if grep -qx "FAULT_EPOCH=" <<<"$out"; then ok "and no fault epoch"; else bad "failed start fault epoch: $out"; fi
 exit "$fail"

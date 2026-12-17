@@ -131,6 +131,7 @@ run = [
   "python3 -I lab/scenarios/test-write-accounting.py",
   "python3 -I lab/scenarios/test-write-accounting-mutations.py",
   "lab/scenarios/test-switchover-hooks.sh",
+  "lab/scenarios/test-client-writes-wiring.sh",
 ]
 
 [tasks."lab:harness-test"]

@@ -71,7 +71,7 @@ finalize() {
   # the new leader keeps a slot for the old leader that stays inactive while it is isolated
   nl=$(jq -r '.new_leader // empty' <<<"$summary" 2>/dev/null)
   [ -z "$nl" ] || ALLOW+=("PostgresPhysicalSlotInactive:$nl")
-  if [ -n "$nl" ] && writer_account "$nl" "${PART_EPOCH:-0}" "$OLD"; then
+  if [ -n "$nl" ] && writer_account "$nl" "${PART_EPOCH:-}" "$OLD"; then
     acked=$WR_ACKED missing=$WR_MISSING miss_ids=$WR_MISS_IDS wgap=$WR_GAP
   elif [ -n "${PART_EPOCH:-}" ]; then
     FAILS+=("writer result not available (no new leader seen, or no acknowledged ids)")
