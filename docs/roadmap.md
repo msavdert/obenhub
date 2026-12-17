@@ -502,7 +502,9 @@ runbook section. Starts after release 0.23.0, beside the homelab target.
       allocation retries (group 9) ship as a metric and a panel without an
       alert: the alert fired on a trickle of 1-2 retries a minute in a
       suite and was dropped (#302)
-- [ ] Tier 3, hygiene on a slow interval (nine signal groups)
+- [x] Tier 3, hygiene on a slow interval (nine signal groups); done
+      2026-12-17, release 0.31.0, full suite
+      `oracle-20261216T163536Z-1bfb12e` 42 of 42
 
 ## Managed Oracle
 
