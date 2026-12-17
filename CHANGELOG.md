@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.31.0](https://github.com/msavdert/obenhub/compare/v0.30.0...v0.31.0) (2026-12-17)
+
+
+### Features
+
+* **oracle:** alert on failed logins from the unified audit trail ([#336](https://github.com/msavdert/obenhub/issues/336)) ([6052f35](https://github.com/msavdert/obenhub/commit/6052f351c596cba9839fdca7c0d560db7c29c31b))
+* **oracle:** alert on parameter changes and unmet configuration standards ([#337](https://github.com/msavdert/obenhub/issues/337)) ([1bfb12e](https://github.com/msavdert/obenhub/commit/1bfb12e247054c199e0df63f387c706d58d73fcd))
+
+
+### Documentation
+
+* **oracle:** evidence of full suite 1bfb12e ([#339](https://github.com/msavdert/obenhub/issues/339)) ([c187b8e](https://github.com/msavdert/obenhub/commit/c187b8e1184264d2dd8ff5e065830a0e63befaf6))
+
 ## [0.30.0](https://github.com/msavdert/obenhub/compare/v0.29.0...v0.30.0) (2026-12-16)
 
 
