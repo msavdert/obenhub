@@ -135,10 +135,36 @@ The nftables scenarios add one table, `inet obenhub_fault`, on the victim
 and delete it on revert; a left-over table fails the next run's precondition.
 Patroni is stopped by no scenario except `leader-killed`, which freezes it on
 purpose: its hardware watchdog (mode `required`) resets the VM.
-`leader-killed` also writes from this box as role `app` (it needs `psql` here
+`leader-killed`, `switchover` and `network-partition` also write from this box as role `app` (they need `psql` here
 and `APP_PASSWORD` in `lab/pgha/.env`). Client load is `obenhub-load.service` on every node (`files/load.sh`): the
 same pgbench pattern as stage 3, as role `app` over TLS to the node IP
 (`sslmode=require`, no CA verification), and only while the node is the primary.
+
+`switchover`, `network-partition` and `leader-killed` run the same client
+writer from this box (`writer` in `scenarios/lib.sh`: one insert at a time as
+role `app` through a multi-host connection that follows the primary), which
+logs every acknowledged id and every attempt. Each records under
+`extra.client_writes` (F9): attempts, acknowledged and failed writes from 60 s
+before the fault; `committed_unacknowledged`, the failed attempts since the
+fault whose id is in the table on the new leader (read after the cluster is
+healthy again; recorded, never a failure); the outage measured two ways,
+`outage_seconds_gap` (longest gap between acknowledged writes) and
+`outage_seconds_errors` (first failed attempt to the first later success), with
+`outage_episodes`; and `promoted_at`, `accepting_connections_at` (the new
+leader's PostgreSQL log in VictoriaLogs) and `first_client_commit_at`, null when
+no node was promoted (`leader-killed` outcome A). The run fails when the two
+outage figures differ by more than `sampling_interval_seconds` (the writer's
+constant, `WRITER_SAMPLING_INTERVAL` in `scenarios/lib.sh`, recorded next to
+the measured spacing of acknowledged writes before the fault: median 0.21 to
+0.25 s, p95 0.29 to 0.32 s, longest 0.71 s in the three trials of 2026-12-17), and fails
+closed on an unreadable or empty log. `clock_note` records whether the box and
+the nodes report NTP synchronisation; no order of events across hosts is
+asserted. In `switchover` a missing acknowledged row fails the run; in
+`network-partition` the isolated leader stays reachable from this box, so
+missing rows are recorded (`writer_missing`), not failed. The analysis is
+`lab/scenarios/write-accounting.py`, shared with k8s and unit-tested; the
+method is from github.com/Sajish85/client-observed-write-unavailability (MIT,
+paper and CSVs only; nothing is copied).
 
 Suites are recorded in `results/runs.jsonl` (the latest,
 `pgha-20261112T105036Z-2d9245b`, has all sixteen scenarios, `pass` true, no

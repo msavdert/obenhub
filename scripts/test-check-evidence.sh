@@ -73,6 +73,23 @@ expect "lead_seconds without detection is printed as none" 0 "x:   b lead_second
 { pair s1 "$head" $t1; row - null "$head" false true 2099-01-01T00:00:00.000Z a | jq -c '. + {first_client_error: "x", lead_seconds: 3}'; } | fixture
 expect "the latest lead_seconds record is printed" 0 "x:   a lead_seconds 3 (suite none" --strict x
 
+# F9: client_writes is printed per scenario (latest record); rows without it
+# stay valid and print nothing; an error object and null fields print too
+cw=$(jq -n -c '{client_writes: {attempts: 300, acknowledged: 280, failed: 20, committed_unacknowledged: 2, outage_seconds_gap: 8.25, outage_seconds_errors: 8.05, outage_episodes: 1, methods_agree: true, promoted_at: "2026-12-17T10:00:01.000Z", accepting_connections_at: "2026-12-17T10:00:02.000Z", first_client_commit_at: "2026-12-17T10:00:03.000Z"}}')
+{ row s1 2 "$head" false true $t1 a | jq -c --argjson e "$cw" '. + {extra: $e}'
+  row s1 2 "$head" false true $t1 b | jq -c '. + {extra: {client_writes: {error: "empty attempt log"}}}'; } | fixture
+expect "client_writes fields are printed" 0 "x:   a client_writes acknowledged 280 failed 20 committed_unacknowledged 2 outage_gap 8.25 outage_errors 8.05 episodes 1 methods_agree true promoted_at 2026-12-17T10:00:01.000Z accepting_connections_at 2026-12-17T10:00:02.000Z first_client_commit_at 2026-12-17T10:00:03.000Z (suite s1" --strict x
+expect "a client_writes error is printed and does not fail" 0 "x:   b client_writes error: empty attempt log" --strict x
+{ row s1 2 "$head" false true $t1 a | jq -c --argjson e "$cw" '. + {extra: ($e | .client_writes |= (.outage_seconds_errors = null | .methods_agree = null | .promoted_at = null))}'
+  row s1 2 "$head" false true $t1 b | jq -c '. + {extra: {old_leader: "x"}}'; } | fixture
+expect "null client_writes fields print as none" 0 "outage_errors none episodes 1 methods_agree none promoted_at none" --strict x
+out=$(bash "$script" --strict x 2>&1)
+if grep -q "x:   b client_writes" <<<"$out"; then echo "FAIL a row without client_writes is listed" >&2; fail=1; else echo "ok   a row without client_writes is not listed"; fi
+{ row s1 2 "$head" false true $t1 a | jq -c '. + {extra: null}'; row s1 2 "$head" false true $t1 b | jq -c '. + {extra: "text"}'; } | fixture
+expect "extra null or not an object stays valid" 0 "suite s1 ($head) is current" --strict x
+{ pair s1 "$head" $t1; row s2 2 "$head" false true $t2 a | jq -c --argjson e "$cw" '. + {extra: $e}'; } | fixture
+expect "the latest client_writes record is printed" 0 "x:   a client_writes acknowledged 280" --strict x
+
 row s1 2 "$head" false true $t1 a | fixture
 expect "partial suite" 1 "s1: not counted, partial (1 of 2" --strict x
 

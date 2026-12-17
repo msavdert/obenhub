@@ -446,6 +446,36 @@ and it is the Patroni lab that runs without the owner's VMs.
 - Compose labs run without TLS, with `trust` authentication in stage3 and a
   Collector as root; pgha shows the hardened form
 
+## Scenario gaps before the next engine
+
+Owner decision 2026-12-17: these land before MySQL. Each scenario follows the
+rules of its lab (pre-flight, revert, control run, runbook section) and is
+done when a targeted suite on `main` records it.
+
+- [ ] PostgreSQL: the data filesystem really full. `filesystem-filling`
+      (pgha) stops at 7 % available, so PostgreSQL running out of space and
+      its recovery have not been seen
+- [ ] PostgreSQL: `PostgresXminHorizonHeld` fired by a scenario (unit tests
+      only today)
+- [ ] Patroni: `PatroniFailsafeActive` fired by a scenario, together with the
+      upgrade to Patroni 5
+- [ ] Oracle: `primary-corrupt-block` reviewed and run (designed, parked in
+      `lab/oracle/scenarios/long.txt`)
+- [ ] Oracle: a planned switchover as its own scenario; today it runs only
+      in the revert of `fsfo-failover`
+- [ ] Oracle: `OracleRedoGap`, and both databases of the pair down
+      (`OracleNoPrimary`, `OracleTargetAbsent`), waited for by scenarios
+- [ ] Install trial by an agent: an empty VM, a database obenhub did not
+      build and only the public guide, every command run, no help. The two
+      earlier reviews (2026-12-02) read the VM guide and ran nothing. What
+      stops it is fixed and merged
+
+Left at unit tests: more than one primary, transaction ID wraparound, slow
+etcd disks, shared pool and PGA exhaustion. No RAC or ASM in the lab.
+
+After this section: MySQL, then SQL Server, one at a time. Each starts with
+an ADR (scope, licences, first lab) checked against ADR 0001.
+
 ## Stage 5: cloud-managed PostgreSQL
 
 Cut on 2026-11-19 to one free and one paid provider. The free part, the
@@ -630,17 +660,18 @@ limit of 10.
 
 ## 1.0
 
-Owner decision 2026-12-02. obenhub is called 1.0 when all three hold,
+Owner decision 2026-12-02. obenhub is called 1.0 when both hold,
 each checked by running something:
 
 - [ ] The homelab target (section above) ran four consecutive weeks in
       which every delivered alert is explained: a real fault, or a rule
       change merged for it.
-- [ ] Someone outside the project followed a guide of
-      `docs/guides/monitor/` end to end against a database of their own;
-      what stopped them is fixed and merged.
 - [ ] `scripts/check-evidence.sh --strict --full` passes for every lab on
       the commit that is tagged.
+
+Wanted, but not a condition (owner, 2026-12-17; until then it was the third
+one): a person follows a guide of `docs/guides/monitor/` end to end against a
+database of their own, and what stopped them is fixed and merged.
 
 ## Upstream PR candidates
 

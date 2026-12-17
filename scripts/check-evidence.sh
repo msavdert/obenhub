@@ -319,6 +319,15 @@ for lab in "${labs[@]}"; do
   jq -r -s '[.[] | select(has("lead_seconds"))] | group_by(.scenario)[] | max_by(.start // "")
     | "\(.scenario) lead_seconds \(.lead_seconds // "none (not detected)") (suite \(.suite // "none"), \(.start // "no start"))"' \
     "$runs" 2>/dev/null | sed "s/^/$lab:   /" || true
+  # F9: client write accounting of the failover scenarios, the latest record per
+  # scenario that has it; informational (the run itself fails on disagreeing
+  # outage measures), rows without extra.client_writes are not listed
+  jq -r -s 'def f: if . == null then "none" else tostring end;
+    [.[] | select((.extra | type) == "object" and (.extra.client_writes | type) == "object")] | group_by(.scenario)[] | max_by(.start // "")
+    | . as $r | .extra.client_writes as $c
+    | if $c.error then "\($r.scenario) client_writes error: \($c.error)"
+      else "\($r.scenario) client_writes acknowledged \($c.acknowledged | f) failed \($c.failed | f) committed_unacknowledged \($c.committed_unacknowledged | f) outage_gap \($c.outage_seconds_gap | f) outage_errors \($c.outage_seconds_errors | f) episodes \($c.outage_episodes | f) methods_agree \($c.methods_agree | f) promoted_at \($c.promoted_at | f) accepting_connections_at \($c.accepting_connections_at | f) first_client_commit_at \($c.first_client_commit_at | f) (suite \($r.suite // "none"), \($r.start // "no start"))" end' \
+    "$runs" 2>/dev/null | sed "s/^/$lab:   /" || true
 done
 
 [ "$broken" = 1 ] && exit 1

@@ -194,6 +194,29 @@ client acknowledges rows.
   primary, timelines, the longest gap between acknowledged writes, the
   acknowledged rows (from 60 s before the fault) kept and lost, and the
   Kubernetes events of the window under `extra`.
+- Client write accounting (F9): the load client also logs every attempt,
+  failed ones included, to `/work/attempts` ("start end id ok|err"). The role
+  changes record under `extra.client_writes`: attempts, acknowledged and
+  failed writes from 60 s before the fault; `committed_unacknowledged`, the
+  failed attempts since the fault whose id is in `load_rows` on the new
+  primary (read once the Cluster is healthy; recorded, never a failure); the
+  outage measured two ways, `outage_seconds_gap` (longest gap between
+  acknowledged writes) and `outage_seconds_errors` (start of the first failed
+  attempt to the end of the first later success), with `outage_episodes`; and
+  `promoted_at`, `accepting_connections_at` (the new primary's PostgreSQL log
+  in VictoriaLogs) and `first_client_commit_at`, null when no instance was
+  promoted. The run fails when the two outage figures differ by more than
+  `sampling_interval_seconds` (the writer's constant, `OBENHUB_SAMPLING_INTERVAL`
+  in `load/load.yaml`, recorded next to the measured spacing of acknowledged
+  writes before the fault: median 0.29 s, p95 0.31 to 0.33 s, longest 0.74 s in
+  the three trials of 2026-12-17), and fails closed on an unreadable or empty log.
+  No client error after the fault is recorded as `outage_seconds_errors`
+  null. The kind nodes and the load client share the box's clock
+  (`clock_note`). The analysis is `lab/scenarios/write-accounting.py`, shared
+  with pgha and unit-tested; the method (outage as the client sees it, two
+  ways) is from github.com/Sajish85/client-observed-write-unavailability (MIT,
+  paper and CSVs only; nothing is copied). `slot-retaining-wal` is not a role
+  change and records none of this.
 
 All versions are pinned in `versions.sh`, with the source of each. The kind
 and Cluster manifests hold a `${...}` placeholder that `up.sh` fills from it.
