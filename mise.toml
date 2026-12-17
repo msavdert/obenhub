@@ -125,6 +125,15 @@ run = "scripts/test-check-evidence.sh"
 description = "test the scenario run guards (dirty pathspec, suite lock) in a throwaway git repository; no docker"
 run = "lab/scenarios/test-guard.sh"
 
+[tasks."lab:write-accounting-test"]
+description = "unit tests and mutation test of the client write accounting (lab/scenarios/write-accounting.py, roadmap F9); no docker, no lab"
+run = [
+  "python3 -I lab/scenarios/test-write-accounting.py",
+  "python3 -I lab/scenarios/test-write-accounting-mutations.py",
+  "lab/scenarios/test-switchover-hooks.sh",
+  "lab/scenarios/test-client-writes-wiring.sh",
+]
+
 [tasks."lab:harness-test"]
 description = "test the scenario harness (running images, suite-wide unexpected-alert window, control sink probe, resolution from detection) against a stub VictoriaLogs and Alertmanager; no docker, no lab"
 run = "lab/scenarios/test-harness.sh"
@@ -312,6 +321,7 @@ depends = [
   "lint:adb-queries",
   "lab:guard-test",
   "lab:harness-test",
+  "lab:write-accounting-test",
   "lab:k8s:tools-test",
   "target:homelab:windows-test",
   "lab:evidence-test",

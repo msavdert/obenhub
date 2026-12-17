@@ -182,6 +182,85 @@ wait_until() { # TIMEOUT description command...
   done
 }
 
+# --- client write accounting (F9) -----------------------------------------------
+# The load client of a failover scenario keeps two logs: the acknowledged log
+# ("EPOCH ID", the original format, other scenarios read it) and an attempt log,
+# one line per attempt: "START_EPOCH END_EPOCH ID ok|err" (an attempt in flight
+# when we stop the writer or read its log is not logged). The analysis
+# is one pure script, lab/scenarios/write-accounting.py (unit tests:
+# test-write-accounting.py), the same for every lab; this file only feeds it
+# and adds the promotion timestamps. Method source: roadmap F9.
+_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WRITE_ACCOUNTING=${WRITE_ACCOUNTING:-$_CORE_DIR/write-accounting.py}
+CW_JSON=null
+
+# promo_first INSTANCE BACKEND_TYPE MESSAGE SINCE_ISO: _time of the first record
+# of INSTANCE's PostgreSQL log with that exact message after SINCE_ISO
+promo_first() {
+  vl "service.instance.id:=$1 backend_type:=$2 _msg:=\"$3\" _time:>$4 | sort by (_time) | limit 1 | fields _time" | jq -r '._time // empty' | head -n1
+}
+# promotion_times NEW SINCE_EPOCH: sets PROMO_REQ, PROMO_DONE, PROMO_ACCEPT (ISO
+# times from VictoriaLogs, empty when not found). The three PostgreSQL log
+# messages are matched exactly; they were read on real records of both labs
+# (2026-12-11, one promotion each, pgha-2 and pg-1) in this order:
+#   startup   "received promote request"
+#   startup   "archive recovery complete"        (new timeline selected before it)
+#   postmaster "database system is ready to accept connections"   (after promotion)
+# The wording is PostgreSQL's own log text, not a documented interface (assumption:
+# stable across the minor versions in the labs; a changed text shows as a failed run).
+PROMO_REQ="" PROMO_DONE="" PROMO_ACCEPT=""
+_promo_found() {
+  local since
+  since=$(date -u -d "@${2%.*}" +%Y-%m-%dT%H:%M:%S.000Z) || return 1
+  PROMO_REQ=$(promo_first "$1" startup "received promote request" "$since")
+  [ -n "$PROMO_REQ" ] || return 1
+  PROMO_DONE=$(promo_first "$1" startup "archive recovery complete" "$PROMO_REQ")
+  [ -n "$PROMO_DONE" ] || return 1
+  PROMO_ACCEPT=$(promo_first "$1" postmaster "database system is ready to accept connections" "$PROMO_DONE")
+  [ -n "$PROMO_ACCEPT" ]
+}
+promotion_times() {
+  PROMO_REQ="" PROMO_DONE="" PROMO_ACCEPT=""
+  wait_until 90 "promotion log lines of $1 in VictoriaLogs" _promo_found "$1" "$2" || true
+  [ -n "$PROMO_ACCEPT" ]
+}
+
+# record_client_writes ATTEMPTS ACKED FAULT_EPOCH END_EPOCH INTERVAL TABLE_IDS OLD NEW CLOCK_NOTE
+# END_EPOCH: when the writer was stopped, or its log read (writer's clock).
+# TABLE_IDS: file of ids on the new primary, or "" when the table could not be
+# read (committed_unacknowledged is then null and the caller has failed the
+# run). Sets CW_JSON, the value of "client_writes" in the record's extra, and
+# adds to FAILS: a log that cannot be analysed (fail closed), the two outage
+# methods disagreeing by more than one sampling interval, and a promotion
+# whose log lines are not found. No promotion (NEW empty or equal to OLD): the
+# timestamps are null.
+record_client_writes() {
+  local att=$1 ack=$2 fault=$3 end=$4 interval=$5 ids=$6 old=$7 new=$8 clock=$9 cw err promo=false
+  local -a idarg=()
+  [ -z "$ids" ] || idarg=(--table-ids "$ids")
+  if cw=$(python3 -I "$WRITE_ACCOUNTING" --attempts "$att" --acked "$ack" --fault "$fault" --end "$end" --interval "$interval" "${idarg[@]}" 2>"$att.err"); then
+    if [ "$(jq -r '.methods_agree' <<<"$cw")" = false ]; then
+      FAILS+=("client write accounting: outage by longest gap $(jq -r '.outage_seconds_gap' <<<"$cw") s, by first client error to first later success $(jq -r '.outage_seconds_errors // "never"' <<<"$cw") s ($(jq -r '.outage_episodes' <<<"$cw") episodes): they differ by more than the sampling interval ${interval} s")
+    fi
+  else
+    err=$(head -c 400 "$att.err")
+    FAILS+=("client write accounting failed closed: ${err:-no message}")
+    cw=$(jq -n -c --arg e "${err:-no message}" '{error: $e}')
+  fi
+  rm -f "$att.err"
+  PROMO_REQ="" PROMO_DONE="" PROMO_ACCEPT=""
+  if [ -n "$new" ] && [ "$new" != "$old" ]; then
+    promo=true
+    promotion_times "$new" "$fault" || FAILS+=("promotion log lines of $new not found in VictoriaLogs after the fault (found: request=${PROMO_REQ:-none} done=${PROMO_DONE:-none} accepting=${PROMO_ACCEPT:-none})")
+  fi
+  CW_JSON=$(jq -c --argjson promo "$promo" --arg req "$PROMO_REQ" --arg fin "$PROMO_DONE" --arg acc "$PROMO_ACCEPT" --arg clock "$clock" '
+    def nz: if . == "" then null else . end;
+    . + {promote_requested_at: ($req|nz), promoted_at: ($fin|nz), accepting_connections_at: ($acc|nz),
+         first_client_commit_at: (if $promo then (.first_client_commit_time // null) else null end),
+         clock_note: ($clock|nz)}
+    | del(.first_client_commit_time)' <<<"$cw") || CW_JSON=$cw
+}
+
 # The rule and Alertmanager files are bind-mounted, but both services keep
 # what they loaded at start. Reload them so that config_sha256 describes the
 # configuration that actually ran. A failed vmalert reload keeps the old rules

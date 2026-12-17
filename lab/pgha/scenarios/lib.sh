@@ -146,6 +146,174 @@ lab_precondition() {
   wait_until 30 "load unit active on every node and writing on the primary" load_running || { PRE_ERR="load unit not running on every node, or the primary not written in 90 s"; return 1; }
 }
 
+# --- client writer (leader-killed.sh, switchover.sh, network-partition.sh) --------
+# One INSERT per transaction, one row at a time, id from a counter kept in the
+# writer's shell, from this box through a libpq multi-host connection to all
+# three nodes with target_session_attrs=read-write, so writes follow whichever
+# node is primary. A row counts as acknowledged only when psql printed
+# "INSERT 0 1" (commit returned). The box keeps two logs in a temp dir (ids and
+# times only, deleted by the scenario): acked ("epoch id", acknowledged rows)
+# and attempts ("start end id ok|err", one line per attempt, F9; the attempt in
+# flight when stop_writer runs is not logged). The password
+# of the role app (APP_PASSWORD in lab/pgha/.env, gitignored) is passed to the
+# writer's psql through PGPASSWORD of that subshell only; it is never printed,
+# logged or written to a file. The table WTABLE is created as postgres on the
+# leader's socket (writer_table_create) and dropped by writer_table_drop.
+ENV_FILE="$LAB_DIR/.env"
+WTABLE=${WTABLE:-obenhub_fault.client_writes}
+WR_DIR="" WR_PID="" WR_STOP=""
+# The one constant for the writer's cycle, in seconds. A cycle is the psql start
+# (TLS, multi-host connect) plus the insert plus the 0.1 s pause, so
+# acknowledged writes are about 0.2 to 0.25 s apart (median of three trials of
+# 2026-12-17, 60 s before the fault; p95 0.29 to 0.32 s, longest 0.71 s; every
+# run records its own spacing next to this constant).
+WRITER_SAMPLING_INTERVAL=0.5
+
+# conninfo for all three nodes, no password in it
+conninfo() {
+  local ips="" n
+  for n in "${NODES[@]}"; do ips="$ips${ips:+,}$(node_ip "$n")"; done
+  printf 'host=%s port=5432 dbname=app user=app sslmode=require target_session_attrs=read-write connect_timeout=2' "$ips"
+}
+# app_psql ARGS...: psql from this box as role app against whichever node is primary. The
+# password is read from .env into the environment of this one call.
+app_psql() {
+  local pw
+  pw=$(sed -n 's/^APP_PASSWORD=//p' "$ENV_FILE" | head -n1)
+  [ -n "$pw" ] || return 2
+  PGPASSWORD=$pw timeout 8 psql "$(conninfo)" -X -v ON_ERROR_STOP=1 -At "$@"
+}
+# writer PARENT: ids 1, 2, ... one INSERT each, until PARENT is gone
+writer() {
+  local parent=$1 i=0 pw r a b
+  pw=$(sed -n 's/^APP_PASSWORD=//p' "$ENV_FILE" | head -n1)
+  [ -n "$pw" ] || exit 2
+  while kill -0 "$parent" 2>/dev/null; do
+    i=$((i + 1))
+    a=$(date +%s.%N)
+    # exec: the substitution's subshell becomes timeout, so stop_writer's pkill -P reaches
+    # it and timeout passes the TERM on to psql
+    r=$(PGPASSWORD=$pw exec timeout 8 psql "$(conninfo)" -X -v ON_ERROR_STOP=1 -At -c "INSERT INTO $WTABLE (id) VALUES ($i)" 2>/dev/null) || r=""
+    b=$(date +%s.%N)
+    # a failed or unanswered insert is not acknowledged; its id is not reused.
+    # The acknowledged log is written first: an ok line of the attempt log always has its line there.
+    if [ "$r" = "INSERT 0 1" ]; then
+      echo "$b $i" >>"$WR_DIR/acked"
+      echo "$a $b $i ok" >>"$WR_DIR/attempts"
+    else
+      echo "$a $b $i err" >>"$WR_DIR/attempts"
+      sleep 0.3
+    fi
+    sleep 0.1
+  done
+}
+start_writer() {
+  WR_DIR=$(mktemp -d)
+  : >"$WR_DIR/acked"
+  : >"$WR_DIR/attempts"
+  writer "$$" 2>/dev/null &
+  WR_PID=$!
+}
+stop_writer() {
+  [ -z "$WR_PID" ] && return 0
+  # the writer shell is frozen first, so it cannot log the attempt our own kill
+  # interrupts as a client error: the in-flight attempt is not logged. Its psql
+  # is stopped too (via its timeout), so no insert lands after the count.
+  kill -STOP "$WR_PID" 2>/dev/null; pkill -P "$WR_PID" 2>/dev/null; kill -KILL "$WR_PID" 2>/dev/null; wait "$WR_PID" 2>/dev/null
+  WR_STOP=$(date +%s.%N)
+  WR_PID=""
+}
+# writer_table_create LEADER: the writer's table, dropped first (a left-over from a
+# killed run must not count), owned by app; one insert (id 0) proves the app connection
+writer_table_create() {
+  psql_n "$1" -d app -c "DROP SCHEMA IF EXISTS obenhub_fault CASCADE; CREATE SCHEMA obenhub_fault AUTHORIZATION app; CREATE TABLE $WTABLE (id int PRIMARY KEY, ts timestamptz NOT NULL DEFAULT now()); ALTER TABLE $WTABLE OWNER TO app" >/dev/null || return 1
+  app_psql -c "INSERT INTO $WTABLE (id) VALUES (0)" >/dev/null || { FAILS+=("writer connection as role app failed (APP_PASSWORD in $ENV_FILE, hostssl from this box)"); return 1; }
+}
+writer_table_drop() { psql_n "$1" -d app -c "DROP SCHEMA IF EXISTS obenhub_fault CASCADE" >/dev/null; }
+
+# clock_note: what is known about the clocks behind the timestamps. The writer
+# runs on this box, the PostgreSQL log record times come from the nodes (VMs),
+# so the order of a client time and a node time is only as good as their NTP
+# synchronisation: recorded, never asserted. timedatectl's NTPSynchronized is
+# the kernel's own flag (timedatectl(1)).
+clock_note() {
+  local n s out
+  s=$(timedatectl show -p NTPSynchronized --value 2>/dev/null) || s=unknown
+  out="separate VMs, NTPSynchronized: box=${s:-unknown}"
+  for n in "${NODES[@]}"; do
+    s=$(rn "$n" timedatectl show -p NTPSynchronized --value 2>/dev/null) || s=unknown
+    out="$out $n=${s:-unknown}"
+  done
+  printf '%s' "$out"
+}
+
+# writer_account NEW FAULT_EPOCH OLD: after stop_writer, before the writer's
+# temp dir is removed. Compares the acknowledged ids with the table on NEW and
+# records the client write accounting (record_client_writes in lib-core.sh;
+# sets CW_JSON, left null when FAULT_EPOCH is empty: the inject failed before the
+# fault, so there is no outage to account for). Sets WR_ACKED, WR_MISSING (null when the table was not read),
+# WR_MISS_IDS (first 200) and WR_GAP (longest gap between two acknowledged
+# writes in seconds, within [fault - 5 s, writer stop]; the stop closes the last
+# interval, so writes that never resume show as a gap). A table that cannot be
+# read adds to FAILS. Returns 1, adding nothing, when there is no writer result
+# at all (the caller decides whether that fails).
+WR_ACKED=0 WR_MISSING=null WR_MISS_IDS="" WR_GAP=null
+writer_account() {
+  local nl=$1 fault=$2 old=$3 ids=""
+  WR_ACKED=0 WR_MISSING=null WR_MISS_IDS="" WR_GAP=null
+  CW_JSON=null
+  [ -n "$WR_DIR" ] && [ -f "$WR_DIR/acked" ] && [ -f "$WR_DIR/attempts" ] && [ -n "$nl" ] || return 1
+  WR_ACKED=$(wc -l <"$WR_DIR/acked")
+  if psql_n "$nl" -d app -c "SELECT id FROM $WTABLE" 2>/dev/null | LC_ALL=C sort >"$WR_DIR/have" && [ -s "$WR_DIR/have" ]; then
+    awk '{print $2}' "$WR_DIR/acked" | LC_ALL=C sort >"$WR_DIR/want"
+    WR_MISS_IDS=$(LC_ALL=C comm -23 "$WR_DIR/want" "$WR_DIR/have" | sort -n | head -n 200 | paste -sd, -)
+    WR_MISSING=$(LC_ALL=C comm -23 "$WR_DIR/want" "$WR_DIR/have" | wc -l)
+    ids=$WR_DIR/have
+  else
+    FAILS+=("cannot read $WTABLE on the leader ${nl:-?}")
+  fi
+  WR_GAP=$(awk -v f="${fault:-0}" -v e="${WR_STOP:-0}" '{ if (p && $1 >= f - 5 && $1 - p > m) m = $1 - p; p = $1 } END { if (p && e > p && e - p > m) m = e - p; printf "%.1f", m }' "$WR_DIR/acked")
+  # debug copy of the raw logs (ids and times only), off unless CLIENT_LOG_COPY_DIR is set
+  if [ -n "${CLIENT_LOG_COPY_DIR:-}" ]; then mkdir -p "$CLIENT_LOG_COPY_DIR" && cp "$WR_DIR/attempts" "$WR_DIR/acked" "$CLIENT_LOG_COPY_DIR/" && { [ -z "$ids" ] || cp "$ids" "$CLIENT_LOG_COPY_DIR/table-ids"; }; fi
+  [ -n "$fault" ] || return 0
+  record_client_writes "$WR_DIR/attempts" "$WR_DIR/acked" "$fault" "$WR_STOP" "$WRITER_SAMPLING_INTERVAL" "$ids" "$old" "$nl" "$(clock_note)"
+}
+
+# Hooks for scenarios shared with stage 3 (lab/scenarios/patroni/switchover.sh) and used
+# by network-partition.sh: a scenario calls them only when `declare -F` finds them, so a
+# lab without them (stage 3) runs and records as before.
+WR_TABLE_MADE=""
+# writer_hook_start LEADER: table, writer, and proof that it acknowledges rows before the fault
+writer_hook_start() {
+  WR_TABLE_MADE=1
+  writer_table_create "$1" || return 1
+  start_writer
+  sleep 5
+  [ -s "$WR_DIR/acked" ] || { FAILS+=("writer acknowledged no row in 5 s before the fault"); return 1; }
+}
+# writer_hook_finish NEW FAULT_EPOCH OLD [strict]: stop the writer and account (writer_account);
+# "strict" adds a failure for every acknowledged row missing on NEW. Sets WR_* and CW_JSON.
+writer_hook_finish() {
+  stop_writer
+  if writer_account "$1" "$2" "$3"; then
+    [ "${4:-}" != strict ] || [ "$WR_MISSING" = null ] || [ "$WR_MISSING" = 0 ] || FAILS+=("$WR_MISSING of $WR_ACKED acknowledged rows missing on the new leader $1; ids: ${WR_MISS_IDS:0:200}")
+  else
+    FAILS+=("writer result not available (no leader or no acknowledged ids)")
+  fi
+}
+# writer_hook_cleanup: stop the writer, remove its temp dir and its table; status 1 on failure
+writer_hook_cleanup() {
+  local rc=0 l
+  stop_writer
+  if [ -n "$WR_DIR" ]; then rm -rf "${WR_DIR:?}"; WR_DIR=""; fi
+  if [ -n "$WR_TABLE_MADE" ]; then
+    l=$(leader_name 2>/dev/null)
+    if [ -n "$l" ]; then writer_table_drop "$l" || rc=1; else rc=1; fi
+    WR_TABLE_MADE=""
+  fi
+  return "$rc"
+}
+
 # --- network partition helpers (network-partition*.sh) ----------------------
 # boot_id NODE: the node's boot id, empty (and status 1) when ssh fails. An
 # empty id is "unknown", never "rebooted".

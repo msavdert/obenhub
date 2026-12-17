@@ -446,6 +446,76 @@ and it is the Patroni lab that runs without the owner's VMs.
 - Compose labs run without TLS, with `trust` authentication in stage3 and a
   Collector as root; pgha shows the hardened form
 
+## Scenario gaps before the next engine
+
+Owner decision 2026-12-17: these land before MySQL. Each scenario follows the
+rules of its lab (pre-flight, revert, control run, runbook section) and is
+done when a targeted suite on `main` records it.
+
+- [ ] PostgreSQL: the data filesystem really full. `filesystem-filling`
+      (pgha) stops at 7 % available, so PostgreSQL running out of space and
+      its recovery have not been seen
+- [ ] PostgreSQL: `PostgresXminHorizonHeld` fired by a scenario (unit tests
+      only today)
+- [ ] Patroni: `PatroniFailsafeActive` fired by a scenario, together with the
+      upgrade to Patroni 5
+- [ ] Oracle: `primary-corrupt-block` reviewed and run (designed, parked in
+      `lab/oracle/scenarios/long.txt`)
+- [ ] Oracle: a planned switchover as its own scenario; today it runs only
+      in the revert of `fsfo-failover`
+- [ ] Oracle: `OracleRedoGap`, and both databases of the pair down
+      (`OracleNoPrimary`, `OracleTargetAbsent`), waited for by scenarios
+- [ ] Install trial by an agent: an empty VM, a database obenhub did not
+      build and only the public guide, every command run, no help. The two
+      earlier reviews (2026-12-02) read the VM guide and ran nothing. What
+      stops it is fixed and merged
+
+Left at unit tests: more than one primary, transaction ID wraparound, slow
+etcd disks, shared pool and PGA exhaustion. No RAC or ASM in the lab.
+
+## Adoption
+
+Owner decision 2026-12-17: the five items are a condition for 1.0. They are
+what stops a team that installs obenhub on its own databases, from a review
+of release 0.31.0 checked in the source. Items 1 and 2 come before the
+install trial above, whose result may reorder items 3 to 5; those land before
+MySQL, which needs the same inventory, privilege and failover model.
+
+- [ ] 1. Log alerts in `deploy/compose`: it has no `vmalert-logs`, so no
+      `log-rules.yml` is evaluated. Done when an install test receives an
+      alert from a log rule
+- [ ] 2. Replication slots and subscriptions on PostgreSQL 15 and 16: the
+      queries need 17 today. Read the columns those majors have. Done when
+      `packs:sql-test` returns the series on 15 to 19
+- [ ] 3. Oracle without `SYSDG` on a database that has no standby: a user
+      with single-view read grants is enough; `SYSDG` stays an option for
+      reading a mounted standby. Done when `deploy:oracle-test` passes with
+      no `SYSDG` grant
+- [ ] 4. Kubernetes targets expected by count per cluster, not by pod name
+      in `deploy/compose/inventory.yml`; hosts keep the list. Done when a
+      replaced CloudNativePG instance needs no edit and raises no false
+      alert, and a missing instance still alerts
+- [ ] 5. Oracle primary signals follow a failover: the receivers stay on the
+      old primary until their configuration is edited. Starts with a spike on
+      how the Collector finds the new primary. Done when `fsfo-failover`
+      shows them from the new primary with no edit and no restart
+
+After 1.0: several databases per instance without copying the receiver
+block, and Kubernetes namespaces that forbid root and `hostPath`. Not
+planned: a PromQL copy of the rules (ADR 0005, decision 4).
+
+## Order until MySQL
+
+Owner decision 2026-12-17. Code lands with short trials only. The full suites
+run once, as one chain over every lab, when the Patroni 5 upgrade and the
+held dependency batch are merged; that chain is the evidence for everything
+merged since 0.31.0 and no release is cut before it. While it runs, the
+groundwork of the LLM track is written (an ADR first), without touching the
+labs under test.
+
+After that: MySQL, then SQL Server, one at a time. Each starts with an ADR
+(scope, licences, first lab) checked against ADR 0001.
+
 ## Stage 5: cloud-managed PostgreSQL
 
 Cut on 2026-11-19 to one free and one paid provider. The free part, the
@@ -638,11 +708,13 @@ each checked by running something:
 - [ ] The homelab target (section above) ran four consecutive weeks in
       which every delivered alert is explained: a real fault, or a rule
       change merged for it.
-- [ ] Someone outside the project followed a guide of
-      `docs/guides/monitor/` end to end against a database of their own;
-      what stopped them is fixed and merged.
+- [ ] The five items of "Adoption" are done (owner, 2026-12-17).
 - [ ] `scripts/check-evidence.sh --strict --full` passes for every lab on
       the commit that is tagged.
+
+Wanted, but not a condition (owner, 2026-12-17; until then it was a
+condition): a person follows a guide of `docs/guides/monitor/` end to end against a
+database of their own, and what stopped them is fixed and merged.
 
 ## Upstream PR candidates
 

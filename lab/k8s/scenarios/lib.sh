@@ -17,8 +17,10 @@
 #
 # Load client: Deployment obenhub-load (lab/k8s/load/load.yaml) writes about
 # five rows a second through pg-rw and logs every acknowledged id to
-# /work/acked in its pod ("epoch id"). role_change_evidence compares that file
-# with the table on the new primary.
+# /work/acked in its pod ("epoch id") and every attempt, failed ones included,
+# to /work/attempts ("start end id ok|err"). role_change_evidence compares the
+# acknowledged file with the table on the new primary and records the client
+# write accounting (client_writes_k8s, F9) from both files.
 #
 # Needs: kubectl (with the kubectl-cnpg plugin), curl, jq, docker (the alerting config hash is read inside
 # the backend containers), the lab running (lab/k8s/scripts/up.sh).
@@ -187,6 +189,44 @@ event_reasons() {
 # most at risk are the ones acknowledged just before it.
 acked_rows() { kc exec "$LOAD" -- cat /work/acked | awk -v f="$1" '$1 >= f { print $2 }'; }
 
+# client_writes_k8s FAULT_EPOCH OLD NEW: F9 client write accounting for a role
+# change; sets CW_JSON (lib-core.sh record_client_writes) and adds to FAILS.
+# Read after the cluster is healthy again: the ids on the new primary decide
+# which failed attempts were committed. The attempt log is read before the
+# acknowledged log, so every ok attempt read has its line in the second file
+# (the writer appends to /work/acked first). The end of the log is the time just
+# before that read. Without a fault epoch (the inject failed before the fault)
+# there is nothing to account for: CW_JSON stays null.
+# Clocks (recorded, no assertion on the order of events across hosts): the kind
+# nodes are Docker containers on this box and share its kernel clock with the
+# load client pod and the PostgreSQL pods; the log record times come from the
+# Collector on the same host.
+K8S_CLOCK_NOTE="same host: kind nodes are containers on this box and share its kernel clock with the load client and the PostgreSQL pods"
+client_writes_k8s() {
+  local fault=$1 old=$2 new=$3 d end interval minid ids=""
+  CW_JSON=null
+  [ -n "$fault" ] || return 0
+  d=$(mktemp -d)
+  interval=$(kc exec "$LOAD" -- printenv OBENHUB_SAMPLING_INTERVAL 2>/dev/null)
+  end=$(date +%s.%N)
+  if [[ $interval =~ ^[0-9]+(\.[0-9]+)?$ ]] \
+    && kc exec "$LOAD" -- cat /work/attempts >"$d/attempts" 2>/dev/null \
+    && kc exec "$LOAD" -- cat /work/acked >"$d/acked" 2>/dev/null; then
+    minid=$(awk -v f="$fault" '$2 >= f - 60 && $3 ~ /^[0-9]+$/ { if (m == "" || $3 + 0 < m) m = $3 + 0 } END { print m }' "$d/attempts")
+    if [ -n "$new" ] && [[ $minid =~ ^[0-9]+$ ]]; then
+      if psql_n "$new" -d app -c "SELECT id FROM load_rows WHERE id >= $minid" >"$d/ids" 2>/dev/null; then ids=$d/ids
+      else FAILS+=("cannot read load_rows on the primary ${new} for the client write accounting"); fi
+    fi
+    # debug copy of the raw logs (ids and times only), off unless CLIENT_LOG_COPY_DIR is set
+    if [ -n "${CLIENT_LOG_COPY_DIR:-}" ]; then mkdir -p "$CLIENT_LOG_COPY_DIR" && cp "$d/attempts" "$d/acked" "$CLIENT_LOG_COPY_DIR/" && { [ -z "$ids" ] || cp "$ids" "$CLIENT_LOG_COPY_DIR/table-ids"; }; fi
+    record_client_writes "$d/attempts" "$d/acked" "$fault" "$end" "$interval" "$ids" "$old" "$new" "$K8S_CLOCK_NOTE"
+  else
+    FAILS+=("client write accounting: attempt log, acknowledged log or sampling interval (OBENHUB_SAMPLING_INTERVAL) not readable from $LOAD")
+    CW_JSON=$(jq -n -c '{error: "load client logs not readable"}')
+  fi
+  rm -rf "${d:?}"
+}
+
 # role_change_evidence OLD TL0 T0_EPOCH FROM_ISO UNTIL_ISO: builds EXTRA_JSON and
 # adds to FAILS when an acknowledged row is missing on the current primary.
 # Call it from extra_checks: the cluster is healthy again and the window is closed.
@@ -218,7 +258,7 @@ role_change_evidence() {
     fi
     rm -f "$have" "$have.raw" "$ids.s"
     # longest gap between two acknowledged writes from the fault on (writer view)
-    wgap=$(kc exec "$LOAD" -- cat /work/acked | awk -v f="$t0" '$1 >= f - 5 { if (p && $1 - p > m) m = $1 - p; p = $1 } END { printf "%.1f", m }')
+    wgap=$(kc exec "$LOAD" -- cat /work/acked | awk -v f="$t0" '{ if (p && $1 >= f - 5 && $1 - p > m) m = $1 - p; p = $1 } END { printf "%.1f", m }')
   else
     FAILS+=("load client result not available (no acknowledged ids, or no primary)")
   fi
@@ -227,7 +267,8 @@ role_change_evidence() {
   # would show a short gap, so the load must be acknowledging again now
   load_running || FAILS+=("load client has not acknowledged a write in the last 30 s")
   [[ $wgap =~ ^[0-9.]+$ ]] || wgap=null
-  EXTRA_JSON=$(jq -n -c --arg old "$old" --arg new "$new" --arg tl0 "$tl0" --arg tl1 "$tl1" --arg tlsql "$tl_sql" \
+  client_writes_k8s "$t0" "$old" "$new"
+  EXTRA_JSON=$(jq -n -c --argjson cw "$CW_JSON" --arg old "$old" --arg new "$new" --arg tl0 "$tl0" --arg tl1 "$tl1" --arg tlsql "$tl_sql" \
     --argjson wgap "$wgap" --argjson acked "$acked" --argjson kept "$kept" --argjson missing "$missing" --arg mids "$miss_ids" --argjson events "$events" '
     def nz: if . == "" then null else . end;
     def num: nz | if . then tonumber else . end;
@@ -235,7 +276,7 @@ role_change_evidence() {
      timeline_after_pg_control_checkpoint: ($tlsql|num),
      seconds_without_acknowledged_write: $wgap,
      writer_acked: $acked, writer_kept: $kept, writer_missing: $missing, writer_missing_ids_first_200: ($mids|nz),
-     kubernetes_events: $events}')
+     kubernetes_events: $events, client_writes: $cw}')
   log "extra: $EXTRA_JSON"
 }
 

@@ -7,9 +7,19 @@
 # One psql per row, so a failover costs the connections in flight and nothing
 # else. A row counts as acknowledged only when psql exits 0 (the commit
 # returned); its id is then appended to /work/acked as "epoch id". The client
-# does not reuse the id of a failed insert. A scenario reads that file and
+# does not reuse the id of a failed insert, not even after a container restart
+# (/work outlives the container: it goes on from the larger of the table's highest
+# id and the attempt log's). A scenario reads that file and
 # compares it with the table. Housekeeping every 5000 rows: the file keeps the
 # last 50000 lines (about 2.8 hours), the table the last 6 hours.
+# F9: every attempt, failed or not, is also logged to /work/attempts as
+# "start_epoch end_epoch id ok|err" (same housekeeping), the input
+# of lab/scenarios/write-accounting.py. OBENHUB_SAMPLING_INTERVAL is the one
+# constant for the writer's cycle in seconds: the pause after an acknowledged
+# attempt is 0.2 s plus the psql start and the insert, so the acknowledged
+# writes are about 0.29 s apart (median of three trials of 2026-12-17, 60 s before
+# the fault; p95 0.31 to 0.33 s, longest 0.74 s; every run records its own
+# spacing next to the constant). The scenarios read it from the running pod.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,21 +51,30 @@ spec:
               P=(psql -X -At -v ON_ERROR_STOP=1)
               until timeout 10 "${P[@]}" -c 'CREATE TABLE IF NOT EXISTS load_rows (id bigint PRIMARY KEY, ts timestamptz NOT NULL DEFAULT now())' >/dev/null 2>&1; do sleep 2; done
               until i=$(timeout 10 "${P[@]}" -c 'SELECT coalesce(max(id), 0) FROM load_rows' 2>/dev/null) && [ -n "$i" ]; do sleep 2; done
-              touch /work/acked
+              touch /work/acked /work/attempts
+              j=$(cut -s -d' ' -f3 /work/attempts | sort -n | tail -n 1)
+              if [ "${j:-0}" -gt "$i" ]; then i=$j; fi
               while true; do
                 i=$((i + 1))
+                a=$(date +%s.%N)
                 if timeout 5 "${P[@]}" -c "INSERT INTO load_rows (id) VALUES ($i)" >/dev/null 2>&1; then
-                  echo "$(date +%s.%N) $i" >>/work/acked
+                  b=$(date +%s.%N)
+                  echo "$b $i" >>/work/acked
+                  echo "$a $b $i ok" >>/work/attempts
                 else
+                  echo "$a $(date +%s.%N) $i err" >>/work/attempts
                   sleep 0.3
                 fi
                 if [ $((i % 5000)) = 0 ]; then
                   tail -n 50000 /work/acked >/work/acked.tmp && mv /work/acked.tmp /work/acked
+                  tail -n 50000 /work/attempts >/work/attempts.tmp && mv /work/attempts.tmp /work/attempts
                   timeout 20 "${P[@]}" -c "DELETE FROM load_rows WHERE ts < now() - interval '6 hours'" >/dev/null 2>&1
                 fi
                 sleep 0.2
               done
           env:
+            - name: OBENHUB_SAMPLING_INTERVAL
+              value: "0.5"
             - name: PGUSER
               valueFrom:
                 secretKeyRef: {name: pg-app, key: username}
