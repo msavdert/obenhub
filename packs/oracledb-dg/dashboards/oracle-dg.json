@@ -3447,7 +3447,7 @@
           "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.tablespace.status}}"
         }
       ],
-      "description": "Tablespaces whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY, per container (queries-primary.yaml, every 15 seconds, primary only: the mounted standby cannot read the CDB_ views), no series when every tablespace is ONLINE, so the panel is empty on a healthy lab. OracleTablespaceOffline fires for OFFLINE after 10 minutes; READ ONLY is not alerted. The stock oracledb.tablespace.status cannot be used: it has no series for an offline or read only tablespace (their usage columns are null). Data only during the scenario tablespace-offline.",
+      "description": "Data only during a scenario in the lab: outside tablespace-offline every tablespace is ONLINE. Tablespaces whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY, per container (queries-primary.yaml, every 15 seconds, primary only: the mounted standby cannot read the CDB_ views). OracleTablespaceOffline fires for OFFLINE after 10 minutes; READ ONLY is not alerted. The stock oracledb.tablespace.status cannot be used: it has no series for an offline or read only tablespace (their usage columns are null).",
       "fieldConfig": {
         "defaults": {
           "custom": {
