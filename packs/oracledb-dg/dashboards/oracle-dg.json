@@ -4248,6 +4248,77 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 100,
+      "title": "Corrupt blocks, datafiles needing recovery and open data failures",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 324,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.block_corruption.count",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "corrupt blocks {{oracledb.database.unique_name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.recover_file.count",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "files needing recovery {{oracledb.database.unique_name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.data_failure.count",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "open data failures {{oracledb.database.unique_name}}"
+        }
+      ],
+      "description": "oracledb.block_corruption.count (both databases; V$DATABASE_BLOCK_CORRUPTION, filled by RMAN reads: primary-corrupt-block), oracledb.recover_file.count and oracledb.data_failure.count (primary only). All read 0 on the healthy pair.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

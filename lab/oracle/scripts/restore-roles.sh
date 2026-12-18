@@ -2,13 +2,13 @@
 # shellcheck disable=SC1091,SC2034,SC2016,SC2015
 # Bring the CDB19 Data Guard pair back to its lab roles, CDB19 primary (open
 # read write) on ora-au-lab and CDB19_STBY physical standby on ora-dg-stby,
-# from any state that a fast-start failover or a failed run of the scenario
-# fsfo-failover can leave behind. Idempotent: on a pair that is already in
+# from any state that a fast-start failover or a failed run of the scenarios
+# fsfo-failover, planned-switchover and pair-down can leave behind. Idempotent: on a pair that is already in
 # its roles it changes nothing. Usage:
-#   lab/oracle/scripts/restore-roles.sh            converge, then wait for a healthy pair
+#   lab/oracle/scripts/restore-roles.sh            converge, start the observer if it is down, then wait for a healthy pair
 #   lab/oracle/scripts/restore-roles.sh status     print the state, change nothing
-# The scenario fsfo-failover sources this file and calls restore_roles (it
-# only defines functions then).
+# Those scenarios source this file and call restore_roles (it only defines
+# functions then).
 #
 # Steps, each chosen from the state read at the start of every round (the
 # round repeats until the roles are right or RESTORE_TIMEOUT runs out):
@@ -20,7 +20,10 @@
 #      then run "reinstate database cdb19" from the new primary.
 #      When that fails because flashback needs archived logs that are gone from
 #      disk (ORA-38761, the lab finding of 2026-11-16: a managed archived log
-#      backup with DELETE INPUT ran shortly before the abort), the needed
+#      backup ran shortly before the abort; its "delete all input" removes the
+#      logs already applied on the standby and backed up once, the deletion
+#      policy of lab/oracle/files/rman-backup.sh, and flashback of the old
+#      primary still needed some of them), the needed
 #      sequence is read from the broker log of CDB19, the logs are restored
 #      on CDB19 with RMAN from the backup and the reinstate is retried at once
 #      (at most RR_ARCH_RESTORE_MAX attempts and never past the deadline; only broker
@@ -304,9 +307,19 @@ restore_roles() {
   return 1
 }
 
-# the pair is usable again: the roles are right and the shared health predicate holds
+# rr_start_observer: start the fast-start failover observer when its unit or process is gone (a killed
+# pair-down or observer-stopped leaves it stopped); restart, because the oneshot unit stays active when
+# only the process died
+rr_start_observer() {
+  observer_active && return 0
+  rr_log "the observer does not run: restart $OBSERVER_UNIT on $OBSERVER_HOST"
+  retry rn "$OBSERVER_HOST" systemctl restart "$OBSERVER_UNIT"
+}
+
+# the pair is usable again: the roles are right, the observer runs and the shared health predicate holds
 restore_and_wait() {
   restore_roles || return $?
+  rr_start_observer || { RR_LAST_ERR="$OBSERVER_UNIT on $OBSERVER_HOST could not be started"; rr_log "$RR_LAST_ERR"; return 1; }
   wait_until 600 "pair healthy (roles restored)" healthy_pair
 }
 

@@ -79,3 +79,14 @@ run_arch_backup() {
 }
 # bk_script_present: the managed script is on the primary VM and executable
 bk_script_present() { rn "$PRIMARY_HOST" test -x "$BK_SCRIPT"; }
+
+# rman_running HOST: an rman-backup.sh process (the managed job) or a process named rman (any RMAN session) runs there
+# status 0 running, 1 not running, anything else (ssh 255, timeout 124) unreadable: the guard refuses on both 0 and unreadable
+# (the exit status of pgrep is read on the VM, so that a failing sudo, which also exits 1, is not "not running")
+rman_running() {
+  local out rcl
+  out=$(rn "$1" sh -c 'pgrep -x rman >/dev/null; a=$?; pgrep -f "$1" >/dev/null; b=$?
+    if [ "$a" = 0 ] || [ "$b" = 0 ]; then echo rc=0; elif [ "$a" = 1 ] && [ "$b" = 1 ]; then echo rc=1; else echo rc=2; fi' _ '[r]man-backup.sh') || return 2
+  rcl=$(grep '^rc=' <<<"$out" | tail -n 1)
+  case $rcl in rc=0) return 0 ;; rc=1) return 1 ;; *) return 2 ;; esac
+}
