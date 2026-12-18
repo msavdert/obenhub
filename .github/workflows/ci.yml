@@ -14,7 +14,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 25: the job took 9m54s on main on 2026-12-18 and hit 15 twice the same day on a slow
+    # runner (the heavy tasks slower; lab:oracle:rules-test 8.6 minutes on main, still running at 11.7).
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
