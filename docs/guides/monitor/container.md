@@ -10,15 +10,21 @@ text says so.
 
 ## What the install test proves, and what it does not
 
-The latest run (2026-11-27, commit 0abd499, clean tree, line in
-`deploy/results/runs.jsonl`) passed in 1207 s against a plain `postgres:18.7`
-container with default settings: the heartbeat of the database was in
-VictoriaMetrics, nothing but `Watchdog` fired after a 1020 s settle, the
+The latest run (2026-12-18, commit a93b290 plus the uncommitted change that adds this check, dirty tree, line in
+`deploy/results/runs.jsonl`) passed in 2179 s against a plain `postgres:18.7`
+container with default settings except five flags that write jsonlog to a file
+the Collector reads: the heartbeat of the database was in
+VictoriaMetrics, nothing but `Watchdog` fired after a 1920 s settle, the
 dead-man receiver got `Watchdog` every 60 s, the Collector's secrets were mode
-600, and 33 dashboard panels had data
-(19 are empty by design, 2 replication slot panels are accepted empty because a
-plain server has none). It does not exercise journald or PostgreSQL log
-collection (the [VM page](vm.md) has the first for the Collector's own unit), a
+600, and 41 dashboard panels had data (18 are empty by design, 3 replication slot panels are accepted empty because a plain server has none). After 15 wrong-password logins
+the log rule `PostgresAuthenticationFailures` (evaluated by `vmalert-logs`)
+reached Alertmanager 90 s later with `service_instance_id=pg-1`, and no
+active alert but it and `Watchdog` was in Alertmanager at that moment (one
+look, right after the alert; a log alert that fires later is not seen). The exact-set check
+(only `Watchdog` fires) reads vmalert and its `ALERTS` series, so it covers the
+metric rules; log rules write no `ALERTS`, so the Alertmanager check covers
+them. The test does not exercise journald (the [VM page](vm.md) has it for the
+Collector's own unit), a
 Collector running as a host binary (this test runs the Collector image in a
 container, as `mise run lint:otelcol` does; `mise run deploy:vm-test` runs the
 binary), a database on another machine, or any pack but collector, host and
@@ -59,8 +65,14 @@ PG_IMAGE=postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b
 OTELCOL_IMAGE="$(sed -n '/^  gateway:/,/^  victoriametrics:/s/^    image: *\(\S*\).*/\1/p' deploy/compose/compose.yaml)"
 
 docker network create pgnet
+# jsonlog goes to a file in a volume the Collector mounts read-only; mode 0644
+# so the Collector's user can read it (PostgreSQL's default is 0600)
+docker volume create pglog
+docker run --rm -u root -v pglog:/pglog "$PG_IMAGE" chmod 1777 /pglog
 docker run -d --name pg --network pgnet --network-alias pg \
-  -e POSTGRES_PASSWORD="$(openssl rand -hex 12)" "$PG_IMAGE"
+  -e POSTGRES_PASSWORD="$(openssl rand -hex 12)" -v pglog:/pglog "$PG_IMAGE" \
+  -c logging_collector=on -c log_destination=jsonlog -c log_directory=/pglog \
+  -c log_filename='postgresql-%Y-%m-%d.json' -c log_file_mode=0644
 # the image's init scripts restart the server once: wait, pause, wait again
 for _ in $(seq 60); do docker exec pg pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
 sleep 3
@@ -92,7 +104,7 @@ chmod 0600 "$oc/obenhub.env"
 sed -i -e "s#^OBENHUB_GATEWAY_ENDPOINT=.*#OBENHUB_GATEWAY_ENDPOINT=https://gateway:4318#" \
   -e "s#^OBENHUB_PG_HOST=.*#OBENHUB_PG_HOST=pg#" \
   -e "s#^OBENHUB_PG_PASSWORD=.*#OBENHUB_PG_PASSWORD=$OTEL_MONITOR_PASSWORD#" \
-  -e "s#^OBENHUB_PG_LOG_GLOB=.*#OBENHUB_PG_LOG_GLOB=/nonexistent/postgresql-*.json#" "$oc/obenhub.env"
+  -e "s#^OBENHUB_PG_LOG_GLOB=.*#OBENHUB_PG_LOG_GLOB=/pglog/postgresql-*.json#" "$oc/obenhub.env"
 (umask 077; sed -n "s/^\([A-Z_0-9]*\)='\(.*\)'$/\1=\2/p;t;/^[A-Z_0-9]*=/p" "$oc/obenhub.env" > "$oc/docker.env")
 ```
 
@@ -125,7 +137,7 @@ service:
       receivers: [nop]
 YAML
 docker run -d --name otelcol --network pgnet --user "$(id -u):$(id -g)" --env-file "$oc/docker.env" \
-  --tmpfs /var/lib/otelcol-contrib:mode=1777 -v "$oc:/etc/otelcol-contrib:ro" -v /:/hostfs:ro "$OTELCOL_IMAGE" \
+  --tmpfs /var/lib/otelcol-contrib:mode=1777 -v "$oc:/etc/otelcol-contrib:ro" -v /:/hostfs:ro -v pglog:/pglog:ro "$OTELCOL_IMAGE" \
   --config=/etc/otelcol-contrib/packs/otelcol-base.yaml \
   --config=/etc/otelcol-contrib/packs/collector/otelcol.yaml \
   --config=/etc/otelcol-contrib/packs/host/otelcol.yaml \
@@ -160,6 +172,7 @@ this page created:
 ```sh
 docker rm -f otelcol pg
 docker network rm pgnet
+docker volume rm pglog
 rm -rf "${oc:?}"
 ```
 

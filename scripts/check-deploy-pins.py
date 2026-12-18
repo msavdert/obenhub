@@ -66,7 +66,9 @@ def main():
     d, b, p = service_images(deploy), service_images(base), service_images(pgha)
     if not d:
         errors.append("deploy/compose/compose.yaml: no images found")
-    expected = set(b) | {"gateway"}
+    # the lab's vmalert-logs extends vmalert and has no image of its own, so
+    # deploy's vmalert-logs is compared with the lab's vmalert
+    expected = set(b) | {"gateway", "vmalert-logs"}
     if set(d) != expected:
         errors.append(
             f"deploy/compose/compose.yaml services with an image {sorted(d)} differ from the lab-pinned ones {sorted(expected)}"
@@ -75,7 +77,8 @@ def main():
         if service == "gateway":
             same("compose gateway image", image, p.get("gateway"), "lab/pgha/mon/compose.yaml")
         else:
-            same(f"compose {service} image", image, b.get(service), "lab/mon/compose.base.yaml")
+            lab_service = "vmalert" if service == "vmalert-logs" else service
+            same(f"compose {service} image", image, b.get(lab_service), "lab/mon/compose.base.yaml")
     same("Grafana plugins", plugins(deploy), plugins(base), "lab/mon/compose.base.yaml")
     pg = re.search(r"^PG_IMAGE=(\S+)$", (ROOT / "deploy/test/install-test.sh").read_text(), re.M)
     lab_pg = set(re.findall(r"image: *(postgres:\S+)", (ROOT / "lab/stage3/compose.yaml").read_text()))

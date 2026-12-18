@@ -104,14 +104,15 @@ docker compose up -d --wait
 What the packs' alerts use: production defaults. No `*-parameters` group (the
 lab's shortened thresholds) is loaded, so thresholds are the pack's.
 
-This backend has no second vmalert for the LogsQL rules (the labs run
-`vmalert-logs` in `lab/mon/compose.base.yaml`; `deploy/compose/compose.yaml`
-has one vmalert with `-rule=/etc/obenhub/packs/*/rules.yml` and no
-`log-rules.yml`). The alerts in the packs' `log-rules.yml` files are therefore
-never evaluated here: `HostOOMKill` (`packs/host/log-rules.yml`) and
-`PostgresAuthenticationFailures` (`packs/postgresql/log-rules.yml`), and the
-Oracle `OracleInternalError` (`packs/oracledb-dg/log-rules.yml`). The logs
-themselves reach VictoriaLogs; only these alerts are missing.
+A second vmalert, `vmalert-logs`, evaluates the packs' `log-rules.yml` files
+(LogsQL) against VictoriaLogs and notifies the same Alertmanager, as the labs'
+`vmalert-logs` in `lab/mon/compose.base.yaml` does: `HostOOMKill`,
+`PostgresAuthenticationFailures` and the Oracle log alerts such as
+`OracleInternalError`. It reads every pack's file, like the first vmalert reads
+every `rules.yml`, so a rule fires only when the logs it reads arrive (the
+PostgreSQL rule needs jsonlog, see "What changes on the database"). Like
+the lab's, it writes no `ALERTS` series to VictoriaMetrics; look for its
+alerts in Alertmanager (`http://127.0.0.1:9093`).
 
 ## 2. The monitoring role on your PostgreSQL
 
@@ -173,7 +174,7 @@ without it.
 | A `pg_hba.conf` entry that lets `otel_monitor` connect from the Collector's address, and a `listen_addresses` that includes the interface the Collector reaches | Required, unless an existing rule and listen address already admit it | The server refuses the connection. The test changes neither: the stock `postgres` image appends `host all all all <password_encryption>` to `pg_hba.conf` on first start and sets `listen_addresses = '*'` | PostgreSQL 18 docs: [auth-pg-hba-conf](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html) (`host` records match TCP/IP connections; remote connections need `listen_addresses`) and [runtime-config-connection](https://www.postgresql.org/docs/18/runtime-config-connection.html) (default `localhost`). Image: `postgres:18.7`, function `pg_setup_hba_conf` in `/usr/local/bin/docker-entrypoint.sh` and line 60 of `/usr/share/postgresql/18/postgresql.conf.sample` (read 2026-11-26) |
 | Read access to the sequences: `pg_read_all_data` (option a, `-v read_all_data=on`) or SELECT on each sequence (option b, `monitoring-role-sequences.sql`), see step 2 | Optional | `postgresql.sequence.highest_utilization` is not emitted for a database whose sequences the role cannot read, so `PostgresSequenceNearExhaustion` cannot fire there; `postgresql.sequence.unreadable.count` counts them | `packs/postgresql/monitoring-role.sql`, the comment block "Sequence values" and the `read_all_data` switch (the two options; the opt-in grant); `packs/postgresql/monitoring-role-sequences.sql`; `packs/postgresql/queries-slow.yaml`, the two sequence queries (comment: privilege and what is skipped) |
 | `pg_stat_statements` in `shared_preload_libraries` (a server restart) and `CREATE EXTENSION pg_stat_statements` in database `postgres` | Optional | The `postgresql.statement.*` metrics (`execution_time`, `call`, `temp_block_written`, `deallocation`) are not emitted: the statement query returns no rows, without an error | `packs/postgresql/queries.yaml`, the query under the comment `# pg_stat_statements: the statement totals ...` (comment: guard and why, the guard `CASE`, the four metrics); `packs/postgresql/otelcol.yaml`, `sql_query/obenhub-postgresql` (`database: postgres`, the database the query list connects to) |
-| `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, as in the test. Metrics are not affected | `packs/postgresql/otelcol.yaml`, `file_log/obenhub-postgresql` (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example`, `OBENHUB_PG_LOG_GLOB` (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |
+| `log_destination` with `jsonlog` and `logging_collector` on, and the Collector's read access to those files, with `OBENHUB_PG_LOG_GLOB` set to them | Optional | No PostgreSQL log signals: the glob matches nothing, and `PostgresAuthenticationFailures` cannot fire. Metrics are not affected | `packs/postgresql/otelcol.yaml`, `file_log/obenhub-postgresql` (file reader of jsonlog, parser, `start_at: beginning`); `deploy/collector/obenhub.env.example`, `OBENHUB_PG_LOG_GLOB` (default glob `/var/log/postgresql/postgresql-*.json`); PostgreSQL 18 docs, [runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html) (`jsonlog` needs `logging_collector`; the file name ends in `.json`) |
 | Network: Collector to the PostgreSQL port (5432 by default), Collector to the gateway on 4318 with the client certificate `tls.sh` wrote | Required | No metrics reach the database or the backend. The gateway rejects a client without a certificate that the CA signed | `deploy/compose/otelcol-gateway.yaml`, the `http` protocol (port 4318, `client_ca_file` makes the server require and verify a client certificate); `deploy/compose/tls.sh`, header comment (what it writes; client certificate for every host Collector); `deploy/compose/compose.yaml`, `ports` of the gateway service (published port, default bind `0.0.0.0`) |
 
 ## 3. The Collector

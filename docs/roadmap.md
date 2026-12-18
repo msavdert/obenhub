@@ -481,7 +481,7 @@ of release 0.31.0 checked in the source. Items 1 and 2 come before the
 install trial above, whose result may reorder items 3 to 5; those land before
 MySQL, which needs the same inventory, privilege and failover model.
 
-- [ ] 1. Log alerts in `deploy/compose`: it has no `vmalert-logs`, so no
+- [x] 1. Log alerts in `deploy/compose`: it has no `vmalert-logs`, so no
       `log-rules.yml` is evaluated. Done when an install test receives an
       alert from a log rule
 - [ ] 2. Replication slots and subscriptions on PostgreSQL 15 and 16: the

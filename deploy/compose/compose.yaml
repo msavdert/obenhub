@@ -110,6 +110,34 @@ services:
     networks:
       - mon
 
+  # LogsQL rules of every pack (log-rules.yml) against VictoriaLogs, as the
+  # labs' vmalert-logs does (lab/mon/compose.base.yaml): a second vmalert,
+  # because one vmalert has one datasource. Like the lab's, it writes no
+  # ALERTS series (no -remoteWrite.url); its alerts are in Alertmanager. The
+  # packs directory is mounted whole, so a pack without log-rules.yml adds
+  # nothing, as for rules.yml above.
+  vmalert-logs:
+    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      - -datasource.url=http://victorialogs:9428
+      - -notifier.url=http://alertmanager:9093
+      - -rule.defaultRuleType=vlogs
+      - -rule=/etc/obenhub/packs/*/log-rules.yml
+      - -rule.evalDelay=10s
+      - -evaluationInterval=1m
+    # no published port: Alertmanager shows what it fires
+    volumes:
+      - ../../packs:/etc/obenhub/packs:ro
+    depends_on:
+      victorialogs:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+    networks:
+      - mon
+
   alertmanager:
     image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     restart: unless-stopped
