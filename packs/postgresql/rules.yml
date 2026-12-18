@@ -505,6 +505,9 @@ groups:
       # record 120 s). An
       # invalidated slot retains no WAL and has its own alert
       # (PostgresReplicationSlotInvalidated, below), so it is excluded.
+      # Needs PostgreSQL 17: inactive_age and invalidated come from the slot
+      # columns inactive_since and invalidation_reason, so this alert does not
+      # exist on 15 and 16 (packs/postgresql/README.md, PostgreSQL version).
       - alert: PostgresPhysicalSlotInactive
         expr: |
           (
@@ -527,14 +530,28 @@ groups:
       # Any slot, physical or logical, on any node. Lab scenario slot-invalidated (slice1): an
       # unused physical slot falls more than max_slot_wal_keep_size behind and
       # a CHECKPOINT removes its WAL (wal_status lost, reason wal_removed).
+      # PostgreSQL 17 and later: the invalidated series carries the reason.
+      # PostgreSQL 15 and 16 have no invalidation_reason column (packs:catalog-diff
+      # 16 17), so no invalidated series; a lost slot is alerted through
+      # wal_status 3 (lost) instead, without a reason attribute. restart_lsn is
+      # NULL for a lost slot (auditor run on 15.20 and 16), so the slot
+      # retention alerts do not see it. The second branch skips a slot that has
+      # an invalidated series, so on 17 and later an alert fires once.
       - alert: PostgresReplicationSlotInvalidated
-        expr: postgresql.replication_slot.invalidated == 1
+        expr: |
+          postgresql.replication_slot.invalidated == 1
+            or on(obenhub.cluster.name, service.instance.id, postgresql.replication_slot.name)
+          (
+            postgresql.replication_slot.wal_status == 3
+              unless on(obenhub.cluster.name, service.instance.id, postgresql.replication_slot.name)
+            postgresql.replication_slot.invalidated
+          )
         for: 30s
         labels:
           severity: critical
         annotations:
-          summary: 'Slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} is invalidated ({{ (index $labels "postgresql.replication_slot.invalidation_reason") }})'
-          description: "A replication slot is invalidated for 30 seconds; the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, invalidation_reason) and the consumer that depended on it."
+          summary: 'Slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} is invalidated{{ if (index $labels "postgresql.replication_slot.invalidation_reason") }} ({{ (index $labels "postgresql.replication_slot.invalidation_reason") }}){{ end }}'
+          description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
 
       # A slot, valid and not yet invalidated, that holds back more than
@@ -828,6 +845,9 @@ groups:
       # absent. Both are expressed here, not as an Alertmanager inhibit, for
       # the reason given at PostgresTargetAbsent. A disabled subscription
       # (enabled 0) never matches.
+      # Needs PostgreSQL 17: apply_worker_running and last_msg_age tell the
+      # apply worker by pg_stat_subscription.worker_type, so this alert does
+      # not exist on 15 and 16 (the error alert above does).
       - alert: PostgresLogicalSubscriptionNotStreaming
         expr: |
           (

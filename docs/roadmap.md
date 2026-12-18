@@ -484,9 +484,12 @@ MySQL, which needs the same inventory, privilege and failover model.
 - [x] 1. Log alerts in `deploy/compose`: it has no `vmalert-logs`, so no
       `log-rules.yml` is evaluated. Done when an install test receives an
       alert from a log rule
-- [ ] 2. Replication slots and subscriptions on PostgreSQL 15 and 16: the
+- [x] 2. Replication slots and subscriptions on PostgreSQL 15 and 16: the
       queries need 17 today. Read the columns those majors have. Done when
-      `packs:sql-test` returns the series on 15 to 19
+      `packs:sql-test` returns the series on 15 to 19. Four series need
+      columns added in 17 and stay 17+ (slot inactive time and invalidation
+      reason, subscription apply worker and last message); a lost slot on
+      15 and 16 alerts through `wal_status`
 - [ ] 3. Oracle without `SYSDG` on a database that has no standby: a user
       with single-view read grants is enough; `SYSDG` stays an option for
       reading a mounted standby. Done when `deploy:oracle-test` passes with

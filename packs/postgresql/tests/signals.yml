@@ -330,7 +330,125 @@ tests:
               postgresql.replication_slot.invalidation_reason: wal_removed
             exp_annotations:
               summary: Slot app_sub on pg-primary is invalidated (wal_removed)
-              description: "A replication slot is invalidated for 30 seconds; the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, invalidation_reason) and the consumer that depended on it."
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
+
+  # PostgreSQL 15 and 16 have no invalidated series; a lost slot is alerted through wal_status 3, without a reason.
+  - name: a lost slot with no invalidated series (PostgreSQL 15 and 16) is critical; a healthy slot is not
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="gone",postgresql.replication_slot.type="physical"}'
+        values: '0x8 3x52'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="healthy",postgresql.replication_slot.type="physical"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: postgresql
+        alertname: PostgresReplicationSlotInvalidated
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresReplicationSlotInvalidated
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.instance.id: pg-primary
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: gone
+              postgresql.replication_slot.type: physical
+            exp_annotations:
+              summary: Slot gone on pg-primary is invalidated
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
+
+  - name: PostgreSQL 17 shape (invalidated 1 and wal_status lost) fires once, with the reason
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication_slot.invalidated{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="app_sub",postgresql.replication_slot.type="logical",postgresql.replication_slot.invalidation_reason="wal_removed"}'
+        values: '0x8 1x52'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="app_sub",postgresql.replication_slot.type="logical"}'
+        values: '0x8 3x52'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresReplicationSlotInvalidated
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.instance.id: pg-primary
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: app_sub
+              postgresql.replication_slot.type: logical
+              postgresql.replication_slot.invalidation_reason: wal_removed
+            exp_annotations:
+              summary: Slot app_sub on pg-primary is invalidated (wal_removed)
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
+
+  # The join keys of the wal_status branch: a slot name shared by two instances, and a lost slot beside an invalidated one on
+  # the same instance, each alert for its own slot; an unreserved slot (wal_status 2) is not lost and stays quiet.
+  - name: the lost-slot branch joins on cluster, instance and slot; an unreserved slot is quiet
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication_slot.invalidated{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="shared",postgresql.replication_slot.type="physical",postgresql.replication_slot.invalidation_reason=""}'
+        values: '0x60'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="shared",postgresql.replication_slot.type="physical"}'
+        values: '0x60'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-standby",postgresql.replication_slot.name="shared",postgresql.replication_slot.type="physical"}'
+        values: '0x8 3x52'
+      - series: 'postgresql.replication_slot.invalidated{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="old",postgresql.replication_slot.type="physical",postgresql.replication_slot.invalidation_reason="wal_removed"}'
+        values: '0x8 1x52'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="old",postgresql.replication_slot.type="physical"}'
+        values: '0x8 3x52'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="nocol",postgresql.replication_slot.type="physical"}'
+        values: '0x8 3x52'
+      - series: 'postgresql.replication_slot.wal_status{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="behind",postgresql.replication_slot.type="physical"}'
+        values: '2x60'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresReplicationSlotInvalidated
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.instance.id: pg-standby
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: shared
+              postgresql.replication_slot.type: physical
+            exp_annotations:
+              summary: Slot shared on pg-standby is invalidated
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
+          - exp_labels:
+              severity: critical
+              service.instance.id: pg-primary
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: old
+              postgresql.replication_slot.type: physical
+              postgresql.replication_slot.invalidation_reason: wal_removed
+            exp_annotations:
+              summary: Slot old on pg-primary is invalidated (wal_removed)
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
+          - exp_labels:
+              severity: critical
+              service.instance.id: pg-primary
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: nocol
+              postgresql.replication_slot.type: physical
+            exp_annotations:
+              summary: Slot nocol on pg-primary is invalidated
+              description: "A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotinvalidated
 
   # idle_age is 200 from 3m15s; the critical needs three samples (the old 30s for) and appears at 3m45s.
