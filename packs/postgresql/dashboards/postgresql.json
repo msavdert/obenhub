@@ -816,7 +816,7 @@
           "mode": "multi"
         }
       },
-      "description": "retained_wal is current LSN minus restart_lsn, all slots on all nodes, not filtered by the instance variable. PostgresReplicationSlotRetainingWAL fires above obenhub.postgresql.slot_retained_wal.limit (8 GiB by default) on a primary; the logical slots have their own panel in the Logical replication row."
+      "description": "retained_wal is current LSN minus restart_lsn, all slots on all nodes, not filtered by the instance variable. PostgresReplicationSlotRetainingWAL fires above obenhub.postgresql.slot_retained_wal.limit (8 GiB by default) on a primary; the logical slots have their own panel in the Logical replication row. The inactive time series exists from PostgreSQL 17 only (inactive_since); on 15 and 16 the panel shows the active series."
     },
     {
       "id": 12,
@@ -2441,7 +2441,7 @@
               "mode": "multi"
             }
           },
-          "description": "From pg_subscription and pg_stat_subscription on the subscriber. A disabled subscription is expected to have no worker."
+          "description": "From pg_subscription and pg_stat_subscription on the subscriber. A disabled subscription is expected to have no worker. The apply worker series exists from PostgreSQL 17 only (pg_stat_subscription.worker_type); on 15 and 16 only enabled is shown."
         },
         {
           "id": 14,
@@ -2501,7 +2501,7 @@
               "mode": "multi"
             }
           },
-          "description": "pg_stat_subscription.last_msg_receipt_time of the apply worker; 0 while there is no worker. A healthy idle subscription peaks near 30 s."
+          "description": "pg_stat_subscription.last_msg_receipt_time of the apply worker; 0 while there is no worker. A healthy idle subscription peaks near 30 s. The series exists from PostgreSQL 17 only (worker_type); there is no data on 15 and 16."
         },
         {
           "id": 15,

@@ -326,12 +326,18 @@ postgresql.recovery.active == 0
 
 ## PostgresReplicationSlotInvalidated
 
-A replication slot is invalidated for 30 seconds; the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, invalidation_reason) and the consumer that depended on it.
+A replication slot is invalidated or lost for 30 seconds; from PostgreSQL 17 the invalidation reason is in the alert. The slot no longer retains WAL. Check pg_replication_slots (wal_status, and invalidation_reason from 17) and the consumer that depended on it.
 
 **critical**, for 30s
 
 ```text
 postgresql.replication_slot.invalidated == 1
+  or on(obenhub.cluster.name, service.instance.id, postgresql.replication_slot.name)
+(
+  postgresql.replication_slot.wal_status == 3
+    unless on(obenhub.cluster.name, service.instance.id, postgresql.replication_slot.name)
+  postgresql.replication_slot.invalidated
+)
 ```
 
 ## PostgresReplicationSlotRetainingWAL

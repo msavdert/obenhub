@@ -28,9 +28,21 @@ below are not produced by it: they are read from `packs:catalog-diff` outputs
 
 | Query (first metric) | pg-min | Reason |
 | --- | --- | --- |
-| `postgresql.replication_slot.active` | 17 | `inactive_since`, `invalidation_reason` of `pg_replication_slots` |
-| `postgresql.subscription.enabled` | 17 | `pg_stat_subscription.worker_type` |
+| `postgresql.replication_slot.invalidated` (with `inactive_age`) | 17 | `inactive_since`, `invalidation_reason` of `pg_replication_slots` |
+| `postgresql.subscription.apply_worker_running` (with `last_msg_age`) | 17 | `pg_stat_subscription.worker_type` |
 | `postgresql.subscription.conflict` | 15 | no rows below 18: the `confl_*` columns of `pg_stat_subscription_stats` (18, `confl_update_deleted` 19) are read as keys of `to_jsonb(t)` (roadmap E3) |
+
+The other slot and subscription metrics (`replication_slot.active`,
+`retained_wal`, `unconfirmed_wal`, `wal_status`, `safe_wal_size`,
+`subscription.enabled`, `apply_error`, `sync_error`) run on 15 and 16. What
+is not alerted on 15 and 16: `PostgresPhysicalSlotInactive` (it reads the
+17-only `inactive_age`) and `PostgresLogicalSubscriptionNotStreaming` (it reads
+the 17-only subscription metrics). `PostgresReplicationSlotInvalidated` also
+fires there, for a slot with `wal_status` lost and no `invalidated` series,
+without the reason attribute (a lost slot has a NULL `restart_lsn`, so the
+retention alerts do not see it; auditor run on 15.20 and 16).
+`PostgresLogicalApplyErrors`, the slot retention and `safe_wal_size` alerts,
+and the unconfirmed-WAL branch of `PostgresLogicalSlotStalled` work there.
 
 The other queries run on 15. `postgresql.subscription.sync_error` reads
 `sync_error_count` below 19 and the sum of `sync_table_error_count` and

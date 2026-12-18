@@ -344,6 +344,29 @@ tests:
               description: "A logical slot on the publisher has been inactive for over the limit (900 s unless the lab sets obenhub.postgresql.logical_slot_inactive_age.limit), or has more WAL unconfirmed than its limit (4 GiB unless the lab sets obenhub.postgresql.logical_slot_unconfirmed_wal.limit), for a minute. Check pg_replication_slots and the state of the subscriber that reads it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslogicalslotstalled
 
+  - name: PostgreSQL 15 and 16 shape (no inactive_age series), more than 128 MiB unconfirmed still fires
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication_slot.unconfirmed_wal{service.name="postgresql",service.namespace="obenhub-lab",obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.replication_slot.name="app_sub",postgresql.replication_slot.type="logical"}'
+        values: '0x8 200000000x52'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: logical-replication
+        alertname: PostgresLogicalSlotStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-primary
+              service.name: postgresql
+              service.namespace: obenhub-lab
+              obenhub.cluster.name: slice1
+              postgresql.replication_slot.name: app_sub
+              postgresql.replication_slot.type: logical
+            exp_annotations:
+              summary: Logical slot app_sub on pg-primary is inactive or far behind and retains WAL
+              description: "A logical slot on the publisher has been inactive for over the limit (900 s unless the lab sets obenhub.postgresql.logical_slot_inactive_age.limit), or has more WAL unconfirmed than its limit (4 GiB unless the lab sets obenhub.postgresql.logical_slot_unconfirmed_wal.limit), for a minute. Check pg_replication_slots and the state of the subscriber that reads it."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslogicalslotstalled
+
   - name: a 30 s spike above 128 MiB is held back by the hold time
     interval: 15s
     input_series:

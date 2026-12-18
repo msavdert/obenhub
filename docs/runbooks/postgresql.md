@@ -11,6 +11,8 @@ SELECT slot_name, slot_type, active, wal_status, invalidation_reason, inactive_s
 FROM pg_replication_slots;
 ```
 
+`invalidation_reason` and `inactive_since` exist from PostgreSQL 17; drop them on 15 and 16 (catalog-diff 16 17).
+
 ## PostgresTargetAbsent
 
 The Collector is alive but the PostgreSQL target has sent no heartbeat for 2 minutes: PostgreSQL is down or the monitoring role cannot connect. Reference: [PostgresTargetAbsent](../reference/postgresql-pack-alerts.md#postgrestargetabsent).
