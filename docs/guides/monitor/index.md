@@ -53,7 +53,8 @@ expect to see, so that one which stops reporting raises an alert.
   OpenSSL 1.1.1 or later (not LibreSSL: `tls.sh` uses `-addext`), `curl`, `jq`
   and a checkout of the repository, because Compose mounts `packs/` and
   `lab/mon/grafana/provisioning` from it:
-  `git clone https://github.com/msavdert/obenhub`.
+  `git clone https://github.com/msavdert/obenhub`. On Debian or Ubuntu,
+  `sudo apt-get install -y git curl jq openssl` installs the tools.
 - A PostgreSQL server and a superuser connection to it (`psql`), and a host that
   can reach the server, running the Collector. In the container test the host and
   the backend are one machine and the server is a container. In the VM test the
@@ -90,7 +91,12 @@ docker compose up -d --wait
   the database host connects to. A Collector that runs as a container on the
   backend's Docker network reaches the gateway by that alias, so `gateway` must
   be one of the names too (`bash tls.sh gateway.example.net gateway`); the
-  [container page](container.md) says what happens otherwise.
+  [container page](container.md) says what happens otherwise. A host Collector
+  on the backend machine itself (the [VM page](vm.md) with backend and database
+  on one host) reaches the published port on `127.0.0.1`: pass `127.0.0.1` to
+  `tls.sh` and use `https://127.0.0.1:4318` as its gateway endpoint. No test
+  covers that layout; an agent install trial on one Debian 13 VM ran it on
+  2026-12-18 and passed the checks of step 4.
 - `.env` needs three values and the tests set exactly these (plus the ports and
   the gateway bind address, which the container test moves to `127.0.0.1` and the
   VM test to the backend's address):
