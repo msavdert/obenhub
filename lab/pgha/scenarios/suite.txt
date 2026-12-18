@@ -3,6 +3,7 @@ etcd-member-down
 etcd-leader-changes
 patroni-down
 filesystem-filling
+filesystem-full
 memory-pressure
 disk-saturated
 replica-not-eligible

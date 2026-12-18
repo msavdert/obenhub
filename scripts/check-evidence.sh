@@ -326,7 +326,7 @@ for lab in "${labs[@]}"; do
     [.[] | select((.extra | type) == "object" and (.extra.client_writes | type) == "object")] | group_by(.scenario)[] | max_by(.start // "")
     | . as $r | .extra.client_writes as $c
     | if $c.error then "\($r.scenario) client_writes error: \($c.error)"
-      else "\($r.scenario) client_writes acknowledged \($c.acknowledged | f) failed \($c.failed | f) committed_unacknowledged \($c.committed_unacknowledged | f) outage_gap \($c.outage_seconds_gap | f) outage_errors \($c.outage_seconds_errors | f) episodes \($c.outage_episodes | f) methods_agree \($c.methods_agree | f) promoted_at \($c.promoted_at | f) accepting_connections_at \($c.accepting_connections_at | f) first_client_commit_at \($c.first_client_commit_at | f) (suite \($r.suite // "none"), \($r.start // "no start"))" end' \
+      else "\($r.scenario) client_writes acknowledged \($c.acknowledged | f) failed \($c.failed | f) committed_unacknowledged \($c.committed_unacknowledged | f) outage_gap \($c.outage_seconds_gap | f) outage_errors \($c.outage_seconds_errors | f) outage_errors_longest_episode \($c.outage_seconds_errors_longest_episode | f) episodes \($c.outage_episodes | f) methods_agree \($c.methods_agree | f) promoted_at \($c.promoted_at | f) accepting_connections_at \($c.accepting_connections_at | f) first_client_commit_at \($c.first_client_commit_at | f) (suite \($r.suite // "none"), \($r.start // "no start"))" end' \
     "$runs" 2>/dev/null | sed "s/^/$lab:   /" || true
 done
 

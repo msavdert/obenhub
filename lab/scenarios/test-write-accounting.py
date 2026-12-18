@@ -79,6 +79,8 @@ class Analysis(unittest.TestCase):
         # 20 failed attempts of 0.4 s each: first error to first later success
         self.assertAlmostEqual(r["outage_seconds_errors"], 20 * 0.4 + 0.05, places=2)
         self.assertAlmostEqual(r["outage_seconds_gap"], r["outage_seconds_errors"] + 0.2, places=2)
+        # one episode: the longest episode is the first one
+        self.assertEqual(r["outage_seconds_errors_longest_episode"], r["outage_seconds_errors"])
         self.assertEqual(r["failed_after_fault"], 20)
         self.assertEqual(r["failed"], 20)
         self.assertEqual(r["attempts"], r["acknowledged"] + r["failed"])
@@ -99,6 +101,7 @@ class Analysis(unittest.TestCase):
         self.assertEqual(r["failed_after_fault"], 0)
         self.assertEqual(r["outage_episodes"], 0)
         self.assertIsNone(r["outage_seconds_errors"])
+        self.assertIsNone(r["outage_seconds_errors_longest_episode"])
         self.assertIsNone(r["methods_agree"])
         self.assertIsNone(r["writes_resumed"])
         self.assertIsNotNone(r["outage_seconds_gap"])
@@ -177,6 +180,7 @@ class Analysis(unittest.TestCase):
         log.ok(40)
         r = log.analyse(fault)
         self.assertGreater(r["outage_seconds_errors"], r["outage_seconds_gap"] + INTERVAL)
+        self.assertEqual(r["outage_seconds_errors_longest_episode"], r["outage_seconds_errors"])
         self.assertFalse(r["methods_agree"])
 
     def test_boundary_of_the_agreement(self):
@@ -245,18 +249,111 @@ class Analysis(unittest.TestCase):
         self.assertEqual(r["committed_unacknowledged_ids_first_200"], sorted(big.failed_ids())[:200])
         self.assertTrue(failed)
 
-    def test_two_episodes_make_the_methods_disagree(self):
+    def test_two_episodes_the_longest_sets_the_gap(self):
+        # a crash loop: a short episode, writes back, a long one (filesystem-full,
+        # 2026-12-17); the longest gap is the second episode, not the first
         log = Log()
         log.ok(100)
         fault = log.t - 0.1
-        log.err(5)  # first episode: about 2 s
+        log.err(5)  # first episode: 5 x 0.4 s + the closing success, about 2 s
         log.ok(40)
         log.err(30)  # second episode: about 12 s, the longest gap
         log.ok(40)
         r = log.analyse(fault)
         self.assertEqual(r["outage_episodes"], 2)
+        self.assertAlmostEqual(r["outage_seconds_errors"], 5 * 0.4 + 0.05, places=2)
+        self.assertAlmostEqual(r["outage_seconds_errors_longest_episode"], 30 * 0.4 + 0.05, places=2)
+        self.assertAlmostEqual(r["outage_seconds_gap"], 30 * 0.4 + 0.05 + 0.2, places=2)
+        self.assertTrue(r["methods_agree"])
+
+    def test_three_episodes_the_longest_in_the_middle(self):
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(5)
+        log.ok(40)
+        log.err(30)  # the longest
+        log.ok(40)
+        log.err(10)
+        log.ok(40)
+        r = log.analyse(fault)
+        self.assertEqual(r["outage_episodes"], 3)
+        self.assertAlmostEqual(r["outage_seconds_errors"], 5 * 0.4 + 0.05, places=2)
+        self.assertAlmostEqual(r["outage_seconds_errors_longest_episode"], 30 * 0.4 + 0.05, places=2)
+        self.assertTrue(r["methods_agree"])
+
+    def test_first_episode_the_longest(self):
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(30)
+        log.ok(40)
+        log.err(5)
+        log.ok(40)
+        r = log.analyse(fault)
+        self.assertEqual(r["outage_episodes"], 2)
+        self.assertEqual(r["outage_seconds_errors_longest_episode"], r["outage_seconds_errors"])
+        self.assertTrue(r["methods_agree"])
+
+    def test_two_episodes_and_a_stall_without_errors_disagree(self):
+        # two error episodes and, between them, one attempt that hangs for 20 s and
+        # then succeeds: the longest gap is the stall, which no episode explains
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(5)
+        log.ok(20)
+        log.ok(1, dur=20.0)
+        log.ok(20)
+        log.err(30)
+        log.ok(40)
+        r = log.analyse(fault)
+        self.assertEqual(r["outage_episodes"], 2)
+        self.assertAlmostEqual(r["outage_seconds_errors_longest_episode"], 30 * 0.4 + 0.05, places=2)
+        self.assertGreater(r["outage_seconds_gap"], 20)
         self.assertFalse(r["methods_agree"])
-        self.assertGreater(r["outage_seconds_gap"], r["outage_seconds_errors"] + 5)
+
+    def test_last_episode_never_resumes_disagree(self):
+        # the first episode closes, the second never does: the gap runs to the
+        # end of the log, the longest closed episode is the short first one
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(5)
+        log.ok(40)
+        log.err(30)
+        r = log.analyse(fault)
+        self.assertEqual(r["outage_episodes"], 2)
+        # the first episode closed, the last did not: writes did not resume
+        self.assertFalse(r["writes_resumed"])
+        self.assertAlmostEqual(r["outage_seconds_errors_longest_episode"], 5 * 0.4 + 0.05, places=2)
+        self.assertFalse(r["methods_agree"])
+
+    def test_open_last_episode_as_long_as_a_closed_one_disagrees(self):
+        # the open last episode makes a gap as long as the first, closed one:
+        # comparing the maxima alone would agree
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(30)
+        log.ok(40)
+        log.err(31)
+        r = log.analyse(fault)
+        self.assertLessEqual(abs(r["outage_seconds_gap"] - r["outage_seconds_errors_longest_episode"]), INTERVAL)
+        self.assertFalse(r["writes_resumed"])
+        self.assertFalse(r["methods_agree"])
+
+    def test_open_last_episode_shorter_than_a_closed_one_disagrees(self):
+        log = Log()
+        log.ok(100)
+        fault = log.t - 0.1
+        log.err(30)
+        log.ok(40)
+        log.err(10)
+        r = log.analyse(fault)
+        self.assertLessEqual(abs(r["outage_seconds_gap"] - r["outage_seconds_errors_longest_episode"]), INTERVAL)
+        self.assertFalse(r["writes_resumed"])
+        self.assertFalse(r["methods_agree"])
 
     def test_successes_after_the_fault_before_the_first_error(self):
         # the fault lands, writes still succeed for a while (a primary that has
@@ -281,6 +378,7 @@ class Analysis(unittest.TestCase):
         r = log.analyse(fault)
         self.assertFalse(r["writes_resumed"])
         self.assertIsNone(r["outage_seconds_errors"])
+        self.assertIsNone(r["outage_seconds_errors_longest_episode"])
         self.assertFalse(r["methods_agree"])
         # the last attempt's end closes the gap: 40 failed attempts of 0.4 s
         self.assertGreater(r["outage_seconds_gap"], 15)

@@ -33,6 +33,26 @@ Seen in the lab:
 - pgha: `quorum-lost` (suite `pgha-20261118T225346Z-e47dc14`)
 - stage3: `quorum-lost` (suite `stage3-20261118T214721Z-e47dc14`)
 
+## PatroniPrimaryNotRunning
+
+A member reports itself as the primary while its PostgreSQL is not running: it keeps the leader key while PostgreSQL crashes, restarts or recovers, so writes fail and no other member takes over until Patroni gives the key up (`primary_start_timeout`, 300 s by default). `PatroniNoWritablePrimary` stays quiet then, one member still says primary. It also fires on a cluster paused on purpose (`patronictl pause`) whose leader's PostgreSQL was stopped, since Patroni keeps the key and the role then and starts nothing (unverified: reasoning from the rule, not seen in a lab run). Reference: [PatroniPrimaryNotRunning](../reference/patroni-pack-alerts.md#patroniprimarynotrunning).
+
+Look first: Members and states, with `patronictl list` (see the top of this page): the leader in state `starting`, `stopped`, `crashed` or `start failed`.
+
+Look first: The PostgreSQL log of the member and the space on its data directory's filesystem.
+
+```bash
+df -h /var/lib/postgresql
+ls -lt /var/log/postgresql | head -3
+journalctl -u patroni --since "-15 min"
+```
+
+The data directory and the Patroni unit as in `lab/pgha/scenarios/filesystem-full.sh` (`DATA_DIR`, `UNITS`), the log directory as in `lab/pgha/files/patroni.yml.tmpl` (`log_directory`). A full filesystem also holds back the PostgreSQL log, so lines of the fault can be missing from it.
+
+Seen in the lab:
+
+- pgha: `filesystem-full`, when the leader keeps its key (trial 2026-12-17, no suite yet)
+
 ## PatroniFailoverHappened
 
 The highest PostgreSQL timeline of the cluster rose within the last hour: a switchover or a failover, which the metrics cannot tell apart. Reference: [PatroniFailoverHappened](../reference/patroni-pack-alerts.md#patronifailoverhappened).
@@ -42,6 +62,7 @@ Look first: Leader and timeline, with `patronictl list` (see the top of this pag
 Seen in the lab:
 
 - pgha: `leader-killed`, `network-partition`, `switchover` (suite `pgha-20261118T225346Z-e47dc14`)
+- pgha: `filesystem-full`, when Patroni hands over (trial 2026-12-17, no suite yet)
 - stage3: `leader-killed`, `switchover` (suite `stage3-20261118T214721Z-e47dc14`)
 
 ## PatroniReplicaNotEligible

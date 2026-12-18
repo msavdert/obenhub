@@ -145,6 +145,26 @@ tests:
               description: "A replica's WAL position is more than 16 MiB (maximum_lag_on_failover) behind the leader's for a minute, so Patroni will not promote it. patronictl list shows the replica's lag; check that it receives and replays WAL."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patronireplicanoteligible
 
+  - name: primary not running is matched within a cluster, not across clusters sharing a member name
+    interval: 15s
+    # Cluster a's pg-1 is a running primary, cluster b's pg-1 a stopped
+    # replica: no member has the pair. Matching on service.instance.id alone
+    # would pair a's primary 1 with b's running 0 and fire.
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="a",scope="shared",service.instance.id="pg-1"}'
+        values: '1x20'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="a",scope="shared",service.instance.id="pg-1"}'
+        values: '1x20'
+      - series: 'patroni_primary{obenhub.cluster.name="b",scope="shared",service.instance.id="pg-1"}'
+        values: '0x20'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="b",scope="shared",service.instance.id="pg-1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+
   - name: a Patroni target without obenhub.cluster.name fires PatroniClusterNameMissing after 5 m
     interval: 15s
     input_series:

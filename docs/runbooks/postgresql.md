@@ -114,6 +114,29 @@ Seen in the lab:
 
 - managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked`, `snapshot-held` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `xmin-horizon-held`, on the standby (trial 2026-12-17, no suite yet)
+
+## PostgresXminHorizonHeld
+
+The oldest xmin or xid held on the instance is older than its limit in transactions (50 million unless the lab sets `obenhub.postgresql.xmin_horizon_age.limit`) and no client snapshot is over its own limit, so vacuum cannot remove row versions because of something a session list on this instance does not show. Reference: [PostgresXminHorizonHeld](../reference/postgresql-pack-alerts.md#postgresxminhorizonheld).
+
+Look first: On the instance named in the alert.
+
+```sql
+SELECT 'slot ' || slot_name AS holder, age(xmin) AS xmin_age, age(catalog_xmin) AS catalog_xmin_age
+  FROM pg_replication_slots
+UNION ALL
+SELECT 'walsender ' || application_name, age(backend_xmin), NULL FROM pg_stat_replication
+UNION ALL
+SELECT 'prepared ' || gid, age(transaction), NULL FROM pg_prepared_xacts
+ORDER BY 2 DESC NULLS LAST;
+```
+
+The parts of `xmin_horizon_age` in `packs/postgresql/queries.yaml` that are not client sessions. A physical slot with an old `xmin` means the standby behind it runs with `hot_standby_feedback`: run the query of [PostgresSnapshotHeldTooLong](#postgressnapshotheldtoolong) on that standby, the session that holds the horizon is there. An old `catalog_xmin` is a logical slot whose consumer does not confirm; an old prepared transaction has to be committed or rolled back.
+
+Seen in the lab:
+
+- slice1: `xmin-horizon-held` (trial 2026-12-17, no suite yet)
 
 ## PostgresConnectionSaturation
 

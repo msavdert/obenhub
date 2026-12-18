@@ -198,11 +198,8 @@ groups:
       # fourteen hours at 1000 transactions/s; the labs record 10 million. Suppressed while PostgresSnapshotHeldTooLong's
       # condition holds on the instance (a client snapshot over the same limit,
       # obenhub.postgresql.snapshot_age.limit, explains the horizon and has its
-      # own alert). Not reachable in a lab run
-      # (unit tests only, as PostgresTransactionIdWraparound): hot_standby_feedback
-      # is off in every lab, the heaviest load client is stage3's pgbench at
-      # -R 100 (lab/stage3/scripts/load.sh; 10 million transactions take about
-      # 28 hours), and a scenario holds a slot or snapshot for minutes.
+      # own alert). Fired by the slice1 scenario xmin-horizon-held: standby
+      # feedback through a physical slot, the transactions consumed by a loop.
       - alert: PostgresXminHorizonHeld
         expr: |
           postgresql.xmin_horizon.age
@@ -218,7 +215,7 @@ groups:
         annotations:
           summary: 'The xmin horizon on {{ (index $labels "service.instance.id") }} is {{ $value | humanize }} transactions old with no client snapshot over its limit: check replication slots, standby feedback and prepared transactions (assumed threshold)'
           description: "The xmin horizon is older than the limit (50 million transactions unless the lab sets obenhub.postgresql.xmin_horizon_age.limit) for 5 minutes with no client snapshot over its limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) to explain it, so something else pins old row versions. Check pg_replication_slots (xmin, catalog_xmin), pg_stat_replication (backend_xmin) and pg_prepared_xacts."
-          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresxminhorizonheld
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresxminhorizonheld
 
       # Two tiers share one alertname and differ in severity, with no `for` and so
       # no pending state: the old `for` became a window inside the expression.

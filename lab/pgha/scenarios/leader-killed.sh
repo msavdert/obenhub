@@ -14,6 +14,7 @@ set -uo pipefail
 # - HostRebooted:<old leader>: system.uptime < 300 on the old leader's host (packs/host/rules.yml), whatever happens to leadership afterwards.
 # Not expected: PatroniNoWritablePrimary (for 90s; the write outage seen was about 16 s), the target-absent alerts and CollectorAbsent (windows of 1 to 2 m outlast a reset; same reasoning as network-partition.sh), the etcd alerts (etcd on the old leader's node stops with the VM; two of three members keep quorum, EtcdMemberAbsent has the same window).
 # Allowed, not expected (decided from the rule files, to be confirmed or removed by the first runs):
+# - PatroniPrimaryNotRunning:<old leader>, both outcomes (added in inject once the old leader is known): in outcome A the old leader keeps the leader key while its node boots and PostgreSQL runs crash recovery, so Patroni can report patroni_primary 1 with patroni_postgres_running 0 for more than the rule's 60 s (audit 2026-12-17, not seen in a run yet); in outcome B the old Patroni comes back after the reset and may report its old role before it demotes.
 # - PostgresPhysicalSlotInactive:<new leader>, outcome B only: the new leader keeps a slot for the old leader that is inactive until the old leader has rejoined (added in finalize).
 # - PostgresStandbyNotStreaming:<node> for the two other nodes, only outcome A: while the old leader is down both replicas stand without a WAL sender; the rule needs for 1m and another writable node in the lab (postgresql pack), which a long enough boot and crash recovery may satisfy. NOT allowed yet: added in finalize only when a smoke run shows it.
 EXPECT=()
@@ -81,6 +82,7 @@ inject() {
   fi
   REB_SEEN=1
   EXPECT=("PatroniFailoverHappened:" "HostRebooted:$OLD")
+  ALLOW+=("PatroniPrimaryNotRunning:$OLD")
   log "old leader $OLD was reset; expecting ${EXPECT[*]}"
 }
 

@@ -31,6 +31,18 @@ sum by (obenhub.cluster.name) (patroni_primary) == 0
 )
 ```
 
+## PatroniPrimaryNotRunning
+
+A member reports patroni_primary 1 and patroni_postgres_running 0 for a minute: it holds the leader key while its PostgreSQL is not running (crashed, restarting or recovering), so writes fail and no other member takes over until Patroni gives up the key. Check patronictl list, the PostgreSQL log on the member and its disk space.
+
+**critical**, for 1m
+
+```text
+(last_over_time(patroni_primary[30s]) == 1)
+  and on(obenhub.cluster.name, service.instance.id)
+(last_over_time(patroni_postgres_running[30s]) == 0)
+```
+
 ## PatroniMultiplePrimaries
 
 Two or more members of one cluster report patroni_primary 1 within the last 30 seconds, for a minute: split brain. Check patronictl list and the DCS to see which member holds the leader key, then stop the other.

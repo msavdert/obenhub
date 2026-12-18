@@ -51,8 +51,6 @@ x-postgres-command: &postgres-command
   - log_min_duration_statement=1000
   - -c
   - track_io_timing=on
-  - -c
-  - hot_standby_feedback=off
   # logical is needed on the publisher only; the command is shared by every
   # node, so all of them run it (a little more WAL than replica; not measured).
   - -c

@@ -568,7 +568,18 @@
           "refId": "A",
           "range": true,
           "instant": false,
-          "legendFormat": "{{service.instance.id}}"
+          "legendFormat": "oldest xmin"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.postgresql.xmin_horizon_age.limit or on() vector(50000000)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "limit"
         }
       ],
       "fieldConfig": {
@@ -580,7 +591,41 @@
             "showPoints": "never"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -591,7 +636,7 @@
           "mode": "multi"
         }
       },
-      "description": "Largest age() of any xmin or xid held by a backend (walsender feedback included), a replication slot (xmin, catalog_xmin) or a prepared transaction. What the snapshot age panel cannot show: slots and standby feedback have no timestamp. No alert reads it yet."
+      "description": "Largest age() of any xmin or xid held by a backend (walsender feedback included), a replication slot (xmin, catalog_xmin) or a prepared transaction. What the snapshot age panel cannot show: slots and standby feedback have no timestamp. The dashed line is the limit of PostgresXminHorizonHeld: obenhub.postgresql.xmin_horizon_age.limit, 50 million when the lab records none. The xmin-horizon-held scenario drives it up."
     },
     {
       "id": 7,

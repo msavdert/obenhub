@@ -25,7 +25,12 @@ stderr and prints no JSON, so a broken log is never reported as "zero failures".
 
 Method (named, nothing copied): the outage is measured two ways, the longest
 gap between acknowledged writes and the time from the first failed attempt to
-the first later success; the two must agree within one sampling interval.
+the first later success (outage_seconds_errors). A fault can cause several
+error episodes (runs of failed attempts, each closed by the next success); the
+longest of them is outage_seconds_errors_longest_episode, and the longest gap
+must agree with it within one sampling interval (methods_agree). With one
+episode the two error values are the same. writes_resumed is true only when
+every episode was closed by a later success; otherwise methods_agree is false.
 Source of the idea: github.com/Sajish85/client-observed-write-unavailability
 (MIT, paper and CSVs only, read 2026-12-10).
 """
@@ -177,13 +182,22 @@ def analyse(attempts, acked, fault, end, interval, table_ids=None, window=60.0):
         closing = None
 
     # method 2: first failed attempt after the fault to the end of the first
-    # later success; episodes are the runs of consecutive failed attempts
+    # later success; episodes are the runs of consecutive failed attempts, each
+    # measured the same way from its own first failed attempt; an episode
+    # without a later success is open (it can hide behind an earlier, longer one)
     episodes = 0
     prev_err = False
-    for a in after:
+    longest = None
+    open_episode = False
+    for k, a in enumerate(after):
         is_err = a[3] == "err"
         if is_err and not prev_err:
             episodes += 1
+            nxt = [b for b in after[k + 1 :] if b[3] == "ok" and b[0] > a[0]]
+            if not nxt:
+                open_episode = True
+            elif longest is None or nxt[0][1] - a[0] > longest:
+                longest = nxt[0][1] - a[0]
         prev_err = is_err
     errors = None
     resumed = None
@@ -192,16 +206,18 @@ def analyse(attempts, acked, fault, end, interval, table_ids=None, window=60.0):
         first = failed_after[0]
         first_err_start = first[0]
         later_ok = [a for a in after if a[3] == "ok" and a[0] > first[0]]
-        resumed = bool(later_ok)
+        # resumed only when every episode was closed by a later success
+        resumed = bool(later_ok) and not open_episode
         if later_ok:
             errors = later_ok[0][1] - first[0]
 
     if not failed_after:
         agree = None
-    elif not resumed or gap is None or errors is None:
+    elif not resumed or gap is None or longest is None:
         agree = False
     else:
-        agree = abs(gap - errors) <= interval + EPS
+        # the longest gap is set by the longest episode, not by the first one
+        agree = abs(gap - longest) <= interval + EPS
 
     # the constant must be backed by what the writer does before the fault
     pre = [t for t in ack_t if win_start <= t < fault]
@@ -224,6 +240,7 @@ def analyse(attempts, acked, fault, end, interval, table_ids=None, window=60.0):
         "committed_unacknowledged_ids_first_200": committed_ids,
         "outage_seconds_gap": _round(gap),
         "outage_seconds_errors": _round(errors),
+        "outage_seconds_errors_longest_episode": _round(longest),
         "outage_episodes": episodes,
         "writes_resumed": resumed,
         "sampling_interval_seconds": interval,

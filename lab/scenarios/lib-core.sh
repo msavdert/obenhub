@@ -230,8 +230,9 @@ promotion_times() {
 # TABLE_IDS: file of ids on the new primary, or "" when the table could not be
 # read (committed_unacknowledged is then null and the caller has failed the
 # run). Sets CW_JSON, the value of "client_writes" in the record's extra, and
-# adds to FAILS: a log that cannot be analysed (fail closed), the two outage
-# methods disagreeing by more than one sampling interval, and a promotion
+# adds to FAILS: a log that cannot be analysed (fail closed), the longest gap
+# and the longest error episode disagreeing by more than one sampling
+# interval (methods_agree false), and a promotion
 # whose log lines are not found. No promotion (NEW empty or equal to OLD): the
 # timestamps are null.
 record_client_writes() {
@@ -240,7 +241,7 @@ record_client_writes() {
   [ -z "$ids" ] || idarg=(--table-ids "$ids")
   if cw=$(python3 -I "$WRITE_ACCOUNTING" --attempts "$att" --acked "$ack" --fault "$fault" --end "$end" --interval "$interval" "${idarg[@]}" 2>"$att.err"); then
     if [ "$(jq -r '.methods_agree' <<<"$cw")" = false ]; then
-      FAILS+=("client write accounting: outage by longest gap $(jq -r '.outage_seconds_gap' <<<"$cw") s, by first client error to first later success $(jq -r '.outage_seconds_errors // "never"' <<<"$cw") s ($(jq -r '.outage_episodes' <<<"$cw") episodes): they differ by more than the sampling interval ${interval} s")
+      FAILS+=("client write accounting: outage by longest gap $(jq -r '.outage_seconds_gap' <<<"$cw") s, by the longest error episode (failed attempt to the next success) $(jq -r '.outage_seconds_errors_longest_episode // "never"' <<<"$cw") s ($(jq -r '.outage_episodes' <<<"$cw") episodes, the first $(jq -r '.outage_seconds_errors // "never"' <<<"$cw") s): they differ by more than the sampling interval ${interval} s")
     fi
   else
     err=$(head -c 400 "$att.err")
