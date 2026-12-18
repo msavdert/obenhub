@@ -7,7 +7,7 @@ fails when they differ). This page lists what is here and the commands.
 
 | Path | What |
 | --- | --- |
-| `compose/compose.yaml` | VictoriaMetrics, VictoriaLogs, vmalert, Alertmanager, Grafana and the mutual-TLS gateway Collector |
+| `compose/compose.yaml` | VictoriaMetrics, VictoriaLogs, vmalert, vmalert-logs (LogsQL rules), Alertmanager, Grafana and the mutual-TLS gateway Collector |
 | `compose/tls.sh` | CA, gateway certificate and one client certificate (openssl) into `compose/tls/` |
 | `compose/inventory.yml` | what you expect to see (Collectors, databases); an example you edit |
 | `compose/alertmanager.yml` | routes by severity, a dead-man route for `Watchdog` |
@@ -91,7 +91,7 @@ the permissions, and `mise run deploy:vm-test` runs them on a second machine.
 `mise run deploy:install-test` (docker, about 15 minutes, not part of
 `mise run check`) installs this page's backend and host Collector in a
 throwaway compose project against a plain PostgreSQL container with default
-settings, without lab files (Grafana's provisioning from `lab/mon/` is the
+settings besides five jsonlog flags, without lab files (Grafana's provisioning from `lab/mon/` is the
 one exception, see `compose.yaml`). It waits past the longest `for:` of the
 packs that can fire on this setup (collector, host, postgresql), then
 asserts that the heartbeat is there, that only `Watchdog` fires with nothing
@@ -103,9 +103,14 @@ most 90 s old, and that every panel of the PostgreSQL and host dashboards is
 accounted for and returns data or is empty for a known reason. The panels
 that stay empty are the rows of components only some labs run (subscription,
 PgBouncer, pgBackRest), the log and scenario-only panels, and the replication
-slot panels (a plain server has none). journald and PostgreSQL log
-collection are not exercised (no `journalctl` in the contrib image, no
-jsonlog on a default server). The Collector runs in a container with the
+slot panels (a plain server has none). journald is not exercised (no
+`journalctl` in the contrib image). PostgreSQL gets five server flags that write
+jsonlog to a file the Collector reads, and the test provokes
+`PostgresAuthenticationFailures` with 15 wrong-password logins and asserts that
+it reaches Alertmanager through `vmalert-logs` with `service_instance_id=pg-1`.
+The exact-set check of firing alerts reads vmalert and covers the metric rules;
+log rules write no `ALERTS`, so an Alertmanager check (only `Watchdog` and that
+alert are active) covers them. The Collector runs in a container with the
 host's `/` mounted read-only and `root_path` set in a test overlay, which the
 host pack does not do itself; with real filesystem data `HostFilesystemSpaceLow`
 fires on a nearly full host, which is a correct report and makes the test
