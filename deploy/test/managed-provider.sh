@@ -298,16 +298,17 @@ mp_collector_start() {
     printf 'receivers:\n  postgresql/obenhub-postgresql:\n    connect_database: %s\n  sql_query/obenhub-postgresql:\n    database: %s\n' "$pgdb" "$pgdb" >"$oc/managed-overlay.yaml"
     overlay=(--config=/etc/otelcol-contrib/managed-overlay.yaml)
   fi
+  # PG_QUERY_FILE: queries-pg15.yaml or queries-pg16.yaml when the provider runs that major (packs/postgresql/README.md)
   export OBENHUB_GATEWAY_ENDPOINT=https://gateway:4318 OBENHUB_STORAGE_DIR=/var/lib/otelcol-contrib/obenhub \
     OBENHUB_TLS_DIR=/etc/otelcol-contrib/tls OBENHUB_SERVICE_NAMESPACE=obenhub OBENHUB_COLLECTOR_INSTANCE_ID=otelcol-host-1 \
     OBENHUB_CLUSTER_NAME=main OBENHUB_PG_HOST="$pghost" OBENHUB_PG_PORT="$pgport" OBENHUB_PG_INSTANCE_ID=pg-1 \
-    OBENHUB_PG_USER="$mon_user" OBENHUB_PG_DATABASES="[$pgdb]" OBENHUB_PG_SLOW_DATABASE="$pgdb" \
+    OBENHUB_PG_USER="$mon_user" OBENHUB_PG_DATABASES="[$pgdb]" OBENHUB_PG_SLOW_DATABASE="$pgdb" OBENHUB_PG_QUERY_FILE="${PG_QUERY_FILE:-queries.yaml}" \
     OBENHUB_PG_SSLMODE=verify-full OBENHUB_PG_TLS_INSECURE=false OBENHUB_PG_CA_FILE=/etc/otelcol-contrib/tls/pg-ca.crt \
     OBENHUB_PG_LOG_GLOB='/nonexistent/postgresql-*.json'
   export OBENHUB_PG_PASSWORD="$monpw"
   for v in OBENHUB_GATEWAY_ENDPOINT OBENHUB_STORAGE_DIR OBENHUB_TLS_DIR OBENHUB_SERVICE_NAMESPACE OBENHUB_COLLECTOR_INSTANCE_ID \
     OBENHUB_CLUSTER_NAME OBENHUB_PG_HOST OBENHUB_PG_PORT OBENHUB_PG_INSTANCE_ID OBENHUB_PG_USER OBENHUB_PG_PASSWORD \
-    OBENHUB_PG_DATABASES OBENHUB_PG_SLOW_DATABASE OBENHUB_PG_SSLMODE OBENHUB_PG_TLS_INSECURE OBENHUB_PG_CA_FILE OBENHUB_PG_LOG_GLOB; do
+    OBENHUB_PG_DATABASES OBENHUB_PG_SLOW_DATABASE OBENHUB_PG_QUERY_FILE OBENHUB_PG_SSLMODE OBENHUB_PG_TLS_INSECURE OBENHUB_PG_CA_FILE OBENHUB_PG_LOG_GLOB; do
     envs+=(-e "$v")
   done
   log "Collector: start $OTELCOL_IMAGE against $pghost:$pgport"

@@ -105,6 +105,8 @@ sed -i -e "s#^OBENHUB_GATEWAY_ENDPOINT=.*#OBENHUB_GATEWAY_ENDPOINT=https://gatew
   -e "s#^OBENHUB_PG_HOST=.*#OBENHUB_PG_HOST=pg#" \
   -e "s#^OBENHUB_PG_PASSWORD=.*#OBENHUB_PG_PASSWORD=$OTEL_MONITOR_PASSWORD#" \
   -e "s#^OBENHUB_PG_LOG_GLOB=.*#OBENHUB_PG_LOG_GLOB=/pglog/postgresql-*.json#" "$oc/obenhub.env"
+# PostgreSQL 15 or 16 only, with your major (why: packs/postgresql/README.md, "PostgreSQL version"):
+# sed -i "s/^# OBENHUB_PG_QUERY_FILE=.*/OBENHUB_PG_QUERY_FILE=queries-pg16.yaml/" "$oc/obenhub.env"
 (umask 077; sed -n "s/^\([A-Z_0-9]*\)='\(.*\)'$/\1=\2/p;t;/^[A-Z_0-9]*=/p" "$oc/obenhub.env" > "$oc/docker.env")
 ```
 

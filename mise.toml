@@ -273,6 +273,10 @@ run = [
   "python3 scripts/gen-pack-alerts.py --check",
 ]
 
+[tasks."packs:queries-gen-check"]
+description = "fail when a packs/postgresql/queries-pg<major>.yaml differs from what gen-pg-queries.py generates from queries.yaml (no network)"
+run = "python3 scripts/gen-pg-queries.py --check"
+
 [tasks."lint:lab-parameters"]
 description = "fail when a pack test fixture of lab values differs from the lab inventories, or a lab limits.yml misses an override record"
 run = "python3 scripts/check-lab-parameters.py"
@@ -334,6 +338,7 @@ depends = [
   "lab:evidence",
   "lint:pack-names",
   "packs:sql-test",
+  "packs:queries-gen-check",
   "lint:series-vanished",
   "lint:alert-docs",
   "lint:oracle-user-sql",

@@ -40,7 +40,10 @@ receivers:
     max_open_conn: 3
     collection_interval: 15s
     timeout: 10s
-    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries.yaml}
+    # PostgreSQL 15 and 16: OBENHUB_PG_QUERY_FILE=queries-pg15.yaml or queries-pg16.yaml,
+    # generated without the queries that need 17 (README, "PostgreSQL version");
+    # queries.yaml would fail those two on every scrape.
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/${env:OBENHUB_PG_QUERY_FILE:-queries.yaml}}
 
   # The slow tier (queries-slow.yaml, ADR 0009 decision 5): queries whose cost
   # grows with the number of relations, every 5 minutes on one connection.

@@ -108,6 +108,23 @@ def read_queries_file(path, tag="pg-min"):
     return entries
 
 
+def entry_ranges(path):
+    """Return [(first, end)] line indexes of each `- sql:` entry of a query file, in the order of read_queries_file().
+
+    first is the first line of the comment block directly above the entry, end the line after the entry's
+    last line (the next entry's first, or the file's end), so the ranges tile the file after its header.
+    """
+    lines = path.read_text(encoding="utf-8").split("\n")
+    starts = [i for i, line in enumerate(lines) if line.startswith("- sql:")]
+    firsts = []
+    for i in starts:
+        j = i
+        while j > 0 and lines[j - 1].startswith("#"):
+            j -= 1
+        firsts.append(j)
+    return [(f, firsts[k + 1] if k + 1 < len(firsts) else len(lines)) for k, f in enumerate(firsts)]
+
+
 def run(args, stdin=None, env=None, check=True):
     p = subprocess.run(args, input=stdin, capture_output=True, text=True, env=env, check=False)
     if check and p.returncode != 0:

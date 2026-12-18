@@ -217,10 +217,16 @@ export OBENHUB_GATEWAY_ENDPOINT=https://gateway:4318 OBENHUB_TLS_DIR=/etc/otelco
   OBENHUB_COLLECTOR_INSTANCE_ID=otelcol-host-1 OBENHUB_CLUSTER_NAME=main OBENHUB_PG_INSTANCE_ID=pg-1 \
   OBENHUB_PG_HOST=<host> OBENHUB_PG_PORT=<port> OBENHUB_PG_USER=<otel_monitor or otel_monitor.ref> \
   OBENHUB_PG_DATABASES='[postgres]' OBENHUB_PG_SLOW_DATABASE=postgres \
+  OBENHUB_PG_QUERY_FILE=queries.yaml \
   OBENHUB_PG_SSLMODE=verify-full OBENHUB_PG_TLS_INSECURE=false \
   OBENHUB_PG_CA_FILE=/etc/otelcol-contrib/tls/pg-ca.crt OBENHUB_PG_LOG_GLOB='/nonexistent/postgresql-*.json'
 export OBENHUB_PG_PASSWORD="<the password, not the verifier>"
 ```
+
+`OBENHUB_PG_QUERY_FILE` is `queries.yaml` for PostgreSQL 17 and later. A managed
+service on 15 or 16 (common) needs `queries-pg15.yaml` or `queries-pg16.yaml`,
+or two queries fail with an SQL error on every scrape
+(why: `packs/postgresql/README.md`, "PostgreSQL version").
 
 On Aiven the two database variables are `[defaultdb]` and `defaultdb`.
 `$oc` holds the files as on the container page, with the provider's CA as
@@ -233,7 +239,7 @@ backend's network so that `gateway` resolves:
 envs=()
 for v in OBENHUB_GATEWAY_ENDPOINT OBENHUB_STORAGE_DIR OBENHUB_TLS_DIR OBENHUB_SERVICE_NAMESPACE \
   OBENHUB_COLLECTOR_INSTANCE_ID OBENHUB_CLUSTER_NAME OBENHUB_PG_HOST OBENHUB_PG_PORT OBENHUB_PG_INSTANCE_ID \
-  OBENHUB_PG_USER OBENHUB_PG_PASSWORD OBENHUB_PG_DATABASES OBENHUB_PG_SLOW_DATABASE OBENHUB_PG_SSLMODE \
+  OBENHUB_PG_USER OBENHUB_PG_PASSWORD OBENHUB_PG_DATABASES OBENHUB_PG_SLOW_DATABASE OBENHUB_PG_QUERY_FILE OBENHUB_PG_SSLMODE \
   OBENHUB_PG_TLS_INSECURE OBENHUB_PG_CA_FILE OBENHUB_PG_LOG_GLOB; do
   envs+=(-e "$v")
 done
