@@ -171,7 +171,8 @@ kubectl -n obenhub-otel create secret generic obenhub-gateway-tls \
 kubectl -n obenhub-otel create secret generic pg-otel-monitor \
   --from-file=password=<(printf '%s' "$OTEL_MONITOR_PASSWORD")
 kubectl -n obenhub-otel create configmap obenhub-pack-postgresql \
-  --from-file=packs/postgresql/queries.yaml --from-file=packs/postgresql/queries-slow.yaml
+  --from-file=packs/postgresql/queries.yaml --from-file=packs/postgresql/queries-pg15.yaml \
+  --from-file=packs/postgresql/queries-pg16.yaml --from-file=packs/postgresql/queries-slow.yaml
 # only with TLS to PostgreSQL (CloudNativePG below); the CA that signed the server certificates
 kubectl -n obenhub-otel create configmap obenhub-pg-ca --from-file=ca.crt=<path to that CA certificate>
 ```
@@ -196,6 +197,7 @@ stays). Their headers say what each variable is:
 | `OBENHUB_PG_POD_RULE` | a [receiver_creator](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/receivercreator/README.md) expression over the pod, for example `namespace == "db" && labels["app"] == "pgdemo"` (without the namespace condition, pods with that label in any namespace are monitored); the file prefixes `type == "pod" &&`; no single quotes; a pod has the fields `namespace` and `labels` (receiver README at v0.165.0, the pod endpoint table, read 2026-11-27) |
 | `OBENHUB_PG_DATABASES` | YAML list of databases the receiver connects to, `[postgres]` or `[postgres, app]` |
 | `OBENHUB_PG_SLOW_DATABASE` | the one database the 5-minute slow tier reads |
+| `OBENHUB_PG_QUERY_FILE` | `queries.yaml`; on PostgreSQL 15 or 16 `queries-pg15.yaml` or `queries-pg16.yaml`, or two queries fail with an SQL error on every scrape (why: `packs/postgresql/README.md`, "PostgreSQL version"); never empty |
 | `OBENHUB_PG_SSLMODE`, `OBENHUB_PG_TLS_INSECURE` | `verify-ca` and `false`: TLS, chain checked against `obenhub-pg-ca`; `disable` and `true`: no TLS at all (see the StatefulSet section) |
 | `OBENHUB_KUBELET_SKIP_VERIFY` | `true` when the kubelet's certificate is self-signed (kind, kubeadm without `serverTLSBootstrap`), else `false` |
 | `OBENHUB_OTEL_NAMESPACE` | the namespace of the releases; the agent leaves its own logs out |
@@ -209,7 +211,7 @@ Install, with the variables of your target set (the sections below give them):
 export OTELCOL_IMAGE_REPOSITORY="${OTELCOL_IMAGE%%:*}" OTELCOL_IMAGE_DIGEST="${OTELCOL_IMAGE#*@}"
 r="${OTELCOL_IMAGE#*:}"; export OTELCOL_IMAGE_TAG="${r%%@*}"
 # ... the OBENHUB_* variables of your target ...
-vars='$OBENHUB_GATEWAY_ENDPOINT $OBENHUB_SERVICE_NAMESPACE $OBENHUB_CLUSTER_NAME $OBENHUB_PG_NAMESPACE $OBENHUB_OTEL_NAMESPACE $OBENHUB_PG_DATABASES $OBENHUB_PG_SLOW_DATABASE $OBENHUB_PG_POD_RULE $OBENHUB_PG_SSLMODE $OBENHUB_PG_TLS_INSECURE $OBENHUB_KUBELET_SKIP_VERIFY $OTELCOL_IMAGE_REPOSITORY $OTELCOL_IMAGE_TAG $OTELCOL_IMAGE_DIGEST'
+vars='$OBENHUB_GATEWAY_ENDPOINT $OBENHUB_SERVICE_NAMESPACE $OBENHUB_CLUSTER_NAME $OBENHUB_PG_NAMESPACE $OBENHUB_OTEL_NAMESPACE $OBENHUB_PG_DATABASES $OBENHUB_PG_SLOW_DATABASE $OBENHUB_PG_QUERY_FILE $OBENHUB_PG_POD_RULE $OBENHUB_PG_SSLMODE $OBENHUB_PG_TLS_INSECURE $OBENHUB_KUBELET_SKIP_VERIFY $OTELCOL_IMAGE_REPOSITORY $OTELCOL_IMAGE_TAG $OTELCOL_IMAGE_DIGEST'
 out="$(mktemp -d)"
 for f in agent cnpg cluster; do envsubst "$vars" < "deploy/helm/$f-values.yaml" > "$out/$f-values.yaml"; done
 helm repo add otel "$OTEL_CHART_REPO"
@@ -303,7 +305,7 @@ without `obenhub-pg-ca`, and the variables:
 ```sh
 export OBENHUB_GATEWAY_ENDPOINT=https://192.0.2.10:4318 OBENHUB_SERVICE_NAMESPACE=obenhub \
   OBENHUB_CLUSTER_NAME=pgdemo OBENHUB_PG_NAMESPACE=db OBENHUB_OTEL_NAMESPACE=obenhub-otel \
-  OBENHUB_PG_DATABASES='[postgres]' OBENHUB_PG_SLOW_DATABASE=postgres \
+  OBENHUB_PG_DATABASES='[postgres]' OBENHUB_PG_SLOW_DATABASE=postgres OBENHUB_PG_QUERY_FILE=queries.yaml \
   OBENHUB_PG_POD_RULE='namespace == "db" && labels["app"] == "pgdemo"' \
   OBENHUB_PG_SSLMODE=disable OBENHUB_PG_TLS_INSECURE=true OBENHUB_KUBELET_SKIP_VERIFY=false
 ```
@@ -396,7 +398,7 @@ first:
 
 ```sh
 export OBENHUB_CLUSTER_NAME=pgdemo OBENHUB_PG_NAMESPACE=db \
-  OBENHUB_PG_DATABASES='[postgres, app]' OBENHUB_PG_SLOW_DATABASE=app \
+  OBENHUB_PG_DATABASES='[postgres, app]' OBENHUB_PG_SLOW_DATABASE=app OBENHUB_PG_QUERY_FILE=queries.yaml \
   OBENHUB_PG_POD_RULE='namespace == "db" && labels["cnpg.io/cluster"] == "pgdemo" && labels["cnpg.io/podRole"] == "instance"' \
   OBENHUB_PG_SSLMODE=verify-ca OBENHUB_PG_TLS_INSECURE=false
 # and the gateway, service namespace, Collector namespace, kubelet and image variables as above
@@ -408,6 +410,9 @@ certificate names only the Cluster's Services, never a pod, so the pod address
 cannot be verified, and the PostgreSQL receiver (which supports only
 `verify-full` or no verification) uses TLS without verifying the certificate
 (`agent-values.yaml` comment).
+
+On a CloudNativePG Cluster running PostgreSQL 15 or 16 set `OBENHUB_PG_QUERY_FILE=queries-pg15.yaml` or `queries-pg16.yaml` before the install
+(why: `packs/postgresql/README.md`, "PostgreSQL version"); the configmap of step 3 holds both files.
 
 What `cnpg-values.yaml` adds over the base: the instance manager's exporter
 (`cnpg_collector_*`, operator state only; the PostgreSQL metrics come from the

@@ -17,6 +17,9 @@
 #                               single quotes, the value goes inside single quotes
 #   OBENHUB_PG_DATABASES        YAML list of databases the receiver connects to, e.g. [postgres, app]
 #   OBENHUB_PG_SLOW_DATABASE    the one database the 5 m slow tier reads (packs/postgresql/README.md, "Slow tier"), e.g. app
+#   OBENHUB_PG_QUERY_FILE       the fast tier's file in obenhub-pack-postgresql: queries.yaml, or on PostgreSQL 15
+#                               and 16 queries-pg15.yaml / queries-pg16.yaml (packs/postgresql/README.md,
+#                               "PostgreSQL version"); never empty
 #   OBENHUB_PG_SSLMODE          verify-ca (the server has a certificate and obenhub-pg-ca holds its CA) or
 #                               disable (a server without TLS)
 #   OBENHUB_PG_TLS_INSECURE     false with verify-ca; true with disable (the postgresql receiver then does
@@ -30,7 +33,7 @@
 # Kubernetes objects it expects in the release namespace (the guide creates them):
 #   secret obenhub-gateway-tls  ca.crt, tls.crt, tls.key: the gateway CA and a client certificate
 #   secret pg-otel-monitor      key password: the monitoring role's password
-#   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml and queries-slow.yaml
+#   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml, queries-pg15.yaml, queries-pg16.yaml and queries-slow.yaml
 #   configmap obenhub-pg-ca             ca.crt: the CA that signed the PostgreSQL server certificates
 #                                       (optional: not needed with OBENHUB_PG_SSLMODE=disable)
 # Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (runs on 0.183.2; since 0.180.0 only the kubeletstats receiver is rendered as kubelet_stats, diff read 2026-11-30). Component
@@ -181,7 +184,7 @@ config:
             max_open_conn: 3
             collection_interval: 15s
             timeout: 10s
-            queries: ${file:/etc/obenhub/packs/postgresql/queries.yaml}
+            queries: ${file:/etc/obenhub/packs/postgresql/${OBENHUB_PG_QUERY_FILE}}
         # Slow tier (packs/postgresql/queries-slow.yaml): one database per instance
         sql_query/slow:
           rule: 'type == "pod" && (${OBENHUB_PG_POD_RULE})'

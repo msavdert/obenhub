@@ -224,8 +224,9 @@ and keeps every other one of the example:
 | `OBENHUB_PG_LOG_GLOB` | where your server writes jsonlog files, or a path that matches nothing | `/nonexistent/postgresql-*.json` |
 | `OBENHUB_PG_DATABASES` | a YAML list of the databases the receiver connects to: `postgres` and your application databases | `[postgres]` (the example's default, unchanged) |
 | `OBENHUB_PG_SLOW_DATABASE` | the one database the slow tier reads (every 5 minutes), the one with your tables | `postgres` (unchanged) |
+| `OBENHUB_PG_QUERY_FILE` | commented out in the example; on PostgreSQL 15 or 16 uncomment it and set `queries-pg15.yaml` or `queries-pg16.yaml`, else two queries fail with an SQL error on every scrape (why: `packs/postgresql/README.md`, "PostgreSQL version") | unset (the test runs 18) |
 
-Leave the last two at `postgres` and the Collector watches only that database:
+Leave `OBENHUB_PG_DATABASES` and `OBENHUB_PG_SLOW_DATABASE` at `postgres` and the Collector watches only that database:
 the per-database metrics of the receiver, such as the ones behind
 `PostgresDeadlocks`, come from the databases listed, and the slow-tier alerts
 (`PostgresAutovacuumOff`, `PostgresAutovacuumBacklog`,

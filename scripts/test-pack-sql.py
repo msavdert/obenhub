@@ -9,7 +9,7 @@ carries `# pg-min: <N>` in its comment block. Expected: it succeeds on majors
 is a mismatch, and so is a query without pg-min. On success every
 value_column and attribute_column of the query's metrics must be a column of
 the result. Leftover containers with the test's label are removed at start. Prints a matrix; exit 1 on
-any mismatch. Containers are removed by label on exit, also on a signal.
+any mismatch. A generated packs/postgresql/queries-pg<M>.yaml must run without error on major M. Containers are removed by label on exit, also on a signal.
 """
 
 import re
@@ -917,6 +917,37 @@ def check_role_scripts(fleet, majors):
     return errors
 
 
+def check_generated_files(fleet, majors):
+    """Every query of a generated queries-pg<M>.yaml (scripts/gen-pg-queries.py) succeeds on major M, with its columns.
+
+    The matrix above shows each query of queries.yaml failing below its pg-min; this is the other half: the file an
+    install on M uses must have no query that fails there. Returns the list of mismatch lines.
+    """
+    errors = []
+    found = 0
+    for major in majors:
+        path = packsql.QUERIES.parent / f"queries-pg{major}.yaml"
+        if not path.exists():
+            continue
+        found += 1
+        for q in packsql.read_queries_file(path):
+            p = fleet.psql(major, q["sql"], header=True)
+            if p.returncode != 0:
+                lines = p.stderr.strip().splitlines()
+                errors.append(
+                    f"{path.name} query {q['n']} ({q['metric']}) on {major}: {lines[0][:120] if lines else p.returncode}"
+                )
+                continue
+            got = set(p.stdout.split("\n", 1)[0].split("\t"))
+            missing = [c for c in q["columns"] if c not in got]
+            if missing:
+                errors.append(
+                    f"{path.name} query {q['n']} ({q['metric']}) on {major}: missing columns {','.join(missing)}"
+                )
+    print(f"generated query files run: {found}")
+    return errors
+
+
 def main():
     queries = packsql.read_queries()
     images = packsql.read_images()
@@ -961,6 +992,7 @@ def main():
             + check_locks_indexes(fleet, queries, majors)
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
+            + check_generated_files(fleet, majors)
         )
 
     mismatches = 0

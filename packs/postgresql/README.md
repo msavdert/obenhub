@@ -22,7 +22,17 @@ endoflife.date on 2026-11-23, plus 19, released 2026-11-19; images pinned in `te
 monitoring role and runs every query as `otel_monitor`: it must succeed from
 `pg-min` up and fail with an SQL error below it. It is part of `mise run
 check`. A query that fails on an older major loses only its own metrics; the others
-still report. The test prints only ok or an SQL error per major. The reasons
+still report, but it fails again on every scrape, one Collector error line each.
+So that an install has none, `scripts/gen-pg-queries.py` writes
+`queries-pg15.yaml` and `queries-pg16.yaml`: `queries.yaml` without the entries
+whose `pg-min` is above that major (byte-identical otherwise); 17 and later use
+`queries.yaml` itself. On PostgreSQL 15 or 16 set `OBENHUB_PG_QUERY_FILE` to the
+file of the major (default `queries.yaml`). `mise run packs:queries-gen-check`
+(part of `check`) fails on a stale or missing file; `packs:sql-test` also runs
+each generated file's queries on its major, which must all succeed. The slow
+tier has no variant (every entry is 15); the generator fails when that changes.
+
+The test prints only ok or an SQL error per major. The reasons
 below are not produced by it: they are read from `packs:catalog-diff` outputs
 (16 to 17, 17 to 18, 15 to 16) on 2026-11-23 and 18 to 19 on 2026-11-24.
 
@@ -142,6 +152,7 @@ Variables:
 | `OBENHUB_PG_LOG_GLOB` | glob of the jsonlog files | `/var/log/postgresql/postgresql-*.json` |
 | `OBENHUB_PG_PASSWORD` | its password; from a secret store, never a file in a repository |  |
 | `OBENHUB_PG_PORT` | PostgreSQL port; also server.port | `5432` |
+| `OBENHUB_PG_QUERY_FILE` | the fast tier's file in this directory, unset means `queries.yaml`, empty stops the Collector at start; `queries-pg15.yaml` or `queries-pg16.yaml` on those majors ("PostgreSQL version") | `queries-pg16.yaml` |
 | `OBENHUB_PG_SLOW_DATABASE` | the one database the slow tier reads ("Slow tier" below) | `app` |
 | `OBENHUB_PG_SSLMODE` | sslmode of sql_query | `verify-full` |
 | `OBENHUB_PG_TLS_INSECURE` | true turns TLS off for the postgresql receiver; keep it consistent with the sslmode | `false` |

@@ -330,6 +330,7 @@ k -n "$otel_ns" create secret generic obenhub-gateway-tls --from-file=ca.crt="$c
   --from-file=tls.crt="$cdir/tls/client.crt" --from-file=tls.key="$cdir/tls/client.key" >/dev/null
 k -n "$otel_ns" create secret generic pg-otel-monitor --from-file=password=<(printf '%s' "$monpw") >/dev/null
 k -n "$otel_ns" create configmap obenhub-pack-postgresql --from-file="$repo/packs/postgresql/queries.yaml" \
+  --from-file="$repo/packs/postgresql/queries-pg15.yaml" --from-file="$repo/packs/postgresql/queries-pg16.yaml" \
   --from-file="$repo/packs/postgresql/queries-slow.yaml" >/dev/null
 if [ "$sslmode" != disable ]; then
   k -n "$db_ns" get secret "$dbname-ca" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$tmp/pg-ca.crt"
@@ -341,10 +342,10 @@ r="${OTELCOL_IMAGE#*:}"
 export OTELCOL_IMAGE_TAG="${r%%@*}"
 export OBENHUB_GATEWAY_ENDPOINT="$gwurl" OBENHUB_SERVICE_NAMESPACE=obenhub OBENHUB_CLUSTER_NAME="$dbname" \
   OBENHUB_PG_NAMESPACE="$db_ns" OBENHUB_OTEL_NAMESPACE="$otel_ns" OBENHUB_PG_DATABASES="$databases" OBENHUB_PG_SLOW_DATABASE="$slow_db" \
-  OBENHUB_PG_POD_RULE="$pod_rule" OBENHUB_PG_SSLMODE="$sslmode" OBENHUB_PG_TLS_INSECURE="$tls_insecure" \
+  OBENHUB_PG_QUERY_FILE=queries.yaml OBENHUB_PG_POD_RULE="$pod_rule" OBENHUB_PG_SSLMODE="$sslmode" OBENHUB_PG_TLS_INSECURE="$tls_insecure" \
   OBENHUB_KUBELET_SKIP_VERIFY=true   # kind's kubelet serves a self-signed certificate
 # shellcheck disable=SC2016  # envsubst takes the names, not their values
-vars='$OBENHUB_GATEWAY_ENDPOINT $OBENHUB_SERVICE_NAMESPACE $OBENHUB_CLUSTER_NAME $OBENHUB_PG_NAMESPACE $OBENHUB_OTEL_NAMESPACE $OBENHUB_PG_DATABASES $OBENHUB_PG_SLOW_DATABASE $OBENHUB_PG_POD_RULE $OBENHUB_PG_SSLMODE $OBENHUB_PG_TLS_INSECURE $OBENHUB_KUBELET_SKIP_VERIFY $OTELCOL_IMAGE_REPOSITORY $OTELCOL_IMAGE_TAG $OTELCOL_IMAGE_DIGEST'
+vars='$OBENHUB_GATEWAY_ENDPOINT $OBENHUB_SERVICE_NAMESPACE $OBENHUB_CLUSTER_NAME $OBENHUB_PG_NAMESPACE $OBENHUB_OTEL_NAMESPACE $OBENHUB_PG_DATABASES $OBENHUB_PG_SLOW_DATABASE $OBENHUB_PG_QUERY_FILE $OBENHUB_PG_POD_RULE $OBENHUB_PG_SSLMODE $OBENHUB_PG_TLS_INSECURE $OBENHUB_KUBELET_SKIP_VERIFY $OTELCOL_IMAGE_REPOSITORY $OTELCOL_IMAGE_TAG $OTELCOL_IMAGE_DIGEST'
 install -d "$tmp/values"
 for f in agent cnpg cluster; do envsubst "$vars" <"$repo/deploy/helm/$f-values.yaml" >"$tmp/values/$f-values.yaml"; done
 helm repo add otel "$OTEL_CHART_REPO" >/dev/null

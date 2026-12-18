@@ -49,7 +49,9 @@ receivers:
           max_open_conn: 3
           collection_interval: 15s
           timeout: 10s
-          queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries.yaml}
+          # PostgreSQL 15 and 16: OBENHUB_PG_QUERY_FILE=queries-pg15.yaml or queries-pg16.yaml
+          # (packs/postgresql/README.md, "PostgreSQL version")
+          queries: ${file:/etc/otelcol-contrib/packs/postgresql/${env:OBENHUB_PG_QUERY_FILE:-queries.yaml}}
       # Slow tier (packs/postgresql/queries-slow.yaml): one database per instance
       sql_query/slow:
         rule: type == "pod" && labels["cnpg.io/cluster"] == "${env:OBENHUB_CNPG_CLUSTER}" && labels["cnpg.io/podRole"] == "instance"

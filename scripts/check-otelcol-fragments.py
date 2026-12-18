@@ -126,6 +126,9 @@ STMT = re.compile(
 )
 ENV = re.compile(r"\$\{env:([A-Za-z0-9_]+)(?::-[^}]*)?\}")
 FILE = re.compile(r"\$\{file:[^}]*?/packs/")
+# the one fragment variable that selects a pack file (packs/postgresql/README.md, "PostgreSQL version"); the labs
+# run PostgreSQL 17 and later and name queries.yaml, which is the variable's default
+QUERY_FILE_VAR = "${env:OBENHUB_PG_QUERY_FILE:-queries.yaml}"
 WHOLE_ENV = re.compile(r"^\$\{env:[A-Za-z0-9_]+(?::-[^}]*)?\}$")
 DSN_PASSWORD_ENV = re.compile(r"://[^:/@]*:\$\{env:[A-Za-z0-9_]+\}@")
 
@@ -358,7 +361,7 @@ def norm(x, ign=frozenset()):
     if isinstance(x, list):
         return [norm(i, ign) for i in x]
     if isinstance(x, str):
-        x = FILE.sub("${file:packs/", x)
+        x = FILE.sub("${file:packs/", x.replace(QUERY_FILE_VAR, "queries.yaml"))
         return STMT.sub(r"set(\1, <identity>)", x)
     return x
 
@@ -729,7 +732,10 @@ def check_fragments(frags):
             fail(f"{where}: a fragment holds no exporters, extensions or connectors (the base does)")
         if "extensions" in fr.get("service", {}):
             fail(f"{where}: service.extensions would replace the base's list")
-        for pack_, fname in re.findall(r"\$\{file:/etc/otelcol-contrib/packs/([^/]+)/([^}]+)\}", json.dumps(fr)):
+        for pack_, fname in re.findall(
+            r"\$\{file:/etc/otelcol-contrib/packs/([^/]+)/([^}]+)\}",
+            json.dumps(fr).replace(QUERY_FILE_VAR, "queries.yaml"),
+        ):
             if not (ROOT / "packs" / pack_ / fname).is_file():
                 fail(f"{where}: packs/{pack_}/{fname} does not exist")
         for cid in ("memory_limiter/obenhub", "batch/obenhub"):
@@ -767,6 +773,7 @@ def dummy(name):
     return {
         "OBENHUB_PG_DATABASES": "[postgres]",
         "OBENHUB_PG_SLOW_DATABASE": "postgres",
+        "OBENHUB_PG_QUERY_FILE": "queries.yaml",
         "OBENHUB_HOST_JOURNAL_UNITS": "[otelcol-contrib]",
         "OBENHUB_PATRONI_SCHEME": "https",
         # nothing listens here: the startup test must not need a backend
