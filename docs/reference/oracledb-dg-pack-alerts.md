@@ -111,12 +111,20 @@ count by (obenhub.cluster.name) (
 
 ## OracleNoPrimary
 
-At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases.
+No database of the cluster is PRIMARY and open for a minute, while the cluster is expected (inventory and live Collector) or reports a heartbeat: a failover not completed, a primary lost, both databases down, or a live Collector that cannot read any database (monitoring connections lost, network cut). First check whether a primary really is down: OracleTargetAbsent for every member means unobservable or down. Then check the broker status and the state of both databases.
 
 **critical**, for 1m
 
 ```text
-max by (obenhub.cluster.name) (present_over_time(oracledb.collection.heartbeat[1m]))
+(
+  max by (obenhub.cluster.name) (
+    obenhub.expected_target{service.name="oracledb"}
+      and on(obenhub.collector)
+    label_replace(present_over_time(otelcol_process_uptime[1m]), "obenhub.collector", "$1", "service.instance.id", "(.+)")
+  )
+    or
+  max by (obenhub.cluster.name) (present_over_time(oracledb.collection.heartbeat[1m]))
+)
   unless on(obenhub.cluster.name)
 max by (obenhub.cluster.name) (
   (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[1m])) == 1)

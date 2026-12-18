@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scenario pair-down: both databases of the CDB19 pair go down, the primary first. Stage 1: the fast-start failover observer is stopped (as in observer-stopped), then the primary instance CDB19 is shut down with SHUTDOWN IMMEDIATE; without an observer nothing fails over, so the mounted standby is the only database that reports. Stage 2, after the alerts of stage 1 are delivered: the instance of CDB19_STBY is shut down too, so no database of the pair reports.
-# Expectation, derived from packs/oracledb-dg/rules.yml: stage 1, the standby still sends oracledb.collection.heartbeat and no database is PRIMARY and open, so OracleNoPrimary (1 m window, hold 1 m) fires for the cluster, and the heartbeat of CDB19 is gone, so OracleTargetAbsent (2 m window, hold 1 m) fires for CDB19; stage 2, OracleTargetAbsent fires for CDB19_STBY. This is the firing path of both rules.
-# Recorded, not judged: OracleNoPrimary is gated on a heartbeat of at least one database of the cluster, so by its text it resolves in stage 2 although there is still no primary (a cluster that sends nothing is OracleTargetAbsent's). after_detect waits for that resolution while both instances are down; extra.no_primary_resolved_while_down_s is its delay after the standby was down, null when it kept firing.
+# Expectation, derived from packs/oracledb-dg/rules.yml: stage 1, the standby still sends oracledb.collection.heartbeat and no database is PRIMARY and open, so OracleNoPrimary (1 m window, hold 1 m) fires for the cluster, and the heartbeat of CDB19 is gone, so OracleTargetAbsent (2 m window, hold 1 m) fires for CDB19; stage 2, OracleTargetAbsent fires for CDB19_STBY, and OracleNoPrimary must keep firing: its gate is the inventory and the live Collector, not a heartbeat of the cluster (the heartbeat-gated version resolved 77 to 88 s after the standby was down, trials of 2026-12-17). This is the firing path of both rules.
+# Checked: OracleNoPrimary does not resolve while both databases are down. after_detect watches RESOLVED_WAIT seconds after the standby was down and the run fails when a resolved notification of OracleNoPrimary arrives in that time (the pair is down and no primary exists, so a resolved notification would claim the opposite); extra.no_primary_resolved_while_down_s is its delay after the standby was down, null when it kept firing (the expected value).
 # ALLOW: see the list below, each with its reason.
 # Guard: roles_preflight in lib-roles.sh (pair healthy, roles, SYNCHRONIZED, broker settings, no backup running or due).
 # Revert: from the shared exit trap, from every stage (observer stopped only, one or both instances down or stuck in the shutdown): an instance this run began to stop and that cannot be read is ended with SHUTDOWN ABORT; restore_roles in scripts/restore-roles.sh mounts CDB19, then CDB19_STBY, and opens CDB19; only when restore_roles returned 0 and the states read again show CDB19 open as primary and CDB19_STBY mounted as standby is the observer started, so that nothing can fail over while the databases come up; otherwise the run fails with the observer stopped and the safety net armed; then roles_settled in lib-roles.sh and the open modes of the pluggable databases as before. Safety net: the transient user timer obenhub-pair-restore runs restore-roles.sh, which does the same, when this shell cannot (lib-roles.sh).
@@ -118,8 +118,9 @@ inject() {
 after_detect() {
   if wait_until "$RESOLVED_WAIT" "OracleNoPrimary resolved while both databases are down" no_primary_resolved; then
     log "OracleNoPrimary resolved at $NP_RESOLVED with both databases down"
+    FAILS+=("OracleNoPrimary resolved at $NP_RESOLVED while both databases were down and no primary existed")
   else
-    NP_RESOLVED=""; log "OracleNoPrimary still firing with both databases down"
+    NP_RESOLVED=""; log "OracleNoPrimary still firing with both databases down for ${RESOLVED_WAIT}s"
   fi
   DOWN_STATE="$(inst_state "$PRIMARY_SID") / $(inst_state "$STANDBY_SID")"
   [ "$DOWN_STATE" = 'DOWN / DOWN' ]

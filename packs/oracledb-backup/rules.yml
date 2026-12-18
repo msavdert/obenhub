@@ -3,9 +3,19 @@
 # pgBackRest pack's (packs/pgbackrest/rules.yml).
 # oracledb.backup.* are reported for the primary only (see queries.yaml), so
 # the age and failure rules need no role join and stay quiet on a standby.
-# A primary without any such series (never backed up, newly promoted, the
-# backup query failing, cron or the script missing) is OracleBackupMissing,
-# which joins the role of the Data Guard pack (oracledb.database.primary).
+# OracleBackupStale reads the newest backup of any database of a cluster, so a
+# switchover does not make it fire for the new primary; OracleBackupFailed
+# reads the primary's own latest job and is unchanged.
+# A cluster whose open primary has had no database backup series from any of
+# its databases for 28 h, or never (never backed up, never configured) is
+# OracleBackupMissing, which reads the role of the Data Guard pack
+# (oracledb.database.primary) per cluster. A series that vanishes on a primary
+# that used to report (backup query failing, cron or script missing) is
+# OracleBackupStale once its extrapolated age passes the limit (about 5 h for
+# archived logs, 26 h for database backups after the last reading), while the
+# cluster has an open primary; after the 28 h window the database kind is
+# OracleBackupMissing's and the archived log kind is not covered. A newly
+# promoted primary counts the backups of the old one.
 # The tolerated age of the last backup is a per-lab parameter: the series
 # obenhub.backup_age.limit{oracledb.backup.kind=...} (seconds), recorded by the
 # lab's rules (lab/oracle/mon/vmalert/inventory.yml). Without it the defaults
@@ -24,28 +34,110 @@ groups:
   - name: oracledb-backup
     interval: 15s
     rules:
-      # No completed backup of that kind for longer than the tolerated age. The
-      # comparison joins on no label: the limit of a kind is one series, or the
-      # default takes its place.
+      # No completed backup of that kind for longer than the tolerated age, per
+      # cluster: the newest backup that any database of the cluster has
+      # reported counts. The age series come from the primary only and from its
+      # own controlfile (queries.yaml), so after a switchover the new primary
+      # reports no age for the backups taken on the old one (no recovery
+      # catalog), and its first reading is a large number or none. Those
+      # backups belong to the same database (same DBID) and are usable on the
+      # other database of the configuration (see README.md of this pack for the
+      # source), so the rule remembers each member's newest reading: the age
+      # of a member's newest backup now is its last reading plus the time
+      # since that reading (last_over_time + (time() - tlast_over_time)), and
+      # the cluster's age is the minimum over its members. A member that stopped
+      # reporting (it is a standby now) is remembered for the window of 28 h,
+      # which must stay above the largest limit: at the end of the window its
+      # extrapolated age is at least 28 h, over the 26 h default, so a
+      # forgotten member never hides a stale cluster, and a limit set above 28 h
+      # needs the window raised. last_over_time, tlast_over_time and time() are
+      # MetricsQL functions of the VictoriaMetrics the packs pin (packs/versions.sh).
+      # The grouping key is obenhub.cluster.name, and service.instance.id for
+      # a series without it (a standalone database is a cluster of its own;
+      # label_replace copies the instance id into the cluster label of those
+      # series only, so several standalone databases are never merged). The
+      # key of OracleBackupMissing is built the same way.
+      # The comparison joins on no label: the limit of a kind is one series, or
+      # the default takes its place.
+      # Gated on the cluster still being observed: a database of it was primary
+      # and open (oracledb.database.primary and .open, the Data Guard pack, as
+      # OracleBackupMissing reads them) in the last 15 m, same key. This is
+      # the gate, not the age series itself, so a series that vanishes on a
+      # live primary (backup query failing, cron or script missing) does not
+      # silence the alert: its last reading is extrapolated and the alert
+      # fires once that age passes the limit (archived log about 5 h, database
+      # about 26 h after the last reading). The Data Guard pack is therefore
+      # required, as for OracleBackupMissing. A cluster that is no longer
+      # observed (decommissioned, or its Collector or pair down for more than
+      # 15 m) is quiet and the alert resolves, and fires again after the
+      # recovery if the age is still over the limit; that outage is the
+      # Collector's, OracleTargetAbsent's and OracleNoPrimary's. The window of
+      # 15 m must stay well above the collection interval of the role series
+      # (15 s), so a gap of a few intervals does not resolve the alert; the
+      # backup series is read through the 28 h window and has no such bound.
+      # The Data Guard and backup series must carry the same
+      # obenhub.cluster.name: if only the role series have it, the two keys
+      # never match and the alert stays quiet (OracleBackupClusterNameMissing
+      # fires then). After a switchover the new primary is
+      # observed at once and the old primary's last reading keeps the cluster
+      # fresh, whether or not the new primary has any backup of its own.
+      # After the 28 h window a vanished series is forgotten: the database kind
+      # is then OracleBackupMissing's (after its 30m hold), the archived log
+      # kind is no longer covered by any rule.
+      # Quiet while the newest backup of any member is within the limit, also
+      # across a switchover, and for a cluster that is not observed; fires when
+      # the newest known backup of an observed cluster is older than the limit,
+      # until the window forgets it.
+      # Cost of the 28 h window, measured 2026-12-18 on the Oracle lab's
+      # VictoriaMetrics (two members, 1639 samples each in the window): 2 to
+      # 29 ms per query.
       - alert: OracleBackupStale
         expr: |
           (
-            oracledb.backup.age{oracledb.backup.kind="database"}
-              > on() group_left()
-            (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+            (
+                min by (obenhub.cluster.name, oracledb.backup.kind) (
+                  (last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])))
+                    or
+                  label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+                )
+                  > on() group_left()
+                (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+            )
+              or
+            (
+                min by (obenhub.cluster.name, oracledb.backup.kind) (
+                  (last_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name!=""}[28h])))
+                    or
+                  label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+                )
+                  > on() group_left()
+                (obenhub.backup_age.limit{oracledb.backup.kind="archivelog"} or on() vector(18000))
+            )
           )
-            or
-          (
-            oracledb.backup.age{oracledb.backup.kind="archivelog"}
-              > on() group_left()
-            (obenhub.backup_age.limit{oracledb.backup.kind="archivelog"} or on() vector(18000))
+            and on(obenhub.cluster.name)
+          max by (obenhub.cluster.name) (
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+              and on(service.instance.id, obenhub.cluster.name)
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
           )
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: 'No completed RMAN {{ (index $labels "oracledb.backup.kind") }} backup of {{ (index $labels "service.instance.id") }} for {{ $value | printf "%.0f" }} s'
-          description: "The newest completed RMAN job of a kind (database or archivelog) is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+          summary: 'No completed RMAN {{ (index $labels "oracledb.backup.kind") }} backup of Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} for {{ $value | printf "%.0f" }} s'
+          description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
       # The most recent finished RMAN job of a kind failed. It stays until the
@@ -64,11 +156,12 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
 
       # An RMAN backup series without obenhub.cluster.name (ADR 0006, decision
-      # 7). OracleBackupMissing joins the backup age to the Data Guard role on
-      # it, so an age series without it never counts as the primary's backup
-      # and OracleBackupMissing fires. All backup series of a database come
-      # from one resource, so the age series is enough; reading failed as
-      # well would give two alerts with the same labels.
+      # 7). OracleBackupStale and OracleBackupMissing then treat the database
+      # as a cluster of its own, named by service.instance.id, so the two
+      # databases of a Data Guard pair would not share their backups. All
+      # backup series of a database come from one resource, so the age series
+      # is enough; reading failed as well would give two alerts with the same
+      # labels.
       - alert: OracleBackupClusterNameMissing
         expr: oracledb.backup.age{obenhub.cluster.name=""}
         for: 5m
@@ -76,30 +169,62 @@ groups:
           severity: warning
         annotations:
           summary: 'RMAN backup series of {{ (index $labels "service.instance.id") }} carry no obenhub.cluster.name'
-          description: "An RMAN backup series carries no obenhub.cluster.name, so OracleBackupMissing cannot join it to the Data Guard role. Fix the resource attribute of the Collector."
+          description: "An RMAN backup series carries no obenhub.cluster.name, so the backup rules treat the database as a cluster of its own, named by service.instance.id, and the two databases of a Data Guard pair would not share their backups. Fix the resource attribute of the Collector."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupclusternamemissing
 
-      # A database that is primary according to the Data Guard pack has no
-      # completed database backup series. It fires on a fresh primary until its
-      # first database backup, and on a newly promoted primary until it has run
-      # its own (by design: backups of the two sites are not visible to each
-      # other). The window of 1m reads the role the way the Data Guard pack
-      # does; the hold of 30m lets a first run after a promotion finish. The
-      # age series appears with the first COMPLETED job, so this also catches
-      # a backup query that fails or a cron that never ran.
+      # A cluster with a database that is primary and open (the gate of
+      # OracleNoPrimary and OracleMultiplePrimaries, read in the last minute)
+      # and no database backup series from any of its databases in the last
+      # 28 h (the window of OracleBackupStale), for 30m: a cluster that has
+      # never had a completed database backup (never configured, or the first
+      # one has not finished), or one that has reported none for more than
+      # 28 h. It does NOT catch a primary whose series vanished a moment ago
+      # (backup query failing, cron or script missing): while the last reading
+      # is inside the window the cluster counts as having a backup, and
+      # OracleBackupStale fires once the extrapolated age passes the limit
+      # (about 26 h after that reading for database backups); at 28 h the
+      # reading is forgotten and this rule takes over, after its 30m hold. A switchover does not raise it:
+      # the backups of the old primary, remembered for the window, count for
+      # the cluster (the new primary's controlfile does not know them,
+      # README.md of this pack). The key is the cluster name, or
+      # service.instance.id for a series without it (see OracleBackupStale), on
+      # both sides. The hold of 30m lets a first run finish.
+      # Quiet while any database of the cluster reported a database backup in
+      # the last 28 h, and for a cluster without an open primary.
+      # Scenario: none fires it; unit tests only (a switchover trial of
+      # 2026-12-18 showed the per-database version of this rule pending for
+      # the new primary).
       - alert: OracleBackupMissing
         expr: |
-          max by (oracledb.database.unique_name, service.instance.id, obenhub.cluster.name) (
-            last_over_time(oracledb.database.primary[1m])
-          ) == 1
-            unless on(obenhub.cluster.name, oracledb.database.unique_name)
-          oracledb.backup.age{oracledb.backup.kind="database"}
+          max by (obenhub.cluster.name) (
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[1m])
+                  or
+                label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[1m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+              and on(service.instance.id, obenhub.cluster.name)
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[1m])
+                  or
+                label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[1m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+          )
+            unless on(obenhub.cluster.name)
+          max by (obenhub.cluster.name) (
+            present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])
+              or
+            label_replace(present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+          )
         for: 30m
         labels:
           severity: warning
         annotations:
-          summary: 'Primary {{ (index $labels "service.instance.id") }} has no completed RMAN database backup on record'
-          description: "A database that is primary according to the Data Guard pack has no completed database backup series for 30 minutes. This is expected on a fresh or newly promoted primary until its first backup; otherwise check the backup job on this site."
+          summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} has no completed RMAN database backup on record'
+          description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
       # The recovery area is nearly full, counting what Oracle can delete by

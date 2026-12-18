@@ -1,0 +1,85 @@
+# OracleNoPrimary with both databases down (pair-down, trials of 2026-12-17: the
+# heartbeat-gated rule resolved 77 to 88 s after the standby was down too). The
+# primary CDB19 stops reporting after 5 minutes, the standby CDB19_STBY after 10
+# (no heartbeat, no role series afterwards); the Collector otelcol-ora-dg-obs of the
+# Oracle lab inventory stays alive, or stops with the standby. Shapes are my
+# own, not replays of a run.
+rule_files:
+  - ../rules.yml
+  - lab-values/oracledb-dg.yaml
+  - ../../../lab/oracle/mon/vmalert/inventory.yml
+evaluation_interval: 15s
+
+tests:
+  - name: "both databases down, Collector alive: fires with the standby up and keeps firing after it is down too"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab"}'
+        values: '1x40 _x80'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x40 _x80'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x40 _x80'
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-ora-dg-obs",service.namespace="obenhub-lab"}'
+        values: '1x120 _x0'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleNoPrimary
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleNoPrimary
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: critical}
+            exp_annotations:
+              summary: "Data Guard cluster cdb19 reports no primary database"
+              description: "No database of the cluster is PRIMARY and open for a minute, while the cluster is expected (inventory and live Collector) or reports a heartbeat: a failover not completed, a primary lost, both databases down, or a live Collector that cannot read any database (monitoring connections lost, network cut). First check whether a primary really is down: OracleTargetAbsent for every member means unobservable or down. Then check the broker status and the state of both databases."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
+      - eval_time: 14m
+        groupname: oracledb-dg
+        alertname: OracleNoPrimary
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: critical}
+            exp_annotations:
+              summary: "Data Guard cluster cdb19 reports no primary database"
+              description: "No database of the cluster is PRIMARY and open for a minute, while the cluster is expected (inventory and live Collector) or reports a heartbeat: a failover not completed, a primary lost, both databases down, or a live Collector that cannot read any database (monitoring connections lost, network cut). First check whether a primary really is down: OracleTargetAbsent for every member means unobservable or down. Then check the broker status and the state of both databases."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
+
+  - name: "both databases down and the Collector gone with the standby: quiet once nothing reports (the Collector pack's alert)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab"}'
+        values: '1x40 _x80'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x40 _x80'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",service.namespace="obenhub-lab",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x40 _x80'
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-ora-dg-obs",service.namespace="obenhub-lab"}'
+        values: '1x40 _x80'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleNoPrimary
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: critical}
+            exp_annotations:
+              summary: "Data Guard cluster cdb19 reports no primary database"
+              description: "No database of the cluster is PRIMARY and open for a minute, while the cluster is expected (inventory and live Collector) or reports a heartbeat: a failover not completed, a primary lost, both databases down, or a live Collector that cannot read any database (monitoring connections lost, network cut). First check whether a primary really is down: OracleTargetAbsent for every member means unobservable or down. Then check the broker status and the state of both databases."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
+      - eval_time: 14m
+        groupname: oracledb-dg
+        alertname: OracleNoPrimary
+        exp_alerts: []

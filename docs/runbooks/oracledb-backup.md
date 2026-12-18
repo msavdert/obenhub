@@ -4,9 +4,9 @@ One section for each alert of `packs/oracledb-backup/rules.yml` that a lab scena
 
 ## OracleBackupStale
 
-The newest completed RMAN job of a kind (database or archivelog) is older than the tolerated age (26 h by default). Reference: [OracleBackupStale](../reference/oracledb-backup-pack-alerts.md#oraclebackupstale).
+The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (26 h by default). The alert is per cluster: after a switchover the new primary's controlfile does not know the backups of the old one, so the rule keeps the last reading of each member (28 h window) and takes the newest, see `packs/oracledb-backup/README.md`, section "Backup age across a switchover". The alert needs the cluster to be observed, an open primary in the last 15 minutes (Data Guard pack, as for `OracleBackupMissing`): while the pair or its Collector is down for longer it resolves, and it fires again after the recovery if the age is still over the limit. A series that vanishes on a primary that used to report (the backup query failing, cron or the script missing) fires it once the last reading, extrapolated, passes the limit (archived log about 5 h, database about 26 h after the last reading). After 28 h the reading is forgotten: the database kind is then `OracleBackupMissing`'s (an open primary and no database backup series from any member in 28 h, after 30 minutes), the archived log kind is not covered by any rule. Reference: [OracleBackupStale](../reference/oracledb-backup-pack-alerts.md#oraclebackupstale).
 
-Look first: On the primary.
+Look first: On the primary, and on the other database of the cluster when it was primary within the last day.
 
 ```sql
 SELECT session_key, input_type, status, start_time, end_time

@@ -13,6 +13,11 @@
 # computes the fire time from the end of that job (DAILY_JOB_S, 326 s measured for a level 0 on 2026-11-14,
 # rounded up) and refuses to start when that is beyond the wait cap.
 #
+# Pre-flight (real mode): refuses when another database of the cluster has an archived log backup age (last reading plus the time since, as the
+# rule computes it, over 28 h) below the limit, because OracleBackupStale is per cluster and that member would keep it fresh (members are
+# those of the primary's cluster, $CLUSTER, other than $PRIMARY_SID). The refusal has no
+# stub test: lab_precondition runs over ssh and the scenario has no testable seam, so it is untested.
+#
 # Timing: OracleBackupStale compares oracledb.backup.age{kind=archivelog} with obenhub.backup_age.limit (18000 s),
 # for 1m. The age counts from the END of the last completed job, so the alert fires at
 # (last job end) + limit + 1 m + collection and evaluation delay, not limit after the start. The scenario reads the
@@ -58,7 +63,7 @@ if [ -n "$TRIAL" ]; then
   [[ $TRIAL =~ ^[0-9]+$ ]] && [ "$TRIAL" -ge 60 ] && [ "$TRIAL" -le 1800 ] || { echo "BACKUP_STALE_TRIAL_SECONDS must be 60 to 1800, got '$TRIAL'" >&2; exit 2; }
   EXPECT=()
 else
-  EXPECT=("OracleBackupStale:$PRIMARY_SID")
+  EXPECT=("OracleBackupStale:")  # per cluster and kind since the rule reads the newest backup of any member: no service.instance.id label
 fi
 ALLOW=()
 HOLD_AFTER_DETECT=30
@@ -125,6 +130,15 @@ lab_precondition() {
   if [ -z "$LIMIT" ]; then LIMIT=$DEFAULT_LIMIT; log "no obenhub.backup_age.limit series for archivelog, the pack default $LIMIT applies"; fi
   [[ $LIMIT =~ ^[0-9]+$ ]] || { PRE_ERR="obenhub.backup_age.limit for archivelog is not a number: '$LIMIT'"; return 1; }
   [ "$AGE0" -lt "$LIMIT" ] || { PRE_ERR="the archived log backup age $AGE0 s is already above the limit $LIMIT s"; return 1; }
+  if [ -z "$TRIAL" ]; then
+    # OracleBackupStale is per cluster: another database that reported an archived log backup age (its own reading, extrapolated
+    # as the rule does) below the limit within the last 28 h would keep the cluster fresh, and the alert could not fire
+    other=$(vm_query "min(last_over_time(oracledb.backup.age{oracledb.backup.kind=\"archivelog\",obenhub.cluster.name=\"$CLUSTER\",service.instance.id!=\"$PRIMARY_SID\"}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind=\"archivelog\",obenhub.cluster.name=\"$CLUSTER\",service.instance.id!=\"$PRIMARY_SID\"}[28h])))") || { PRE_ERR="cannot read the backup age of the other databases of the cluster"; return 1; }
+    other=${other%.*}
+    if [[ $other =~ ^[0-9]+$ ]] && [ "$other" -lt "$LIMIT" ]; then
+      PRE_ERR="another database of the cluster reported an archived log backup age of $other s within the last 28 h, below the limit $LIMIT s: it keeps the cluster fresh and OracleBackupStale could not fire (wait until it is over the limit)"; return 1
+    fi
+  fi
   now=$(date +%s)
   d1=$(rn "$PRIMARY_HOST" date -d 'today 01:45' +%s) || { PRE_ERR="cannot read the clock of $PRIMARY_HOST"; return 1; }
   d2=$(rn "$PRIMARY_HOST" date -d 'tomorrow 01:45' +%s) || { PRE_ERR="cannot read the clock of $PRIMARY_HOST"; return 1; }
@@ -232,7 +246,7 @@ revert() {
 extra_checks() {
   local starts starts_s=null delivered_s=null
   [ -n "$START_AT" ] || return 0
-  starts=$(vl "_time:>$T_INJECT status:=firing commonLabels.alertname:=OracleBackupStale commonLabels.service_instance_id:=$PRIMARY_SID | sort by (_time) | limit 1 | fields alerts" 2>/dev/null \
+  starts=$(vl "_time:>$T_INJECT status:=firing commonLabels.alertname:=OracleBackupStale | sort by (_time) | limit 1 | fields alerts" 2>/dev/null \
     | jq -r '.alerts | fromjson | .[0].startsAt' 2>/dev/null | head -n1) || starts=""
   if [ -n "$starts" ] && [ "$starts" != null ]; then starts_s=$(date -u -d "$starts" +%s) || starts_s=null; fi
   [ -z "$T_DETECT" ] || delivered_s=$(date -u -d "$T_DETECT" +%s)

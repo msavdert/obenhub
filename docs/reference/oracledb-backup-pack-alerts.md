@@ -13,21 +13,49 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 
 ## OracleBackupStale
 
-The newest completed RMAN job of a kind (database or archivelog) is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups.
+The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups.
 
 **warning**, for 1m
 
 ```text
 (
-  oracledb.backup.age{oracledb.backup.kind="database"}
-    > on() group_left()
-  (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+  (
+      min by (obenhub.cluster.name, oracledb.backup.kind) (
+        (last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])))
+          or
+        label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+      )
+        > on() group_left()
+      (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+  )
+    or
+  (
+      min by (obenhub.cluster.name, oracledb.backup.kind) (
+        (last_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name!=""}[28h])))
+          or
+        label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="archivelog",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+      )
+        > on() group_left()
+      (obenhub.backup_age.limit{oracledb.backup.kind="archivelog"} or on() vector(18000))
+  )
 )
-  or
-(
-  oracledb.backup.age{oracledb.backup.kind="archivelog"}
-    > on() group_left()
-  (obenhub.backup_age.limit{oracledb.backup.kind="archivelog"} or on() vector(18000))
+  and on(obenhub.cluster.name)
+max by (obenhub.cluster.name) (
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+        or
+      label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
+    and on(service.instance.id, obenhub.cluster.name)
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[15m])
+        or
+      label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
 )
 ```
 
@@ -43,7 +71,7 @@ oracledb.backup.failed == 1
 
 ## OracleBackupClusterNameMissing
 
-An RMAN backup series carries no obenhub.cluster.name, so OracleBackupMissing cannot join it to the Data Guard role. Fix the resource attribute of the Collector.
+An RMAN backup series carries no obenhub.cluster.name, so the backup rules treat the database as a cluster of its own, named by service.instance.id, and the two databases of a Data Guard pair would not share their backups. Fix the resource attribute of the Collector.
 
 **warning**, for 5m
 
@@ -53,16 +81,34 @@ oracledb.backup.age{obenhub.cluster.name=""}
 
 ## OracleBackupMissing
 
-A database that is primary according to the Data Guard pack has no completed database backup series for 30 minutes. This is expected on a fresh or newly promoted primary until its first backup; otherwise check the backup job on this site.
+The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's.
 
 **warning**, for 30m
 
 ```text
-max by (oracledb.database.unique_name, service.instance.id, obenhub.cluster.name) (
-  last_over_time(oracledb.database.primary[1m])
-) == 1
-  unless on(obenhub.cluster.name, oracledb.database.unique_name)
-oracledb.backup.age{oracledb.backup.kind="database"}
+max by (obenhub.cluster.name) (
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[1m])
+        or
+      label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[1m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
+    and on(service.instance.id, obenhub.cluster.name)
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[1m])
+        or
+      label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[1m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
+)
+  unless on(obenhub.cluster.name)
+max by (obenhub.cluster.name) (
+  present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])
+    or
+  label_replace(present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+)
 ```
 
 ## OracleRecoveryAreaFull

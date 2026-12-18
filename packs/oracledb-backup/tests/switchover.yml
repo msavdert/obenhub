@@ -1,0 +1,299 @@
+# OracleBackupStale across a switchover: the age series come from the primary
+# only, from its own controlfile. CDB19 (primary) reports until 60 minutes, then
+# CDB19_STBY (new primary, no record of the backups of CDB19) reports a very
+# large age from 70 minutes (the value seen in the trials of 2026-12-17, about
+# 1.4 million s). The rule reads the newest backup of the cluster, so the old
+# primary's last reading, extrapolated, counts until the 28 h window forgets it.
+# Shapes are my own, not replays of a run. The pack's default limits apply
+# (26 h database, 5 h archived logs).
+rule_files:
+  - ../rules.yml
+# Evaluated every minute, not every 15 s as the pack: the cases span up to 30 h,
+# and every hold and eval_time here is a whole number of minutes.
+evaluation_interval: 1m
+
+tests:
+  - name: after a switchover the new primary's large age does not fire while the old primary's backup is within the limit
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '_x70 1412379+60x2000'
+    alert_rule_test:
+      - eval_time: 2h   # CDB19: 7200 + (7200 - 3600) = 10800 s; CDB19_STBY: 1412379 s
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 20h   # CDB19 extrapolated: 7200 + (72000 - 3600) = 75600 s, below 93600
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+
+  - name: the newest known backup of the cluster older than the limit fires once, per cluster, after the old primary's reading is extrapolated past it
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '90000+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '_x70 1412379+60x2000'
+    alert_rule_test:
+      - eval_time: 30m   # CDB19 91800 s
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 3h   # CDB19 extrapolated: 93600 + (10800 - 3600) = 100800 s; one alert for the cluster, not one per database
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 100800 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+
+  - name: no backup on either database for more than 26 h fires with the old primary's extrapolated age, not the new primary's 1.4 million s
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x60 0x3000'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x70 1x3000'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '_x70 1412379+60x2000'
+    alert_rule_test:
+      - eval_time: 28h   # CDB19 last read at 60 min, still inside the 28 h window: 7200 + (100800 - 3600) = 104400 s, above 93600
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 104400 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+
+  - name: "two standalone databases without obenhub.cluster.name are never merged: only the stale one fires, named by its instance id"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="ORA1",oracledb.database.unique_name="ORA1",oracledb.database.role="PRIMARY"}'
+        values: '1x300'
+      - series: 'oracledb.database.open{service.instance.id="ORA1",oracledb.database.unique_name="ORA1",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x300'
+      - series: 'oracledb.database.primary{service.instance.id="ORA2",oracledb.database.unique_name="ORA2",oracledb.database.role="PRIMARY"}'
+        values: '1x300'
+      - series: 'oracledb.database.open{service.instance.id="ORA2",oracledb.database.unique_name="ORA2",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x300'
+      - series: 'oracledb.backup.age{service.instance.id="ORA1",oracledb.database.unique_name="ORA1",oracledb.backup.kind="database"}'
+        values: '3600+60x200'
+      - series: 'oracledb.backup.age{service.instance.id="ORA2",oracledb.database.unique_name="ORA2",oracledb.backup.kind="database"}'
+        values: '100000+60x200'
+    alert_rule_test:
+      - eval_time: 30m   # ORA2 101800 s, ORA1 5400 s: with a merged key the minimum would hide ORA2
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: ORA2
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster ORA2 for 101800 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+
+  - name: a cluster that stopped reporting (decommissioned) with a fresh backup age stays quiet when its last reading passes the limit, 27 h later
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="OLD1",obenhub.cluster.name="gone",oracledb.database.unique_name="OLD1",oracledb.database.role="PRIMARY"}'
+        values: '1x60 _x3000'
+      - series: 'oracledb.database.open{service.instance.id="OLD1",obenhub.cluster.name="gone",oracledb.database.unique_name="OLD1",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x60 _x3000'
+      # last reading and last open primary at 60 min; at 27 h the extrapolated age is 27 h, above 26 h and inside the 28 h window, but nothing is observed any more
+      - series: 'oracledb.backup.age{obenhub.cluster.name="gone",service.instance.id="OLD1",oracledb.database.unique_name="OLD1",oracledb.backup.kind="database"}'
+        values: '3600+60x60'
+    alert_rule_test:
+      - eval_time: 27h
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+
+  - name: a series that vanishes on a live primary fires once its extrapolated age passes the limit, archived log and database, and is forgotten after 28 h
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x3000'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x3000'
+      # last readings at 60 min: archived log 2 h, database 2 h
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '3600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.backup.kind="database"}'
+        values: '3600+60x60'
+    alert_rule_test:
+      - eval_time: 3h   # archived log 7200 + (10800 - 3600) = 14400 s, under 18000
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 5h30m   # archived log 7200 + (19800 - 3600) = 23400 s, over 18000; database 25200 s, under 93600
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'No completed RMAN archivelog backup of Data Guard cluster cdb19 for 23400 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+      - eval_time: 27h   # database 7200 + (97200 - 3600) = 100800 s, over 93600; archived log 100800 s too
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'No completed RMAN archivelog backup of Data Guard cluster cdb19 for 100800 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 100800 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+      - eval_time: 30h   # the readings of 60 min are forgotten after 29 h: Stale is quiet for both kinds (database: OracleBackupMissing; archived log: no rule covers it)
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 30h   # 29 h plus the 30 minute hold, then OracleBackupMissing takes over for the database kind
+        groupname: oracledb-backup
+        alertname: OracleBackupMissing
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'Data Guard cluster cdb19 has no completed RMAN database backup on record'
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
+
+  - name: the observed gate survives a 10 minute gap of the role series and an alert that fires keeps firing
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x59 _x10 1x200'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x59 _x10 1x200'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '100000+60x59 _x10 106000+60x200'
+    alert_rule_test:
+      - eval_time: 65m   # inside the gap: the 15 minute gate window still sees the primary
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 103900 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+
+  - name: pair down for more than the gate window resolves the alert and it fires again after the recovery
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x59 _x30 1x200'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x59 _x30 1x200'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '100000+60x59 _x30 106000+60x200'
+    alert_rule_test:
+      - eval_time: 80m   # 21 minutes after the last role sample: the gate is empty, the alert has resolved
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 110m   # 20 minutes after the recovery, over the limit still
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 107200 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+  - name: "OracleBackupStale: primary gone, an open read-only standby (primary 0, open 1) keeps reporting; the gate empties 15 m after the last primary sample"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="P",obenhub.cluster.name="c",oracledb.database.role="PRIMARY"}'
+        values: '1x100 _x300'
+      - series: 'oracledb.database.open{service.instance.id="P",obenhub.cluster.name="c",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x100 _x300'
+      - series: 'oracledb.database.primary{service.instance.id="S",obenhub.cluster.name="c",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x400'
+      - series: 'oracledb.database.open{service.instance.id="S",obenhub.cluster.name="c",oracledb.database.open_mode="READ ONLY WITH APPLY"}'
+        values: '1x400'
+      - series: 'oracledb.backup.age{service.instance.id="P",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '100000+60x100 _x300'
+    alert_rule_test:
+      - {eval_time: 130m, groupname: oracledb-backup, alertname: OracleBackupStale, exp_alerts: []}
+  - name: "OracleBackupStale: a mounted primary (primary 1, open 0) does not open the gate"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="P",obenhub.cluster.name="c",oracledb.database.role="PRIMARY"}'
+        values: '1x400'
+      - series: 'oracledb.database.open{service.instance.id="P",obenhub.cluster.name="c",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x400'
+      - series: 'oracledb.backup.age{service.instance.id="P",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '100000+60x100 _x300'
+    alert_rule_test:
+      - {eval_time: 130m, groupname: oracledb-backup, alertname: OracleBackupStale, exp_alerts: []}
