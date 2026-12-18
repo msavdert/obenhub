@@ -50,9 +50,9 @@ Seen in the lab:
 
 ## OracleNoPrimary
 
-At least one database of the cluster sends its heartbeat, none is PRIMARY and open: the primary is lost and nothing has failed over, a failover has not completed, or the old primary is only mounted. Reference: [OracleNoPrimary](../reference/oracledb-dg-pack-alerts.md#oraclenoprimary).
+No database of the cluster is PRIMARY and open while the cluster is expected (a database in the inventory whose Collector is alive) or still sends a heartbeat: the primary is lost and nothing has failed over, a failover has not completed, or the old primary is only mounted. Reference: [OracleNoPrimary](../reference/oracledb-dg-pack-alerts.md#oraclenoprimary).
 
-It resolves when a primary is open again, and also when the last database of the cluster stops reporting: then only `OracleTargetAbsent` fires, once per database. A resolved notification is therefore no proof that there is a primary.
+It also fires when the Collector is alive but cannot read any database (monitoring connections lost, network cut), because the heartbeats then stop as they do for a down database. First check whether a primary really is down: `OracleTargetAbsent` firing for every member of the cluster means the cluster is unobservable or down, and the SQL below on each database tells which. It keeps firing when the last database goes down too, next to `OracleTargetAbsent` (once per database); it resolves when a primary is open again, or when the Collector of the cluster stops sending (the Collector pack's alert then). Without an inventory (no `obenhub.expected_target`) it falls back to a heartbeat of the cluster and resolves when the last database stops reporting.
 
 Look first: On each database of the pair.
 

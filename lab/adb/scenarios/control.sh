@@ -43,7 +43,7 @@ revert() {
 # "inactive" if the rule stopped matching. Recorded, not asserted: a targeted control run is shorter.
 backup_missing_state() {
   curl -fsS "$VMALERT/api/v1/alerts" \
-    | jq -c --arg i "$INSTANCE" '[.data.alerts[] | select(.labels.alertname == "OracleBackupMissing" and ((.labels["service.instance.id"] // .labels.service_instance_id) == $i)) | .state] | if length == 0 then "inactive" else .[0] end'
+    | jq -c --arg i "${CLUSTER:-adb}" '[.data.alerts[] | select(.labels.alertname == "OracleBackupMissing" and ((.labels["obenhub.cluster.name"] // .labels.obenhub_cluster_name) == $i)) | .state] | if length == 0 then "inactive" else .[0] end'
 }
 extra_checks() {
   local state

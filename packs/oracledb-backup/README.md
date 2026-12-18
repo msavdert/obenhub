@@ -11,10 +11,38 @@ The two `sql_query` receivers that read `queries.yaml` collect every 60 s
 (`sql_query/primary_backup`, `sql_query/standby_backup` in
 `lab/oracle/files/otelcol-obs.yaml`): a backup age moves in minutes. The rules
 read these series as instant values, with no window shorter than the interval,
-so a window holds at least two collections. `OracleBackupMissing` reads the
+so a window holds at least two collections. The collection interval of the role series (`oracledb.database.primary` and `.open`, 15 s) must stay well under 15 minutes: `OracleBackupStale` is gated on an open primary in the last 15 minutes, and a longer interval would let the gate empty between samples and the alert flap. `OracleBackupMissing` reads the
 role from `oracledb.database.primary` of the Data Guard pack, which is
 collected every 15 s, with `[1m]`. The interval check of the pair is
 `OracleCollectionIntervalTooLong` in `packs/oracledb-dg`.
+
+## Backup age across a switchover
+
+`oracledb.backup.age` comes from the primary only, from the RMAN history in its
+own controlfile. After a switchover the new primary's controlfile has no record
+of the backups taken on the old one, because the lab has no recovery catalog.
+Oracle says the same: "It is not sufficient to use only the control file as the
+RMAN repository because the primary database has no knowledge of backups taken
+on the standby database", and that backups of a physical standby and of the
+primary are usable on the other ("you can back up a tablespace on a physical
+standby database and restore and recover it on the primary database. Similarly,
+you can back up a tablespace on a primary database and restore and recover it on
+a physical standby database"; "Backups of standby control files and nonstandby
+control files are interchangeable"), Oracle Database 26ai Data Guard Concepts
+and Administration, "Using RMAN to Back Up and Restore Files"
+(docs.oracle.com/en/database/oracle/oracle-database/26/sbydb/using-RMAN-in-oracle-data-guard-configurations.html,
+read 2026-12-18; the 19c page was not read, so for 19c the statement is an
+assumption). Backups of a logical standby are not usable at the primary; the
+pack covers physical standbys.
+
+So `OracleBackupStale` is per cluster and kind and reads the newest backup that
+any database of the cluster has reported (rule comment in `rules.yml`). The
+window of 28 h that remembers a database that stopped being primary must stay
+above the largest `obenhub.backup_age.limit`. `OracleBackupStale` needs the Data Guard pack (an open primary in the last 15 minutes) so that a vanished series on a live primary still fires it, and stays quiet for a cluster that is no longer observed. `OracleBackupMissing` is per cluster too: it fires when
+the cluster has an open primary and no database of it has reported a completed
+database backup in the same 28 h, so a newly promoted primary does not raise it.
+Both rules use `obenhub.cluster.name` as the key and `service.instance.id` for
+a series without it, so standalone databases are never merged.
 
 ## Collector fragment
 

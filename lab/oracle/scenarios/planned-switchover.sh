@@ -17,12 +17,16 @@ EXPECT=("OraclePrimaryChanged:" "OracleInstanceRestarted:$PRIMARY_SID")
 # Evidence for each entry: the trial of 2026-12-17 21:03 to 21:16 UTC, ALERTS of the lab VictoriaMetrics for that window
 # (max by alertname, instance and state, step 15 s), read 2026-12-18.
 # OracleInstanceRestarted for CDB19_STBY: the switchover back restarts it, as the first one restarts CDB19; firing 21:10:15-21:14:45.
-# OracleBackupStale for CDB19_STBY: a database reports the RMAN history of its own controlfile once it is primary (header of
-#   fsfo-failover.sh); firing 21:05:30-21:14:00 ("No completed RMAN archivelog backup of CDB19_STBY for 1412379 s").
+# OracleBackupStale and OracleBackupMissing are not allowed: both are per cluster and read the newest backup of any database of the pair (28 h
+#   window), so the new primary's own controlfile (no record of the backups of CDB19, an age of about 1.4 million s) raises neither. History:
+#   OracleBackupStale for CDB19_STBY was delivered in the trial of 2026-12-17 against the per-database rule; the trial of 2026-12-18 04:00 UTC
+#   ran against the first per-cluster version (no reporting gate, OracleBackupMissing still per database): Stale quiet, Missing pending 6 minutes
+#   of its 30 for the new primary. The final rules (Stale gated on a member reporting in the last 15 minutes, Missing per cluster) ran in the
+#   trial of 2026-12-18 06:46 to 06:59 UTC from a worktree: neither alert was pending or firing (ALERTS of the lab VictoriaMetrics, step 15 s).
 # OracleProtectionDegraded, both databases: the new primary has no synchronised standby until the old one is mounted again;
 #   pending 90 s for each (21:03:30-21:10:15 for CDB19, 21:03:45-21:10:00 for CDB19_STBY, over both legs) of its 60 s hold.
 # Not allowed: OracleBackupFailed (not pending in that window) and OracleFastStartFailoverNotSynchronized (pending at most 45 s of 120 s).
-ALLOW=("OracleInstanceRestarted:$STANDBY_SID" "OracleProtectionDegraded:$STANDBY_SID" "OracleProtectionDegraded:$PRIMARY_SID" "OracleBackupStale:$STANDBY_SID")
+ALLOW=("OracleInstanceRestarted:$STANDBY_SID" "OracleProtectionDegraded:$STANDBY_SID" "OracleProtectionDegraded:$PRIMARY_SID")
 DETECT_TIMEOUT=360
 DETECT_DEADLINE=420
 HOLD_AFTER_DETECT=240

@@ -218,23 +218,52 @@ groups:
           description: "More than one database of one cluster is PRIMARY and open at the same time for a minute: split brain. Check which database the broker considers primary and stop the other."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclemultipleprimaries
 
-      # A cluster with at least one database reporting its heartbeat in the last
-      # minute and none reporting role PRIMARY and open (oracledb.database.open 1,
-      # same gate as OracleMultiplePrimaries) in that minute, for 1m: a failover
-      # that has not completed, or a primary lost with the standby still waiting,
-      # or an old primary that is only mounted.
-      # Gated on the heartbeat so that a whole cluster that sends nothing is
-      # OracleTargetAbsent, not this. The 1m hold covers the seconds between
-      # the two roles of a switchover.
-      # Quiet while any database is primary, and when nothing reports.
+      # A cluster that is expected to run databases and none of them reports
+      # role PRIMARY and open (oracledb.database.open 1, same gate as
+      # OracleMultiplePrimaries) in the last minute, for 1m: a failover that
+      # has not completed, a primary lost with the standby still waiting, an
+      # old primary that is only mounted, or both databases down.
+      # The cluster counts as expected while a database of it is listed in
+      # obenhub.expected_target (the inventory, as OracleTargetAbsent reads it)
+      # and the Collector that collects it is alive (otelcol_process_uptime in
+      # the last minute, joined on obenhub.collector as OracleTargetAbsent
+      # does). So it does not depend on any heartbeat: with both databases down
+      # the heartbeats are gone, and the first version of this rule, gated on
+      # a heartbeat of the cluster, resolved 77 to 88 s after the standby went
+      # down too while nothing was up (pair-down, trials of 2026-12-17). A
+      # Collector that sends nothing is the Collector pack's alert, and the
+      # rule is quiet then (its uptime series is gone, the cluster is no
+      # longer "expected and observed"). The second branch of the gate keeps
+      # the heartbeat gate for a deployment without the inventory (the
+      # expected_target record is how the Oracle guide and the lab declare
+      # targets, but OracleTargetAbsent is then silent too): a cluster with a
+      # heartbeat in the last minute is still covered. The 1m hold covers the
+      # seconds between the two roles of a switchover.
+      # It also fires when the Collector is alive but cannot read any database
+      # of the cluster (monitoring connections lost, network cut): the
+      # heartbeats are gone like those of a down database, and OracleTargetAbsent
+      # fires beside it for every member, which is how the two cases are told
+      # from a real outage of the primary (they cannot be told apart by the
+      # series).
+      # Quiet while any database is primary and open, and when the Collector
+      # of the cluster reports nothing.
       # Scenario: fsfo-failover (alert stayed quiet through a failover and its
       # switchback in every trial, also while the old primary was only
       # mounted); planned-switchover (quiet, about 9 s without an open
-      # primary); pair-down fires it while only the standby is up and sees it
-      # resolve when the standby goes down too (trials of 2026-12-17, no suite yet).
+      # primary); pair-down fires it while only the standby is up and keeps
+      # it firing while both are down (the heartbeat-gated version resolved
+      # then; the trial of this rule is recorded in lab/oracle/README.md).
       - alert: OracleNoPrimary
         expr: |
-          max by (obenhub.cluster.name) (present_over_time(oracledb.collection.heartbeat[1m]))
+          (
+            max by (obenhub.cluster.name) (
+              obenhub.expected_target{service.name="oracledb"}
+                and on(obenhub.collector)
+              label_replace(present_over_time(otelcol_process_uptime[1m]), "obenhub.collector", "$1", "service.instance.id", "(.+)")
+            )
+              or
+            max by (obenhub.cluster.name) (present_over_time(oracledb.collection.heartbeat[1m]))
+          )
             unless on(obenhub.cluster.name)
           max by (obenhub.cluster.name) (
             (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[1m])) == 1)
@@ -246,7 +275,7 @@ groups:
           severity: critical
         annotations:
           summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} reports no primary database'
-          description: "At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases."
+          description: "No database of the cluster is PRIMARY and open for a minute, while the cluster is expected (inventory and live Collector) or reports a heartbeat: a failover not completed, a primary lost, both databases down, or a live Collector that cannot read any database (monitoring connections lost, network cut). First check whether a primary really is down: OracleTargetAbsent for every member means unobservable or down. Then check the broker status and the state of both databases."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
 
       # The primary's protection level is below its protection mode (for

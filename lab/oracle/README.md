@@ -324,15 +324,23 @@ Monitoring: the [oracledb-backup pack](../../packs/oracledb-backup) reads
 (`oracledb.backup.age`, `oracledb.backup.failed`, per kind `database` or
 `archivelog`) and the recovery area of both databases
 (`oracledb.recovery_area.*`, readable on the mounted standby through `SYSDG`).
-`OracleBackupStale` fires above 26 h (database) or 5 h (archived logs), the
-limits recorded as `obenhub.backup_age.limit` in
-[mon/vmalert/inventory.yml](mon/vmalert/inventory.yml); `OracleBackupFailed`
-when the last finished job of a kind failed; `OracleBackupMissing` when a
-database is primary (Data Guard pack) and has no database backup series for
-30 minutes; `OracleRecoveryAreaFull` when used minus reclaimable space is above
-85% of the limit for 10 minutes. `OracleBackupMissing` fires on a fresh primary
-until its first database backup, and on a newly promoted primary until it has
-run its own, by design. All four rules have unit tests. The scenario
+`OracleBackupStale` fires, per cluster and kind, when the newest backup that any
+database of the pair has reported (its last reading plus the time since) is
+above 26 h (database) or 5 h (archived logs) and the pair has had an open
+primary in the last 15 minutes, so a switchover does not make it fire for the
+new primary (the new primary's controlfile does not know the old primary's
+backups), and a backup series that vanishes on a live primary fires it once
+the extrapolated age passes the limit; after the 28 h window the reading is
+forgotten. The limits are recorded as `obenhub.backup_age.limit` in
+[mon/vmalert/inventory.yml](mon/vmalert/inventory.yml). `OracleBackupFailed`
+fires when the last finished job of a kind failed. `OracleBackupMissing` is per
+cluster: it fires, after 30 minutes, when the pair has an open primary and no
+database of it has reported a database backup series in the last 28 h (a fresh
+cluster until its first backup, or the database kind after a vanished series
+has been forgotten; the archived log kind has no such rule). A newly promoted
+primary counts the old one's backups. `OracleRecoveryAreaFull`
+fires when used minus reclaimable space is above 85% of the limit for 10
+minutes. All four rules have unit tests. The scenario
 `backup-failed` (below) delivered `OracleBackupFailed` in the suite;
 `backup-stale` delivered `OracleBackupStale` in a single run on 2026-11-15
 (`seconds_to_detect` 17221.6); `archiver-stuck` makes the condition of
@@ -558,7 +566,7 @@ owner-provided and not in this repository).
 
 `redo-gap` hides one archived log the standby has not received: with the redo transport off (broker `TRANSPORT-OFF`), it switches logs until the sequence is archived and no longer online, renames that archived log in the same recovery area directory (`mv -n` as oracle, never deleted, never an online log, refused when the standby already has it), and turns the transport on. Data Guard cannot fetch it, so `V$ARCHIVE_GAP` on the standby names it and destination 2 reports `UNRESOLVABLE GAP`. `OracleRedoGap` for both databases, `OracleProtectionDegraded` and `OracleFastStartFailoverNotSynchronized` for `CDB19` are expected. The revert renames the log back (checking inode and size), catalogs it if the record was lost, turns the transport on and waits for the gap to close. A transient timer on `ora-au-lab` (`obenhub-redo-gap-net`, 25 minutes) renames it back and turns the transport on if the scenario's shell cannot. Two trials of 2026-12-17 from a worktree (no suite yet): the gap appeared 7 s after the transport came back, the primary's alert log had ORA-00308 and ORA-27037 for the hidden file and the standby's `FAL: Failed to request gap sequence`; the gap closed 5 s after the log was back without any further step (the alert logs show no other copy being fetched); the alerts came 149 to 192 s after the start and resolved 67 to 83 s after the revert. The scenario refuses to start while a managed backup is due within 35 minutes or an RMAN process runs: `rman-backup.sh arch` backs up every log not backed up yet and then runs `crosscheck archivelog all` and `delete noprompt expired archivelog all` ([files/rman-backup.sh](files/rman-backup.sh)), which would fail on the renamed log or drop its record (Oracle behaviour, not run in the lab).
 
-`pair-down` stops the observer, shuts `CDB19` down (`SHUTDOWN IMMEDIATE`), and after the alerts of that stage shuts `CDB19_STBY` down too. `OracleNoPrimary` (stage 1, the standby still reports) and `OracleTargetAbsent` for both databases are expected. The revert ends an instance stuck in the shutdown with `SHUTDOWN ABORT`, mounts both, opens `CDB19`, and starts the observer only once the states show `CDB19` open as primary and `CDB19_STBY` mounted as standby (otherwise the run fails with the observer stopped and the safety net armed; `restore-roles.sh` run by hand or by the net starts it once the roles are back), and puts the pluggable databases back in their open modes. First of two trials of 2026-12-17 from a worktree (no suite yet): `CDB19` was down in 36 s and `CDB19_STBY` in 23 s; `OracleNoPrimary` fired 125 s after the primary was down and `OracleTargetAbsent` 185 s and 197 s after each database; all resolved 115 s after the revert started. Rule finding, rule unchanged: `OracleNoPrimary` resolved 77 s (88 s in the second trial) after the standby went down too (it is gated on a heartbeat of the cluster), so its resolved notification came while nothing was up; only `OracleTargetAbsent` kept firing.
+`pair-down` stops the observer, shuts `CDB19` down (`SHUTDOWN IMMEDIATE`), and after the alerts of that stage shuts `CDB19_STBY` down too. `OracleNoPrimary` (stage 1, the standby still reports) and `OracleTargetAbsent` for both databases are expected. The revert ends an instance stuck in the shutdown with `SHUTDOWN ABORT`, mounts both, opens `CDB19`, and starts the observer only once the states show `CDB19` open as primary and `CDB19_STBY` mounted as standby (otherwise the run fails with the observer stopped and the safety net armed; `restore-roles.sh` run by hand or by the net starts it once the roles are back), and puts the pluggable databases back in their open modes. First of two trials of 2026-12-17 from a worktree (no suite yet): `CDB19` was down in 36 s and `CDB19_STBY` in 23 s; `OracleNoPrimary` fired 125 s after the primary was down and `OracleTargetAbsent` 185 s and 197 s after each database; all resolved 115 s after the revert started. Rule finding, fixed: `OracleNoPrimary` resolved 77 s (88 s in the second trial) after the standby went down too, because it was gated on a heartbeat of the cluster; it is now gated on the inventory (`obenhub.expected_target` with a live Collector, `OracleTargetAbsent`'s set) and on a heartbeat only for a deployment without the inventory, and the scenario fails when a resolved notification of `OracleNoPrimary` arrives in the 240 s after the standby was down. Trial of 2026-12-18 from a worktree with the new rule (no suite yet): `CDB19` down in 29 s and `CDB19_STBY` in 26 s, `OracleNoPrimary` fired 126 s after the primary was down, `OracleTargetAbsent` 186 s and 193 s after each database, and `OracleNoPrimary` was still firing 438 s after the standby was down (240 s of them watched), until the revert; all resolved 84 s after the revert started.
 
 Only the `CDB19` configuration is touched, never `CDB19B` or `CDB26`, with one exception: `listener-stopped` stops the listener of `ora-au-lab`, which all three databases share, so their new connections fail during the outage (about 3 minutes). That includes the fast-start failover pair `CDB19B` (its own configuration and observer, Shutdown Primary TRUE): the scenario refuses to start unless `CDB19B` is SYNCHRONIZED with a SUCCESS configuration, guards it like `CDB19` (a role change, or two failed reads in a row, restarts the listener at once and fails the run) and records its states in `extra`. The listener is restarted with the `TNS_ADMIN` of the running one; without it a started listener reads no `listener.ora` and lacks the static `*_DGMGRL` services (found in the first trial, 2026-11-14T17:50Z, recorded as a failed run). Both trials read `TNS_ADMIN` from a listener the scenario or a manual repair had started, not from one started by `oracle-db.service` (`start_all.sh` exports it, so it is expected to work).
 
