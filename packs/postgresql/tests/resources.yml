@@ -1017,4 +1017,4 @@ tests:
             exp_annotations:
               summary: 'The xmin horizon on pg-primary is 20M transactions old with no client snapshot over its limit: check replication slots, standby feedback and prepared transactions (assumed threshold)'
               description: "The xmin horizon is older than the limit (50 million transactions unless the lab sets obenhub.postgresql.xmin_horizon_age.limit) for 5 minutes with no client snapshot over its limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) to explain it, so something else pins old row versions. Check pg_replication_slots (xmin, catalog_xmin), pg_stat_replication (backend_xmin) and pg_prepared_xacts."
-              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresxminhorizonheld
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresxminhorizonheld

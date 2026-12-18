@@ -117,6 +117,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `etcd-leader-changes` | `etcdctl move-leader` four times, 15 s apart |
 | `patroni-down` | nftables drops the Collector's scrape of Patroni `:8008` on one replica |
 | `filesystem-filling` | `fallocate` on one replica until 7 % of `/` is available (`HostFilesystemSpaceLow`) |
+| `filesystem-full` | a root-owned file on the leader takes all of `/` that is available to other users, and what becomes available again, until Patroni hands over (at most 15 minutes), with the client writer running (`HostFilesystemSpaceLow`, `EtcdMemberAbsent`, `PatroniPrimaryNotRunning` while the leader keeps its key, `PatroniFailoverHappened`; see below) |
 | `memory-pressure` | a resident memory hog (`obenhub-memhog`, OOM score 1000) on one replica until MemAvailable is about 6 % of MemTotal (`HostMemoryAvailableLow`) |
 | `disk-saturated` | 64 parallel `dd bs=1M oflag=direct` loops (`obenhub-disksat`, one 256 MiB file in `/var/tmp`) on one replica keep about 62 requests in flight on its disk (measured on pgha-2, 2026-11-28; inject waits for at least 20) (`HostDiskIOSaturation`, which needs 30 minutes above 10) |
 | `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |
@@ -135,12 +136,12 @@ The nftables scenarios add one table, `inet obenhub_fault`, on the victim
 and delete it on revert; a left-over table fails the next run's precondition.
 Patroni is stopped by no scenario except `leader-killed`, which freezes it on
 purpose: its hardware watchdog (mode `required`) resets the VM.
-`leader-killed`, `switchover` and `network-partition` also write from this box as role `app` (they need `psql` here
+`leader-killed`, `switchover`, `network-partition` and `filesystem-full` also write from this box as role `app` (they need `psql` here
 and `APP_PASSWORD` in `lab/pgha/.env`). Client load is `obenhub-load.service` on every node (`files/load.sh`): the
 same pgbench pattern as stage 3, as role `app` over TLS to the node IP
 (`sslmode=require`, no CA verification), and only while the node is the primary.
 
-`switchover`, `network-partition` and `leader-killed` run the same client
+`switchover`, `network-partition`, `leader-killed` and `filesystem-full` run the same client
 writer from this box (`writer` in `scenarios/lib.sh`: one insert at a time as
 role `app` through a multi-host connection that follows the primary), which
 logs every acknowledged id and every attempt. Each records under
@@ -150,11 +151,13 @@ fault whose id is in the table on the new leader (read after the cluster is
 healthy again; recorded, never a failure); the outage measured two ways,
 `outage_seconds_gap` (longest gap between acknowledged writes) and
 `outage_seconds_errors` (first failed attempt to the first later success), with
-`outage_episodes`; and `promoted_at`, `accepting_connections_at` (the new
+`outage_episodes` and `outage_seconds_errors_longest_episode` (the same measure
+for each run of failed attempts, the longest one; equal to
+`outage_seconds_errors` with one episode); and `promoted_at`, `accepting_connections_at` (the new
 leader's PostgreSQL log in VictoriaLogs) and `first_client_commit_at`, null when
 no node was promoted (`leader-killed` outcome A); the last one also when no
-outage was seen (longest gap within one sampling interval). The run fails when the two
-outage figures differ by more than `sampling_interval_seconds` (the writer's
+outage was seen (longest gap within one sampling interval). The run fails when the longest
+gap and the longest episode differ by more than `sampling_interval_seconds` (the writer's
 constant, `WRITER_SAMPLING_INTERVAL` in `scenarios/lib.sh`, recorded next to
 the measured spacing of acknowledged writes before the fault: median 0.21 to
 0.25 s, p95 0.29 to 0.32 s, longest 0.71 s in the three trials of 2026-12-17), and fails
@@ -233,6 +236,45 @@ suite `pgha-20261118T225346Z-e47dc14`, is outcome B: `pgha-1` took over from
 the frozen `pgha-3`, which rejoined with `pg_rewind` (8.7 s, 389 of 389 rows
 kept). Which outcome a run gets is a race, so the scenario does not assert a
 leadership change.
+
+### Full filesystem
+
+`filesystem-full` takes every block of the leader's `/` that is not reserved
+for root. `/` holds PostgreSQL's data, WAL and server log and etcd's database.
+Five trials on 2026-12-17 (not suite rows):
+
+- Statements that extend a table fail at once (`could not extend file`,
+  SQLSTATE 53100); inserts that still find room in a page are acknowledged.
+  PostgreSQL crashes within about a minute of the fault; why is not in the
+  log, which is on the same filesystem, so lines of the fault can be missing.
+- Three times the crash recovery failed as well, the restart could not write
+  `postmaster.pid`, and Patroni removed the leader key: another leader 35 to
+  68 s after the fault, client writes stopped for 4.5 to 11.7 s.
+- Twice the leader kept its key with PostgreSQL down. In the first trial the
+  recovery succeeded and client writes failed and worked in turns, then the
+  checkpointer stopped the server with `PANIC: could not write to file
+  "pg_logical/replorigin_checkpoint.tmp"` in every recovery; that trial freed
+  the space after 183 s without writes. In the second, Patroni listed the
+  leader as `starting` for 306 s and then gave the key up
+  (`primary_start_timeout`, 300 s by default): another leader 396 s after the
+  fault, client writes stopped for 344 s. `PatroniNoWritablePrimary` does not
+  fire then, Patroni's `patroni_primary` stays 1 while
+  `patroni_postgres_running` is 0; `PatroniPrimaryNotRunning` fired 149 s
+  after the fault.
+- etcd on the node exits when its database needs a block and is restarted by
+  systemd until the space is back (`EtcdMemberAbsent`); the other two members
+  keep the quorum. The node's Collector kept running and its host metrics had no
+  gap.
+- No acknowledged row was missing and no two nodes were writable. After the file
+  was gone the cluster was healthy in 11 to 26 s without any action; the old
+  leader rejoined as a replica.
+
+The scenario waits until Patroni has handed over, at most 15 minutes, and
+expects `PatroniFailoverHappened` only then. It expects `PatroniPrimaryNotRunning`
+when `patronictl list` showed the victim as leader with PostgreSQL not running
+for 120 s in a row, and only allows it otherwise. With several error episodes
+the accounting compares the longest gap with the longest episode
+(`outage_seconds_errors_longest_episode`).
 
 ### Synchronous standby cut
 

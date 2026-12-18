@@ -1,7 +1,7 @@
 # One test group per Patroni rule: PatroniNoWritablePrimary,
 # PatroniFailoverHappened, PatroniReplicaNotEligible, PatroniClusterPaused,
-# PatroniPendingRestart, PatroniMultiplePrimaries. Series shapes follow what
-# Patroni 4.1.5 reports:
+# PatroniPendingRestart, PatroniMultiplePrimaries, PatroniPrimaryNotRunning.
+# Series shapes follow what Patroni 4.1.5 reports:
 # timeline and xlog_location are 0 on a replica, received/replayed are 0 on
 # the leader.
 # The inventory is per lab; these tests use the stage 3 one (pg-1..3, etcd-1..3).
@@ -68,6 +68,121 @@ tests:
       - eval_time: 8m
         groupname: patroni
         alertname: PatroniNoWritablePrimary
+        exp_alerts: []
+
+  # --- primary not running ---------------------------------------------------
+  - name: a crash-looping primary that keeps the leader key fires after 60 s (filesystem-full, 2026-12-17)
+    interval: 15s
+    # pg-1's pair (primary 1, running 0) as in the pgha data of full-1:
+    # 4 samples (2m15 to 3m), PostgreSQL back, then 12 samples (7m15 to 10m).
+    # The first one stays below the hold; the second fires at 8m15.
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x3 1x15 0x11 1x20'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 3m   # pair for 45 s, below the hold
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+      - eval_time: 8m   # second pair for 45 s
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+      - eval_time: 8m15s
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: pg-1 holds the primary role while its PostgreSQL is not running
+              description: "A member reports patroni_primary 1 and patroni_postgres_running 0 for a minute: it holds the leader key while its PostgreSQL is not running (crashed, restarting or recovering), so writes fail and no other member takes over until Patroni gives up the key. Check patronictl list, the PostgreSQL log on the member and its disk space."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroniprimarynotrunning
+      - eval_time: 9m   # the case PatroniNoWritablePrimary does not see: one member still says primary
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts: []
+      - eval_time: 10m30s   # running again since 10m15
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+
+  - name: a failover does not fire (the pair for one sample, as in full-2)
+    interval: 15s
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x30'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x7 0x31'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '0x12 1x26'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '1x38'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '0x38'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '1x38'
+    alert_rule_test:
+      - eval_time: 2m30s
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+
+  - name: a switchover and a leader restart shorter than the hold do not fire
+    interval: 15s
+    # pg-1 restarts PostgreSQL (running 0 for three samples) at 1m, then hands over
+    # to pg-2 at 4m (role changes between two scrapes, running stays 1).
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x15 0x24'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x3 0x2 1x33'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '0x15 1x24'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '1x39'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+
+  - name: a member whose Collector died during the pair does not fire
+    interval: 15s
+    # pg-1 reports the pair at 2m15, 2m30 and 2m45, then no sample at all.
+    # The 30 s window ends it before the hold; with a 60 s window, or with
+    # neither side in last_over_time (the backend's lookback), the stale pair
+    # lasts long enough to fire (checked in scratch copies, 2026-12-17).
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x11 _x30'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x2 _x30'
+    alert_rule_test:
+      - eval_time: 3m30s   # a 60 s window keeps the pair to 3m45 and fires here
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: patroni
+        alertname: PatroniPrimaryNotRunning
         exp_alerts: []
 
   # --- multiple primaries ----------------------------------------------------

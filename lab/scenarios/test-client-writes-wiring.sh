@@ -28,13 +28,13 @@ bad() { echo "FAIL $1"; PART_FAIL=1; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', want '$3'"; fi; }
 
 # a healthy writer, 20 failed attempts, then healthy again; the fault is at 1030
-logs() { # DIR KIND: clean, flap (two outages of different length) or dead (no attempt after 1031)
+logs() { # DIR KIND: clean, stall (then one attempt hangs 15 s and succeeds: a gap no error explains) or dead (no attempt after 1031)
   awk -v kind="$2" -v d="$1" 'BEGIN {
     t = 1000; id = 0
     while (t < 1070) {
-      bad = (t >= 1030 && t < 1038) || (kind == "flap" && t >= 1045 && t < 1060)
+      bad = (t >= 1030 && t < 1038)
       if (kind == "dead") { bad = 0; if (t > 1031) break }
-      id++; e = t + 0.05
+      id++; e = (kind == "stall" && t >= 1045 && t < 1060) ? 1060 : t + 0.05
       printf "%.3f %.3f %d %s\n", t, e, id, bad ? "err" : "ok" >(d "/attempts")
       if (!bad) printf "%.3f %d\n", e, id >(d "/acked")
       t = e + (bad ? 0.35 : 0.2)
@@ -64,7 +64,7 @@ RUN
   run clean 1070.5 n2 found
   is "core: an outage both methods agree on adds no failure" "$(n)" 0
   is "core: the promotion times and the first client commit are recorded" "$(cw '[.methods_agree, .promoted_at != null, .accepting_connections_at != null, .first_client_commit_at != null, has("first_client_commit_time")]')" "[true,true,true,true,false]"
-  run flap 1070.5 n2 found
+  run stall 1070.5 n2 found
   is "core: methods_agree false adds one failure" "$(n) $(cw .methods_agree)" "1 false"
   if grep -q '^F=client write accounting: outage by longest gap' <<<"$out"; then ok "core: it names the two outage figures"; else bad "core: disagreement reason: $out"; fi
   run empty 1070.5 n2 found

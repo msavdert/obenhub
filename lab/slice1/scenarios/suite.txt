@@ -3,6 +3,7 @@ collector-stopped
 repl-cut
 replay-paused
 snapshot-held
+xmin-horizon-held
 connections-exhausted
 connections-ramp
 permission-revoked

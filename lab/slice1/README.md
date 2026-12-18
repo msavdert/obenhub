@@ -83,6 +83,14 @@ server log). Notable details:
   118.0 s, lead +82.7 s and +74.1 s: the warning comes before the first
   refusal when the last 15 % of the limit fills in more than about two
   minutes.
+- `xmin-horizon-held` holds the primary's xmin horizon from the standby: it
+  switches `hot_standby_feedback` on there for the run, keeps a repeatable-read
+  transaction open in a long query, and consumes a little over 10 million transaction
+  ids on the primary (a loop of commits that write no table, in batches that
+  wait for the archiver, the replay and the logical slot).
+  `PostgresXminHorizonHeld` fires for the primary, which has no old snapshot
+  of its own, and `PostgresSnapshotHeldTooLong` for the standby, where the
+  session is.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL

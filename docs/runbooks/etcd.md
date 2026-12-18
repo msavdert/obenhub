@@ -21,6 +21,7 @@ Look first: Which member answers, with `etcdctl endpoint status` (see the top of
 Seen in the lab:
 
 - pgha: `etcd-member-down`, `quorum-lost` (suite `pgha-20261118T225346Z-e47dc14`)
+- pgha: `filesystem-full`, etcd's data directory is on the full filesystem (trial 2026-12-17, no suite yet)
 - stage3: `etcd-member-down`, `quorum-lost` (suite `stage3-20261118T214721Z-e47dc14`)
 
 ## EtcdInsufficientMembers

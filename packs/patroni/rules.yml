@@ -62,6 +62,35 @@ groups:
           description: "No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroninowritableprimary
 
+      # A member reports itself as the primary while its PostgreSQL is not
+      # running: Patroni keeps the leader key and the primary role while it
+      # restarts or recovers a crashed PostgreSQL, so writes fail although
+      # PatroniNoWritablePrimary stays quiet (the sum of patroni_primary is 1).
+      # Patroni 4.1.5 patroni/api.py: patroni_postgres_running is 1 only in
+      # state "running"; when its status query fails, patroni_primary comes
+      # from Patroni's own role, which stays primary until it demotes or gives
+      # up the key (primary_start_timeout, 300 s by default, when recovery
+      # takes too long). Seen in the filesystem-full trial of 2026-12-17: 1 and
+      # 0 for 4 samples, then for 12 samples (180 s) while PostgreSQL PANICked
+      # in a loop. Normal switchovers and failovers show the pair for one
+      # sample at most (all pgha data from 2026-12-07 and stage3 data from
+      # 2026-12-08 to 2026-12-17, read 2026-12-17), so "for" is 1 m (four
+      # evaluations), lab value. Fresh samples only, as in
+      # PatroniMultiplePrimaries: a member whose Collector died drops out after
+      # 30 s instead of keeping its last pair for the backend's lookback.
+      - alert: PatroniPrimaryNotRunning
+        expr: |
+          (last_over_time(patroni_primary[30s]) == 1)
+            and on(obenhub.cluster.name, service.instance.id)
+          (last_over_time(patroni_postgres_running[30s]) == 0)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ (index $labels "service.instance.id") }} holds the primary role while its PostgreSQL is not running'
+          description: "A member reports patroni_primary 1 and patroni_postgres_running 0 for a minute: it holds the leader key while its PostgreSQL is not running (crashed, restarting or recovering), so writes fail and no other member takes over until Patroni gives up the key. Check patronictl list, the PostgreSQL log on the member and its disk space."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroniprimarynotrunning
+
       # Two or more members of one cluster report patroni_primary == 1 at the
       # same time: two writable primaries, split brain. Only fresh samples
       # count: last_over_time over 30 s (two 15 s scrapes, so one missed scrape

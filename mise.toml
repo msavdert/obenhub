@@ -138,6 +138,10 @@ run = [
 description = "test the scenario harness (running images, suite-wide unexpected-alert window, control sink probe, resolution from detection) against a stub VictoriaLogs and Alertmanager; no docker, no lab"
 run = "lab/scenarios/test-harness.sh"
 
+[tasks."lab:fault-reverts-test"]
+description = "what filesystem-full (pgha) and xmin-horizon-held (slice1) write on a node and their reverts, with stubs and mutated copies; no docker, no lab"
+run = "lab/scenarios/test-fault-reverts.sh"
+
 [tasks."lab:k8s:tools-test"]
 description = "test lab/k8s/scripts/check-tools.sh and the manifest check of up.sh with fake binaries on a temporary PATH; no docker, no cluster, no network"
 run = "scripts/test-k8s-check-tools.sh"
@@ -322,6 +326,7 @@ depends = [
   "lab:guard-test",
   "lab:harness-test",
   "lab:write-accounting-test",
+  "lab:fault-reverts-test",
   "lab:k8s:tools-test",
   "target:homelab:windows-test",
   "lab:evidence-test",
