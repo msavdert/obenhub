@@ -8,7 +8,9 @@
 # (26 h database, 5 h archived logs).
 rule_files:
   - ../rules.yml
-evaluation_interval: 15s
+# Evaluated every minute, not every 15 s as the pack: the cases span up to 30 h,
+# and every hold and eval_time here is a whole number of minutes.
+evaluation_interval: 1m
 
 tests:
   - name: after a switchover the new primary's large age does not fire while the old primary's backup is within the limit
