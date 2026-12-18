@@ -465,10 +465,13 @@ done when a targeted suite on `main` records it.
       in the revert of `fsfo-failover`
 - [ ] Oracle: `OracleRedoGap`, and both databases of the pair down
       (`OracleNoPrimary`, `OracleTargetAbsent`), waited for by scenarios
-- [ ] Install trial by an agent: an empty VM, a database obenhub did not
+- [x] Install trial by an agent: an empty VM, a database obenhub did not
       build and only the public guide, every command run, no help. The two
       earlier reviews (2026-12-02) read the VM guide and ran nothing. What
-      stops it is fixed and merged
+      stops it is fixed and merged. Run 2026-12-18 on a Debian 13 VM with
+      Debian's PostgreSQL 17, backend and host Collector on one host: the
+      checks of the index's step 4 passed in 8 minutes, nothing blocked,
+      three unclear or missing sentences fixed in this item's PR
 
 Left at unit tests: more than one primary, transaction ID wraparound, slow
 etcd disks, shared pool and PGA exhaustion. No RAC or ASM in the lab.

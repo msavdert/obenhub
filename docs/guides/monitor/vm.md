@@ -2,8 +2,10 @@
 
 The Collector runs on the database host, next to the server, as the upstream
 `otelcol-contrib` package under systemd, and sends to the backend of
-[the guide's index](index.md). Do steps 1 and 2 there first (backend and
-monitoring role), and read "What changes on the database". This page is
+[the guide's index](index.md). Do step 1 there first (the backend), and read
+step 2 (the monitoring role) and "What changes on the database": on this page
+the role is made later, on the database host, as "What the host needs" says,
+because the script is in the copy that step 1 below makes. This page is
 written from
 [`deploy/test/vm-test.sh`](https://github.com/msavdert/obenhub/blob/main/deploy/test/vm-test.sh),
 which runs these steps on a second machine; where the test differs from what you
