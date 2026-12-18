@@ -27,6 +27,46 @@ Look first: Broker view, with `dgmgrl show configuration` (see the top of this p
 Seen in the lab:
 
 - oracle: `fsfo-failover` (suite `oracle-20261119T153131Z-4ac9423`)
+- oracle: `planned-switchover` (trial of 2026-12-17, no suite yet)
+
+## OracleTargetAbsent
+
+An expected database has sent no heartbeat (`SELECT 1` through the SYSDG connection, every 15 s) for 2 minutes while its Collector is alive: the instance is down, or the Collector's account cannot connect. One alert per database, so both firing means that nothing of the pair answers. Reference: [OracleTargetAbsent](../reference/oracledb-dg-pack-alerts.md#oracletargetabsent).
+
+Look first: On the host of the database, as the oracle user: is the instance running, and since when not?
+
+```bash
+pgrep -af "ora_pmon_$ORACLE_SID"
+tail -n 100 "$ORACLE_BASE/diag/rdbms/<db_unique_name>/$ORACLE_SID/trace/alert_$ORACLE_SID.log"
+```
+
+Then, with the instance up, the role and open mode (`SELECT database_role, open_mode FROM v$database`), and with the instance up and no heartbeat the Collector's log for the ORA code of the failed login.
+
+Order when both databases are down: mount both, open the primary, and only then start the observer, so that nothing can fail over in between; `lab/oracle/scripts/restore-roles.sh` does it for the lab pair (it mounts the primary first). Do not open the standby read write to get a database back before you know why the primary is down.
+
+Seen in the lab:
+
+- oracle: `pair-down` (trial of 2026-12-17, no suite yet)
+
+## OracleNoPrimary
+
+At least one database of the cluster sends its heartbeat, none is PRIMARY and open: the primary is lost and nothing has failed over, a failover has not completed, or the old primary is only mounted. Reference: [OracleNoPrimary](../reference/oracledb-dg-pack-alerts.md#oraclenoprimary).
+
+It resolves when a primary is open again, and also when the last database of the cluster stops reporting: then only `OracleTargetAbsent` fires, once per database. A resolved notification is therefore no proof that there is a primary.
+
+Look first: On each database of the pair.
+
+```sql
+SELECT db_unique_name, database_role, open_mode FROM v$database;
+```
+
+Look first: Broker view, with `dgmgrl show configuration` and `show fast_start failover` (see the top of this page): is an observer running, and is fast-start failover enabled and synchronized? The broker does not fail over for a primary that was shut down cleanly (Oracle documentation of fast-start failover, unverified here: `pair-down` stops the observer first).
+
+Do not: start a manual failover before the primary's host was looked at; a primary that was only shut down is back with `STARTUP` and loses nothing.
+
+Seen in the lab:
+
+- oracle: `pair-down` (trial of 2026-12-17, no suite yet)
 
 ## OracleProtectionDegraded
 
@@ -45,6 +85,7 @@ Look first: Broker view, with `dgmgrl show configuration` (see the top of this p
 Seen in the lab:
 
 - oracle: `transport-cut` (suite `oracle-20261119T153131Z-4ac9423`)
+- oracle: `redo-gap` (trial of 2026-12-17, no suite yet)
 
 ## OracleFastStartFailoverObserverMissing
 
@@ -63,6 +104,24 @@ Look first: Broker view, with `dgmgrl show configuration` (see the top of this p
 Seen in the lab:
 
 - oracle: `observer-stopped` (suite `oracle-20261119T153131Z-4ac9423`)
+
+## OracleFastStartFailoverNotSynchronized
+
+Fast-start failover is enabled, but the primary reports its status as not `SYNCHRONIZED` for 2 minutes, so the broker will not fail over automatically: it could lose data. Reference: [OracleFastStartFailoverNotSynchronized](../reference/oracledb-dg-pack-alerts.md#oraclefaststartfailovernotsynchronized).
+
+Look first: On the primary.
+
+```sql
+SELECT fs_failover_status, fs_failover_current_target, protection_level FROM v$database;
+```
+
+The fast-start failover query of `packs/oracledb-dg/queries.yaml`. Look at what fires with it: in the lab it came with `OracleRedoGap` and `OracleProtectionDegraded` (`redo-gap`) and while the old primary was being reinstated after a failover (`fsfo-failover`, see the rule's comment).
+
+Look first: Broker view, with `dgmgrl show configuration` and `show fast_start failover` (see the top of this page).
+
+Seen in the lab:
+
+- oracle: `redo-gap` (trial of 2026-12-17, no suite yet): the `oracledb.fast_start_failover.status` attribute read `UNSYNCHRONIZED` while the standby waited for the hidden archived log.
 
 ## OracleStandbyApplyStopped
 
@@ -114,6 +173,26 @@ The lag and archive-destination queries of `packs/oracledb-dg/queries.yaml`.
 Seen in the lab:
 
 - oracle: `transport-cut` (suite `oracle-20261119T153131Z-4ac9423`)
+
+## OracleRedoGap
+
+Redo is missing on a standby: `V$ARCHIVE_GAP` there names archived logs it lacks, or a destination of the primary reports a gap (`V$ARCHIVE_DEST_STATUS.GAP_STATUS`), for a minute. Data Guard fetches missing logs by itself, so a gap that stays means the primary cannot send one: the archived log was moved, deleted or is unreadable. Apply stops at the first missing sequence. Reference: [OracleRedoGap](../reference/oracledb-dg-pack-alerts.md#oracleredogap).
+
+Look first: The missing sequences on the standby, then what the primary has for them.
+
+```sql
+SELECT thread#, low_sequence#, high_sequence# FROM v$archive_gap;                              -- standby
+SELECT sequence#, name, status, deleted, backup_count FROM v$archived_log WHERE dest_id = 1;   -- primary
+SELECT dest_id, status, gap_status, error FROM v$archive_dest_status WHERE dest_id = 2;        -- primary
+```
+
+The gap and destination queries of `packs/oracledb-dg/queries.yaml`. Is the file there (`ls -l` on the name)? Moved: move it back under the recorded name. Deleted but backed up: RMAN `RESTORE ARCHIVELOG SEQUENCE n` on the primary (unverified for this alert; `restore-roles.sh` does the same for a reinstate). Lost: the standby has to be rolled forward from the primary (`RECOVER STANDBY DATABASE FROM SERVICE`) or rebuilt (unverified, not run in the lab).
+
+Do not: run `CROSSCHECK` with `DELETE EXPIRED` on the primary while a log is missing; it would drop the record of the file you are looking for (RMAN behaviour, not run in the lab). The lab's managed backup runs both after every job (`lab/oracle/files/rman-backup.sh`).
+
+Seen in the lab:
+
+- oracle: `redo-gap` (trial of 2026-12-17, no suite yet)
 
 ## OracleRedoDestinationInvalid
 
@@ -187,6 +266,7 @@ On a host that changes to or from daylight saving time, an instance started in t
 Seen in the lab:
 
 - oracle: `standby-restart` (suite `oracle-20261203T144630Z-60aabc1`)
+- oracle: `planned-switchover` (trial of 2026-12-17, no suite yet)
 
 ## OraclePrimaryNotOpenReadWrite
 
@@ -246,6 +326,7 @@ Do not: drop the object to clear the alert before the cause (storage) is known, 
 Seen in the lab:
 
 - oracle: `primary-corrupt-block` (run started `2026-12-04T02:40:18.812Z`, no suite): `RMAN VALIDATE DATAFILE` exits 5 and prints `validate found one or more corrupt blocks`, `V$DATABASE_BLOCK_CORRUPTION` holds 1 block, the alert fires 188 s after the write and resolves 85 s after the revert; the same VALIDATE opens 2 data failures (`V$IR_FAILURE`) and no ADR incident.
+- oracle: `primary-corrupt-block` (trial of 2026-12-17 from a worktree, no suite yet): the same, alert 195 s after the start and resolved 72 s after the revert started.
 
 ## OracleAccountExpiringSoon
 

@@ -11,6 +11,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/lib-backup.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/../scripts/restore-roles.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-roles.sh"
 
 EXPECT=("OraclePrimaryChanged:")
 ALLOW=("OracleBackupStale:$STANDBY_SID" "OracleBackupFailed:$STANDBY_SID" "OracleProtectionDegraded:$STANDBY_SID" "OracleProtectionDegraded:$PRIMARY_SID" "OracleFastStartFailoverNotSynchronized:$STANDBY_SID" "OracleFastStartFailoverNotSynchronized:$PRIMARY_SID" "OracleRedoGap:$STANDBY_SID" "OracleInstanceRestarted:$PRIMARY_SID" "OracleInstanceRestarted:$STANDBY_SID" "OracleDatafileNeedsRecovery:$STANDBY_SID" "OracleDataFailureOpen:$STANDBY_SID")
@@ -26,122 +27,17 @@ RUN_WINDOW=25
 BK_NEAR_BEFORE=$RUN_WINDOW
 # wait for the whole window to pass (lib-backup.sh waits 25 minutes, less than the 40 minutes of the window)
 BK_WAIT_CLEAR=$(((BK_NEAR_BEFORE + BK_NEAR_AFTER + 1) * 60))
-RECEIVER_WAIT=180
 
-ABORT_AT="" ABORT_DONE_AT="" FAILOVER_AT="" FAILOVER_OPEN_AT="" HEALTHY_AT="" SWITCHED_BACK_AT="" VIEW_OK_AT=""
-FSFO_BEFORE="" CRON_NEXT="" ROLE_FAILOVER=null ROLE_SWITCHBACK=null ROLE_RESTART=null COLLECTOR_RESTARTED=false COLLECTOR_RESTART_REASON=""
-STATE_BEFORE="" STATE_AFTER="" OBS_LINES=null
-# safety net: transient user timer that runs restore-roles.sh when this shell cannot
+ABORT_AT="" ABORT_DONE_AT="" FAILOVER_AT="" FAILOVER_OPEN_AT="" SWITCHED_BACK_AT=""
+ROLE_FAILOVER=null OBS_LINES=null
+# safety net (lib-roles.sh). NET_DELAY must exceed the longest the scenario can hold the lab lock, or the net would fire
+# in the middle of the run, find the lock taken, exit 3 and never retry: the round in flight at the restore deadline,
+# failover wait, detection deadline, hold, restore_roles bound, the waits after it, resolve, settle and 300 s margin;
+# it comes to 6750 s, about 113 minutes
 NET_UNIT=obenhub-fsfo-restore
-# NET_DELAY must exceed the longest the scenario can hold the lab lock, or the net would fire in the middle of the run,
-# find the lock taken, exit 3 and never retry: failover wait + detection deadline + hold + restore_roles bound + the
-# waits after it (healthy 600, synchronized 300, sql_query view 120, receiver, restart 180) + resolve + settle + 300 margin
-# restore_roles stops starting a restore round at its deadline (RESTORE_TIMEOUT), but a round in flight finishes:
-# at most the trace directory query and the log read (2 x REMOTE_TIMEOUT 180) + RMAN (900) + the new mark (trace
-# directory query and wc, 2 x 180) + the reinstate (180) = 1800 s past the deadline, so RR_OVERRUN is 1800 and is
-# added once below (the 300 s margin alone would not cover it); NET_DELAY comes to 6750 s, about 113 minutes
-RR_OVERRUN=1800
-NET_DELAY=$((RR_OVERRUN + FAILOVER_WAIT + DETECT_DEADLINE + HOLD_AFTER_DETECT + RESTORE_TIMEOUT + 600 + 300 + 120 + RECEIVER_WAIT + 180 + RESOLVE_TIMEOUT + SETTLE_TIMEOUT + 300))
-RESTART_AT=""
-NET_ARMED=false NET_CANCELLED=false NET_ARMED_AT="" NET_NOTE="" LINGER=""
+NET_DELAY=$((RR_OVERRUN + FAILOVER_WAIT + DETECT_DEADLINE + HOLD_AFTER_DETECT + RESTORE_TIMEOUT + ROLES_SETTLED_MAX + RESOLVE_TIMEOUT + SETTLE_TIMEOUT + 300))
 
-# minutes until the next managed backup cron time (the list of cron_near, same on both VMs)
-next_backup_due() {
-  local t f d best=99999 m; t=$(host_minute_of_day) || return 1
-  for f in 45 105 285 525 765 1005 1245; do
-    for d in 0 1440; do m=$((f + d - t)); [ "$m" -ge 0 ] && [ "$m" -lt "$best" ] && best=$m; done
-  done
-  echo "$best"
-}
-# rman_running HOST: an rman-backup.sh or rman process runs there
-# status 0 running, 1 not running, anything else (ssh 255, timeout 124) unreadable: the guard refuses on both 0 and unreadable
-# (the exit status of pgrep is read on the VM, so that a failing sudo, which also exits 1, is not "not running")
-rman_running() {
-  local out rcl
-  out=$(rn "$1" sh -c 'pgrep -f "$1" >/dev/null; echo "rc=$?"' _ '[r]man-backup.sh') || return 2
-  rcl=$(grep '^rc=' <<<"$out" | tail -n 1)
-  case $rcl in rc=0) return 0 ;; rc=1) return 1 ;; *) return 2 ;; esac
-}
-
-# fsfo_summary: protection mode, fast-start failover state, threshold, active target, Shutdown Primary and Auto-reinstate of the broker, one line
-fsfo_summary() {
-  { dg_up 'show configuration' | sed -n 's/^ *\(Protection Mode\): *\(.*[^ ]\) *$/\1=\2/p'
-    dg_up 'show fast_start failover' | sed -n -e 's/^\(Fast-Start Failover\): *\(.*[^ ]\) *$/\1=\2/p' -e 's/^ *\(Threshold\|Active Target\|Shutdown Primary\|Auto-reinstate\): *\(.*[^ ]\) *$/\1=\2/p'
-  } | tr '\n' ';'
-}
-
-# safety net: arm (before the abort) and cancel (after a revert that returned 0)
-arm_net() {
-  LINGER=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) || LINGER=unknown
-  local out
-  out=$(systemd-run --user --unit="$NET_UNIT" --description="obenhub fsfo-failover safety net: restore-roles.sh" --on-active="$NET_DELAY" "$LAB_DIR/scripts/restore-roles.sh" 2>&1) || { NET_NOTE="systemd-run failed: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"; return 1; }
-  NET_ARMED=true; NET_ARMED_AT=$(date +%s)
-}
-# a transient unit that fired and failed stays loaded (failed) until reset-failed
-unit_loaded() { [ "$(systemctl --user show -p LoadState --value "$1" 2>/dev/null)" = loaded ]; }
-net_present() { unit_loaded "$NET_UNIT.timer" || unit_loaded "$NET_UNIT.service"; }
-cancel_net() {
-  [ "$NET_ARMED" = true ] || return 0
-  systemctl --user stop "$NET_UNIT.timer" "$NET_UNIT.service" 2>/dev/null
-  systemctl --user reset-failed "$NET_UNIT.timer" "$NET_UNIT.service" 2>/dev/null
-  if net_present; then NET_NOTE="the safety net unit is still loaded after stop and reset-failed"; return 1; fi
-  NET_CANCELLED=true
-}
-
-# role_view: what the sql_query pack and the oracledb receiver report now, as JSON
-role_view() {
-  local now s r
-  now=$(date +%s)
-  s=$(curl -fsS "$VM/api/v1/query" --data-urlencode 'query=last_over_time(oracledb.database.primary[1m])' \
-    | jq -c '[.data.result[] | {id: .metric["service.instance.id"], role: .metric["oracledb.database.role"], primary: (.value[1] | tonumber)}] | sort_by(.id, .role)') || s=null
-  r=$(curl -fsS "$VM/api/v1/query" --data-urlencode 'query=tlast_over_time(oracledb.processes.usage[10m])' \
-    | jq -c --argjson now "$now" '[.data.result[] | {id: .metric["service.instance.id"], role: .metric["oracle.db.role"], open_mode: .metric["oracle.db.open_mode"], newest_sample_age_s: ($now - (.value[1] | tonumber) | floor)}]') || r=null
-  jq -n -c --argjson s "${s:-null}" --argjson r "${r:-null}" '{sql_query_primary_flag: $s, oracledb_receiver_series: $r}'
-}
-# receiver_fresh [SINCE]: the receiver's newest sample of CDB19 is younger than 45 s and, when SINCE (epoch) is given, newer than SINCE
-receiver_fresh() {
-  local t
-  # max(): after a Collector restart the old and the new label set are both in the window
-  t=$(vm_query "max(tlast_over_time(oracledb.processes.usage{service.instance.id=\"$PRIMARY_SID\"}[10m]))") || return 1
-  [ -n "$t" ] && [ "${t%.*}" -gt "${1:-0}" ] && [ "$(($(date +%s) - ${t%.*}))" -lt 45 ]
-}
-# receiver_role: oracle.db.role and oracle.db.open_mode of the receiver's newest series of CDB19, "ROLE|MODE"
-receiver_role() {
-  curl -fsS "$VM/api/v1/query" --data-urlencode "query=tlast_over_time(oracledb.processes.usage{service.instance.id=\"$PRIMARY_SID\"}[3m])" \
-    | jq -r '[.data.result[]] | sort_by(.value[1] | tonumber) | (last // {}) | (.metric // {}) | (.["oracle.db.role"] // "none") + "|" + (.["oracle.db.open_mode"] // "none")'
-}
-# switchback_view_ok: the sql_query flags show exactly CDB19 primary 1 and CDB19_STBY standby 0 in the last 30 s
-switchback_view_ok() {
-  [ "$(curl -fsS "$VM/api/v1/query" --data-urlencode 'query=last_over_time(oracledb.database.primary[30s])' \
-    | jq -r '[.data.result[] | .metric["service.instance.id"] + ":" + .metric["oracledb.database.role"] + ":" + .value[1]] | sort | join(",")')" = "CDB19:PRIMARY:1,CDB19_STBY:PHYSICAL STANDBY:0" ]
-}
-# target_ok: the broker's active target is cdb19_stby and the primary is synchronized
-target_ok() { dg "$PRIMARY_SID" 'show fast_start failover' | grep '^ *Active Target: *cdb19_stby' >/dev/null && sync_ok; }
-
-# pre-flight on top of the adapter's
-eval "$(declare -f lab_precondition | sed '1s/^lab_precondition/base_pre/')"
-lab_precondition() {
-  local h rc
-  # first, so that every state read below is from the moment of the abort, not up to the window earlier
-  wait_cron_clear || { PRE_ERR=${PRE_ERR:-"a managed backup cron job fires within ${BK_NEAR_BEFORE} minutes before to ${BK_NEAR_AFTER} after now (VM clock) after ${BK_WAIT_CLEAR}s of waiting"}; return 1; }
-  wait_until "$SETTLE_TIMEOUT" "only Watchdog active in Alertmanager" am_clean || { PRE_ERR="Alertmanager not clean after the backup window: $(am_active | tr '\n' ' ')"; return 1; }
-  base_pre || return 1
-  STATE_BEFORE="$(inst_state "$PRIMARY_SID") / $(inst_state "$STANDBY_SID")"
-  [ "$STATE_BEFORE" = 'OPEN|PRIMARY|READ WRITE / MOUNTED|PHYSICAL STANDBY|MOUNTED' ] || { PRE_ERR="roles are not the lab's (CDB19 / CDB19_STBY: $STATE_BEFORE); lab/oracle/scripts/restore-roles.sh"; return 1; }
-  sync_ok || { PRE_ERR="the primary is not SYNCHRONIZED at its protection level"; return 1; }
-  FSFO_BEFORE=$(fsfo_summary)
-  for h in 'Protection Mode=MaxAvailability' 'Fast-Start Failover=Enabled in Zero Data Loss Mode' 'Threshold=30 seconds' 'Active Target=cdb19_stby' 'Shutdown Primary=TRUE' 'Auto-reinstate=TRUE'; do
-    grep -qF "$h;" <<<"$FSFO_BEFORE" || { PRE_ERR="broker fast-start failover settings lack '$h' (read: $FSFO_BEFORE)"; return 1; }
-  done
-  [ "$(ora_sql "$PRIMARY_SID" <<<'SELECT flashback_on FROM v$database;')" = YES ] || { PRE_ERR="flashback is not on for $PRIMARY_SID (reinstatement needs it)"; return 1; }
-  for h in "$PRIMARY_HOST" "$STANDBY_HOST"; do
-    rman_running "$h"; rc=$?
-    [ "$rc" = 1 ] || { PRE_ERR="an rman-backup.sh process runs on $h (or the host cannot be read: status $rc)"; return 1; }
-  done
-  ! net_present || { PRE_ERR="the safety net unit $NET_UNIT is already present (systemctl --user stop $NET_UNIT.timer $NET_UNIT.service; systemctl --user reset-failed $NET_UNIT.timer $NET_UNIT.service)"; return 1; }
-  CRON_NEXT=$(next_backup_due) || { PRE_ERR="cannot read the clock of $PRIMARY_HOST"; return 1; }
-  log "guard ok: $STATE_BEFORE; $FSFO_BEFORE next managed backup cron time in $CRON_NEXT min"
-}
+lab_precondition() { roles_preflight; }
 
 inject() {
   local r t0
@@ -169,7 +65,7 @@ after_detect() {
 }
 
 revert() {
-  local rc=0 st
+  local rc=0
   # nothing was aborted (the inject failed before): nothing to restore
   [ -n "$ABORT_AT" ] || { cancel_net; return 0; }
   restore_roles
@@ -183,30 +79,7 @@ revert() {
     FAILS+=("restore_roles: ${RR_LAST_ERR:-failed} (status $rc); run lab/oracle/scripts/restore-roles.sh")
     return 1
   fi
-  wait_until 600 "pair healthy after the switchback" healthy_pair || { FAILS+=("pair not healthy 600 s after the roles were restored"); rc=1; }
-  HEALTHY_AT=$(date +%s)
-  wait_until 300 "synchronized with target cdb19_stby" target_ok || { FAILS+=("fast-start failover not SYNCHRONIZED with target cdb19_stby 300 s after the restore"); rc=1; }
-  STATE_AFTER="$(inst_state "$PRIMARY_SID") / $(inst_state "$STANDBY_SID")"
-  [ "$STATE_AFTER" = "$STATE_BEFORE" ] || { FAILS+=("instance states after the revert differ from before: $STATE_AFTER vs $STATE_BEFORE"); rc=1; }
-  # roles as the collectors report them, once the old role series have aged out of the window
-  wait_until 120 "sql_query flags show CDB19 primary and CDB19_STBY standby" switchback_view_ok && VIEW_OK_AT=$(date +%s)
-  wait_until "$RECEIVER_WAIT" "oracledb receiver emitting for $PRIMARY_SID" receiver_fresh
-  ROLE_SWITCHBACK=$(role_view) || ROLE_SWITCHBACK=null
-  log "role view after the switchback: $ROLE_SWITCHBACK"
-  st=$(receiver_role) || st=""
-  if [ "$st" != 'PRIMARY|READ WRITE' ]; then
-    COLLECTOR_RESTART_REASON="receiver labels '${st:-none}' for CDB19, the database is PRIMARY|READ WRITE (or the receiver emits nothing)"
-  elif ! receiver_fresh; then
-    COLLECTOR_RESTART_REASON="receiver not emitting for CDB19 ${RECEIVER_WAIT}s after the switchback"
-  fi
-  if [ -n "$COLLECTOR_RESTART_REASON" ]; then
-    log "restarting otelcol-contrib on $OBSERVER_HOST: $COLLECTOR_RESTART_REASON"
-    retry rn "$OBSERVER_HOST" systemctl restart otelcol-contrib || { FAILS+=("otelcol-contrib restart on $OBSERVER_HOST failed three times"); rc=1; }
-    COLLECTOR_RESTARTED=true
-    RESTART_AT=$(date +%s)
-    wait_until 180 "oracledb receiver emitting after the restart" receiver_fresh "$RESTART_AT" || { FAILS+=("receiver not emitting for $PRIMARY_SID 180 s after the Collector restart"); rc=1; }
-    ROLE_RESTART=$(role_view) || ROLE_RESTART=null
-  fi
+  roles_settled || rc=1
   # the observer's own account of the failover and the reinstatement (root on the observer VM reads the log)
   OBS_LINES=$(rn "$OBSERVER_HOST" grep -E -i 'failover|reinstat|fsfo|lost|connected' /u01/app/oracle/dg/cdb19/observer.log 2>/dev/null | tail -n 14 | cut -c1-220 | jq -R . | jq -s -c .) || OBS_LINES=null
   if [ "$rc" = 0 ]; then

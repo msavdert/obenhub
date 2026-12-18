@@ -542,7 +542,7 @@ tests:
             exp_annotations:
               summary: "No heartbeat from Oracle database CDB19_STBY"
               description: "An expected Oracle target has sent no heartbeat for 2 minutes while its Collector is alive. Check that the database is up and that the monitoring account can connect."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracletargetabsent
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletargetabsent
 
   - name: "a stopped Collector (self-metrics and heartbeats gone) does not raise OracleTargetAbsent"
     interval: 15s
@@ -1143,7 +1143,7 @@ tests:
             exp_annotations:
               summary: "Data Guard cluster cdb19 reports no primary database"
               description: "At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclenoprimary
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
 
   - name: "a mounted old primary (role PRIMARY, open 0) next to a mounted standby, both reporting, fires OracleNoPrimary: nothing is open"
     interval: 15s
@@ -1207,7 +1207,7 @@ tests:
             exp_annotations:
               summary: "Data Guard cluster cdb19 reports no primary database"
               description: "At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclenoprimary
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
       - eval_time: 8m
         groupname: oracledb-dg
         alertname: OracleNoPrimary
@@ -1216,7 +1216,7 @@ tests:
             exp_annotations:
               summary: "Data Guard cluster cdb19 reports no primary database"
               description: "At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclenoprimary
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
 
   - name: "a cluster that reports nothing does not fire OracleNoPrimary"
     interval: 15s
@@ -1528,7 +1528,7 @@ tests:
             exp_annotations:
               summary: "Fast-start failover on primary CDB19 is UNSYNCHRONIZED, not synchronized"
               description: "Fast-start failover is enabled but the primary reports it is not SYNCHRONIZED, so the broker will not fail over automatically. Check the standby's transport and apply lag."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclefaststartfailovernotsynchronized
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclefaststartfailovernotsynchronized
 
   - name: "an unsynchronized flag from the standby is ignored"
     interval: 15s
@@ -2438,7 +2438,7 @@ tests:
             exp_annotations:
               summary: "Redo gap on CDB19_STBY"
               description: "A standby lacks archived logs (V$ARCHIVE_GAP) or the primary reports a destination with a gap, for a minute. Check V$ARCHIVE_GAP on the standby and the archive destination status on the primary."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleredogap
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredogap
 
   - name: "a primary destination with a gap fires OracleRedoGap"
     interval: 15s
@@ -2502,7 +2502,7 @@ tests:
             exp_annotations:
               summary: "Redo gap on CDB19"
               description: "A standby lacks archived logs (V$ARCHIVE_GAP) or the primary reports a destination with a gap, for a minute. Check V$ARCHIVE_GAP on the standby and the archive destination status on the primary."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleredogap
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredogap
 
   - name: "an invalid redo destination fires OracleRedoDestinationInvalid"
     interval: 15s
@@ -4683,8 +4683,8 @@ tests:
   # primary only: no series from a standby), oracledb.block_corruption.count
   # (queries.yaml, both roles) and oracledb.diag_incident.* (queries-primary.yaml,
   # primary only). Unit tests only, except OracleBlockCorruption, which has the
-  # design-only scenario primary-corrupt-block. No lab run fed these tests: the
-  # shapes follow the queries.
+  # scenario primary-corrupt-block. No lab run fed these tests: the shapes
+  # follow the queries.
 
   - name: "datafile recovery: steady state (count 0 on the primary, no series from the standby) is quiet"
     interval: 15s

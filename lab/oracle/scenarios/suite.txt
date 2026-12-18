@@ -11,7 +11,11 @@ backup-failed
 primary-restricted
 standby-restart
 primary-no-force-logging
+primary-corrupt-block
 fsfo-failover
+planned-switchover
+redo-gap
+pair-down
 alert-log-internal-error
 account-expiring
 account-locked

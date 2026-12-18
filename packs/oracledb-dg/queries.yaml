@@ -101,9 +101,10 @@
 # "database blocks that were corrupted after the last backup"; BLOCKS is the
 # number of corrupt blocks in a row's range starting at BLOCK#; 19c Database
 # Reference, read 2026-12-03). Which operations fill it is not in that page:
-# the lab run of the corruption scenario records it (unverified until then;
-# from memory, RMAN BACKUP, VALIDATE and RECOVER ... CORRUPTION LIST). Rows
-# leave it when the blocks are repaired (unverified: not read). Read on both
+# RMAN VALIDATE DATAFILE did in the lab runs of primary-corrupt-block
+# (2026-12-04, 2026-12-17); BACKUP and RECOVER ... CORRUPTION LIST are from
+# memory (unverified). The row left after the datafile was dropped and RMAN
+# VALIDATE CHECK LOGICAL DATABASE ran (same runs); repair is not run. Read on both
 # roles: a corrupt block on a standby is a fault of that copy, and the view
 # returned 0 rows on both lab databases (read 2026-12-03). The sum, not the
 # row count, so a range of 100 blocks is 100.

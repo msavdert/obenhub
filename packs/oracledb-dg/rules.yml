@@ -123,8 +123,8 @@ groups:
       # than the 2m window plus 1m hold, so it stayed quiet there (the firing
       # path is still not exercised).
       # Quiet when the Collector is dead or when the heartbeat is present.
-      # Scenario: listener-stopped and fsfo-failover (alert stayed quiet); no scenario
-      # exercises the firing path yet.
+      # Scenario: listener-stopped and fsfo-failover (alert stayed quiet);
+      # pair-down fires it for both databases (trials of 2026-12-17, no suite yet).
       - alert: OracleTargetAbsent
         expr: |
           obenhub.expected_target{service.name="oracledb"}
@@ -138,7 +138,7 @@ groups:
         annotations:
           summary: 'No heartbeat from Oracle database {{ (index $labels "service.instance.id") }}'
           description: "An expected Oracle target has sent no heartbeat for 2 minutes while its Collector is alive. Check that the database is up and that the monitoring account can connect."
-          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracletargetabsent
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletargetabsent
 
       # A database whose last primary == 1 sample is later than its last
       # primary == 0 sample, both within 3 minutes, and that reported 1 within
@@ -229,7 +229,9 @@ groups:
       # Quiet while any database is primary, and when nothing reports.
       # Scenario: fsfo-failover (alert stayed quiet through a failover and its
       # switchback in every trial, also while the old primary was only
-      # mounted; no scenario exercises the firing path yet).
+      # mounted); planned-switchover (quiet, about 9 s without an open
+      # primary); pair-down fires it while only the standby is up and sees it
+      # resolve when the standby goes down too (trials of 2026-12-17, no suite yet).
       - alert: OracleNoPrimary
         expr: |
           max by (obenhub.cluster.name) (present_over_time(oracledb.collection.heartbeat[1m]))
@@ -245,7 +247,7 @@ groups:
         annotations:
           summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} reports no primary database'
           description: "At least one database of the cluster reports, but none is PRIMARY and open, for a minute: a failover not completed or a primary lost. Check the broker status and the state of both databases."
-          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclenoprimary
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclenoprimary
 
       # The primary's protection level is below its protection mode (for
       # example MAXIMUM AVAILABILITY running as RESYNCHRONIZATION or
@@ -285,8 +287,8 @@ groups:
       # Quiet when synchronized, when disabled, and when the flags come from a
       # standby.
       # Scenario: fsfo-failover (fired for the new primary CDB19_STBY while the
-      # old primary was down or being reinstated; no scenario holds the
-      # unsynchronized state on a standing primary).
+      # old primary was down or being reinstated); redo-gap holds it on the
+      # standing primary, status UNSYNCHRONIZED (trials of 2026-12-17, no suite yet).
       - alert: OracleFastStartFailoverNotSynchronized
         expr: |
           (last_over_time(oracledb.fast_start_failover.synchronized[30s]) == 0)
@@ -302,7 +304,7 @@ groups:
         annotations:
           summary: 'Fast-start failover on primary {{ (index $labels "service.instance.id") }} is {{ (index $labels "oracledb.fast_start_failover.status") }}, not synchronized'
           description: "Fast-start failover is enabled but the primary reports it is not SYNCHRONIZED, so the broker will not fail over automatically. Check the standby's transport and apply lag."
-          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclefaststartfailovernotsynchronized
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclefaststartfailovernotsynchronized
 
       # Fast-start failover is enabled but the primary sees no observer: with
       # no observer the broker cannot fail over automatically. Primary side
@@ -426,8 +428,9 @@ groups:
       # is not reported.
       # Quiet on the healthy pair (0 and 0).
       # Scenario: fsfo-failover (fired for the new primary's destination to the
-      # reinstated old primary, gap status RESOLVABLE GAP, in some of the trials (runs.jsonl);
-      # no scenario produces a gap on purpose).
+      # reinstated old primary, gap status RESOLVABLE GAP, in some of the trials (runs.jsonl));
+      # redo-gap hides one archived log and fires it for both databases, gap status
+      # UNRESOLVABLE GAP (trials of 2026-12-17, no suite yet).
       - alert: OracleRedoGap
         expr: |
           (last_over_time(oracledb.dataguard.missing_log.count[30s]) > 0)
@@ -439,7 +442,7 @@ groups:
         annotations:
           summary: 'Redo gap on {{ (index $labels "service.instance.id") }}'
           description: "A standby lacks archived logs (V$ARCHIVE_GAP) or the primary reports a destination with a gap, for a minute. Check V$ARCHIVE_GAP on the standby and the archive destination status on the primary."
-          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleredogap
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredogap
 
       # An archive destination whose status is not VALID (ERROR, DEFERRED,
       # BAD PARAM and so on; an INACTIVE one is not listed by the query), for
@@ -716,8 +719,9 @@ groups:
       # alert does not clear by itself. `for: 5m` (assumed, not tuned): a
       # failure is not a flap, the hold only skips a failure that the
       # database closes itself after a re-check (unverified: not read).
-      # Unit test only, but see the corruption scenario, which is expected to
-      # create one (unverified: a lab run records it).
+      # Scenario: primary-corrupt-block allows it: RMAN VALIDATE opened two
+      # failures (the file and the block) in the runs of 2026-12-04 and
+      # 2026-12-17; the revert closes them, so it stays pending (about 300 s).
       - alert: OracleDataFailureOpen
         expr: max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.data_failure.count[30s])) > 0
         for: 5m
@@ -735,12 +739,14 @@ groups:
       # this alert is as current as the last RMAN backup or validate: the
       # lab's archived log backup does not read datafiles, only the daily
       # level backup does (lab/oracle/files/rman-backup.sh, assumption from the
-      # backup pack, not re-read). Rows leave when the blocks are repaired
-      # (unverified), so the alert is a state. `for: 2m` (assumed, not tuned):
+      # backup pack, not re-read). The row left after the datafile was dropped
+      # and RMAN VALIDATE CHECK LOGICAL DATABASE ran (runs of 2026-12-04 and
+      # 2026-12-17; repair by block media recovery not run), so the alert is a state. `for: 2m` (assumed, not tuned):
       # a corruption is no flap; the hold bridges a missed collection.
       # Standby: fires too; no auto block media recovery in the lab (the
       # standby is MOUNTED, not open for read, so no Active Data Guard).
-      # Scenario: primary-corrupt-block (lab/oracle, not in suite.txt until reviewed).
+      # Scenario: primary-corrupt-block (lab/oracle; RMAN VALIDATE DATAFILE
+      # filled the view, alert 195 s after the start in the trial of 2026-12-17).
       - alert: OracleBlockCorruption
         expr: max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name) (last_over_time(oracledb.block_corruption.count[30s])) > 0
         for: 2m
