@@ -245,7 +245,7 @@ mutant full "$FULL" '  if [ "$kept" = 1 ]; then EXPECT+=' '  if [ "$OUTCOME" != 
 mutant full "$FULL" '  [ -n "$mj" ] || mj=null' '  :' "an empty member list breaks the state"
 mutant full "$FULL" "'BEGIN{exit !(l >= k)}'" "'BEGIN{exit 1}'" "PatroniPrimaryNotRunning is never expected"
 mutant full "$FULL" '      KEPT_START=${KEPT_START:-$now}' '      KEPT_START=$now' "the time the leader is kept restarts at each poll"
-mutant full "$FULL" '[ $((ANSWERED * 2)) -lt "$POLLS" ]' 'false' "a fault the polls never saw passes"
+mutant full "$FULL" '[ $((ANSWERED * 3)) -lt "$POLLS" ]' 'false' "a fault the polls never saw passes"
 mutant full "$FULL" '      SEEN_DOWN=1
 ' '' "a leader seen down is labelled leader-kept-up"
 mutant xmin "$XMIN" '"$age" -lt $((prev + BATCH / 2))' '"$age" -lt $((prev + BATCH * 2))' "a real burn rate is taken for a hold that is gone"

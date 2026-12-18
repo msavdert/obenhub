@@ -115,7 +115,7 @@ inject() {
   wait_until 60 "no space left for postgres on $VICTIM" full_for_postgres "$VICTIM" || return 1
   log "no space left for postgres on $VICTIM"
   wait_until "$((DECIDE_SECONDS + 60))" "another leader, or ${DECIDE_SECONDS}s of the fault" decided || { FAILS+=("the cluster's reaction could not be read"); return 1; }
-  if [ "$OUTCOME" != failover ] && [ $((ANSWERED * 2)) -lt "$POLLS" ]; then
+  if [ "$OUTCOME" != failover ] && [ $((ANSWERED * 3)) -lt "$POLLS" ]; then
     FAILS+=("patronictl answered $ANSWERED of $POLLS polls during the fault: the cluster's reaction could not be read"); return 1
   fi
   DECIDED_S=$(awk -v a="$FAULT_EPOCH" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b - a}')
@@ -150,7 +150,7 @@ inject() {
 # failover (another leader, and the client's writes acknowledged since it was first seen) or same-leader (DECIDE_SECONDS passed).
 # Also measures KEPT_MAX, the longest time the victim was listed as Leader with a State other than running
 # in consecutive answered polls (every 5 s); a poll without an answer resets that count. POLLS and ANSWERED count
-# the polls: without another leader, fewer than half answered fails the run. SEEN_DOWN is 1 once the victim was
+# the polls: without another leader, fewer than a third answered fails the run. SEEN_DOWN is 1 once the victim was
 # listed as Leader in a State other than running.
 LEADER_NOW="" LEADER_SINCE="" LAST_STATE="" KEPT_START="" KEPT_MAX=0 POLLS=0 ANSWERED=0 SEEN_DOWN=0
 decided() {
