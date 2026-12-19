@@ -19,8 +19,9 @@
 #   obenhub.expected_scrape     every scraped service (patroni, etcd), same labels;
 #                               put it in its own group, as the labs do
 # service.namespace must equal OBENHUB_NAMESPACE (compose) and
-# OBENHUB_SERVICE_NAMESPACE (host Collectors). Edit, then reload vmalert:
-#   docker compose kill -s SIGHUP vmalert
+# OBENHUB_SERVICE_NAMESPACE (host Collectors). Edit, then recreate vmalert
+# (single-file bind mount: a SIGHUP can reread the old file):
+#   docker compose up -d --force-recreate vmalert
 # Do not add *-parameters groups: the packs carry production defaults.
 groups:
   - name: inventory

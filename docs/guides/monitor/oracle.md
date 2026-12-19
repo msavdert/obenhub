@@ -58,13 +58,13 @@ cd deploy/compose
 #     expr: label_set(vector(1), "service.namespace", "obenhub", "service.name", "oracledb",
 #                     "obenhub.cluster.name", "main", "service.instance.id", "ORCL",
 #                     "obenhub.collector", "otelcol-host-1")
-docker compose kill -s SIGHUP vmalert
+docker compose up -d --force-recreate vmalert
 ```
 
 `obenhub.cluster.name` and `service.instance.id` are the values of
 `OBENHUB_CLUSTER_NAME` and `OBENHUB_ORACLE_DB_UNIQUE_NAME` below. The test writes
-the file in place (it is bind-mounted; an editor that replaces the file leaves
-the container with the old one) and signals vmalert before the Collector starts.
+the file in place and signals vmalert before the Collector starts; you recreate
+vmalert instead, for the reason [the VM page](vm.md#4-the-environment-file) gives.
 
 If the Collector runs as a container on the backend's network, give `tls.sh` the
 name `gateway` too, as the [container page](container.md) explains.

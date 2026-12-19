@@ -35,7 +35,8 @@ docker compose up -d --wait
 Grafana is at `http://127.0.0.1:3000` (user `admin`, anonymous access off).
 Every port but the gateway's listens on `127.0.0.1` (`OBENHUB_BIND`). Edit
 `inventory.yml` to name your Collectors and databases, then
-`docker compose kill -s SIGHUP vmalert`. The packs' alerts use their
+`docker compose up -d --force-recreate vmalert` (the file is a single-file
+bind mount, so a SIGHUP can reread the old file). The packs' alerts use their
 production defaults: no `*-parameters` group is loaded.
 
 Alertmanager delivers every notification to VictoriaLogs and nowhere else
