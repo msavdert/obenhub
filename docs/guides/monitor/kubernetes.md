@@ -157,6 +157,10 @@ right after. You can start the backend now and edit the inventory later;
 
 ## 2. The monitoring role
 
+On CloudNativePG read [the CloudNativePG section](#cloudnativepg) first: it
+holds the `GRANT CONNECT`, the `<cluster>-ca` extraction and the `OBENHUB_*`
+values that steps 2 to 4 use (install trial T4r, 2026-12-19).
+
 Step 2 of the [index](index.md), run inside a database pod so that the password
 reaches `psql` through standard input and the environment and appears in no
 command line. For a StatefulSet pod `pgdemo-0` in namespace `db`, from the
@@ -175,6 +179,21 @@ the primary's name is `kubectl -n db get cluster pgdemo -o
 jsonpath='{.status.currentPrimary}'`); the role replicates to the other
 instances. The test does exactly this in both targets and fails on an error.
 Keep `OTEL_MONITOR_PASSWORD` for step 3.
+
+The sequence grant of [the index's step 2](index.md#2-the-monitoring-role-on-your-postgresql) (option b, which of the two to choose
+is explained there) runs the same way, once per database the slow tier reads
+(`-d`), on the primary (`-c postgres`) on CloudNativePG; prepend `SET ROLE <owner>;` when the
+sequences belong to a role that cannot log in:
+
+```sh
+{ echo 'SET ROLE app_owner;'; cat packs/postgresql/monitoring-role-sequences.sql; } |
+  kubectl -n db exec -i pgdemo-0 -- psql -U postgres -d <database> -v ON_ERROR_STOP=1 -q -f -
+```
+
+(The `SET ROLE` form was checked with `docker exec -i` in a `postgres:18.7-trixie`
+container, 2026-12-19; `kubectl exec -i` passes standard input the same way, not
+run here.) Option (a) is `-v read_all_data=on` added to the `psql` of the
+first block.
 
 ## 3. What the Collector namespace needs
 
@@ -465,7 +484,12 @@ What `cnpg-values.yaml` adds over the base: the instance manager's exporter
 pack, so the exporter's `cnpg_pg_*` default queries and the Go runtime series are
 dropped), the identity `service.name` `postgresql` and the pod as instance for
 the `postgres` container's logs, and the parsing of CloudNativePG's JSON log
-lines into the body and attributes the PostgreSQL log panel reads. Instances are
+lines into the body and attributes the PostgreSQL log panel reads. The server
+itself logs csvlog; the instance manager writes each record as a JSON line to the
+container's standard output, which the agent tails from `/var/log/pods`, so
+`log_destination` needs no change (CloudNativePG `docs/src/logging.md` at
+v1.31.0; install trial T4r, 2026-12-19: `SHOW log_destination` was `csvlog` and
+the pod's log held JSON records). Instances are
 named by the operator (`pgdemo-1`, `pgdemo-2`); the PostgreSQL dashboard is
 opened for the primary (`kubectl -n db get cluster pgdemo -o
 jsonpath='{.status.currentPrimary}'`), the CloudNativePG dashboard shows both.

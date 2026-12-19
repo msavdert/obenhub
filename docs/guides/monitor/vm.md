@@ -189,8 +189,9 @@ A server with its own logging adds the second destination and keeps the first:
 
 - `log_destination = 'stderr, jsonlog'` and `logging_collector = on` (turning
   `logging_collector` on takes a restart, the rest of this list a reload): dropping
-  `stderr` silences what the site reads today (and, in a container,
-  `docker logs`). The `.json` file name is the `log_filename` with a `.log`
+  `stderr` silences what the site reads today (in a container `docker logs` is
+  silent anyway once `logging_collector` is on, see the
+  [container page](container.md#3-postgresql-logs-three-options)). The `.json` file name is the `log_filename` with a `.log`
   ending replaced by `.json`, or `.json` appended
   ([runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html)).
 - `log_file_mode = 0640`: the default `0600` is unreadable by the Collector. It
