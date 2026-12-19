@@ -69,10 +69,10 @@ expect to see, so that one which stops reporting raises an alert.
 
 ## 1. The backend
 
-On the backend machine, from the repository:
+On the backend machine, in the directory you cloned into:
 
 ```sh
-cd deploy/compose
+cd obenhub/deploy/compose
 bash tls.sh gateway.example.net
 cp .env.example .env
 chmod 0600 .env
@@ -108,7 +108,8 @@ docker compose up -d --wait
   test this step is the `backend: docker compose up` line.
 
 The inventory ships with `otelcol-host-1` and `pg-1` of cluster `main`; the page for
-your platform says what to change when yours differ.
+your platform says what to change when yours differ (a second host needs its own
+instance ids: [VM page, step 4](vm.md#4-the-environment-file)).
 
 What the packs' alerts use: production defaults. No `*-parameters` group (the
 lab's shortened thresholds) is loaded, so thresholds are the pack's.
@@ -172,7 +173,15 @@ an error, and `PostgresSequenceNearExhaustion` cannot fire;
   so run it again as every other role that owns or creates sequences, and in
   every database you add to the slow tier; a sequence it misses shows up in
   the unreadable count. Where (a) cannot be granted, as on Aiven, this is the
-  option that works ([managed services](managed.md)).
+  option that works ([managed services](managed.md)). For sequences an
+  application role owns, when that role cannot log in locally, run it as
+  `postgres` with the owner set (run in a `postgres:18` container, 2026-12-19: the owner's
+  existing and later sequences became readable to `otel_monitor`):
+
+  ```sh
+  { echo 'SET ROLE app_owner;'; cat packs/postgresql/monitoring-role-sequences.sql; } |
+    sudo -u postgres psql -d <database> -v ON_ERROR_STOP=1 -f -
+  ```
 
 ## What changes on the database
 
@@ -286,6 +295,8 @@ nearly full host. That is a correct report, and it makes the test fail on such a
 machine.
 
 ## 5. Take it down
+
+From the repository root:
 
 ```sh
 cd deploy/compose
