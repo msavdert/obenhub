@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.32.0](https://github.com/msavdert/obenhub/compare/v0.31.0...v0.32.0) (2026-12-19)
+
+
+### Features
+
+* **deploy:** evaluate the packs' log rules in deploy/compose ([#346](https://github.com/msavdert/obenhub/issues/346)) ([d05083f](https://github.com/msavdert/obenhub/commit/d05083fa89ed39e2761184ac88eaaf51b549810c))
+* **lab:** account for client writes in the failover scenarios ([#342](https://github.com/msavdert/obenhub/issues/342)) ([dcab426](https://github.com/msavdert/obenhub/commit/dcab426aee3d567e5411a9ece951c54f7f6dd9e2))
+* **lab:** PostgreSQL full filesystem and held xmin horizon scenarios ([#343](https://github.com/msavdert/obenhub/issues/343)) ([ebeee69](https://github.com/msavdert/obenhub/commit/ebeee69d5db36012554c2045df3db0eb273d5bdb))
+* **oracle:** planned switchover, redo gap, pair down and corrupt block scenarios ([#344](https://github.com/msavdert/obenhub/issues/344)) ([cb3262a](https://github.com/msavdert/obenhub/commit/cb3262a49eb9dbd208450fd8b0ccaa50f91df646))
+* **postgresql:** generated query files for PostgreSQL 15 and 16 ([#349](https://github.com/msavdert/obenhub/issues/349)) ([e96055a](https://github.com/msavdert/obenhub/commit/e96055a63f680240bbcf864fae31c1677c0e7799))
+* **postgresql:** replication slot and subscription series on PostgreSQL 15 and 16 ([#347](https://github.com/msavdert/obenhub/issues/347)) ([7939385](https://github.com/msavdert/obenhub/commit/79393850aa41947e8fe88162a44b29987202c105))
+
+
+### Bug fixes
+
+* **oracle:** keep OracleNoPrimary firing with both databases down and read backup age per cluster ([#345](https://github.com/msavdert/obenhub/issues/345)) ([a93b290](https://github.com/msavdert/obenhub/commit/a93b29083efeea7c827d982ef1b5d0fef9497c84))
+* **oracle:** mark the tablespace status panel as scenario-only ([#340](https://github.com/msavdert/obenhub/issues/340)) ([f1cd60d](https://github.com/msavdert/obenhub/commit/f1cd60dc49265c5e3be3e4d2b8f008224a9f22e3))
+
+
+### Documentation
+
+* **guides:** close the Kubernetes page gaps an install trial found ([#351](https://github.com/msavdert/obenhub/issues/351)) ([003f672](https://github.com/msavdert/obenhub/commit/003f6722df5bb0b0415289439cf5f02040db9522))
+* **guides:** close the VM page gaps two install trials found ([#352](https://github.com/msavdert/obenhub/issues/352)) ([84af45f](https://github.com/msavdert/obenhub/commit/84af45fd5758b9c3f4186354b9835260f9ad75ae))
+* **guides:** fix three gaps an agent install trial found in the monitor guide ([#348](https://github.com/msavdert/obenhub/issues/348)) ([8642fec](https://github.com/msavdert/obenhub/commit/8642fec498b802f3a14d80fdd1e59e17dbb9d3be))
+* **guides:** make the container page a durable install ([#353](https://github.com/msavdert/obenhub/issues/353)) ([2858f57](https://github.com/msavdert/obenhub/commit/2858f578bd625ee3983c5c984f3bf20dc369bcde))
+
 ## [0.31.0](https://github.com/msavdert/obenhub/compare/v0.30.0...v0.31.0) (2026-12-17)
 
 
