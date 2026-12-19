@@ -40,7 +40,8 @@ What the test does not exercise:
   (the receivers are loaded; the test asserts the first only). What happens
   without `SupplementaryGroups=systemd-journal`, or without `StateDirectory=`,
   was not run.
-- RPM-based hosts, other Debian or Ubuntu releases, arm64, a proxy or firewall
+- RPM-based hosts (only an agent install trial ran one, see "What the host
+  needs"), other Debian or Ubuntu releases, arm64, a proxy or firewall
   between the host and the gateway (the two machines share one network), a
   server on a third machine (the Collector connects to `127.0.0.1`), and
   `sslmode` other than `disable`.
@@ -56,8 +57,9 @@ What the test does not exercise:
   and from the backend machine ssh access to an account on the host that may
   use `sudo` (the test's target has passwordless `sudo`). Steps 2 to 7 need root:
   open a root shell with `sudo -i` or put `sudo` in front of each command.
-  The release also has an `.rpm` and a `.tar.gz`; they are not tested here
-  (assumption: the same files and unit work).
+  The release also has an `.rpm` and a `.tar.gz`. The repository's test did not
+  run the `.rpm`; an agent install trial on Oracle Linux 9.9 with PGDG PostgreSQL 16
+  (SELinux enforcing), 2026-12-19, did; the `.tar.gz` is untested.
 - A PostgreSQL the Collector can log in to over TCP. The test builds one the way
   Debian's `postgresql-common` does, with its defaults and nothing else changed:
 
@@ -109,7 +111,7 @@ What the test does not exercise:
   already run" below. The test does what the table says: a file `/etc/postgresql/18/vmtest/conf.d/obenhub.conf`
   with `shared_preload_libraries = 'pg_stat_statements'` (Debian's
   `postgresql.conf` includes `conf.d`), a restart of the cluster
-  (`pg_ctlcluster 18 vmtest restart`) and `CREATE EXTENSION pg_stat_statements`
+  (`pg_ctlcluster 18 vmtest restart`; on a PGDG RPM `systemctl restart postgresql-<v>`) and `CREATE EXTENSION pg_stat_statements`
   in database `postgres`. The files of the extension come with Debian's
   `postgresql-18` package (`dpkg -S` on the target). Skip it and those panels stay empty (the index says
   so).
@@ -171,7 +173,11 @@ receiver cannot connect. Choose one:
 
 - Give the server a certificate that names what the Collector dials, or set
   `OBENHUB_PG_HOST` to the name the certificate has and make it resolve on the
-  host (`/etc/hosts`).
+  host (`/etc/hosts`). Debian's snakeoil certificate names the host's FQDN, which
+  the cloud-init `/etc/hosts` maps to `127.0.1.1`: the Collector then dials
+  `127.0.1.1`, and the server must listen there (`listen_addresses`), or the
+  name must resolve to an address it listens on (seen in an agent install trial
+  on Debian 13, 2026-12-19).
 - Keep TLS off over loopback on the same host (`OBENHUB_PG_SSLMODE=disable`,
   `OBENHUB_PG_TLS_INSECURE=true`, a `host` rule).
 
@@ -224,7 +230,7 @@ The Collector is the version of the gateway image (the `gateway` service in
 `deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.166.0 at
 the time of writing; the file is the authority). Download the package of that
 release, check it against the checksum the release publishes, and install it
-with `apt`. On the database host:
+with `apt` (or `dnf`, below). On the database host:
 
 ```sh
 cd /tmp/obenhub-vm-test
@@ -240,6 +246,24 @@ The release has no combined checksums file: each asset has a `<name>.sha256`
 next to it that holds the hash alone (the listing of v0.165.0 was read on
 2026-11-27, and the hash of the amd64 package it gave matched `sha256sum` of the
 download). The `.sigstore.json` files of the release are not checked.
+
+On an RPM host (amd64; the asset name says `amd64`, not `x86_64`):
+
+```sh
+cd /tmp/obenhub-vm-test
+v=0.166.0
+rpm="otelcol-contrib_${v}_linux_amd64.rpm"
+url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v"
+curl -fsSLO "$url/$rpm" && curl -fsSLO "$url/$rpm.sha256"
+echo "$(awk '{print $1}' "$rpm.sha256")  $rpm" | sha256sum -c -
+dnf install -y "./$rpm"
+systemctl enable otelcol-contrib
+```
+
+In an agent install trial on Oracle Linux 9.9 with PGDG PostgreSQL 16, 2026-12-19 (SELinux enforcing), this
+checksum check printed `OK`, the package's scriptlet left the unit disabled
+(hence the `enable`; it starts in step 6) and, unlike the `.deb`, created
+`/var/lib/otelcol-contrib`.
 
 What the package does (read from the `.deb` of 0.165.0 with `dpkg-deb`, and
 from the target with `systemctl cat`):
@@ -341,6 +365,19 @@ alerts expect to see, so a Collector or database you add must be added there too
 bind mount, and an editor replaces it, so vmalert would keep the old one). The other variables and
 what they mean are in `packs/<pack>/README.md`, "Collector fragment".
 
+A further host on the same backend needs its own identity: give
+`OBENHUB_COLLECTOR_INSTANCE_ID`, `OBENHUB_HOST_INSTANCE_ID` and
+`OBENHUB_PG_INSTANCE_ID` values no other host uses, and `OBENHUB_CLUSTER_NAME`
+too when it is another cluster. They set `service.instance.id` on the Collector's
+own series (`packs/collector/otelcol.yaml`), on the host series
+(`packs/host/otelcol.yaml`) and on the PostgreSQL series
+(`packs/postgresql/otelcol.yaml`, which also sets `obenhub.cluster.name`); with
+the example's values the Collector and PostgreSQL series of two hosts carry the
+same labels, and their host series share `service.instance.id` (only
+`host.name` differs). Add each new Collector and database to `inventory.yml` as
+above; the file's header shows the form. An agent install trial on Oracle Linux 9.9 with PGDG PostgreSQL 16, 2026-12-19 added a
+second host this way.
+
 `OBENHUB_HOST_JOURNAL_UNITS` is passed unchanged to the `units:` option of the
 `journald` receiver (`packs/host/otelcol.yaml`, `journald/obenhub-host-units`).
 Debian runs a cluster as an instance of the template unit
@@ -352,7 +389,8 @@ obenhub build host, 2026-12-02) `-u user` returns nothing for
 `user@1000.service`, while `-u user@1000` and `-u 'user@*'` return its
 records. That the receiver hands each entry to `journalctl --unit` is an
 assumption from the upstream receiver, not checked here, and the test reads
-only the Collector's own unit.
+only the Collector's own unit. On a PGDG RPM the unit is `postgresql-<v>` (see
+"Settings on a server you already run"): `[postgresql-16, otelcol-contrib]`.
 
 ## 5. The unit
 
@@ -376,6 +414,10 @@ UNIT
 systemctl daemon-reload
 ```
 
+When the Collector reads the server's log files, add their group to
+`SupplementaryGroups=` (`systemd-journal postgres`; see "Logs of a server that
+already logs").
+
 The drop-in adds to the unit, it does not replace it (a second
 `EnvironmentFile=` is read after the first):
 
@@ -385,7 +427,7 @@ The drop-in adds to the unit, it does not replace it (a second
 - `StateDirectory=otelcol-contrib` makes `/var/lib/otelcol-contrib` owned by the
   service user. The base pack's file storage writes under
   `OBENHUB_STORAGE_DIR` (`/var/lib/otelcol-contrib/obenhub`, `create_directory:
-  true`), and the package does not create `/var/lib/otelcol-contrib`; without the
+  true`), and the `.deb` does not create `/var/lib/otelcol-contrib`; without the
   directive the service user could not create it under the root-owned `/var/lib`
   (reasoning, not run).
 - `SupplementaryGroups=systemd-journal` lets the service user read the journal for
