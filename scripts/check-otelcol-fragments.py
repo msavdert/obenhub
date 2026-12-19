@@ -159,14 +159,14 @@ ALLOW = [
     (
         "lab/k8s/otel/agent-values.yaml",
         "receivers",
-        "kubeletstats",
+        "kubelet_stats",
         "subset",
         "the chart's kubeletMetrics preset supplies the other keys; only insecure_skip_verify is set here",
     ),
     (
         "lab/k8s/otel/agent-values.yaml",
         "receivers",
-        "kubeletstats",
+        "kubelet_stats",
         "param:insecure_skip_verify",
         "kubelet certificate verification: the kind lab skips it, the fragment leaves it to the installation",
     ),
@@ -481,8 +481,8 @@ def classify(kind, cid, cfg):
             return [("oracledb-dg", "oracledb/obenhub-oracledb-dg")]
         if t == "tcp_check":
             return [("oracledb-dg", "tcp_check/obenhub-oracledb-dg")]
-        if t == "kubeletstats":
-            return [("k8s", "kubeletstats/obenhub-k8s")]
+        if t == "kubelet_stats":
+            return [("k8s", "kubelet_stats/obenhub-k8s")]
         if t == "receiver_creator":
             inner = cfg.get("receivers", {})
             if "postgresql" in inner:

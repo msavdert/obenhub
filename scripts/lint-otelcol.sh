@@ -41,7 +41,7 @@ if grep -q '@[A-Z_]*@' "$tmp/pgha-node.yaml"; then
   exit 1
 fi
 
-# The kubeletstats and k8s_cluster receivers read the in-cluster service account
+# The kubelet_stats and k8s_cluster receivers read the in-cluster service account
 # CA and token when they are built, so validate gets dummies at that path (the
 # host's CA bundle stands in for a CA).
 mkdir "$tmp/serviceaccount"

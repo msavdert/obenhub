@@ -521,7 +521,7 @@ jsonpath='{.status.currentPrimary}'`), the CloudNativePG dashboard shows both.
   StatefulSet.
 - **Host panels**: the host pack (hostmetrics, journald) is not in the Helm
   values, so the host dashboard has no data; node and pod resources come from
-  the kubelet (`kubeletstats`) and the `k8s_cluster` receiver.
+  the kubelet (`kubelet_stats`) and the `k8s_cluster` receiver.
 
 ## What you should see
 

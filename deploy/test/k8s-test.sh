@@ -422,9 +422,9 @@ fi
 
 # panels: the PostgreSQL dashboard for the primary pod; the CloudNativePG one for cnpg.
 # The host dashboard is not run: the host pack's receivers are not part of the Helm
-# values (a pod's host is the node, read by kubeletstats instead).
+# values (a pod's host is the node, read by kubelet_stats instead).
 panel_runs=("$repo/packs/postgresql/dashboards/postgresql.json|$primary|$dbname")
-panels_not_run='[{"dashboard": "host", "reason": "the host pack is not part of the Helm values; node metrics come from kubeletstats"}]'
+panels_not_run='[{"dashboard": "host", "reason": "the host pack is not part of the Helm values; node metrics come from kubelet_stats"}]'
 if [ "$target" = cnpg ]; then
   panel_runs+=("$repo/packs/cnpg/dashboards/cnpg.json|||$db_ns")
 else
