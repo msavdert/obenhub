@@ -1,16 +1,21 @@
--- The monitoring users of the Oracle packs: the accounts the Collector's
--- oracledb receiver (C##OBENHUB_MON) and sql_query receivers (C##OBENHUB_DG)
--- log in with. The standalone form of lab/oracle/scripts/mon-lib.sh
+-- The monitoring user of the Oracle packs: the account the Collector's
+-- oracledb and sql_query receivers log in with (C##OBENHUB_MON); on a Data
+-- Guard pair with a mounted standby the sql_query receivers log in with a
+-- second, SYSDG-only user (C##OBENHUB_DG), created when asked for.
+-- The standalone form of lab/oracle/scripts/mon-lib.sh
 -- (mon_sql), which provision.sh runs for the lab; scripts/check-oracle-user-sql.py
 -- (mise run check) fails when the two grant lists differ.
 --
 -- Run it once per CDB, from the root container, as SYSDBA on an open primary
 -- (a Data Guard standby gets both users by redo):
+--   printf '%s\n\n' "$MON_PASSWORD" | sqlplus -s -L / as sysdba @monitoring-user.sql
+-- or, for the SYSDG user too (a Data Guard pair):
 --   printf '%s\n%s\n' "$MON_PASSWORD" "$DG_PASSWORD" | sqlplus -s -L / as sysdba @monitoring-user.sql
 -- The two ACCEPT commands read the passwords from standard input (a pipe: on a
 -- terminal they would be echoed), so they are in neither a command line nor a
--- file. A password is 12 to 30 characters, letters and digits only (the script
--- checks; Oracle allows 30, ORA-00972).
+-- file; the second line is empty when there is no SYSDG user (a missing line is
+-- an OS error, as before). A password is 12 to 30 characters, letters and
+-- digits only (the script checks; Oracle allows 30, ORA-00972).
 -- The statements carry the passwords, as every CREATE USER does: an audit
 -- policy or statement trace on this session records them.
 -- Safe to run again: an existing user keeps its grants and gets the password
@@ -21,15 +26,23 @@
 --   profile C##OBENHUB_MON  passwords never expire (an expired monitoring
 --                           password is ORA-28001 at the next login, and the
 --                           pooled sessions hide it until they restart)
---   C##OBENHUB_MON          CREATE SESSION and SELECT on the single views the
---                           oracledb receiver README lists (contrib v0.164.0,
---                           instance detection, metrics and per-PDB metrics),
---                           CONTAINER_DATA=ALL so that a root connection reads
---                           every container; no role, no SELECT ANY. ASM, the
---                           events (query samples) and the PDB-connection
---                           views are left out: the packs use none of them
---   C##OBENHUB_DG           SYSDG only, no other grant; why it is needed
---                           even without a standby: docs/guides/monitor/oracle.md
+--   C##OBENHUB_MON          CREATE SESSION and SELECT on single views, one GRANT
+--                           each: the ones the oracledb receiver README lists
+--                           (contrib v0.164.0, instance detection, metrics and
+--                           per-PDB metrics) and every view the sql_query
+--                           queries of packs/oracledb-dg and oracledb-backup
+--                           read (named by their SYS name: V$X is a synonym of
+--                           SYS.V_$X, V$TEMPSEG_USAGE of SYS.V_$SORT_USAGE), and
+--                           AUDSYS.CDB_UNIFIED_AUDIT_TRAIL; CONTAINER_DATA=ALL so
+--                           that a root connection reads every container; no
+--                           role, no SELECT ANY, no SELECT_CATALOG_ROLE (ADR 0008
+--                           decision 4). ASM, the events (query samples) and
+--                           the PDB-connection views are left out: the packs
+--                           use none of them. V$RESTORE_POINT cannot be opened
+--                           by a grant (ORA-01031 with SELECT on it): its query
+--                           needs SYSDG, docs/guides/monitor/oracle.md
+--   C##OBENHUB_DG           only when the second password is not empty: SYSDG,
+--                           no other grant; needed to read a mounted standby
 
 whenever sqlerror exit failure
 whenever oserror exit failure
@@ -51,10 +64,9 @@ begin :mon_pw := q'~&mon_pw~'; :dg_pw := q'~&dg_pw~'; end;
 
 -- validate before any change: NULL (an empty line) and the sentinel fail too
 begin
-  if :mon_pw is null or :dg_pw is null
-     or not regexp_like(:mon_pw, '^[A-Za-z0-9]{12,30}$')
-     or not regexp_like(:dg_pw, '^[A-Za-z0-9]{12,30}$') then
-    raise_application_error(-20002, 'two passwords of 12 to 30 letters and digits are read from standard input, one per line');
+  if :mon_pw is null or not regexp_like(:mon_pw, '^[A-Za-z0-9]{12,30}$')
+     or (:dg_pw is not null and not regexp_like(:dg_pw, '^[A-Za-z0-9]{12,30}$')) then
+    raise_application_error(-20002, 'two lines are read from standard input: the password of C##OBENHUB_MON and the one of C##OBENHUB_DG (empty line: no SYSDG user); a password is 12 to 30 letters and digits');
   end if;
 end;
 /
@@ -92,7 +104,9 @@ BEGIN
   x('ALTER PROFILE "C##OBENHUB_MON" LIMIT PASSWORD_LIFE_TIME UNLIMITED PASSWORD_GRACE_TIME UNLIMITED'
     || ' PASSWORD_REUSE_TIME UNLIMITED PASSWORD_REUSE_MAX UNLIMITED CONTAINER=ALL');
   ensure_user('C##OBENHUB_MON', mon_pw);
-  ensure_user('C##OBENHUB_DG', dg_pw);
+  IF dg_pw IS NOT NULL THEN
+    ensure_user('C##OBENHUB_DG', dg_pw);
+  END IF;
   x('GRANT CREATE SESSION TO "C##OBENHUB_MON" CONTAINER=ALL');
   -- grant list: GRANT SELECT ON SYS.<view>; scripts/check-oracle-user-sql.py reads these lines
   x('GRANT SELECT ON SYS.V_$INSTANCE TO "C##OBENHUB_MON" CONTAINER=ALL');
@@ -112,11 +126,74 @@ BEGIN
   x('GRANT SELECT ON SYS.CDB_TABLESPACE_USAGE_METRICS TO "C##OBENHUB_MON" CONTAINER=ALL');
   x('GRANT SELECT ON SYS.CDB_TABLESPACES TO "C##OBENHUB_MON" CONTAINER=ALL');
   x('GRANT SELECT ON SYS.CDB_DATA_FILES TO "C##OBENHUB_MON" CONTAINER=ALL');
+  -- the views the sql_query receivers of the oracledb-dg and oracledb-backup packs read (ADR 0008 addendum)
+  x('GRANT SELECT ON SYS.CDB_CONSTRAINTS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_CONS_COLUMNS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_INDEXES TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_IND_COLUMNS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_IND_PARTITIONS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_IND_SUBPARTITIONS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_INVALID_OBJECTS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_RESUMABLE TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_SCHEDULER_JOBS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_SCHEDULER_JOB_RUN_DETAILS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_SCHEDULER_RUNNING_JOBS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_SEGMENTS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_SEQUENCES TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_TAB_STATISTICS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.CDB_USERS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.DBA_REGISTRY_SQLPATCH TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.DBA_USERS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$ARCHIVE_DEST_STATUS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$ARCHIVE_GAP TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$CONTROLFILE TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$DATABASE_BLOCK_CORRUPTION TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$DATAGUARD_PROCESS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$DATAGUARD_STATS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$DIAG_INCIDENT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$EVENT_HISTOGRAM TO "C##OBENHUB_MON" CONTAINER=ALL');
+  -- V$IR_FAILURE (Data Recovery Advisor) is absent from 23ai/26ai (Free 23.26.4.0.0: no object, no synonym):
+  -- the grant is skipped there; the pack query that reads it fails on such a database (packs/oracledb-dg/README.md)
+  BEGIN
+    x('GRANT SELECT ON SYS.V_$IR_FAILURE TO "C##OBENHUB_MON" CONTAINER=ALL');
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLCODE <> -942 THEN RAISE; END IF;
+    dbms_output.put_line('skipped SYS.V_$IR_FAILURE: the view does not exist in this release');
+  END;
+  x('GRANT SELECT ON SYS.V_$LOG TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$LOG_HISTORY TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$PGASTAT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RECOVERY_FILE_DEST TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RECOVER_FILE TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RESTORE_POINT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RMAN_BACKUP_JOB_DETAILS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RSRC_CONSUMER_GROUP TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RSRC_PLAN TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$RSRC_PLAN_HISTORY TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SESSTAT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SGASTAT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SGA_DYNAMIC_COMPONENTS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SGA_RESIZE_OPS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SPPARAMETER TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SQL TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SQLAREA TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$STATNAME TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SYSAUX_OCCUPANTS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SYSTEM_EVENT TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SYSTEM_PARAMETER TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SYSTEM_WAIT_CLASS TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$SORT_USAGE TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$THREAD TO "C##OBENHUB_MON" CONTAINER=ALL');
+  x('GRANT SELECT ON SYS.V_$TRANSACTION TO "C##OBENHUB_MON" CONTAINER=ALL');
+  -- the failed-logins query reads the unified audit trail; this one view (an AUDSYS object, not a SYS one), not the AUDIT_VIEWER role
+  x('GRANT SELECT ON AUDSYS.CDB_UNIFIED_AUDIT_TRAIL TO "C##OBENHUB_MON" CONTAINER=ALL');
   x('ALTER USER "C##OBENHUB_MON" SET CONTAINER_DATA=ALL CONTAINER=CURRENT');
-  SELECT COUNT(*) INTO n FROM v$pwfile_users WHERE username = 'C##OBENHUB_DG' AND sysdg = 'TRUE';
-  IF n = 0 THEN
-    x('GRANT SYSDG TO "C##OBENHUB_DG" CONTAINER=ALL');
-    dbms_output.put_line('granted SYSDG to C##OBENHUB_DG');
+  IF dg_pw IS NOT NULL THEN
+    SELECT COUNT(*) INTO n FROM v$pwfile_users WHERE username = 'C##OBENHUB_DG' AND sysdg = 'TRUE';
+    IF n = 0 THEN
+      x('GRANT SYSDG TO "C##OBENHUB_DG" CONTAINER=ALL');
+      dbms_output.put_line('granted SYSDG to C##OBENHUB_DG');
+    END IF;
   END IF;
 END;
 /

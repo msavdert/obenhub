@@ -55,7 +55,7 @@ receivers:
   sql_query/obenhub-oracledb-dg:
     driver: oracle
     max_open_conn: 3
-    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries.yaml}
   # State of the C##OBENHUB_* accounts from DBA_USERS: the primary only, a
@@ -63,7 +63,7 @@ receivers:
   sql_query/obenhub-oracledb-dg-account:
     driver: oracle
     max_open_conn: 3
-    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-primary.yaml}
   # Slow tier (queries-slow.yaml: foreign keys without an index, the highest
@@ -75,7 +75,7 @@ receivers:
   sql_query/obenhub-oracledb-dg-slow:
     driver: oracle
     max_open_conn: 1
-    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=SYSDG"
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
     collection_interval: 5m
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-slow.yaml}
   # tcpcheck.status is 1 when the connect succeeded, else 0; the dialer timeout

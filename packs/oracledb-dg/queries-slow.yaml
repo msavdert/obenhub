@@ -916,8 +916,9 @@
 # - Read as C##OBENHUB_DG AS SYSDG (the slow receiver's login): UNIFIED_AUDIT_TRAIL and CDB_UNIFIED_AUDIT_TRAIL are readable with no
 #   role and no grant: the session has no role (SESSION_ROLES empty) and holds SELECT ANY DICTIONARY (p4-primary-sysdg.log,
 #   p6-sysdg-privs.log), so AUDIT_VIEWER ("view and analyze audit data", 19c Security Guide, introduction-to-auditing)
-#   is not needed on this lab; AUDIT_VIEWER does not give a plain account SELECT ANY DICTIONARY, so an account other than SYSDG
-#   would need it (not tested: no such account was used).
+#   is not needed on this lab. An account other than SYSDG needs a grant: C##OBENHUB_MON, which deploy/oracle/monitoring-user.sql
+#   creates, holds SELECT on AUDSYS.CDB_UNIFIED_AUDIT_TRAIL and reads this query with it and no role (Oracle Database Free
+#   23.26.4.0.0, 2026-12-19; not tested on 19c).
 # - Primary only. On the mounted standby the trail cannot be read (ORA-01219 as SYSDG, p4-standby-sysdg.log). A failed login
 #   against the standby is not recorded in a table there ("If the database is not writable, then audit records are written to
 #   ... operating system files", introduction-to-auditing), so the primary-only slow receiver misses failed logins on the

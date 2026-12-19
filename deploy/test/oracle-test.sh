@@ -3,8 +3,10 @@
 # Install test of docs/guides/monitor/oracle.md (roadmap G3): the backend of
 # deploy/compose, a Collector as a container with the oracledb-dg and
 # oracledb-backup fragments, and an Oracle Database Free 26ai container that no
-# lab script provisioned. The monitoring users come from
-# deploy/oracle/monitoring-user.sql, applied as the page says. It asserts
+# lab script provisioned. The monitoring user comes from
+# deploy/oracle/monitoring-user.sql, applied as the page says, with no SYSDG
+# user (the page's install for a database with no standby): the Collector's
+# sql_query receivers log in as C##OBENHUB_MON, with the plain login. It asserts
 # that the heartbeat is there, that nothing but Watchdog fires once the longest
 # `for:` has elapsed, that the dead-man route delivers Watchdog about every
 # 60 s, and that the panels of the Oracle dashboard have data or are empty for
@@ -27,8 +29,8 @@
 # volume of this test's name, or any container or volume of its compose project,
 # already there.
 #
-# Settle: the longest `for:` of the collector and oracledb-dg packs (settle_packs
-# of lib.sh) plus a margin. The oracledb-backup pack is left out of the wait
+# Settle: the longest `for:` of 10 minutes or less of the collector and oracledb-dg
+# packs (settle_packs and settle_for_cap of lib.sh) plus a margin. The oracledb-backup pack is left out of the wait
 # because OracleBackupMissing (for: 30m) cannot fire here: the test takes one RMAN
 # backup before the Collector starts, and asserts below that the rule's own
 # expression is empty (the primary has a backup.age series of kind database).
@@ -84,6 +86,9 @@ lib_check_ports "set ORACLE_TEST_PORT_BASE"
 lib_init
 EVIDENCE_IMAGES="$ORACLE_IMAGE $OTELCOL_IMAGE"
 settle_packs="collector oracledb-dg"
+# the oracledb-dg pack has rules with `for:` of 30m (OracleStandardViolated), 1h (OracleInvalidObjects) and 26h
+# (OracleStaleStatistics): not waited for, like OracleBackupMissing below; the longest one waited for is 10m
+settle_for_cap=600
 hb_metric=oracledb.collection.heartbeat
 hb_matcher='"service.instance.id"="FREE","obenhub.cluster.name"="free"'
 ora_mem_mib=0 ora_banner="" ora_ready_s=0
@@ -119,6 +124,11 @@ groups:
             label_set(vector(1), "service.namespace", "obenhub", "service.instance.id", "otelcol-host-1", "obenhub.upstream", "otelcol-gateway")
           )
 
+      # the Free image's three redo log groups have one member each: OracleStandardViolated tolerates that count,
+      # as the lab's inventory does for its own groups (packs/oracledb-dg/rules.yml, redo_single_member)
+      - record: obenhub.oracledb.redo_single_member.limit
+        expr: vector(3)
+
       - record: obenhub.expected_target
         expr: label_set(vector(1), "service.namespace", "obenhub", "service.name", "oracledb", "obenhub.cluster.name", "free", "service.instance.id", "FREE", "obenhub.collector", "otelcol-host-1")
 YAML
@@ -144,28 +154,27 @@ ora_banner=$(sql / as sysdba <<<"set head off feedback off pages 0 lines 300
 select banner_full from v\$version fetch first 1 rows only;" | tr -s ' \n' ' ' | sed 's/ *$//')
 log "oracle: $ora_banner"
 
-# c. the users, as the page says: the script into the container, passwords on stdin
+# c. the user, as the page says: the script into the container, the password on stdin; the second line is empty,
+# so no SYSDG user is created (a database with no standby)
 monpw="$(openssl rand -hex 12)"
-dgpw="$(openssl rand -hex 12)"
 docker cp "$repo/deploy/oracle/monitoring-user.sql" "$orac:/tmp/monitoring-user.sql"
-printf '%s\n%s\n' "$monpw" "$dgpw" | sql / as sysdba @/tmp/monitoring-user.sql >"$tmp/user.log" 2>&1 \
+printf '%s\n\n' "$monpw" | sql / as sysdba @/tmp/monitoring-user.sql >"$tmp/user.log" 2>&1 \
   || { cat "$tmp/user.log" >&2; fail "monitoring-user.sql"; }
 cat "$tmp/user.log"
-# SYSDG logins are checked against the password file (monitoring-user.sql header)
+# the monitoring user sees every container, and the grants stay the narrow ones of ADR 0008 decision 4
 # shellcheck disable=SC2016  # $ in the SQL is Oracle's, not the shell's
-pwf=$(sql / as sysdba <<<"set head off feedback off pages 0
-select value from v\$parameter where name = 'remote_login_passwordfile';" | tr -d ' \n')
-log "oracle: remote_login_passwordfile = $pwf"
-# the logins the page checks, with the connect statement on stdin (a password on the command line shows in ps):
-# the SYSDG user, and the monitoring user sees every container
-# shellcheck disable=SC2016  # $ in the SQL is Oracle's, not the shell's
-out=$(printf 'connect "C##OBENHUB_DG"/"%s"@//localhost:1521/FREE as sysdg\nset head off feedback off pages 0\nselect database_role from v$database;\n' "$dgpw" | sql /nolog) || out=""
-[ "$(tr -d ' \n' <<<"$out")" = PRIMARY ] || fail "login of C##OBENHUB_DG as sysdg: [$out]"
-# shellcheck disable=SC2016
 out=$(printf 'connect "C##OBENHUB_MON"/"%s"@//localhost:1521/FREE\nset head off feedback off pages 0\nselect (select count(distinct con_id) from v$con_sysstat) || chr(32) || (select count(*) from v$containers) from dual;\n' "$monpw" | sql /nolog) || out=""
 read -r seen all <<<"$out" || true
 { [ "${seen:-}" = "${all:-x}" ] && [ "${seen:-0}" -ge 1 ]; } || fail "C##OBENHUB_MON sees [$out] containers in V\$CON_SYSSTAT and V\$CONTAINERS, want equal"
-log "oracle: users ok (C##OBENHUB_MON sees ${seen:-?} containers)"
+# shellcheck disable=SC2016
+priv=$(sql / as sysdba <<<"set head off feedback off pages 0
+select (select count(*) from v\$pwfile_users where username like 'C##OBENHUB%')
+  || chr(32) || (select count(*) from dba_users where username = 'C##OBENHUB_DG')
+  || chr(32) || (select count(*) from dba_role_privs where grantee = 'C##OBENHUB_MON')
+  || chr(32) || (select count(*) from dba_sys_privs where grantee = 'C##OBENHUB_MON' and privilege <> 'CREATE SESSION')
+  || chr(32) || (select count(*) from dba_sys_privs where grantee = 'C##OBENHUB_MON' and privilege = 'CREATE SESSION') from dual;" | tr -s ' \n' ' ' | sed 's/^ //;s/ $//')
+[ "$priv" = "0 0 0 0 1" ] || fail "C##OBENHUB_MON privileges [password-file entries, DG users, roles, system privileges besides CREATE SESSION, CREATE SESSION] are [$priv], want [0 0 0 0 1]: no SYSDG or SYSDBA, no role, no SELECT ANY"
+log "oracle: users ok (C##OBENHUB_MON sees ${seen:-?} containers; no SYSDG user, no password-file entry, no role, no system privilege but CREATE SESSION)"
 
 # d. one online RMAN backup: the image runs ARCHIVELOG with no recovery area, so the
 # backup lands in \$ORACLE_HOME/dbs; without one OracleBackupMissing fires after 30 minutes
@@ -189,13 +198,26 @@ sed -i -f <(printf '%s\n' \
   "s#^OBENHUB_ORACLE_HOST=.*#OBENHUB_ORACLE_HOST=ora#" \
   "s#^OBENHUB_ORACLE_SERVICE=.*#OBENHUB_ORACLE_SERVICE=FREE#" \
   "s#^OBENHUB_ORACLE_MON_PASSWORD=.*#OBENHUB_ORACLE_MON_PASSWORD=$monpw#" \
-  "s#^OBENHUB_ORACLE_DG_PASSWORD=.*#OBENHUB_ORACLE_DG_PASSWORD=$dgpw#" \
+  "s#^OBENHUB_ORACLE_DG_PASSWORD=.*#OBENHUB_ORACLE_DG_PASSWORD=$monpw#" \
   "s#^OBENHUB_ORACLE_ALERT_LOG=.*#OBENHUB_ORACLE_ALERT_LOG=/nonexistent/alert_FREE.log#") "$oc/obenhub.env"
 grep -v '^#' "$oc/obenhub.env" | grep -v '^$' | grep -v PASSWORD | sed 's/^/env: /'
 # docker --env-file keeps single quotes that a shell would strip (none in this file; same sed as the PostgreSQL pages)
 ( umask 077; sed -n "s/^\([A-Z_0-9]*\)='\(.*\)'$/\1=\2/p;t;/^[A-Z_0-9]*=/p" "$oc/obenhub.env" >"$tmp/docker.env" )
 # no chmod -R a+rX: the container runs as this user (--user), $tmp and $oc are owner-only, and the files keep
 # their modes (obenhub.env, docker.env and tls/client.key stay 0600 or 0644 for the certificates)
+# OracleInstanceRestarted (instance age under 5 minutes) and OracleDiagIncidentNew (newest incident under 15 minutes)
+# fire for a fresh container, and the test fails on any alert but Watchdog. The baseline run of 2026-12-19 saw an
+# ORA-00800 incident fire the second; that the image raises it only around its first start is inferred from a
+# later run that started the Collector at instance age 972 s and saw no incident. So the Collector starts once the
+# instance is older than 16 minutes (read from V$INSTANCE).
+for _ in $(seq 200); do
+  age=$(sql / as sysdba <<<"set head off feedback off pages 0
+select round((sysdate - startup_time) * 86400) from v\$instance;" | tr -d '[:space:]')
+  [ "${age:-0}" -ge 960 ] 2>/dev/null && break
+  sleep 15
+done
+[ "${age:-0}" -ge 960 ] 2>/dev/null || fail "instance age never reached 960 s: [$age]"
+log "oracle: instance age ${age}s, Collector starts"
 log "Collector: start $OTELCOL_IMAGE"
 docker run -d --name "$colc" --network "$net" --user "$(id -u):$(id -g)" --env-file "$tmp/docker.env" \
   --tmpfs /var/lib/otelcol-contrib:mode=1777 -v "$oc:/etc/otelcol-contrib:ro" "$OTELCOL_IMAGE" \
@@ -211,6 +233,23 @@ tcol=$(date +%s)
 settle_wait collector_alive collector_diag
 docker logs "$colc" 2>&1 | grep -ci 'error' | sed 's/^/Collector log lines with "error": /' || true
 docker logs "$colc" 2>&1 | grep -i 'error' | sed 's/^[0-9TZ:.-]* *//' | cut -c1-200 | sort | uniq -c | sort -rn | head -5 || true
+# every query of the sql_query receivers (oracledb-dg fast, primary and slow, oracledb-backup) must run as
+# C##OBENHUB_MON: an error-level line of a sql_query receiver with an ORA- code fails the test, but for the two
+# queries that cannot run on this database with this account (README of packs/oracledb-dg, "Without SYSDG"):
+# ORA-01031 (V$RESTORE_POINT needs SELECT ANY DICTIONARY or the like) and ORA-00942 of V$IR_FAILURE (no such
+# view on 26ai). The Collector log is read after the settle, so the 5 minute slow receiver has run several times.
+sql_errors=$(docker logs "$colc" 2>&1 | grep -P '\terror\t.*"otelcol.component.id": "sql_query/' | grep 'ORA-' \
+  | sed -E 's/^[0-9TZ:.-]+\t//; s/^error\t[^\t]*\t[^\t]*\t//; s/.*"otelcol.component.id": "([^"]*)".*"error": "(.*)"\}$/\1 \2/' | cut -c1-240 || true)
+# Both excused errors come from queries.yaml (receiver sql_query/obenhub-oracledb-dg) and nowhere else; the log
+# line names the receiver but not the query. Each must appear at least once, or the log format has changed and the
+# check would pass on nothing.
+# shellcheck disable=SC2016  # $ in the pattern is the Oracle view name
+sql_unexpected=$(grep -v -e '^sql_query/obenhub-oracledb-dg ORA-01031: insufficient privileges' \
+  -e '^sql_query/obenhub-oracledb-dg .*V\$IR_FAILURE\\" does not exist' <<<"$sql_errors" || true)
+if [ -n "$sql_unexpected" ]; then printf 'sql_query errors:\n%s\n' "$sql_unexpected" >&2; fail "a sql_query query of the packs failed for C##OBENHUB_MON with an error other than the two named"; fi
+grep -q '^sql_query/obenhub-oracledb-dg ORA-01031' <<<"$sql_errors" \
+  || fail "no ORA-01031 of V\$RESTORE_POINT in the Collector log: the error check matched nothing (log format changed?) or the grant now works (update the pack README)"
+log "sql_query: no ORA- error besides ORA-01031 (V\$RESTORE_POINT) and the missing V\$IR_FAILURE ($(grep -c . <<<"$sql_errors") lines)"
 ora_mem_mib=$(docker stats --no-stream --format '{{.MemUsage}}' "$orac" | sed -E 's/^([0-9.]+)([KMG])iB.*/\1 \2/' | awk '{ m = ($2 == "G") ? $1 * 1024 : ($2 == "K") ? $1 / 1024 : $1; printf "%d", m }')
 log "Oracle container memory: ${ora_mem_mib} MiB"
 
@@ -251,6 +290,10 @@ assert_oracle_panels() {
     ["Lag data age"]="no standby: V\$DATAGUARD_STATS has no rows on a primary"
     ["Redo apply and archive gap"]="no standby: apply state and V\$ARCHIVE_GAP are read on a standby only"
     ["Recovery area used, reclaimable counted as free"]="the image sets no db_recovery_file_dest, so V\$RECOVERY_FILE_DEST has no row"
+    ["TM enqueue wait (table locks)"]="no series: V\$SYSTEM_EVENT lists an event only above 1 s of wait time in total (queries-primary.yaml), and an idle database has no table lock contention"
+    ["Cursor mutex wait (cursor: pin S wait on X)"]="no series: the same 1 s floor, and an idle database has no cursor mutex waits (a series appeared in one of three runs)"
+    ["Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)"]="no series: the same 1 s floor, and an idle database has neither row cache lock nor SQ contention waits"
+    ["Corrupt blocks, datafiles needing recovery and open data failures"]="oracledb.recover_file.count and oracledb.data_failure.count come from one query that reads V\$IR_FAILURE, which does not exist on 26ai (ORA-00942 in the Collector log, named in the sql_query check above); the corrupt block series needs a corrupt block"
   )
   local panels_out="$tmp/panels.txt" envf="$cdir/.env" line status title
   local empty_titles=() dash="$repo/packs/oracledb-dg/dashboards/oracle-dg.json"

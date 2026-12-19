@@ -57,7 +57,8 @@ Variables:
 | `OBENHUB_CLUSTER_NAME` | obenhub.cluster.name, unique within the backend (ADR 0006 decision 7) | `pgha` |
 | `OBENHUB_ORACLE_DB_UNIQUE_NAME` | db_unique_name; service.instance.id | `CDB19` |
 | `OBENHUB_ORACLE_DG_PASSWORD` | its password |  |
-| `OBENHUB_ORACLE_DG_USER` | account of the sql_query receivers, percent-encoded for the URL | `C%23%23OBENHUB_DG` |
+| `OBENHUB_ORACLE_DG_PRIVILEGE` | administrative privilege of the sql_query logins, the `DBA PRIVILEGE` option of the data source: `SYSDG` when the variable is unset (a Data Guard pair, the account `C##OBENHUB_DG`), empty for a plain login of `C##OBENHUB_MON` (a database with no standby) | `SYSDG` |
+| `OBENHUB_ORACLE_DG_USER` | account of the sql_query receivers, percent-encoded for the URL: `C##OBENHUB_MON` (as `C%23%23OBENHUB_MON`) with an empty privilege | `C%23%23OBENHUB_DG` |
 | `OBENHUB_ORACLE_HOST` | listener host; also server.address | `ora-au-lab.lab.local` |
 | `OBENHUB_ORACLE_PORT` | listener port; also server.port | `1521` |
 | `OBENHUB_ORACLE_SERVICE` | service name the receivers connect to | `CDB19` |

@@ -85,6 +85,26 @@ produced that metric and marks the connection reuse as an assumption); the recei
    than reading (it can stop apply or fail over); the lab accepts that for
    this user only, with its password from `.env`, never in the
    repository.
+   Amended 2026-12-19: `SYSDG` is optional for an install. The
+   monitoring user takes one `SELECT` grant per view the `sql_query`
+   queries of `packs/oracledb-dg` and `packs/oracledb-backup` read (the
+   list is derived from the query files, SYS names after the public
+   synonyms, plus `AUDSYS.CDB_UNIFIED_AUDIT_TRAIL` for the failed-login
+   query; still no role, no `SELECT ANY`) and the `sql_query` receivers
+   log in as that user with a plain login when
+   `OBENHUB_ORACLE_DG_PRIVILEGE` is empty (unset keeps `SYSDG`). The
+   second user is created only when `monitoring-user.sql` gets a second
+   password, and is needed only to read a mounted standby. Two queries
+   still need more than single-view grants: `V$RESTORE_POINT` answers
+   ORA-01031 to every account except one with `SELECT ANY DICTIONARY`,
+   `SELECT_CATALOG_ROLE` or `FLASHBACK ANY TABLE` (tested on Oracle
+   Database Free 23.26.4.0.0), so the guaranteed restore point series
+   exist with `SYSDG` only, and `V$IR_FAILURE` does not exist on that
+   release (the query that reads it also reads `V$RECOVER_FILE`, so
+   `OracleDatafileNeedsRecovery` cannot fire there). The list includes
+   `V$SQL` and `V$SQLAREA`, which hold the text of every session's
+   statements; the guide says how to drop those two grants. Measured with a Collector of the gateway image against that
+   Free container, 2026-12-19.
 5. **Data Guard telemetry.** No receiver reads it, so a pack
    `packs/oracledb-dg/` holds `sql_query` statements for transport and
    apply lag, archive gap, apply state, protection mode, role, open mode

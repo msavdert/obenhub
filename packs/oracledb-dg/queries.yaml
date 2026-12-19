@@ -1,7 +1,8 @@
 # Oracle Data Guard pack: the sql_query list read on both databases of a
 # Data Guard pair (ADR 0008 decision 5), through the SYSDG-only user (ADR 0008
 # decision 4), because a mounted standby admits only administrative
-# connections. Every query runs on every collection, so role and open mode are
+# connections; a database with no standby may use a plain login with
+# single-view grants instead (decision 4, amended 2026-12-19). Every query runs on every collection, so role and open mode are
 # read again after a switchover or failover.
 # One query per concern; a query that does not apply to the current role
 # returns no rows (lag, apply and gap only on a standby, destinations only
