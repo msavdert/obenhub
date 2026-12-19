@@ -73,7 +73,7 @@ On the backend machine, in the directory you cloned into:
 
 ```sh
 cd obenhub/deploy/compose
-bash tls.sh gateway.example.net
+bash tls.sh gateway.example.net gateway
 cp .env.example .env
 chmod 0600 .env
 sed -i \

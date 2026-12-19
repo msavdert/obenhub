@@ -13,7 +13,7 @@ You need the name of your PostgreSQL container and the Docker network it is on:
 
 ```sh
 PG=<your PostgreSQL container>
-PG_NET=<its Docker network>        # docker inspect "$PG" -f '{{json .NetworkSettings.Networks}}'
+PG_NET=<its Docker network>        # docker inspect "$PG" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
 ```
 
 ## 1. The names of the gateway certificate
@@ -74,6 +74,17 @@ the same file, or `cat new > pg_hba.conf`): `sed -i` and editors that save a
 new file replace the inode and the container keeps seeing the old content
 (checked: after `sed -i` the container's copy was unchanged). If you replaced
 it, recreate the container.
+
+The Statements panels need `pg_stat_statements` in `shared_preload_libraries`
+(the index, "What changes on the database"). If the container's compose
+`command:` or `docker run` arguments already contain
+`-c shared_preload_libraries=...`, that flag overrides `postgresql.conf` and
+`ALTER SYSTEM`: append `,pg_stat_statements` to the flag, keeping its entries,
+and recreate the container. Checked on `postgres:18.7-trixie` (install trial
+T3r, 2026-12-19): with the flag set, `ALTER SYSTEM SET shared_preload_libraries`
+and a restart left `SHOW shared_preload_libraries` unchanged
+(`pg_settings.source` was `command line`); the flag with both entries, on a
+recreated container, showed both.
 
 ## 3. PostgreSQL logs: three options
 
