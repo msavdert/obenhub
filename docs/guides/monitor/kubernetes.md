@@ -16,8 +16,12 @@ Where the test differs from what you would run, the text says so.
 The latest runs are lines of `deploy/results/runs.jsonl` with `"test":
 "k8s-sts-test"` and `"k8s-cnpg-test"`. Backend: this machine (Docker). Target:
 a kind cluster of its own (one node, Kubernetes 1.36, kind 0.33.0), built by the
-test and deleted by it; the Collector releases are chart 0.180.0 with the
-Collector 0.165.0 image of the gateway.
+test and deleted by it. Each run line records the chart, Helm and image versions
+it used (`target.chart`, `target.helm`, `images`); the current pins are in
+`deploy/helm/versions.sh` and `mise.k8s.toml`. The two November runs below used
+chart 0.180.0 with Collector 0.165.0 and Helm 4.3.2, the December run chart
+0.183.2 with Collector 0.166.0 and Helm 4.3.2; the pins have moved since (chart
+0.184.3, Helm 4.3.3) and no k8s test has run with them.
 
 **StatefulSet** (2026-11-27 11:53 UTC, commit 9e48300): passed in 1269 s against `postgres:18.7-trixie` with default
 settings, no TLS and no `pg_stat_statements`, with `agent-values.yaml` only.
@@ -70,12 +74,14 @@ most: one node, no failover, no TLS to a StatefulSet's PostgreSQL, no
 
 ## What you need
 
-- A Kubernetes cluster and `kubectl`, `helm` and `envsubst` on the
-  machine you install from; a checkout of the repository (the values, the
+- A Kubernetes cluster and `kubectl`, `helm` (v4; install it from
+  [helm.sh/docs/intro/install](https://helm.sh/docs/intro/install/), it is not
+  in Debian's or Ubuntu's apt) and `envsubst` (`sudo apt install gettext-base`
+  on Debian and Ubuntu) on the machine you install from; a checkout of the repository (the values, the
   PostgreSQL pack's query files and `monitoring-role.sql` are files in it).
   The test uses kind v0.33.0 with the node image of `lab/k8s/versions.sh`
-  (Kubernetes 1.36), `kubectl` 1.37 and helm 4.3.2 (`mise.k8s.toml`); other
-  versions are untested.
+  (Kubernetes 1.36), and `kubectl` and helm at the versions of `mise.k8s.toml`;
+  other versions are untested.
 - Pods that can reach the gateway: the machine that runs the backend, on port
   4318 of an address the pods route to. The test uses the address of the
   backend machine and passes it to `tls.sh` (below).
@@ -104,7 +110,8 @@ generated names, so the entries are your pods' names: the Collector's
 and `otelcol-cluster` for the cluster release, and a database's is its pod
 name. Edit `deploy/compose/inventory.yml` to this shape (the test writes the same
 thing for its one node and its pods; `pgdemo-0` and `kind-control-plane` are
-examples):
+examples; CloudNativePG instance pod names such as `pgdemo-1` are the
+`service.instance.id` the Collector reports, `cnpg-values.yaml`):
 
 ```yaml
       - record: obenhub.expected_collector
@@ -122,13 +129,26 @@ examples):
           )
 ```
 
+For a CloudNativePG Cluster `pgdemo` of two instances, the `expected_target`
+union instead has one line per instance pod, each with the agent of the node
+the pod runs on as `obenhub.collector`:
+
+```yaml
+          union(
+            label_set(vector(1), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo", "service.instance.id", "pgdemo-1", "obenhub.collector", "otelcol-agent-kind-control-plane"),
+            label_set(vector(1), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo", "service.instance.id", "pgdemo-2", "obenhub.collector", "otelcol-agent-kind-control-plane")
+          )
+```
+
 Replace the example `pg-1` and `otelcol-host-1` entries of the file; the
 inventory is the one place that lists what you run (its header says how).
 `obenhub.cluster.name` is the name you give the pods' group in
 `OBENHUB_CLUSTER_NAME` below. A pod that gets a new name (a StatefulSet keeps its
 pod names; CloudNativePG names instances `<cluster>-<n>`, and a replaced
 instance may get a new number: assumption, not tested) needs an edit and
-`docker compose kill -s SIGHUP vmalert`.
+`docker compose up -d --force-recreate vmalert` (the file is a single-file bind
+mount, which keeps pointing at the old file after an editor replaces it, so a
+reload signal reads stale rules).
 
 The pod names exist only once the database runs, so the test creates the
 database first, writes the inventory, then starts the backend and the Collectors
@@ -307,12 +327,15 @@ export OBENHUB_GATEWAY_ENDPOINT=https://192.0.2.10:4318 OBENHUB_SERVICE_NAMESPAC
   OBENHUB_CLUSTER_NAME=pgdemo OBENHUB_PG_NAMESPACE=db OBENHUB_OTEL_NAMESPACE=obenhub-otel \
   OBENHUB_PG_DATABASES='[postgres]' OBENHUB_PG_SLOW_DATABASE=postgres OBENHUB_PG_QUERY_FILE=queries.yaml \
   OBENHUB_PG_POD_RULE='namespace == "db" && labels["app"] == "pgdemo"' \
-  OBENHUB_PG_SSLMODE=disable OBENHUB_PG_TLS_INSECURE=true OBENHUB_KUBELET_SKIP_VERIFY=false
+  OBENHUB_PG_SSLMODE=disable OBENHUB_PG_TLS_INSECURE=true OBENHUB_KUBELET_SKIP_VERIFY=false  # kind: set true
 ```
 
-then the install of step 4 with `agent-values.yaml` only (the test sets
-`OBENHUB_KUBELET_SKIP_VERIFY=true` because kind's kubelet certificate is
-self-signed).
+then the install of step 4 with `agent-values.yaml` only. Set
+`OBENHUB_KUBELET_SKIP_VERIFY=true` when the kubelet's certificate is
+self-signed, as on kind (the test does): with `false` the kubelet scrape is
+expected to fail certificate verification (not run here; `agent-values.yaml`
+only says when to use `true`). The image is PostgreSQL 18, so `queries.yaml` is right; for a
+StatefulSet on 15 or 16 see `OBENHUB_PG_QUERY_FILE` in the table.
 
 **No TLS to PostgreSQL.** The stock image has no server certificate, and
 PostgreSQL's `ssl` setting is off by default
@@ -352,8 +375,8 @@ lab pins (`PG_IMAGE` of the same file; the operator's default image is a tag,
 not a digest) and a volume, plus two `GRANT`s: from 1.31.0 CloudNativePG
 revokes `CONNECT` from `PUBLIC` on the databases it creates, so the monitoring
 role of step 2 (a member of `pg_monitor`) reaches `postgres` and `app` only
-through a grant, which the init SQL gives to `pg_monitor` (an existing Cluster
-keeps what it has). Everything else is CloudNativePG's default,
+through a grant, which the init SQL gives to `pg_monitor` (for a Cluster that
+already exists, see below the manifest). Everything else is CloudNativePG's default,
 including its exporter on port 9187 and its default monitoring queries. The
 namespace is `db`. Five Kubernetes panels of the CloudNativePG dashboard
 (container restarts and readiness, pod CPU, memory and network) read the
@@ -384,6 +407,28 @@ YAML
 kubectl -n db get cluster pgdemo -w   # until "Cluster in healthy state", 2 ready instances
 ```
 
+`app` and the database list below are the example's: replace them with your
+databases. Any database CloudNativePG 1.31 or later created without that init
+SQL (a Cluster bootstrapped without it, or a database added later through a
+`Database` resource) needs the same grant once, on the primary, for every
+database the receiver connects to (a `Database` resource can also declare it in
+`.spec.permissions`, per the same notes): the release notes say the revoke applies to new
+databases and "existing databases are never changed", so an operator upgrade
+alone does not break a Cluster, a new one does (CloudNativePG 1.31.0 release
+notes, "`CONNECT` is revoked from `PUBLIC`", read 2026-12-18):
+
+```sh
+primary="$(kubectl -n db get cluster pgdemo -o jsonpath='{.status.currentPrimary}')"
+dbs="postgres app"              # replace: the databases in OBENHUB_PG_DATABASES
+for db in $dbs; do
+  kubectl -n db exec "$primary" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -q \
+    -c "GRANT CONNECT ON DATABASE \"$db\" TO pg_monitor"
+done
+```
+
+Without the grant `otel_monitor` fails with `permission denied for database`. The
+grant replicates to the other instances.
+
 The first apply can fail while the operator's webhook is not ready yet; the test
 retries every 10 s up to 12 times. Then step 2 on the primary (`-c postgres`),
 and the CA of the instances' server certificates for step 3, from the Secret
@@ -397,6 +442,7 @@ The variables, then the install of step 4 with both files, `agent-values.yaml`
 first:
 
 ```sh
+# OBENHUB_PG_DATABASES and OBENHUB_PG_SLOW_DATABASE: your databases
 export OBENHUB_CLUSTER_NAME=pgdemo OBENHUB_PG_NAMESPACE=db \
   OBENHUB_PG_DATABASES='[postgres, app]' OBENHUB_PG_SLOW_DATABASE=app OBENHUB_PG_QUERY_FILE=queries.yaml \
   OBENHUB_PG_POD_RULE='namespace == "db" && labels["cnpg.io/cluster"] == "pgdemo" && labels["cnpg.io/podRole"] == "instance"' \
