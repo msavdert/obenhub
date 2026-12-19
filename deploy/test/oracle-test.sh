@@ -244,10 +244,10 @@ sql_errors=$(docker logs "$colc" 2>&1 | grep -P '\terror\t.*"otelcol.component.i
 # line names the receiver but not the query. Each must appear at least once, or the log format has changed and the
 # check would pass on nothing.
 # shellcheck disable=SC2016  # $ in the pattern is the Oracle view name
-sql_unexpected=$(grep -v -e '^sql_query/obenhub-oracledb-dg ORA-01031: insufficient privileges' \
+sql_unexpected=$(grep -v -e '^sql_query/obenhub-oracledb-dg .*ORA-01031: insufficient privileges' \
   -e '^sql_query/obenhub-oracledb-dg .*V\$IR_FAILURE\\" does not exist' <<<"$sql_errors" || true)
 if [ -n "$sql_unexpected" ]; then printf 'sql_query errors:\n%s\n' "$sql_unexpected" >&2; fail "a sql_query query of the packs failed for C##OBENHUB_MON with an error other than the two named"; fi
-grep -q '^sql_query/obenhub-oracledb-dg ORA-01031' <<<"$sql_errors" \
+grep -q '^sql_query/obenhub-oracledb-dg .*ORA-01031' <<<"$sql_errors" \
   || fail "no ORA-01031 of V\$RESTORE_POINT in the Collector log: the error check matched nothing (log format changed?) or the grant now works (update the pack README)"
 log "sql_query: no ORA- error besides ORA-01031 (V\$RESTORE_POINT) and the missing V\$IR_FAILURE ($(grep -c . <<<"$sql_errors") lines)"
 ora_mem_mib=$(docker stats --no-stream --format '{{.MemUsage}}' "$orac" | sed -E 's/^([0-9.]+)([KMG])iB.*/\1 \2/' | awk '{ m = ($2 == "G") ? $1 * 1024 : ($2 == "K") ? $1 / 1024 : $1; printf "%d", m }')
