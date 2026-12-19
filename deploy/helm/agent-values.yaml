@@ -36,8 +36,8 @@
 #   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml, queries-pg15.yaml, queries-pg16.yaml and queries-slow.yaml
 #   configmap obenhub-pg-ca             ca.crt: the CA that signed the PostgreSQL server certificates
 #                                       (optional: not needed with OBENHUB_PG_SSLMODE=disable)
-# Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (runs on 0.183.2; since 0.180.0 only the kubeletstats receiver is rendered as kubelet_stats, diff read 2026-11-30). Component
-# keys: receivers kubeletstats, receiver_creator, postgresql, sql_query, file_log
+# Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (runs on 0.184.3; since chart 0.183.0 the preset renders the kubelet receiver as kubelet_stats and rewrites a values key kubeletstats to it, chart 0.184.3 UPGRADING.md and a render on 0.182.0, 2026-12-19; the key is named kubelet_stats here, which needs chart >= 0.183.0 and a Collector image from contrib v0.152.0). Component
+# keys: receivers kubelet_stats, receiver_creator, postgresql, sql_query, file_log
 # and processors k8s_attributes in contrib v0.164.0; the chart renames filelog and
 # k8sattributes to those names itself.
 mode: daemonset
@@ -123,7 +123,7 @@ config:
     otlp: null
     prometheus: null
     zipkin: null
-    kubeletstats:
+    kubelet_stats:
       insecure_skip_verify: ${OBENHUB_KUBELET_SKIP_VERIFY}
     # The container logs of the pods; the Collectors' own are excluded (the
     # chart README warns about the log loop). Lines stay the container's own
@@ -239,7 +239,7 @@ config:
                   client_key: /etc/obenhub/tls/tls.key
     pipelines:
       traces: null
-      # receivers: kubeletstats is added by the preset
+      # receivers: kubelet_stats is added by the preset
       metrics:
         receivers: []
         processors: [memory_limiter, k8s_attributes, batch]

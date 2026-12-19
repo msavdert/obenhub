@@ -6,7 +6,7 @@
 # is duplicated (as a single-replica Deployment it needs no leader election).
 # Kubernetes node series are exempt from obenhub.cluster.name (ADR 0006
 # decision 7).
-# Source of the values: kubeletstats and k8s_cluster as the presets kubeletMetrics
+# Source of the values: kubelet_stats and k8s_cluster as the presets kubeletMetrics
 # (templates/_config.tpl "opentelemetry-collector.kubeletMetricsConfig") and
 # clusterMetrics ("clusterMetricsConfig", without the leader election of a
 # DaemonSet), k8s_attributes as "kubernetesAttributesConfig" (with the node
@@ -20,7 +20,7 @@
 # against 0.178.3, read 2026-11-22). Without a rendering of the chart in this
 # repository the values are those of those chart versions only.
 receivers:
-  kubeletstats/obenhub-k8s:
+  kubelet_stats/obenhub-k8s:
     collection_interval: 20s
     auth_type: serviceAccount
     # K8S_NODE_IP is set by the chart (status.hostIP of the pod)
@@ -92,7 +92,7 @@ processors:
 service:
   pipelines:
     metrics/obenhub-k8s-node:
-      receivers: [kubeletstats/obenhub-k8s]
+      receivers: [kubelet_stats/obenhub-k8s]
       processors: [memory_limiter/obenhub, k8s_attributes/obenhub-k8s-node, batch/obenhub]
       exporters: [otlp_http/obenhub]
     metrics/obenhub-k8s-cluster:

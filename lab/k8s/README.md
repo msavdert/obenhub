@@ -48,7 +48,7 @@ operator upgrade (`CLUSTER_READY_TIMEOUT`, default 900, minimum 30).
 ```text
 kind cluster                                   box (Compose project obenhub-k8s)
   agent DaemonSet (3, one per worker)  --+
-    kubeletstats, container logs,        |  OTLP/HTTP, plain
+    kubelet_stats, container logs,       |  OTLP/HTTP, plain
     PostgreSQL pack per CNPG pod,        |
     CNPG exporter (cnpg_collector_*)     +-> gateway Collector -> VictoriaMetrics, VictoriaLogs
   cluster Deployment (1)               --+   (172.16.9.1:44317)    vmalert -> Alertmanager, Grafana

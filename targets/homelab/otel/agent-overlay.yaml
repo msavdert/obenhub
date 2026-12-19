@@ -79,7 +79,7 @@ telemetry:
 
 config:
   receivers:
-    kubeletstats:
+    kubelet_stats:
       # Talos' kubelet certificate was not checked (assumption, README.md)
       insecure_skip_verify: true
       metric_groups: [pod, container, volume]
@@ -156,7 +156,7 @@ config:
                   client_certificate: /etc/obenhub/gateway-tls/tls.crt
                   client_key: /etc/obenhub/gateway-tls/tls.key
     pipelines:
-      # receivers: kubeletstats is added by the preset
+      # receivers: kubelet_stats is added by the preset
       metrics:
         receivers: []
         processors: [memory_limiter, filter/target-pods, k8s_attributes, transform/target-identity, batch]
