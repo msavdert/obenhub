@@ -52,7 +52,10 @@ What the test does not exercise:
 
 ## What the host needs
 
-- Debian or Ubuntu with systemd, `apt`, `curl` and root (the test ran Debian 13).
+- Debian or Ubuntu with systemd, `apt`, `curl` and root (the test ran Debian 13),
+  and from the backend machine ssh access to an account on the host that may
+  use `sudo` (the test's target has passwordless `sudo`). Steps 2 to 7 need root:
+  open a root shell with `sudo -i` or put `sudo` in front of each command.
   The release also has an `.rpm` and a `.tar.gz`; they are not tested here
   (assumption: the same files and unit work).
 - A PostgreSQL the Collector can log in to over TCP. The test builds one the way
@@ -101,11 +104,9 @@ What the test does not exercise:
   that already preloads libraries, run `SHOW shared_preload_libraries` first and
   keep the existing entries in the new value (`'a,pg_stat_statements'`): a later
   setting replaces an earlier one, it does not add to it (PostgreSQL 18 docs,
-  [config-setting](https://www.postgresql.org/docs/18/config-setting.html); not
-  re-read for this page, and the order in which `postgresql.auto.conf` and the
-  included files win is unverified here: check with `SHOW shared_preload_libraries`
-  after the restart). The test does
-  what the table says: a file `/etc/postgresql/18/vmtest/conf.d/obenhub.conf`
+  [config-setting](https://www.postgresql.org/docs/18/config-setting.html)); the
+  restart this needs and which file wins are in "Settings on a server you
+  already run" below. The test does what the table says: a file `/etc/postgresql/18/vmtest/conf.d/obenhub.conf`
   with `shared_preload_libraries = 'pg_stat_statements'` (Debian's
   `postgresql.conf` includes `conf.d`), a restart of the cluster
   (`pg_ctlcluster 18 vmtest restart`) and `CREATE EXTENSION pg_stat_statements`
@@ -116,6 +117,89 @@ What the test does not exercise:
   that names the address the host uses: the test gives `tls.sh` the backend's IP
   address (`bash tls.sh 10.0.0.11`, the address the test machine has) and binds
   the gateway to that address.
+
+## Settings on a server you already run
+
+Where a setting goes depends on the packaging; the last entry for a parameter
+wins, `include_dir` files are read in file-name order and `ALTER SYSTEM`
+overrides `postgresql.conf`
+([config-setting](https://www.postgresql.org/docs/18/config-setting.html)).
+
+- Debian and Ubuntu: a file in `/etc/postgresql/<v>/<cluster>/conf.d/`. A site
+  file that sorts later (`20-site.conf` after `10-obenhub.conf`) overrides
+  `shared_preload_libraries`: put the complete list, the site's entries and
+  `pg_stat_statements`, in the file that sorts last.
+- PGDG RPM (RHEL, Oracle Linux): `PGDATA` is `/var/lib/pgsql/<v>/data`, the unit
+  is `postgresql-<v>`, and `include_dir` is commented out in `postgresql.conf`
+  (seen on Oracle Linux 9 with PostgreSQL 16, 2026-12-18; check yours). Edit
+  `postgresql.conf`, or use `ALTER SYSTEM` on any platform.
+
+### pg_hba.conf, and TLS to the server
+
+A rule for `otel_monitor` from the address the Collector connects from, above
+every `reject` line: the first matching record decides
+([auth-pg-hba-conf](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html)).
+A `hostssl` rule needs `ssl = on` on the server. For a Collector on the host
+with `OBENHUB_PG_HOST=127.0.0.1`, list `postgres`,
+every database of `OBENHUB_PG_DATABASES` and the slow-tier databases:
+
+```text
+hostssl  postgres,shop  otel_monitor  127.0.0.1/32  scram-sha-256
+```
+
+`hostssl` matches only TLS connections; write `host` when the Collector
+connects without TLS, the example's default (`OBENHUB_PG_SSLMODE=disable`).
+Reload with `sudo -u postgres psql -c 'SELECT pg_reload_conf()'`.
+
+To use TLS, set in `/etc/otelcol-contrib/obenhub.env`:
+
+```sh
+OBENHUB_PG_SSLMODE=verify-full
+OBENHUB_PG_TLS_INSECURE=false
+OBENHUB_PG_CA_FILE=/etc/otelcol-contrib/tls/pg-ca.crt
+```
+
+`pg-ca.crt` is the certificate of the CA that signed the server's certificate
+(for a self-signed one, the certificate itself), readable by the service user
+like `ca.crt` in step 3. The receiver then verifies the full chain and name
+(the fragment sets `insecure_skip_verify: false`; `sslConnectionString` in
+`client.go` of the receiver at v0.166.0) and cannot override the name
+(`config.go` rejects `ServerName`): the server's certificate must carry
+`OBENHUB_PG_HOST` as a subject alternative name. A self-signed certificate made
+for the host name (Debian's `ssl-cert-snakeoil`) fails that check and the
+receiver cannot connect. Choose one:
+
+- Give the server a certificate that names what the Collector dials, or set
+  `OBENHUB_PG_HOST` to the name the certificate has and make it resolve on the
+  host (`/etc/hosts`).
+- Keep TLS off over loopback on the same host (`OBENHUB_PG_SSLMODE=disable`,
+  `OBENHUB_PG_TLS_INSECURE=true`, a `host` rule).
+
+The TLS path has not been run end to end.
+
+### Logs of a server that already logs
+
+A server with its own logging adds the second destination and keeps the first:
+
+- `log_destination = 'stderr, jsonlog'` and `logging_collector = on` (turning
+  `logging_collector` on takes a restart, the rest of this list a reload): dropping
+  `stderr` silences what the site reads today (and, in a container,
+  `docker logs`). The `.json` file name is the `log_filename` with a `.log`
+  ending replaced by `.json`, or `.json` appended
+  ([runtime-config-logging](https://www.postgresql.org/docs/18/runtime-config-logging.html)).
+- `log_file_mode = 0640`: the default `0600` is unreadable by the Collector. It
+  applies to files created afterwards; rotate with
+  `SELECT pg_rotate_logfile()` or wait. With the data directory at mode 0700
+  (the initdb default without `--allow-group-access`, as on the PGDG RPM), the
+  default `log` inside it stays unreachable for the group: create a directory
+  outside it first (`install -d -o postgres -g postgres -m 0750
+  /var/log/pgsql`; the server cannot create it under `/var/log` and does not
+  start, or keeps the old file, without it), then set `log_directory` to it.
+- The Collector's service needs the files' group: in the drop-in of step 5,
+  `SupplementaryGroups=systemd-journal postgres` (the group `ls -l` shows;
+  `postgres` on Debian and PGDG). The directory must be traversable by it.
+- `OBENHUB_PG_LOG_GLOB`: the site's `log_directory` and the `.json` name, for
+  example `/var/log/pgsql/postgresql-*.json`.
 
 ## 1. Copy the files to the host
 
@@ -130,7 +214,7 @@ tar -C deploy/compose/tls -cf - ca.crt client.crt client.key | ssh dbhost 'tar -
 ```
 
 The three files are named one by one: `ca.key` never leaves the backend machine.
-The rest of this page runs on the database host, as root, in `/tmp/obenhub-vm-test`,
+The rest of this page runs on the database host, as root (see above), in `/tmp/obenhub-vm-test`,
 until step 6, which says where each command runs. Step 7 removes the copy
 again, because `client.key` is in it.
 
@@ -221,7 +305,7 @@ and keeps every other one of the example:
 | `OBENHUB_PG_HOST` | the PostgreSQL host the Collector connects to | `127.0.0.1` |
 | `OBENHUB_PG_PORT` | its port | `5433` |
 | `OBENHUB_PG_PASSWORD` | `OTEL_MONITOR_PASSWORD` of step 2 | the generated password |
-| `OBENHUB_PG_LOG_GLOB` | where your server writes jsonlog files, or a path that matches nothing | `/nonexistent/postgresql-*.json` |
+| `OBENHUB_PG_LOG_GLOB` | where your server writes jsonlog files (`log_directory` and the file name ending in `.json`; see "Settings on a server you already run"), or a path that matches nothing | `/nonexistent/postgresql-*.json` |
 | `OBENHUB_PG_DATABASES` | a YAML list of the databases the receiver connects to: `postgres` and your application databases | `[postgres]` (the example's default, unchanged) |
 | `OBENHUB_PG_SLOW_DATABASE` | the one database the slow tier reads (every 5 minutes), the one with your tables | `postgres` (unchanged) |
 | `OBENHUB_PG_QUERY_FILE` | commented out in the example; on PostgreSQL 15 or 16 uncomment it and set `queries-pg15.yaml` or `queries-pg16.yaml`, else two queries fail with an SQL error on every scrape (why: `packs/postgresql/README.md`, "PostgreSQL version") | unset (the test runs 18) |
@@ -235,8 +319,9 @@ the per-database metrics of the receiver, such as the ones behind
 holds no tables and reports zeros (`packs/postgresql/otelcol.yaml`, comments of
 `databases:` and of `sql_query/obenhub-postgresql-slow`;
 `packs/postgresql/README.md`, "Slow tier"). The slow tier reads one database per
-receiver block; a second database needs a copied block (same README). The
-test has no application database, so it leaves both unchanged.
+receiver block; a second database needs a copied block (same README), see "A
+second slow-tier database" below. The test has no application database, so it
+leaves both unchanged.
 
 A default Debian cluster writes plain stderr lines to
 `/var/log/postgresql/postgresql-18-vmtest.log` (`log_destination` is `stderr`,
@@ -252,7 +337,8 @@ collector instance, the PostgreSQL instance and the cluster name are the ones
 `deploy/compose/inventory.yml` expects (its header says: one host Collector
 `otelcol-host-1` collecting `pg-1` of cluster `main`); that file lists what the
 alerts expect to see, so a Collector or database you add must be added there too
-(`docker compose kill -s SIGHUP vmalert` reloads it). The other variables and
+(then `docker compose up -d --force-recreate vmalert`: the file is a single-file
+bind mount, and an editor replaces it, so vmalert would keep the old one). The other variables and
 what they mean are in `packs/<pack>/README.md`, "Collector fragment".
 
 `OBENHUB_HOST_JOURNAL_UNITS` is passed unchanged to the `units:` option of the
@@ -307,6 +393,48 @@ The drop-in adds to the unit, it does not replace it (a second
   the same (`lab/oracle/README.md`). The test shows that journal records of
   `otelcol-contrib.service` arrive; what happens without the group was not run
   (assumption: the receivers get nothing).
+
+### A second slow-tier database
+
+A receiver and a pipeline of its own, copied from
+`sql_query/obenhub-postgresql-slow` in `packs/postgresql/otelcol.yaml`. Write it
+with a quoted heredoc: an unquoted one expands `${env:...}` to nothing and the
+Collector refuses to start (`'host' or 'datasource' must be specified`). Replace
+`crm` (twice) with your database:
+
+```sh
+cat >/etc/otelcol-contrib/obenhub-slow-crm.yaml <<'YAML'
+receivers:
+  sql_query/obenhub-postgresql-slow-crm:
+    driver: postgres
+    host: ${env:OBENHUB_PG_HOST}
+    port: ${env:OBENHUB_PG_PORT}
+    database: crm
+    username: ${env:OBENHUB_PG_USER}
+    password: ${env:OBENHUB_PG_PASSWORD}
+    additional_params:
+      sslmode: ${env:OBENHUB_PG_SSLMODE}
+      sslrootcert: ${env:OBENHUB_PG_CA_FILE}
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-slow.yaml}
+
+service:
+  pipelines:
+    metrics/obenhub-postgresql-slow-crm:
+      receivers: [sql_query/obenhub-postgresql-slow-crm]
+      processors: [memory_limiter/obenhub, resource/obenhub-postgresql, batch/obenhub]
+      exporters: [otlp_http/obenhub]
+YAML
+sed -i 's#--config=/etc/otelcol-contrib/otelcol-tls.yaml#--config=/etc/otelcol-contrib/obenhub-slow-crm.yaml &#' \
+  /etc/otelcol-contrib/otelcol-contrib.conf
+```
+
+The `sed` puts the file before the TLS overlay, which stays last; run it once,
+after the `OTELCOL_OPTIONS` line of step 5 exists. Add the database to the
+`otel_monitor` line of `pg_hba.conf` too, else the server answers "no
+pg_hba.conf entry".
 
 ## 6. Start it and look
 
