@@ -1,0 +1,1369 @@
+# One or more test groups per rule of packs/oracledb-dg/rules.yml, with the
+# Oracle lab inventory (the Collector otelcol-ora-dg-obs, the databases CDB19
+# and CDB19_STBY). Series shapes follow the VictoriaMetrics of the Oracle lab
+# read on 2026-11-13 (labels reduced to the ones the rules use); a healthy pair
+# is the base of every case and a case changes one series. A role change is a
+# new series under a new role label next to the old one, as after a switchover
+# (the old one ends, the new one starts at the next sample); the old series'
+# lingering past its last sample is not simulated. Generated once with a
+# throwaway script, kept as plain YAML. No lab scenario has produced these
+# shapes yet.
+# This file: cluster name, account expiry, application accounts, resumable, long transactions and
+# calls, redo switch rate, commit and single-block latency and the resource manager.
+# The other oracledb-dg-*.yml files hold the other rules; the tests are split so that
+# scripts/vmalert-unittest.sh runs the files in parallel.
+rule_files:
+  - ../rules.yml
+  - lab-values/oracledb-dg.yaml
+  - ../../../lab/oracle/mon/vmalert/inventory.yml
+evaluation_interval: 15s
+
+tests:
+  # --- a target without a cluster (ADR 0006, decision 7) --------------------
+  - name: a heartbeat without obenhub.cluster.name fires OracleClusterNameMissing after 5 m
+    interval: 15s
+    input_series:
+      - series: 'oracledb.collection.heartbeat{service.instance.id="CDB19",service.name="oracledb"}'
+        values: '1x60'
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleClusterNameMissing
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OracleClusterNameMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.name: oracledb
+              service.instance.id: CDB19
+            exp_annotations:
+              summary: CDB19 reports no obenhub.cluster.name
+              description: "The database's heartbeat series carries no obenhub.cluster.name, so the role and Data Guard rules cannot group it. Fix the resource attribute of the Collector."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracleclusternamemissing
+
+  - name: heartbeats with a cluster name keep OracleClusterNameMissing quiet
+    interval: 15s
+    input_series:
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleClusterNameMissing
+        exp_alerts: []
+
+  # --- accounts that expire or are not open (ADR 0010 tier 1, group 4).
+  # oracledb.user.expiry_remaining and oracledb.application_user.open
+  # (queries-primary.yaml, primary only, one series per container, account and
+  # status). Scenarios account-expiring and account-locked run the same rules
+  # in the lab; the shapes of the series follow the queries.
+
+  - name: "account expiry: far, absent, past and monitoring-account steady state are quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="PDBADMIN",oracledb.user.status="OPEN"}'
+        values: '15266427x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_PAST",oracledb.user.status="EXPIRED"}'
+        values: '-3600x120'
+
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+
+  - name: "account expiry: 6 days left fires after the 10 minute hold (warning), a monitoring account too, and resolves once the date has passed"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '518400x80 -15x40'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="C##OBENHUB_MON",oracledb.user.status="OPEN"}'
+        values: '86400x120'
+
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+      - eval_time: 10m45s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 6d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+
+  - name: "account expiry: the window is below 7 days and above 0 (pins both bounds: 604800 and 0 are quiet, 604799 fires)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_WEEK",oracledb.user.status="OPEN"}'
+        values: '604800x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_ZERO",oracledb.user.status="EXPIRED"}'
+        values: '0x120'
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_EDGE_IN",oracledb.user.status="OPEN"}'
+        values: '604799x120'
+
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_EDGE_IN", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_EDGE_IN in PDB19 on CDB19 expires in 6d 23h 59m 59s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+
+  - name: "account expiry: a vanished series resolves within a minute (pins the 30s window)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.user.expiry_remaining{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '3600x48 _x72'
+
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 1h 0m 0s"
+              description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
+      - eval_time: 12m30s
+        groupname: oracledb-dg
+        alertname: OracleAccountExpiringSoon
+        exp_alerts: []
+
+  - name: "application accounts: steady state (OPEN, LOCKED by an administrator) is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="PDBADMIN",oracledb.user.status="OPEN"}'
+        values: '1x120'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_RETIRED",oracledb.user.status="LOCKED"}'
+        values: '0x120'
+
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: EXPIRED, EXPIRED(GRACE), LOCKED(TIMED), EXPIRED & LOCKED(TIMED) and EXPIRED(GRACE) & LOCKED(TIMED) each fire after the 5 minute hold (warning), LOCKED, EXPIRED & LOCKED and EXPIRED(GRACE) & LOCKED do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_A",oracledb.user.status="EXPIRED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_B",oracledb.user.status="EXPIRED(GRACE)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_C",oracledb.user.status="EXPIRED & LOCKED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="LAB_D",oracledb.user.status="LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_E",oracledb.user.status="LOCKED"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_F",oracledb.user.status="EXPIRED & LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_G",oracledb.user.status="EXPIRED(GRACE) & LOCKED(TIMED)"}'
+        values: '0x60'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_H",oracledb.user.status="EXPIRED(GRACE) & LOCKED"}'
+        values: '0x60'
+
+    alert_rule_test:
+      - eval_time: 4m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_A", oracledb.user.status: "EXPIRED", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_A in PDB19 on CDB19 is EXPIRED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_B", oracledb.user.status: "EXPIRED(GRACE)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_B in PDB19 on CDB19 is EXPIRED(GRACE)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_D", oracledb.user.status: "LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_D in CDB$ROOT on CDB19 is LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_F", oracledb.user.status: "EXPIRED & LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_F in PDB19 on CDB19 is EXPIRED & LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_G", oracledb.user.status: "EXPIRED(GRACE) & LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_G in PDB19 on CDB19 is EXPIRED(GRACE) & LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+
+  - name: "application accounts: a lockout fires for the container that holds it, then resolves when the account is open again"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_LOCKED",oracledb.user.status="OPEN"}'
+        values: '1x8 _x32 1x40'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_LOCKED",oracledb.user.status="LOCKED(TIMED)"}'
+        values: '_x8 0x32'
+
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 7m45s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_LOCKED", oracledb.user.status: "LOCKED(TIMED)", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_APP_LOCKED in PDB19 on CDB19 is LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: 4 minutes with a closed status is quiet (pins the 5 minute hold)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="OPEN"}'
+        values: '1x8 _x16 1x96'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="EXPIRED"}'
+        values: '_x8 0x16'
+
+    alert_rule_test:
+      - eval_time: 6m15s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "application accounts: a vanished series resolves within a minute (pins the 30s window)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LAB_APP_EXPIRING",oracledb.user.status="EXPIRED"}'
+        values: '0x40 _x80'
+
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "EXPIRED", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "Application account LAB_APP_EXPIRING in PDB19 on CDB19 is EXPIRED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+      - eval_time: 11m30s
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  # --- resumable statements, temporary space (ADR 0010 tier 1, group 6).
+  # oracledb.resumable.suspended (one series per open container, 0 when none)
+  # from queries-primary.yaml; the scenarios temp-exhausted and
+  # undo-exhausted run the same rules in the lab. OracleSnapshotTooOld is a
+  # LogsQL rule: vmalert-tool has no log input, so it has no unit test (it is
+  # syntax-checked by scripts/check-log-rules.sh and fired by undo-exhausted).
+
+  - name: "resumable: none suspended in any container is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '0x120'
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0x120'
+
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+
+  - name: "resumable: a suspension in PDB19 fires after the 1 minute hold (warning) with the count, the root stays quiet, resolves when it clears"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '0x120'
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0x8 2x20 0x92'
+
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "2 resumable statement(s) suspended in PDB19 on Oracle instance CDB19"
+              description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended
+
+      - eval_time: 6m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "2 resumable statement(s) suspended in PDB19 on Oracle instance CDB19"
+              description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended
+
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+
+  - name: "resumable: a suspension shorter than the hold (30 s) is quiet (pins for: 1m)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0x8 1x2 0x100'
+
+    alert_rule_test:
+      - eval_time: 2m40s
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+      - eval_time: 3m10s
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+
+  - name: "resumable: a vanished series resolves within a minute (pins the 30s window)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '1x24 _x96'
+
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "1 resumable statement(s) suspended in PDB19 on Oracle instance CDB19"
+              description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended
+
+      - eval_time: 7m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts: []
+
+  - name: "resumable: a suspension in the root and in PDB19 gives one alert per container"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '1x60'
+      - series: 'oracledb.resumable.suspended{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '3x60'
+
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleResumableSuspended
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "1 resumable statement(s) suspended in CDB$ROOT on Oracle instance CDB19"
+              description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+            exp_annotations:
+              summary: "3 resumable statement(s) suspended in PDB19 on Oracle instance CDB19"
+              description: "A statement in resumable mode hit a space allocation error (ORA-01653 table or index, ORA-01652 temporary, ORA-30036 undo, ORA-01654, ORA-01650 and the like) and has been suspended for a minute: it waits for space until its timeout, then fails. Read the error and the statement in CDB_RESUMABLE (ERROR_NUMBER, ERROR_MSG, SQL_TEXT, TIMEOUT, SUSPEND_TIME) or in the alert log, add space or free it, and the statement resumes."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresumablesuspended
+
+  # --- long open transactions and long active calls (ADR 0010 tier 1, group 7).
+  # oracledb.transaction.oldest_age and oracledb.call.oldest_active_age: one
+  # series per open container (queries-primary.yaml, 15s collection, seconds, 0
+  # when none). This file loads the lab inventory, so the limits here are the
+  # lab values, 60 s warning and 180 s critical, recorded by obenhub.oracledb.
+  # transaction_age.limit and active_call_age.limit; the production defaults
+  # and an override are in thresholds.yml. The rules take the lowest of three
+  # 15s points (45s window), so an age has to be above the limit at each of
+  # them. The series below grow by one collection step (15 s) per sample from 0.
+  # The scenarios long-transaction and long-active-call run the same rules in
+  # the lab. The queries themselves (what counts as a transaction or a call, the
+  # RMAN and Data Pump exclusion) are SQL and are tested by the scenarios, not
+  # here (vmalert-tool has no database).
+
+  - name: "long transaction: 0 and the lab warning limit (60 s) itself are quiet, in every container"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '0x120'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '60x120'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+
+  - name: "long transaction: tier boundaries 61 s and 180 s are warning, 181 s is critical and only critical (no warning next to it)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '61x80'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '180x80'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '181x80'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "CDB$ROOT", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in CDB$ROOT on Oracle instance CDB19 is 1m 1s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 0s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB20 on Oracle instance CDB19 is 3m 1s old (critical)'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+
+  - name: "long transaction: a growing age fires warning from the third point above 60 s, critical from the third above 180 s, and resolves at once when it ends"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0+15x20 0x40'
+    alert_rule_test:
+      - eval_time: 90s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 1m45s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 15s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 0s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+      - eval_time: 3m45s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 15s old (critical)'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 4m 30s old (critical)'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+      - eval_time: 5m15s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+
+  - name: "long transaction: warm-up, new series at 100 s (warning) and 200 s (critical) stay quiet until their window holds three points"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '200x40'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 0s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 15s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 30s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 20s old (critical)'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB20 on Oracle instance CDB19 is 1m 40s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+
+  - name: "long transaction: a single high point (a short transaction) never fires, in the warning band or the critical one"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0x10 500 0x30'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '0x10 100 0x30'
+    alert_rule_test:
+      - eval_time: 2m30s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts: []
+
+  - name: "long transaction: two series of one container (a database name label apart) are one alert, the container decides"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '100x40'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19X",oracledb.container.name="PDB19"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 40s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+
+  - name: "long transaction: two instances fire separately"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '100x40'
+      - series: 'oracledb.transaction.oldest_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B",oracledb.container.name="PDB19"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleLongTransaction
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 40s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19B, severity: warning}
+            exp_annotations:
+              summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19B is 1m 40s old'
+              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
+
+  - name: "long active call: 0 and the lab warning limit (60 s) itself are quiet, in every container"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '0x120'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '60x120'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+
+  - name: "long active call: tier boundaries 61 s and 180 s are warning, 181 s is critical and only critical (no warning next to it)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT"}'
+        values: '61x80'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '180x80'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '181x80'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "CDB$ROOT", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in CDB$ROOT on Oracle instance CDB19 has been running for 1m 1s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 0s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'A call in PDB20 on Oracle instance CDB19 has been running for 3m 1s (critical)'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+  - name: "long active call: a growing age fires warning from the third point above 60 s, critical from the third above 180 s, and resolves at once when it ends"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0+15x20 0x40'
+    alert_rule_test:
+      - eval_time: 90s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 1m45s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 15s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+      - eval_time: 3m30s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 0s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+      - eval_time: 3m45s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 15s (critical)'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+      - eval_time: 5m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 4m 30s (critical)'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+      - eval_time: 5m15s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+
+  - name: "long active call: warm-up, new series at 100 s (warning) and 200 s (critical) stay quiet until their window holds three points"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '200x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 0s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 15s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 30s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 20s (critical)'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB20 on Oracle instance CDB19 has been running for 1m 40s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+  - name: "long active call: a single high point (a short active call) never fires, in the warning band or the critical one"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '0x10 500 0x30'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB20"}'
+        values: '0x10 100 0x30'
+    alert_rule_test:
+      - eval_time: 2m30s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 2m45s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 3m15s
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts: []
+
+  - name: "long active call: two series of one container (a database name label apart) are one alert, the container decides"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '100x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19X",oracledb.container.name="PDB19"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 40s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+  - name: "long active call: two instances fire separately"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19"}'
+        values: '100x40'
+      - series: 'oracledb.call.oldest_active_age{obenhub.cluster.name="cdb19",service.name="oracledb",service.namespace="obenhub-lab",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B",oracledb.container.name="PDB19"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleLongActiveCall
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 40s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19B, severity: warning}
+            exp_annotations:
+              summary: 'A call in PDB19 on Oracle instance CDB19B has been running for 1m 40s'
+              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
+
+  # --- redo (ADR 0010 tier 1, group 8).
+  # oracledb.redo_log.switch.rate (switches per hour projected from the last 30
+  # minutes, count x 2, per redo thread), oracledb.redo_log.group.count and
+  # oracledb.redo_log.archived.count (queries-primary.yaml, 15s collection).
+  # The lab limit is 120 an hour (obenhub.oracledb.log_switch_rate.limit, the
+  # inventory); the default 12 is in thresholds.yml. OracleRedoLogSwitchRateHigh
+  # takes the lowest of 12 points (3 minutes); OracleRedoNoArchivedGroup needs
+  # the highest of 8 points (2 minutes) to be 0. The two log rules are LogsQL and
+  # have no unit test (vmalert-tool has no log input, see log-rules.yml); the
+  # alert log lines come from the redo-switch-storm scenario (checkpoint not
+  # complete) and archiver-stuck (archival required), and the rules were
+  # run against a VictoriaLogs with the lab's real entries on 2026-12-05.
+
+  - name: "redo switch rate: 0, 54 (the busiest non-storm half hour) and the lab limit 120 itself are quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '0x80 54x80 120x80'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "redo switch rate: above the limit for 12 points fires warning, a rate that dips back below at one point never does, and it resolves when the rate falls"
+    interval: 15s
+    input_series:
+      # rises past 120 at the 20th point, stays; the second series dips to 120 at one point in every 12
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '0x19 200x40 0x40'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10 120 200x10'
+    alert_rule_test:
+      # 200 first appears at the 20th point (4m45s); 12 points above need until 4m45s + 11 x 15s = 7m30s
+      - eval_time: 7m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Thread 1 of Oracle instance CDB19 switches its redo log 200 times an hour'
+              description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "redo switch rate: two threads of one instance are two alerts, and the highest series of a thread counts (max by thread)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1",oracledb.database.unique_name="A"}'
+        values: '0x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1",oracledb.database.unique_name="B"}'
+        values: '200x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2",oracledb.database.unique_name="A"}'
+        values: '200x120'
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="3",oracledb.database.unique_name="A"}'
+        values: '10x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertstate="firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleRedoLogSwitchRateHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="2", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+
+  - name: "redo switch rate: a series that has been there for less than 12 points stays quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '_x30 900x10'
+    alert_rule_test:
+      # the series starts at 7m30s; at 9m it has 7 points of the 12 in the window (n = 7), all above the limit
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OracleRedoLogSwitchRateHigh
+        exp_alerts: []
+
+  - name: "no archived redo group: archived 0 for 8 points fires critical, a single archived sample in the window keeps it quiet, and it resolves at once"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '2x4 0x24 2x20'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.redo.thread="1"}'
+        values: '3x52'
+      # zero except one sample in every 7 (one archived group for one sample per cycle)
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1 0x6 1'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.redo.thread="1"}'
+        values: '3x90'
+    alert_rule_test:
+      # 0 starts at point 5 (1m); 8 points of 0 are complete at point 12 (2m45s)
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoArchivedGroup
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoArchivedGroup
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: critical}
+            exp_annotations:
+              summary: 'No archived redo log group of thread 1 on Oracle instance CDB19: the next switch will hang'
+              description: "Every online redo log group of the thread that is not current is still waiting for the archiver (V$LOG ARCHIVED NO), for 2 minutes: the next log switch hangs, and with it every session that has to write redo. Read V$LOG (STATUS, ARCHIVED, SEQUENCE#), V$ARCHIVE_DEST (ORA-16038, ORA-19809), the recovery area (V$RECOVERY_FILE_DEST) and the alert log (All online logs need archiving). Free the archive destination first; adding groups only delays the stall. A group that is ACTIVE but archived is not this alert: a slow checkpoint is OracleRedoCheckpointNotComplete."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredonoarchivedgroup
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OracleRedoNoArchivedGroup
+        exp_alerts: []
+
+  - name: "no archived redo group: a thread without a group count never reads as zero archived, and a series younger than 8 points is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x60'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+        values: '_x50 0x7'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19-B",oracledb.redo.thread="1"}'
+        values: '3x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoNoArchivedGroup", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+
+  - name: "no archived redo group: two threads are judged apart, one stuck and one with an archived group"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x60'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
+        values: '1x60'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '3x60'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="2"}'
+        values: '3x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleRedoNoArchivedGroup", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleRedoNoArchivedGroup", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", oracledb.redo.thread="1", service.instance.id="CDB19", severity="critical"}'
+            value: 1
+
+  - name: "redo rules: no series at all (a database that is not a primary returns no row) is no alert, and a series that ends resolves"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.redo_log.switch.rate{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '200x40 _x80'
+      - series: 'oracledb.redo_log.archived.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '0x40 _x80'
+      - series: 'oracledb.redo_log.group.count{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.redo.thread="1"}'
+        values: '3x40 _x80'
+      - series: 'oracledb.collection.heartbeat{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '1x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoArchivedGroup", alertstate="firing", service.instance.id="CDB19_STBY"}
+        eval_time: 25m
+        exp_samples: []
+      # the primary series ended at 10m (a failover): 15 minutes later neither alert is firing
+      - expr: ALERTS{alertname=~"OracleRedoLogSwitchRateHigh|OracleRedoNoArchivedGroup", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  # --- wait latency (ADR 0010 tier 2, groups 1 and 2).
+  # oracledb.wait_event.bucket.waits: cumulative counters per bucket bound, 15s
+  # collection; "+Inf" is every wait. The shapes: 20 waits per 15 s is 400 in
+  # the 5 minute window (the gate is 300); a "32" bucket that grows by 4 of those
+  # 20 per step means 80 percent of the waits took 32 ms or more. The lab
+  # baseline under 3 committing sessions with no throttle was 38 percent
+  # (lab run of 2026-12-06, 10 minutes, quoted in docs/runbooks/oracledb-dg.md),
+  # the throttled runs 94 to 96 percent.
+
+  - name: "commit latency: 80 percent of 400 log file sync waits at 32 ms or more fires warning after the hold, the lab baseline (38 percent, tested as 40) and exactly half do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+4x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+12x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+10x160'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleCommitLatencyHigh
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleCommitLatencyHigh
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Commits on Oracle instance CDB19 wait for the redo write: 80% of the commit waits of the last 5 minutes took 32 ms or more'
+              description: "More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecommitlatencyhigh
+
+  - name: "commit latency: slow commits but fewer than 300 waits in 5 minutes (an idle database) stay quiet, and so does another event with every wait slow"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+1x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+0x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file parallel write",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file parallel write",oracledb.wait.shorter_than="32"}'
+        values: '0+0x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples: []
+
+  - name: "commit latency: the alert resolves when the slow waits stop, and a counter that restarts from 0 (instance restart) does not fire it"
+    interval: 15s
+    input_series:
+      # slow for 10 minutes (40 points), then 20 waits per step that are all fast
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 800+20x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+0x40 0+20x120'
+      # fast, then the instance restarts at point 40 (counter back to 0), fast again
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 0+20x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+20x40 0+20x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleCommitLatencyHigh", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleCommitLatencyHigh", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  - name: "single-block read: an average of 20 ms over 400 reads fires warning after the hold; 9.5 ms, 20 ms over too few reads and another event do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.4x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.19x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+1x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.02x160'
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-D",oracledb.database.unique_name="CDB19-D",oracledb.wait.event="db file scattered read",oracledb.wait.class="X"}'
+        values: '0+20x160'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-D",oracledb.database.unique_name="CDB19-D",oracledb.wait.event="db file scattered read",oracledb.wait.class="X"}'
+        values: '0+0.4x160'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: oracledb-dg
+        alertname: OracleSingleBlockReadSlow
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OracleSingleBlockReadSlow
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
+            exp_annotations:
+              summary: 'Single-block reads on Oracle instance CDB19 average 20ms'
+              description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow
+
+  - name: "wait latency rules: a series that ends resolves, nothing fires without a series"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+20x40 _x120'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="X"}'
+        values: '0+0.4x40 _x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="+Inf"}'
+        values: '0+20x40 _x120'
+      - series: 'oracledb.wait_event.bucket.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="log file sync",oracledb.wait.shorter_than="32"}'
+        values: '0+20x40 _x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname=~"OracleCommitLatencyHigh|OracleSingleBlockReadSlow", alertstate="firing"}
+        eval_time: 28m
+        exp_samples: []
+
+  - name: "single-block read: after an instance restart the counters start at 0 and a series that appears mid-window (6 ms mean) stays quiet at every minute of the window"
+    interval: 15s
+    input_series:
+      # restart at point 40: the counters fall back to 0 and go on at 6 ms per read
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+20x40 0+20x120'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '0+0.12x40 0+0.12x120'
+      # the series only exists from point 60 (minute 15) and starts at 0: the shape the query's always-emit of the two events gives after a restart
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 0+20x100'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-B",oracledb.database.unique_name="CDB19-B",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 0+0.12x100'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 17m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 18m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 21m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 22m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 23m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 24m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 30m
+        exp_samples: []
+
+  - name: "single-block read: what the query's always-emit of the two events prevents - a series that first appears mid-window with the time already at 2 s and 100 reads (the shape of an event that crossed the 1 s floor after a restart) pushes the mean over 10 ms and the alert goes pending"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.wait_event.waits{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 100+20x100'
+      - series: 'oracledb.wait_event.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19-C",oracledb.database.unique_name="CDB19-C",oracledb.wait.event="db file sequential read",oracledb.wait.class="User I/O"}'
+        values: '_x60 2+0.12x100'
+    metricsql_expr_test:
+      # the true mean is 6 ms; the first sample of the time series counts as an increase and the first of the waits does not
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate=~"pending|firing"}
+        eval_time: 16m
+        exp_samples: []
+      - expr: ALERTS{alertname="OracleSingleBlockReadSlow", alertstate="pending"}
+        eval_time: 18m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleSingleBlockReadSlow", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19-C", severity="warning"}'
+            value: 1
+
+  # --- Resource Manager throttling (ADR 0010 tier 2, group 3).
+  # oracledb.consumer_group.cpu_wait.time is cumulative seconds at 15 s collection:
+  # +3 per step is 0.2 s of waiting per second (a limit of 0.5 needs more than
+  # +7.5 per step summed over the groups of a container); oracledb.resource_plan.active
+  # is the info gauge that names the plan and window.
+
+  - name: "resource manager: 1 s of CPU wait per second in PDB19 under a lab plan fires warning after the hold, with plan and window named; 0.2 s per second, an idle group and another container do not"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+0x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+3x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB$SEED",oracledb.consumer_group.name="OTHER_GROUPS"}'
+        values: '0+0x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="LAB_RM_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.resource_plan.name="ORA$INTERNAL_CDB_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: oracledb-dg
+        alertname: OracleResourceManagerThrottling
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleResourceManagerThrottling
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, oracledb.container.name: PDB19, oracledb.resource_plan.name: LAB_RM_PLAN, oracledb.scheduler.window.name: none, severity: warning}
+            exp_annotations:
+              summary: 'Resource Manager holds back sessions of PDB19 on Oracle instance CDB19: 1 s of CPU wait per second under plan LAB_RM_PLAN'
+              description: "Sessions of PDB19 spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan LAB_RM_PLAN, enabled by the scheduler window none (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling
+
+  - name: "resource manager: the maintenance plan of a scheduler window is named in the alert (ORA$AUTOTASK throttled in the root)"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.consumer_group.name="ORA$AUTOTASK"}'
+        values: '0+9x200'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.resource_plan.name="DEFAULT_MAINTENANCE_PLAN",oracledb.scheduler.window.name="SATURDAY_WINDOW"}'
+        values: '1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.resource_plan.name="DEFAULT_MAINTENANCE_PLAN", oracledb.scheduler.window.name="SATURDAY_WINDOW", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: without a plan series the alert still fires (no plan labels), and a counter that restarts from 0 (the PDB changed its plan) does not count as time"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x200'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x40 0+0x160'
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19C",oracledb.database.unique_name="CDB19C",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '900+0x40 0+0x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", service.instance.id=~"CDB19B|CDB19C", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  - name: "resource manager: a counter that restarts from 0 inside the 5 minute window while the throttling goes on keeps firing (increase counts it, delta would not)"
+    # 1 s of wait per second (+15 per step) for 10 minutes, the counter falls to 0 at 10m15s
+    # (the PDB changed its plan) and goes on at the same rate. At 12m and 13m, 1m45 and 2m45
+    # after the drop, the 5 minute window holds the drop: increase() is about 285 (0.95 per
+    # second), delta() would be negative and the alert would have resolved.
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x40 0+15x160'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 13m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: a plan change while throttled is a new alert identity - the old plan's alert resolves and the new plan's alert holds 5 minutes again"
+    # Plan A until 20m, plan B from 20m (the throttling does not stop). The alert carries the
+    # plan name, so its identity changes: at 20m both exist for one evaluation, from 20m30s
+    # only B, pending, and B fires 5 minutes after the change.
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x400'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="A",oracledb.scheduler.window.name="none"}'
+        values: '1x80 _x320'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="B",oracledb.scheduler.window.name="none"}'
+        values: '_x80 1x320'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 20m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 24m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="B", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: a plan series missing for more than the 30 s lookback gives the fallback alert without plan labels, and the hold restarts when the plan series is back"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="G"}'
+        values: '0+15x400'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="A",oracledb.scheduler.window.name="none"}'
+        values: '1x80 _x8 1x312'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 19m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 21m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 22m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 27m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 28m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="A", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+
+  - name: "resource manager: the alert resolves when the throttling stops"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.consumer_group.cpu_wait.time{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.consumer_group.name="LAB_THROTTLED"}'
+        values: '0+15x60 900+0x140'
+      - series: 'oracledb.resource_plan.active{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.resource_plan.name="LAB_RM_PLAN",oracledb.scheduler.window.name="none"}'
+        values: '1x200'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate="firing"}
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="OracleResourceManagerThrottling", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.resource_plan.name="LAB_RM_PLAN", oracledb.scheduler.window.name="none", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="OracleResourceManagerThrottling", alertstate=~"pending|firing"}
+        eval_time: 25m
+        exp_samples: []

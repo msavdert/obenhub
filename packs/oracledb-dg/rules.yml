@@ -1490,7 +1490,7 @@ groups:
       # still fires, without the two labels. The plan names are labels of the alert, so
       # a plan change while the throttling goes on is a new alert identity: the old
       # plan's alert resolves, the new plan's alert starts its 5 minute hold again
-      # (vmalert-tool, tests/oracledb-dg.yml: plan A to B: at the evaluation of the change both exist,
+      # (vmalert-tool, tests/oracledb-dg-sessions-and-redo.yml: plan A to B: at the evaluation of the change both exist,
       # then only B, pending, and firing 5 minutes after the change). A plan series
       # missing for more than 30 s does the same through the second branch (the alert
       # without plan labels, then the labelled one again with a new hold; same file).

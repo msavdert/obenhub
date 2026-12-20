@@ -1,5 +1,5 @@
 # OracleStaleStatistics (ADR 0010 tier 3, group 3). Its own file because of the 26 hour hold: the tests
-# run 26 to 42 hours of simulated time, and at the 15 s evaluation interval of oracledb-dg.yml they more than doubled
+# run 26 to 42 hours of simulated time, and at the 15 s evaluation interval of the oracledb-dg-*.yml files they more than doubled
 # the oracle rules-test (20 to 44 minutes, t3g2 check.log against t3g3 check.log). The gauge is one sample every 5 minutes (input
 # series interval 5m) and the rule is evaluated every 1 minute here, so the hold edge stays distinguishable
 # (pending at 25h59m, firing at 26h) and the 10 minute window is still two samples.
