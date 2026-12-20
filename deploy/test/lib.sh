@@ -20,6 +20,8 @@
 #   backend_prepare    a function called by backend_up after the copy of deploy/compose is
 #                      configured and before compose up (the k8s test rewrites inventory.yml there)
 #   settle_packs       packs whose rules count for the settle (default "collector host postgresql")
+#   settle_for_cap     seconds; a rule with a longer `for:` does not count for the settle (it cannot fire
+#                      within the run; default unset: every rule counts). Units s, m and h are read
 #   hb_metric          the heartbeat metric (default postgresql.collection.heartbeat)
 #   hb_matcher, hb_expect   the heartbeat selector (default "service.instance.id"="pg-1","obenhub.cluster.name"="main")
 #                      and how many series it must give (default 1)
@@ -234,8 +236,8 @@ settle_wait() {
   evvar=${evvar//-/_}
   st="${evvar}_SETTLE"
   for pk in ${settle_packs:-collector host postgresql}; do files+=("$repo/packs/$pk/rules.yml"); done
-  max_for=$(grep -h '^ *for: *[0-9]' "${files[@]}" | sed 's/^ *for: *"\{0,1\}\([0-9]*\)\([sm]\).*/\1 \2/' |
-    awk '{ s = ($2 == "m") ? $1 * 60 : $1; if (s > m) m = s } END { print m }')
+  max_for=$(grep -h '^ *for: *[0-9]' "${files[@]}" | sed 's/^ *for: *"\{0,1\}\([0-9]*\)\([smh]\).*/\1 \2/' |
+    awk -v cap="${settle_for_cap:-0}" '{ s = ($2 == "h") ? $1 * 3600 : ($2 == "m") ? $1 * 60 : $1; if ((cap == 0 || s <= cap) && s > m) m = s } END { print m + 0 }')
   settle=$((max_for + 120))
   if [ -n "${!st:-}" ]; then settle=${!st}; fi
   log "settle: longest for: of the loaded packs is ${max_for}s, waiting ${settle}s from Collector start"

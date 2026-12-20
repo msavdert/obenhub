@@ -515,7 +515,7 @@ groups:
       # the network path to the VM is down, not only the listener. An open
       # port does not mean a working login. The heartbeat
       # (oracledb.collection.heartbeat) comes from the sql_query receivers
-      # through C##OBENHUB_DG as SYSDG, so OracleTargetAbsent sees the
+      # through C##OBENHUB_DG as SYSDG in the lab, so OracleTargetAbsent sees the
       # instance stop; an expiry of that account is expected to stay unseen
       # while its pooled session lives (not run), and C##OBENHUB_MON (the oracledb
       # receiver's account, which keeps its pooled session after an expiry:

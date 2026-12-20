@@ -13,7 +13,8 @@
 # is invisible while the pool lives and the Collector keeps scraping
 # (scenario password-expired, lab/oracle/results/runs.jsonl). The account
 # state is read through the other account's session (C##OBENHUB_DG), which is
-# not the one that expires. DBA_USERS read from the CDB root lists the root's
+# not the one that expires (in the lab; an install without SYSDG reads it
+# through C##OBENHUB_MON itself). DBA_USERS read from the CDB root lists the root's
 # rows only, which is where the oracledb receiver connects (service CDB19).
 # Names follow ADR 0006 under the receiver's namespace oracledb.*. Aliases are
 # quoted so that go-ora returns them in lower case.
@@ -432,9 +433,12 @@
 #    oracledb.transaction.oldest_age above: RMAN's channel session was ACTIVE
 #    for the whole of a 2.5 minute BACKUP VALIDATE, and DM00 and DW00 are
 #    ACTIVE as long as an export runs.
-#  - The project's own sessions: the receivers connect as C##OBENHUB_MON and
-#    as C##OBENHUB_DG AS SYSDG, and V$SESSION shows USERNAME SYSDG for the
-#    latter (lab read). USERNAME SYSDG is excluded as a whole: the receivers
+#  - The project's own sessions: the receivers connect as C##OBENHUB_MON (the
+#    oracledb receiver, and the sql_query receivers of an install with no
+#    standby, read 2026-12-19 on Free 23.26.4.0.0) and as C##OBENHUB_DG AS
+#    SYSDG, and V$SESSION shows USERNAME SYSDG for the latter (lab read).
+#    The C##OBENHUB_ prefix filter below covers the first two, USERNAME SYSDG
+#    is excluded as a whole: the receivers
 #    and, assumed, not read live (the observer's and the broker's sessions
 #    were INACTIVE or background in the lab), the Data Guard tools use that
 #    privilege.

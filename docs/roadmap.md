@@ -493,10 +493,14 @@ MySQL, which needs the same inventory, privilege and failover model.
       columns added in 17 and stay 17+ (slot inactive time and invalidation
       reason, subscription apply worker and last message); a lost slot on
       15 and 16 alerts through `wal_status`
-- [ ] 3. Oracle without `SYSDG` on a database that has no standby: a user
+- [x] 3. Oracle without `SYSDG` on a database that has no standby: a user
       with single-view read grants is enough; `SYSDG` stays an option for
       reading a mounted standby. Done when `deploy:oracle-test` passes with
-      no `SYSDG` grant
+      no `SYSDG` grant; done 2026-12-19:
+      one user, 69 single-view grants derived from the query files, the
+      privilege chosen by `OBENHUB_ORACLE_DG_PRIVILEGE` (ADR 0008
+      amendment); on the Free test image two queries still fail:
+      `V$RESTORE_POINT` without `SYSDG`, `V$IR_FAILURE` (no such view)
 - [ ] 4. Kubernetes targets expected by count per cluster, not by pod name
       in `deploy/compose/inventory.yml`; hosts keep the list. Done when a
       replaced CloudNativePG instance needs no edit and raises no false
