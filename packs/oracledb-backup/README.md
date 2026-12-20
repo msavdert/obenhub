@@ -8,8 +8,13 @@ and recovery-area alerts, unit-tested in `tests/`
 ## Collection interval
 
 The two `sql_query` receivers that read `queries.yaml` collect every 60 s
-(`sql_query/primary_backup`, `sql_query/standby_backup` in
-`lab/oracle/files/otelcol-obs.yaml`): a backup age moves in minutes. The rules
+(`sql_query/primary_backup`, `sql_query/primary_host_backup`,
+`sql_query/standby_backup` in `lab/oracle/files/otelcol-obs.yaml`): a backup age moves in minutes.
+In the lab `sql_query/primary_backup` follows the primary through the role service
+(`deploy/oracle/primary-service.sql`) and carries the job series only; the recovery
+area belongs to a database, so it is read on each host by `sql_query/primary_host_backup`
+and `sql_query/standby_backup`, whose `oracledb.backup.*` series the lab drops
+(`primary_backup` already has them). The rules
 read these series as instant values, with no window shorter than the interval,
 so a window holds at least two collections. The collection interval of the role series (`oracledb.database.primary` and `.open`, 15 s) must stay well under 15 minutes: `OracleBackupStale` is gated on an open primary in the last 15 minutes, and a longer interval would let the gate empty between samples and the alert flap. `OracleBackupMissing` reads the
 role from `oracledb.database.primary` of the Data Guard pack, which is

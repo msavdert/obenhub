@@ -8,6 +8,10 @@
 #     (V$SQL, V$SQL_PLAN_STATISTICS_ALL, CDB_PROCEDURES: TOPQUERY_VIEWS in
 #     mon-lib.sh, lab only), CONTAINER_DATA=ALL; no role, no SELECT ANY;
 #   - C##OBENHUB_DG, the sql_query user of the oracledb-dg pack: SYSDG only;
+#   - the role service OBENHUB_PRIMARY and its two triggers on the primary
+#     (deploy/oracle/primary-service.sql, run as is), which the primary-only
+#     receivers of files/otelcol-obs.yaml connect to so that they follow a
+#     failover; it reaches the standby by redo;
 #   - the primary's password file copied to the standby when they differ
 #     (a SYSDG login is checked against the password file);
 #   - a login check from the observer VM: both users, both databases.
@@ -48,6 +52,9 @@ mon_sql "$PRIMARY_SID" "$PRIMARY_HOST" 1 "$reset" | sysdba "$PRIMARY_HOST" "$PRI
 # the db.server.top_query event of the lab Collector (lab/oracle/files/otelcol-obs.yaml)
 log "$PRIMARY_HOST" "top_query grants on $PRIMARY_SID"
 topquery_sql | sysdba "$PRIMARY_HOST" "$PRIMARY_SID"
+# the role service of the primary-only receivers (idempotent)
+log "$PRIMARY_HOST" "role service OBENHUB_PRIMARY on $PRIMARY_SID"
+sysdba "$PRIMARY_HOST" "$PRIMARY_SID" <"$dir/../../deploy/oracle/primary-service.sql"
 
 # --- password file -----------------------------------------------------------
 p_home="$(oh "$PRIMARY_HOST" "$PRIMARY_SID")"
