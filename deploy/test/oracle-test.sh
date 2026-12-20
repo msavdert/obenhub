@@ -293,7 +293,7 @@ assert_oracle_panels() {
     ["TM enqueue wait (table locks)"]="no series: V\$SYSTEM_EVENT lists an event only above 1 s of wait time in total (queries-primary.yaml), and an idle database has no table lock contention"
     ["Cursor mutex wait (cursor: pin S wait on X)"]="no series: the same 1 s floor, and an idle database has no cursor mutex waits (a series appeared in one of three runs)"
     ["Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)"]="no series: the same 1 s floor, and an idle database has neither row cache lock nor SQ contention waits"
-    ["Corrupt blocks, datafiles needing recovery and open data failures"]="oracledb.recover_file.count and oracledb.data_failure.count come from one query that reads V\$IR_FAILURE, which does not exist on 26ai (ORA-00942 in the Collector log, named in the sql_query check above); the corrupt block series needs a corrupt block"
+    ["Corrupt blocks, datafiles needing recovery and open data failures"]="oracledb.data_failure.count has no series: its query reads V\$IR_FAILURE, which does not exist on 26ai (ORA-00942, named in the sql_query check above); the corrupt block and recovery file counts of the panel do have data"
   )
   local panels_out="$tmp/panels.txt" envf="$cdir/.env" line status title
   local empty_titles=() dash="$repo/packs/oracledb-dg/dashboards/oracle-dg.json"

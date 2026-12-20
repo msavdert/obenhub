@@ -87,16 +87,25 @@
 # 2026-12-03). Neither view is a Diagnostics or Tuning Pack view (ADR 0010,
 # Context: the licence text names only V$ACTIVE_SESSION_HISTORY,
 # V$SQL_MONITOR and V$SQL_PLAN_MONITOR).
+# Two queries, not one: V$IR_FAILURE does not exist on Oracle Database Free
+# 26ai (ORA-00942, also for SYSDBA; deploy/test/oracle-test.sh, 2026-12-19),
+# and a query that read both views lost the datafile count with it.
 - sql: |
     SELECT
       d.db_unique_name AS "oracledb.database.unique_name",
-      (SELECT COUNT(*) FROM v$recover_file) AS "recover_files",
+      (SELECT COUNT(*) FROM v$recover_file) AS "recover_files"
+    FROM v$database d
+    WHERE d.database_role = 'PRIMARY' AND d.open_mode LIKE 'READ %'
+  metrics:
+    - {metric_name: oracledb.recover_file.count, value_column: recover_files, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{file}", description: "Datafiles needing media recovery (rows of V$RECOVER_FILE, all containers), primary only"}
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
       (SELECT COUNT(*) FROM v$ir_failure f
         WHERE f.status = 'OPEN' AND f.time_detected > (SELECT i.startup_time FROM v$instance i)) AS "open_failures"
     FROM v$database d
     WHERE d.database_role = 'PRIMARY' AND d.open_mode LIKE 'READ %'
   metrics:
-    - {metric_name: oracledb.recover_file.count, value_column: recover_files, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{file}", description: "Datafiles needing media recovery (rows of V$RECOVER_FILE, all containers), primary only"}
     - {metric_name: oracledb.data_failure.count, value_column: open_failures, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{failure}", description: "Data failures with status OPEN (rows of V$IR_FAILURE, all containers), primary only"}
 # Corrupt blocks known to the controlfile (V$DATABASE_BLOCK_CORRUPTION,
 # "database blocks that were corrupted after the last backup"; BLOCKS is the
