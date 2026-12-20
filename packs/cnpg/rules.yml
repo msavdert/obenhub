@@ -77,8 +77,9 @@ groups:
       # instance. All the pack's postgresql.* series of the fenced pod stop,
       # postgresql.collection.heartbeat included (it is a SELECT 1): so
       # PostgresSeriesVanished, which needs the heartbeat, stays quiet, and
-      # PostgresTargetAbsent is inert on this lab (lab/k8s sets no
-      # obenhub.expected_target). This alert is what reports the fence.
+      # PostgresTargetAbsent and PostgresInstancesMissing are inert on this lab
+      # (lab/k8s sets no obenhub.expected_target or obenhub.expected_instances:
+      # a fence would raise PostgresInstancesMissing besides this alert). This alert is what reports the fence.
       # Quiet when the pod is gone (no sample) and for a fence shorter than
       # the hold. Accepted miss: a fence that ends within 1 minute. Fencing the
       # primary is covered too (the alert is per instance); what that does to

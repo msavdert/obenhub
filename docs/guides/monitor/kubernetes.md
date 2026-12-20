@@ -104,14 +104,17 @@ cd deploy/compose
 bash tls.sh 192.0.2.10      # the address or DNS name of the backend machine as the pods see it
 ```
 
-Then tell the inventory what to expect, before `docker compose up`. Pods have
-generated names, so the entries are your pods' names: the Collector's
-`service.instance.id` is `otelcol-agent-<node name>` for the agent of each node
-and `otelcol-cluster` for the cluster release, and a database's is its pod
-name. Edit `deploy/compose/inventory.yml` to this shape (the test writes the same
-thing for its one node and its pods; `pgdemo-0` and `kind-control-plane` are
-examples; CloudNativePG instance pod names such as `pgdemo-1` are the
-`service.instance.id` the Collector reports, `cnpg-values.yaml`):
+Then tell the inventory what to expect, before `docker compose up`. The
+Collectors are named: the `service.instance.id` of a Collector is
+`otelcol-agent-<node name>` for the agent of each node and `otelcol-cluster` for
+the cluster release. The databases are expected by count: pods have generated
+names, and a CloudNativePG cluster that grows gets new ones, so the inventory
+says how many instances a cluster has, not which. The `service.namespace` of the
+record must be the namespace of a Collector in `obenhub.expected_collector`:
+with any other value the alert is not silenced when that Collector is absent. Edit
+`deploy/compose/inventory.yml` to this shape (the test writes the same thing for
+its one node; `kind-control-plane` is an example, and `pgdemo` is the Cluster or
+StatefulSet name, the value of `OBENHUB_CLUSTER_NAME` below):
 
 ```yaml
       - record: obenhub.expected_collector
@@ -122,38 +125,41 @@ examples; CloudNativePG instance pod names such as `pgdemo-1` are the
             label_set(vector(1), "service.namespace", "obenhub", "service.instance.id", "otelcol-cluster", "obenhub.upstream", "otelcol-gateway")
           )
 
-      - record: obenhub.expected_target
-        expr: |
-          union(
-            label_set(vector(1), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo", "service.instance.id", "pgdemo-0", "obenhub.collector", "otelcol-agent-kind-control-plane")
-          )
+      - record: obenhub.expected_instances
+        expr: label_set(vector(2), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo")
 ```
 
-For a CloudNativePG Cluster `pgdemo` of two instances, the `expected_target`
-union instead has one line per instance pod, each with the agent of the node
-the pod runs on as `obenhub.collector`:
-
-```yaml
-          union(
-            label_set(vector(1), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo", "service.instance.id", "pgdemo-1", "obenhub.collector", "otelcol-agent-kind-control-plane"),
-            label_set(vector(1), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "pgdemo", "service.instance.id", "pgdemo-2", "obenhub.collector", "otelcol-agent-kind-control-plane")
-          )
-```
-
-Replace the example `pg-1` and `otelcol-host-1` entries of the file; the
-inventory is the one place that lists what you run (its header says how).
-`obenhub.cluster.name` is the name you give the pods' group in
-`OBENHUB_CLUSTER_NAME` below. A pod that gets a new name (a StatefulSet keeps its
-pod names; CloudNativePG names instances `<cluster>-<n>`, and a replaced
-instance may get a new number: assumption, not tested) needs an edit and
+The value (`vector(2)`) is the number of instances, one line per cluster; here a
+CloudNativePG Cluster of two. `PostgresInstancesMissing` fires when fewer
+instances of the cluster have sent a heartbeat in the last 2 minutes, while every
+expected Collector of the namespace is alive. No pod name is listed, so a pod
+that comes back under another name needs no edit: CloudNativePG 1.31 rebuilds a
+destroyed replica under the same name and gives a new name only when the cluster
+grows (`generateNodeSerial` in `internal/controller/cluster_create.go` at tag
+v1.31.0, read 2026-12-19), and either way the count is what the rule reads.
+The CloudNativePG test destroys a replica, swaps it for an instance with another
+name, and fences one to see the alert fire (see
+[Run the test yourself](#run-the-test-yourself)). Changing the number of
+instances (`spec.instances`) is an edit of that one line and
 `docker compose up -d --force-recreate vmalert` (the file is a single-file bind
 mount, which keeps pointing at the old file after an editor replaces it, so a
 reload signal reads stale rules).
 
-The pod names exist only once the database runs, so the test creates the
-database first, writes the inventory, then starts the backend and the Collectors
-right after. You can start the backend now and edit the inventory later;
-`CollectorAbsent` then fires for a listed Collector until it reports.
+Replace the example `pg-1` and `otelcol-host-1` entries of the file; the
+inventory is the one place that lists what you run (its header says how).
+A per-pod `obenhub.expected_target` line (the form hosts use, with
+`service.instance.id` and `obenhub.collector`) still works and also names which
+pod is missing; it is the right choice only where names do not change, and then
+needs the agent of the pod's node, which moves with the pod.
+
+Unlike `PostgresTargetAbsent`, the count cannot say which instance is missing;
+the alert names the cluster, and `kubectl get pods` names the rest.
+A rebuild slower than the 2 minute window is an alert, which is what the rule is
+for: an instance really is missing for that time.
+
+The database does not have to run before the backend starts: the count needs no
+pod names. If you start the backend first, `CollectorAbsent` fires for a listed
+Collector until it reports.
 
 ## 2. The monitoring role
 
@@ -510,8 +516,9 @@ jsonpath='{.status.currentPrimary}'`), the CloudNativePG dashboard shows both.
 - **The agent runs as root** with a `hostPath` for its offsets, which a restricted
   Pod Security profile forbids (the comment in `agent-values.yaml` says what to do
   instead; not tested).
-- **Failover and replacement** change pod names: edit the inventory and reload
-  vmalert. The test does not exercise failover, a rolling update of the
+- **Replacement** of a CloudNativePG instance needs no inventory edit (see
+  section 1); a rebuild that takes longer than the 2 minute heartbeat window
+  alerts. The test does not exercise failover, a rolling update of the
   database, or the Collector's behaviour while a pod restarts (the lab's
   scenarios do that for CloudNativePG, `lab/k8s/`).
 - **Not tested**: Helm 3, other Kubernetes versions or distributions (the managed ones of the big clouds,

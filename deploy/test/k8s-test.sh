@@ -14,7 +14,8 @@
 #         cnpg-values.yaml
 # plus the release "cluster" (cluster-values.yaml) in both. It then runs the
 # assertions of install-test.sh (lib.sh): the heartbeat of every instance
-# pod, nothing but Watchdog firing, the dead-man cadence, the panels of the
+# pod, nothing but Watchdog firing (the inventory expects the instances by
+# count, obenhub.expected_instances), the dead-man cadence, the panels of the
 # PostgreSQL dashboard (and the CloudNativePG one for cnpg), and that the
 # database pod's container logs and the Kubernetes metrics are in the backend.
 # One JSON line per run goes to deploy/results/runs.jsonl ("test":
@@ -292,7 +293,6 @@ whoami=$(printf '%s\n' "$monpw" | k -n "$db_ns" exec -i "$primary" "${pgc[@]}" -
 
 # ---- c. backend, last: its inventory expects what is now running
 backend_prepare() {
-  local t
   {
     cat <<YAML
 # the test's inventory: what the k8s run installs (see deploy/compose/inventory.yml)
@@ -308,16 +308,9 @@ groups:
             label_set(vector(1), "service.namespace", "obenhub", "service.instance.id", "otelcol-cluster", "obenhub.upstream", "otelcol-gateway")
           )
 
-      - record: obenhub.expected_target
-        expr: |
-          union(
+      - record: obenhub.expected_instances
+        expr: label_set(vector(${#pg_pods[@]}), "service.namespace", "obenhub", "service.name", "postgresql", "obenhub.cluster.name", "$dbname")
 YAML
-    for t in "${pg_pods[@]}"; do
-      sep=,
-      [ "$t" != "${pg_pods[-1]}" ] || sep=
-      echo "            label_set(vector(1), \"service.namespace\", \"obenhub\", \"service.name\", \"postgresql\", \"obenhub.cluster.name\", \"$dbname\", \"service.instance.id\", \"$t\", \"obenhub.collector\", \"otelcol-agent-$node\")$sep"
-    done
-    echo "          )"
   } >"$cdir/inventory.yml"
 }
 backend_up "$addr"
@@ -434,6 +427,109 @@ panel_legit["Replication slots: WAL retained"]="a plain server has no replicatio
 panel_legit["Replication slots: active and inactive time"]="a plain server has no replication slot"
 assert_panels
 EVIDENCE_EXTRA=$(jq -c --argjson n "$panels_not_run" '.target.dashboards_not_run = $n' <<<"$EVIDENCE_EXTRA")
+
+# ---- f. cnpg: instances replaced or removed (obenhub.expected_instances)
+# CloudNativePG 1.31.0 gives a new instance "the first free node serial"
+# (generateNodeSerial in internal/controller/cluster_create.go at tag v1.31.0,
+# read 2026-12-19): a destroyed replica comes back under the SAME name, and a
+# new name appears only when the cluster grows (no gap below). Measured on this
+# run, so the replacement step below changes the set of names by scaling up to
+# three instances and destroying the old replica together with the scale-down
+# to two (`kubectl cnpg destroy CLUSTER INSTANCE`, "Destroy the instance named
+# CLUSTER-INSTANCE with the associated PVC", help of the kubectl-cnpg 1.31.0
+# plugin pinned in mise.k8s.toml). A fenced instance (annotation
+# cnpg.io/fencedInstances) stops all its pack series, the heartbeat included
+# (lab/k8s/scenarios/fenced.sh), and is the reversible way to leave the
+# cluster with fewer heartbeating instances than expected.
+vm_val() { curl -fsS --max-time 20 "$vm/api/v1/query" --data-urlencode "query=$1" | jq -r '.data.result[0].value[1] // "0"'; }
+hb_count() { vm_val "count(count by (\"service.instance.id\") (last_over_time({__name__=\"postgresql.collection.heartbeat\",\"obenhub.cluster.name\"=\"$dbname\"}[2m])))"; }
+hb_of() { vm_val "count(last_over_time({__name__=\"postgresql.collection.heartbeat\",\"obenhub.cluster.name\"=\"$dbname\",\"service.instance.id\"=\"$1\"}[1m]))"; }
+alert_state() { curl -fsS --max-time 20 "$vma/api/v1/alerts" | jq -r --arg n "$1" '[.data.alerts[] | select(.name == $n) | .state] | sort | join(",")'; }
+cnpg_names() { k -n "$db_ns" get pods -l "cnpg.io/cluster=$dbname,cnpg.io/podRole=instance" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort | tr '\n' ' '; }
+cluster_ok() { [ "$(k -n "$db_ns" get cluster "$dbname" -o jsonpath='{.status.readyInstances}')" = "$1" ] && [ "$(k -n "$db_ns" get cluster "$dbname" -o jsonpath='{.status.phase}')" = "Cluster in healthy state" ]; }
+# watch_window LABEL SINCE: until the cluster is healthy with $want instances, then 4 more
+# minutes (for: 1m plus margin); PostgresInstancesMissing must neither fire nor
+# be pending; other pack alerts of a rebuild (series vanished, standby not
+# streaming) are real and only listed
+watch_window() {
+  local label=$1 since=$2 n tok name st cnt
+  min_hb=99 tok=""
+  until [ -n "$tok" ] && [ "$(date +%s)" -ge $(( tok + 240 )) ]; do
+    [ "$(date +%s)" -lt $(( since + 1500 )) ] || { fail "$label: cluster not healthy 25 minutes after the change"; return 1; }
+    n=$(hb_count)
+    [ "$n" -ge "$min_hb" ] || min_hb=$n
+    [ -n "$tok" ] || ! cluster_ok "$want" || tok=$(date +%s)
+    sleep 10
+  done
+  log "$label: fewest heartbeating instances seen $min_hb, cluster healthy $(( tok - since ))s after the change"
+  # history, not a snapshot: ALERTS in VictoriaMetrics since just before the change
+  everrep=$(curl -fsS --max-time 30 "$vm/api/v1/export" --data-urlencode 'match[]={__name__="ALERTS",alertstate=~"firing|pending",alertname!="Watchdog"}' --data-urlencode "start=$((since - 30))")
+  while IFS=$'\t' read -r name st cnt; do
+    [ -n "$name" ] || continue
+    log "$label: alert $name was $st ($cnt samples)"
+    case "$name" in
+      PostgresInstancesMissing | PostgresTargetAbsent | CollectorAbsent) fail "$label: alert $name was $st" ;;
+    esac
+  done < <(jq -r '[.metric.alertname, .metric.alertstate, (.timestamps | length)] | @tsv' <<<"$everrep")
+}
+if [ "$target" = cnpg ]; then
+  replica=""
+  for t in "${pg_pods[@]}"; do [ "$t" = "$primary" ] || replica=$t; done
+  [ -n "$replica" ] || { fail "no replica among ${pg_pods[*]}"; exit 1; }
+  want=${#pg_pods[@]}
+
+  # 1. a rebuilt replica (same name, new PVC): does the 2m window cover the rebuild?
+  log "rebuild: destroying replica $replica with its PVC"
+  trep=$(date +%s)
+  # a plugin takes its flags after its name, so not through k()
+  kubectl cnpg destroy --context "$kctx" -n "$db_ns" "$dbname" "$replica" >"$tmp/destroy.log" 2>&1 || { cat "$tmp/destroy.log" >&2; fail "kubectl cnpg destroy $replica"; exit 1; }
+  watch_window rebuild "$trep" || exit 1
+  log "rebuild: names now [$(cnpg_names)]"
+  EVIDENCE_EXTRA=$(jq -c --arg r "$replica" --argjson min "$min_hb" --arg names "$(cnpg_names)" '.target.rebuild = {method: "kubectl cnpg destroy (pod and PVC)", replica: $r, fewest_heartbeating_instances: $min, names_after: $names}' <<<"$EVIDENCE_EXTRA")
+
+  # 2. the set of names changes: grow to three instances (a new name), then destroy the old
+  # replica and go back to two in one step; the inventory still says 2
+  log "rename: spec.instances 3"
+  k -n "$db_ns" patch cluster "$dbname" --type merge -p '{"spec":{"instances":3}}' >/dev/null
+  want=3
+  tren=$(date +%s)
+  until cluster_ok 3; do [ "$(date +%s)" -lt $(( tren + 900 )) ] || { fail "rename: three instances not ready"; exit 1; }; sleep 10; done
+  third=$(k -n "$db_ns" get pods -l "cnpg.io/cluster=$dbname,cnpg.io/podRole=instance" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -vx -e "$primary" -e "$replica" | head -1)
+  until [ "$(hb_of "$third")" -gt 0 ]; do [ "$(date +%s)" -lt $(( tren + 900 )) ] || { fail "rename: no heartbeat of $third"; exit 1; }; sleep 10; done
+  log "rename: $third heartbeats $(( $(date +%s) - tren ))s after the scale-up"
+  trep=$(date +%s)
+  kubectl cnpg destroy --context "$kctx" -n "$db_ns" "$dbname" "$replica" >"$tmp/destroy.log" 2>&1 || { cat "$tmp/destroy.log" >&2; fail "kubectl cnpg destroy $replica"; exit 1; }
+  k -n "$db_ns" patch cluster "$dbname" --type merge -p '{"spec":{"instances":2}}' >/dev/null
+  want=2
+  watch_window rename "$tren" || exit 1
+  names=$(cnpg_names)
+  log "rename: names now [$names]"
+  case " $names" in *" $replica "*) fail "rename: $replica is back, the names did not change ($names)" ;; esac
+  EVIDENCE_EXTRA=$(jq -c --arg old "$replica" --arg new "$third" --argjson min "$min_hb" --arg names "$names" \
+    '.target.rename = {method: "scale to 3, kubectl cnpg destroy the old replica together with scale to 2", old: $old, new: $new, fewest_heartbeating_instances: $min, names_after: $names}' <<<"$EVIDENCE_EXTRA")
+  replica=$third
+
+  # 3. a missing instance: fence the replica, expect PostgresInstancesMissing, unfence
+  log "missing instance: fencing $replica"
+  tfence=$(date +%s)
+  k -n "$db_ns" annotate cluster "$dbname" "cnpg.io/fencedInstances=[\"$replica\"]" --overwrite >/dev/null
+  fired=""
+  while [ "$(date +%s)" -lt $(( tfence + 600 )) ]; do
+    case "$(alert_state PostgresInstancesMissing)" in *firing*) fired=$(( $(date +%s) - tfence )); break ;; esac
+    sleep 10
+  done
+  if [ -n "$fired" ]; then log "missing instance: PostgresInstancesMissing firing ${fired}s after the fence"; else fail "PostgresInstancesMissing did not fire within 10 minutes of fencing $replica"; fi
+  k -n "$db_ns" annotate cluster "$dbname" "cnpg.io/fencedInstances-" >/dev/null
+  log "missing instance: fence removed"
+  tunf=$(date +%s) cleared=""
+  while [ "$(date +%s)" -lt $(( tunf + 600 )) ]; do
+    [ -n "$(alert_state PostgresInstancesMissing)" ] || { cleared=$(( $(date +%s) - tunf )); break; }
+    sleep 10
+  done
+  if [ -n "$cleared" ]; then log "missing instance: PostgresInstancesMissing gone ${cleared}s after the fence was removed"; else fail "PostgresInstancesMissing still active 10 minutes after the fence was removed"; fi
+  EVIDENCE_EXTRA=$(jq -c --arg f "$replica" --argjson fired "${fired:-0}" --argjson cleared "${cleared:-0}" \
+    '.target.missing_instance = {method: "fence one instance (cnpg.io/fencedInstances)", fenced: $f, alert: "PostgresInstancesMissing", fired_after_s: $fired, cleared_after_unfence_s: $cleared}' <<<"$EVIDENCE_EXTRA")
+fi
 
 # the EXIT trap prints the summary line, appends the evidence row and tears down
 completed=true

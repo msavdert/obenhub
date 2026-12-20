@@ -1,0 +1,218 @@
+# PostgresInstancesMissing: a cluster expected by count
+# (obenhub.expected_instances), for targets whose names change (generated
+# pod names). The heartbeat series of a vanished name stays in the 2m
+# window, so a replacement inside it never drops the count.
+rule_files:
+  - ../rules.yml
+  - lab-values/postgresql.yaml
+evaluation_interval: 15s
+
+tests:
+  - name: a replaced instance (new name within the window) raises nothing, before and after the old name leaves the window
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="pgdemo"}'
+        values: '3x80'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-2"}'
+        values: '1x80'
+      # pgdemo-3 stops at 5m; pgdemo-4 takes its place 45 s later
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-3"}'
+        values: '1x20 _x60'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-4"}'
+        values: '_x23 1x57'
+    alert_rule_test:
+      - {eval_time: 4m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+      - {eval_time: 6m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+      - {eval_time: 8m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+      - {eval_time: 15m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+
+  - name: a missing instance with no replacement fires, and stops when the instance returns
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="pgdemo"}'
+        values: '3x80'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-2"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-3"}'
+        values: '1x20 _x60'
+      # a new instance only at 12m (a rebuild slower than the window)
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-4"}'
+        values: '_x48 1x32'
+    alert_rule_test:
+      # last heartbeat at 5m, window empties at 7m, for: 1m
+      - {eval_time: 7m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+      - eval_time: 9m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: ns
+              service.name: postgresql
+              obenhub.cluster.name: pgdemo
+            exp_annotations:
+              summary: "Cluster pgdemo has fewer PostgreSQL instances sending a heartbeat than expected (3 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+      - {eval_time: 14m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+
+  - name: a Collector of the namespace without self-metrics silences the alert (CollectorAbsent speaks)
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="pgdemo"}'
+        values: '2x80'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-2"}'
+        values: '1x80'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x80'
+      # agent-2 stops at 5m and takes pgdemo-2 with it
+      - series: 'otelcol_process_uptime{service.instance.id="agent-2"}'
+        values: '1x20 _x60'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="pgdemo",service.instance.id="pgdemo-2"}'
+        values: '1x20 _x60'
+    alert_rule_test:
+      - {eval_time: 9m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+      - {eval_time: 15m, groupname: postgresql, alertname: PostgresInstancesMissing, exp_alerts: []}
+
+  - name: a cluster with no heartbeat at all fires, another cluster that is complete does not
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="empty"}'
+        values: '2x80'
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="whole"}'
+        values: '1x80'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x80'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="whole",service.instance.id="whole-1"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: ns
+              service.name: postgresql
+              obenhub.cluster.name: empty
+            exp_annotations:
+              summary: "Cluster empty has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+
+  - name: two clusters that share instance names are counted apart
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="a"}'
+        values: '2x40'
+      - series: 'obenhub.expected_instances{service.namespace="ns",service.name="postgresql",obenhub.cluster.name="b"}'
+        values: '2x40'
+      - series: 'obenhub.expected_collector{service.namespace="ns",service.instance.id="agent-1"}'
+        values: '1x40'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="a",service.instance.id="pg-1"}'
+        values: '1x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="a",service.instance.id="pg-2"}'
+        values: '1x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="b",service.instance.id="pg-1"}'
+        values: '1x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="b",service.instance.id="pg-1",k8s.pod.uid="x"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: ns
+              service.name: postgresql
+              obenhub.cluster.name: b
+            exp_annotations:
+              summary: "Cluster b has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+
+  - name: an absent Collector of another namespace does not silence the alert
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns1",service.name="postgresql",obenhub.cluster.name="a"}'
+        values: '2x40'
+      - series: 'obenhub.expected_collector{service.namespace="ns1",service.instance.id="agent-1"}'
+        values: '1x40'
+      - series: 'obenhub.expected_collector{service.namespace="ns2",service.instance.id="agent-2"}'
+        values: '1x40'
+      - series: 'otelcol_process_uptime{service.instance.id="agent-1"}'
+        values: '1x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="a",service.instance.id="a-1"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, service.namespace: ns1, service.name: postgresql, obenhub.cluster.name: a}
+            exp_annotations:
+              summary: "Cluster a has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+
+  - name: a namespace with no expected Collector is not silenced
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns1",service.name="postgresql",obenhub.cluster.name="a"}'
+        values: '2x40'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="a",service.instance.id="a-1"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, service.namespace: ns1, service.name: postgresql, obenhub.cluster.name: a}
+            exp_annotations:
+              summary: "Cluster a has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+
+  - name: one cluster name in two namespaces with no heartbeat fires for both
+    interval: 15s
+    input_series:
+      - series: 'obenhub.expected_instances{service.namespace="ns1",service.name="postgresql",obenhub.cluster.name="a"}'
+        values: '2x40'
+      - series: 'obenhub.expected_instances{service.namespace="ns2",service.name="postgresql",obenhub.cluster.name="a"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresInstancesMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, service.namespace: ns1, service.name: postgresql, obenhub.cluster.name: a}
+            exp_annotations:
+              summary: "Cluster a has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+          - exp_labels: {severity: critical, service.namespace: ns2, service.name: postgresql, obenhub.cluster.name: a}
+            exp_annotations:
+              summary: "Cluster a has fewer PostgreSQL instances sending a heartbeat than expected (2 expected)"
+              description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
