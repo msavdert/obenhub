@@ -100,8 +100,7 @@ produced that metric and marks the connection reuse as an assumption); the recei
    `SELECT_CATALOG_ROLE` or `FLASHBACK ANY TABLE` (tested on Oracle
    Database Free 23.26.4.0.0), so the guaranteed restore point series
    exist with `SYSDG` only, and `V$IR_FAILURE` does not exist on that
-   release (the query that reads it also reads `V$RECOVER_FILE`, so
-   `OracleDatafileNeedsRecovery` cannot fire there). The list includes
+   release (the open data failure count is missing there). The list includes
    `V$SQL` and `V$SQLAREA`, which hold the text of every session's
    statements; the guide says how to drop those two grants. Measured with a Collector of the gateway image against that
    Free container, 2026-12-19.

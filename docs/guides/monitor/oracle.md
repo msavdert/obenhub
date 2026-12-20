@@ -108,8 +108,8 @@ run that way (tested on the Free image of the test): `V$RESTORE_POINT` answers
 ORA-01031 to an account with `SELECT` on it but without `SELECT ANY DICTIONARY`,
 `SELECT_CATALOG_ROLE` or `FLASHBACK ANY TABLE`, which ADR 0008 decision 4 does not grant, so the guaranteed
 restore point series and `OracleGuaranteedRestorePointOld` are missing; and
-`V$IR_FAILURE` does not exist on 26ai, and the query that reads it also reads
-`V$RECOVER_FILE`, so on 26ai `OracleDatafileNeedsRecovery` cannot fire, with `SYSDG` too. Both are logged as an
+`V$IR_FAILURE` does not exist on 26ai, so the open data failure count is missing
+there, with `SYSDG` too (`OracleDataFailureOpen` cannot fire). Both are logged as an
 error by the receiver every collection, and the test lists them and fails on any other.
 The grant on `V$SQL` and `V$SQLAREA` lets this user read the text of every
 session's statements; a monitoring account that must not see them can drop those two
