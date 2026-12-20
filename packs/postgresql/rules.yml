@@ -66,6 +66,49 @@ groups:
           description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
+      # Targets whose names change, expected by count (obenhub.expected_instances,
+      # one record per database cluster, value = number of instances). Pod
+      # names are generated (a CloudNativePG cluster that grows gets a new
+      # one), so no per-name inventory entry stays true; the count does. Instances are counted
+      # from the heartbeat series seen in the last 2m, per service.instance.id:
+      # a replaced pod's old name stays in the window for 2m while the new
+      # name appears, so the count holds at N or more as long as the new pod
+      # heartbeats within that window. The right side is the count with a
+      # zero for a cluster that has no heartbeat at all (or on). Silenced
+      # while a Collector of the same service.namespace has no self-metrics
+      # for 1m: the pods may be on its node and CollectorAbsent says it (the
+      # 1m window empties before the 2m heartbeat window, as in
+      # PostgresTargetAbsent). Heartbeats carry no namespace, so two records
+      # with the same obenhub.cluster.name in two namespaces share one count
+      # and both fire; the zero branch is aggregated by cluster name so that
+      # case cannot make the right side ambiguous.
+      - alert: PostgresInstancesMissing
+        expr: |
+          (
+            obenhub.expected_instances{service.name="postgresql"}
+              > on(obenhub.cluster.name) group_left()
+            (
+              count by (obenhub.cluster.name) (
+                sum by (obenhub.cluster.name, service.instance.id) (present_over_time(postgresql.collection.heartbeat[2m]))
+              )
+                or on(obenhub.cluster.name)
+              max by (obenhub.cluster.name) (obenhub.expected_instances{service.name="postgresql"}) * 0
+            )
+          )
+            unless on(service.namespace)
+          (
+            obenhub.expected_collector
+              unless on(service.instance.id)
+            present_over_time(otelcol_process_uptime[1m])
+          )
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Cluster {{ (index $labels "obenhub.cluster.name") }} has fewer PostgreSQL instances sending a heartbeat than expected ({{ $value }} expected)'
+          description: "Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert."
+          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresinstancesmissing
+
       # A target without obenhub.cluster.name (ADR 0006, decision 7). Every
       # join of this pack matches on it, so such a target would pair with
       # nothing: the rules that need a partner stay silent and PostgresTargetAbsent

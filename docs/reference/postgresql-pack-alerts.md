@@ -46,6 +46,32 @@ present_over_time(postgresql.collection.heartbeat[2m])
 label_replace(present_over_time(otelcol_process_uptime[1m]), "obenhub.collector", "$1", "service.instance.id", "(.+)")
 ```
 
+## PostgresInstancesMissing
+
+Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert.
+
+**critical**, for 1m
+
+```text
+(
+  obenhub.expected_instances{service.name="postgresql"}
+    > on(obenhub.cluster.name) group_left()
+  (
+    count by (obenhub.cluster.name) (
+      sum by (obenhub.cluster.name, service.instance.id) (present_over_time(postgresql.collection.heartbeat[2m]))
+    )
+      or on(obenhub.cluster.name)
+    max by (obenhub.cluster.name) (obenhub.expected_instances{service.name="postgresql"}) * 0
+  )
+)
+  unless on(service.namespace)
+(
+  obenhub.expected_collector
+    unless on(service.instance.id)
+  present_over_time(otelcol_process_uptime[1m])
+)
+```
+
 ## PostgresClusterNameMissing
 
 A PostgreSQL target carries no obenhub.cluster.name, so every join of the pack pairs it with nothing and PostgresTargetAbsent fires against its inventory entry. Fix the resource attribute of the Collector.

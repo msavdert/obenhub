@@ -16,6 +16,13 @@
 #                               pgbouncer), obenhub.cluster.name,
 #                               service.instance.id, and obenhub.collector, the
 #                               Collector that collects it
+#   obenhub.expected_instances  a database cluster whose instance names change
+#                               (generated pod names): the value is the
+#                               number of instances; service.namespace,
+#                               service.name (postgresql), obenhub.cluster.name.
+#                               PostgresInstancesMissing counts heartbeats
+#                               against it; use it instead of expected_target
+#                               for that cluster
 #   obenhub.expected_scrape     every scraped service (patroni, etcd), same labels;
 #                               put it in its own group, as the labs do
 # service.namespace must equal OBENHUB_NAMESPACE (compose) and
