@@ -126,6 +126,23 @@ reach the standby through redo, and a `SYSDG` login on the standby is checked
 against its password file, which must match the primary's (ADR 0008 decision 4;
 the lab's `provision.sh` copies it). The test does not run this variant; the lab does.
 
+To have receivers follow the primary through a failover or switchover, a pair also
+needs a database service that runs on the primary only: run
+[`deploy/oracle/primary-service.sql`](https://github.com/msavdert/obenhub/blob/main/deploy/oracle/primary-service.sql)
+once as `SYS` on the primary and connect the receivers to that service with the
+standby's listener as the second address (its header has the data source and the
+removal; repoint the Collectors before removing it). The script is for
+single-instance databases without Grid Infrastructure; with RAC or Oracle Restart
+the service is a clusterware resource, created with `srvctl add service ... -role
+PRIMARY` (from the Oracle documentation, not tried here). Mind the identity: the
+pack fragments set `service.instance.id` and `server.address` statically, so the pack's
+receivers connected to the service label the new primary's data with the old
+database after a failover. Only the lab Collector
+([`lab/oracle/files/otelcol-obs.yaml`](https://github.com/msavdert/obenhub/blob/main/lab/oracle/files/otelcol-obs.yaml))
+takes the identity from the data, in its pipeline `metrics/primary_role`
+(`transform/primary_role_in`, `groupbyattrs/primary_role`,
+`transform/primary_role_out`); copy that, or keep the receivers pinned to a host.
+
 The receiver's `db.server.top_query` event (top statements as log records) is off in the
 packs and needs two more grants for `C##OBENHUB_MON` besides `V$SQL`, which the script
 gives for the cursor queries: `GRANT SELECT ON SYS.V_$SQL_PLAN_STATISTICS_ALL` and

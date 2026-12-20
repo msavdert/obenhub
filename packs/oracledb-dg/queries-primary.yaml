@@ -4,10 +4,14 @@
 # queries of queries.yaml. They are a separate file because they read a view
 # that a mounted standby does not serve: SELECT FROM DBA_USERS as SYSDG on the
 # mounted CDB19_STBY fails with ORA-01219 (read 2026-11-14), and a query that
-# fails would log an error on every collection of the standby receiver. Like
-# the oracledb receiver, this receiver stays pointed at the VM that was primary
-# when the Collector started; after a failover its query fails on the old
-# primary until pair.sh is edited and the Collector restarted.
+# fails would log an error on every collection of the standby receiver. On a
+# Data Guard pair the receiver follows the primary: it connects to the database
+# service OBENHUB_PRIMARY (deploy/oracle/primary-service.sql), which runs on the
+# primary only, with the standby's listener as the second address, so after a
+# failover or switchover it reads the new primary on its next collection with
+# no edit and no restart (lab/oracle, ADR 0008 amendment of 2026-12-20). Every
+# row carries oracledb.database.unique_name, which is how the lab Collector
+# tells the series of CDB19 from those of CDB19_STBY.
 # Why it exists: the oracledb receiver (C##OBENHUB_MON) and the sql_query
 # receivers hold pooled sessions, so an expired or locked monitoring account
 # is invisible while the pool lives and the Collector keeps scraping
@@ -526,9 +530,9 @@
 # switches never fires, and the figure moves in steps of 2 an hour. A project
 # choice (assumption); the series falls back about 30 minutes after a storm ends.
 # The query returns no row on a database that is not a PRIMARY (V$ views answer
-# on a mounted standby, and the primary receiver keeps its connection to the old
-# primary after a failover: unverified for this series, reasoning from the
-# receiver's connection string), so a standby produces no series and the rules,
+# on a mounted standby; in the lab the primary-only receivers follow the primary
+# through the role service, the oracledb receiver stays pinned), so a standby
+# produces no series and the rules,
 # which need a series, stay quiet.
 # V$THREAD (ENABLED not DISABLED) gives the 0 for a thread that did not switch,
 # so the alert resolves on a value and a missing series is a missing

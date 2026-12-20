@@ -135,6 +135,7 @@ DSN_PASSWORD_ENV = re.compile(r"://[^:/@]*:\$\{env:[A-Za-z0-9_]+\}@")
 # (lab file glob, kind, component glob, mode, reason). kind: receivers,
 # processors, telemetry (service.telemetry), pipelines. Modes:
 #   extra-attr:<key>  the lab's resource processor has one more attribute
+#   omit-attr:<k1,k2> the lab's resource processor has not these attributes (the fragment's are not compared)
 #   subset            only the keys the lab sets are compared
 #   only:<k1,k2>      only these keys are compared
 #   param:<k1,k2>     these keys may hold another value than the fragment's ${env:...}
@@ -255,6 +256,48 @@ ALLOW = [
         "the oracledb receiver and the account query read the primary only; the standby has neither",
     ),
     (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "resource/primary_role",
+        "omit-attr:service.instance.id,server.address",
+        "the receivers that follow the primary know no host: service.instance.id comes from the data (transform/primary_role_out) and server.address is left off",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "metrics/primary",
+        "receivers-subset",
+        "the primary-only sql_query receivers moved to metrics/primary_role; this pipeline keeps the pinned receivers",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "metrics/primary_role",
+        "receivers-subset",
+        "the receivers that follow the primary have a pipeline of their own; each pack fragment has one pipeline for all its receivers",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "metrics/primary_role",
+        "drop-processors:transform,groupbyattrs,filter",
+        "identity from the data: transform/primary_role_in, groupbyattrs/primary_role, transform/primary_role_out, and filter/primary_role_no_recovery_area (lab Collector only, no pack component)",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "metrics/standby_backup",
+        "drop-processors:filter",
+        "filter/host_backup drops the backup job series that sql_query/primary_backup already delivers (lab Collector only)",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "metrics/primary_host_backup",
+        "drop-processors:filter",
+        "filter/host_backup drops the backup job series that sql_query/primary_backup already delivers (lab Collector only)",
+    ),
+    (
         "lab/k8s/otel/agent-values.yaml",
         "pipelines",
         "metrics/*",
@@ -281,6 +324,36 @@ UNMAPPED_OK = [
         "processors",
         "transform/primary_topquery",
         "drops oracledb.query_plan from the lab-only db.server.top_query records; the pack has no such receiver",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "transform/primary_role_in",
+        "copies oracledb.database.unique_name of each data point to a scratch attribute for groupbyattrs/primary_role (identity from the data); the pack fragments know one database per receiver",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "groupbyattrs/primary_role",
+        "one resource per database read by the receivers that follow the primary; the pack fragments know one database per receiver",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "transform/primary_role_out",
+        "sets service.instance.id from the scratch attribute and removes it; the pack fragments know one database per receiver",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "filter/host_backup",
+        "drops oracledb.backup.age and oracledb.backup.failed from the pinned per-host backup receivers, which would repeat sql_query/primary_backup; the pack has no pinned receivers",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "filter/primary_role_no_recovery_area",
+        "drops oracledb.recovery_area.* from the receivers that follow the primary: the recovery area belongs to a database and is read by the pinned per-host receivers",
     ),
     (
         "lab/oracle/files/otelcol-obs.yaml",
@@ -571,6 +644,7 @@ def compare(label, kind, cid, cfg, f_cfg, tag, modes):
     ign = set()
     only = None
     extra = []
+    omit = set()
     for m in modes:
         if m == "subset":
             subset = True
@@ -582,7 +656,12 @@ def compare(label, kind, cid, cfg, f_cfg, tag, modes):
             ign |= set(m[7:].split(","))
         elif m.startswith("extra-attr:"):
             extra.append(m[11:])
+        elif m.startswith("omit-attr:"):
+            omit |= set(m[10:].split(","))
     a, b = norm(f_cfg, ign), norm(cfg, ign)
+    if omit:
+        a = dict(a)
+        a["attributes"] = [x for x in a["attributes"] if x.get("key") not in omit]
     if only is not None:
         a = {k: v for k, v in a.items() if k in only}
         b = {k: v for k, v in b.items() if k in only}

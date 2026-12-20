@@ -129,7 +129,9 @@ file to the standby when the two differ, and checks every login from
 `ora-dg-obs`. It creates `.env` (gitignored) with the passwords on first use.
 A rerun creates nothing new and keeps the passwords (it states the profile
 limits and grants again); `--reset-passwords` sets the passwords from `.env`
-again.
+again. It also runs `deploy/oracle/primary-service.sql` on the primary (the role
+service of the receivers that follow the primary, see Collector below), which
+is idempotent and reaches the standby by redo.
 
 ## CDB26 receiver check
 
@@ -186,6 +188,30 @@ the exporter to the gateway over mutual TLS, self-metrics for
 | `ora-au-lab` | [otelcol-db.yaml](files/otelcol-db.yaml) | alert log of `CDB19` |
 | `ora-dg-stby` | [otelcol-db.yaml](files/otelcol-db.yaml) | alert log of `CDB19_STBY` |
 | `ora-dg-obs` | [otelcol-obs.yaml](files/otelcol-obs.yaml) | the database receivers (`oracledb` on the primary, the [oracledb-dg pack](../../packs/oracledb-dg) on both databases) and the journal of the `dg-observer@cdb19` and `@cdb19b` units |
+
+The database receivers of `ora-dg-obs` are of two kinds (header of
+[otelcol-obs.yaml](files/otelcol-obs.yaml)). `oracledb`, the top-query
+receiver, `sql_query/primary`, `sql_query/standby`, `sql_query/primary_host_backup`,
+`sql_query/standby_backup` and the two `tcp_check` receivers are pinned to a VM by name and carry that VM's
+`service.instance.id` and `server.address`. The three primary-only `sql_query`
+receivers (`primary_account`, `primary_slow`, `primary_backup`) follow the
+primary: they connect to the database service `OBENHUB_PRIMARY`
+([deploy/oracle/primary-service.sql](../../deploy/oracle/primary-service.sql),
+which `provision.sh` runs on the primary; two triggers start it on a primary
+only and it reaches the standby by redo) with the standby's listener as the
+second address, so after a failover or switchover they read the new primary on
+their next collection with no edit and no Collector restart (ADR 0008, decision 2,
+amended 2026-12-20). They know no host: their pipeline `metrics/primary_role`
+sets `service.instance.id` from the `oracledb.database.unique_name` of the
+rows, keeps that attribute on the data point and leaves `server.address` off.
+The recovery area belongs to a database, not to a role: it is read on each host by
+the pinned `sql_query/primary_host_backup` and `sql_query/standby_backup` (never through the
+service, whose pipeline drops it), and their `oracledb.backup.*` series are dropped because
+the service delivers them. The `oracledb` receiver is the part that does not
+follow: it reads role and open mode once at start and builds its identity from
+its data source, which has no database name in its rows (an upstream change is
+pending, roadmap Adoption item 5). To remove the service, the header of
+`primary-service.sql` has the statements.
 
 Only the `CDB19` pair's alert logs are read; `CDB26`, `CDB19B` and
 `CDB19B_STBY` are not. An alert log entry (timestamp line plus message lines)
@@ -575,5 +601,10 @@ Collector starts ([role-staleness-2026-11-13](results/role-staleness-2026-11-13)
 `oracle.db.role` labels cannot be trusted after a role change: the scenario records what the receiver and the
 `sql_query` pack (role read again on every collection) report after the failover and after the
 switchback, and restarts the Collector only if the receiver's labels then differ from the database.
+`fsfo-failover` also checks the receivers that follow the primary (Collector above): one series of
+each of `sql_query/primary_account`, `primary_slow` and `primary_backup` must have a sample with
+`service.instance.id` `CDB19_STBY` within the receiver's interval plus 60 s of the new primary being
+open, read before the roles are moved back, and again with `CDB19` after the switchback, with no
+Collector restart in between; the times are in `extra.follow_primary`.
 
 `parameter-drift` (ADR 0010 tier 3, group 9; suite `oracle-20261216T163536Z-1bfb12e`: alert 147.0 s after the start, resolved 1208.9 s after the revert; trial run 2026-12-16: alert 296.3 s after the start, resolved 1197.6 s after the revert, about 25 minutes in all) changes one harmless dynamic parameter of the primary in memory only (`ALTER SYSTEM SET ... SCOPE=MEMORY`, never the server parameter file), records the old value and the server parameter file's value, waits for `oracledb.parameter.value` at the new value and `oracledb.parameter.drifted` at 1 (the slow receiver, every 5 minutes), expects `OracleParameterChanged`, sets the exact old value back and proves it by `V$SYSTEM_PARAMETER`, `V$SPPARAMETER` and the series; a transient timer unit `obenhub-pd9-net` sets it back too after 3000 seconds. The standby has no series of the group (not read). Version change and the redo and control file standards are unit-tested only. The lab's three single-member redo groups are tolerated (3) by `obenhub.oracledb.redo_single_member.limit`.

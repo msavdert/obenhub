@@ -55,6 +55,37 @@ produced that metric and marks the connection reuse as an assumption); the recei
    `ora-dg-obs`: it holds no database, it is the observer's vantage point, and
    it keeps reporting when either database VM is down, which the failover
    scenarios need.
+   Amended 2026-12-20 (roadmap, Adoption item 5, option A): the primary-only
+   `sql_query` receivers follow the primary. A database service,
+   `OBENHUB_PRIMARY` (`deploy/oracle/primary-service.sql`), is started by an
+   `AFTER STARTUP` and an `AFTER DB_ROLE_CHANGE` trigger on a primary only and
+   reaches the standby by redo; the receivers connect to it with the standby's
+   listener as the second address (go-ora v2.9.0 `server` option). The listener
+   of a host that has no such service refuses the connect (ORA-12514) and the
+   driver goes on to the next address, so after a fast-start failover the
+   receivers read the new primary on their next collection and again the
+   original primary after the switchback, with no edit and no Collector
+   restart. A spike with Collector 0.166.0 against the pair (one failover, one
+   planned switchback) saw data from the new primary 49 s after the abort
+   returned, which is about 13 s after the new primary was open, and 30 s after
+   the switchover was issued; a collection that finds no service logs
+   ORA-12514 until then. The receivers know no host, so their identity is the
+   `oracledb.database.unique_name` of the rows they read (the lab Collector
+   moves it to `service.instance.id`) and `server.address` is left off.
+   Not taken: one receiver set per host with the service on each. A second
+   spike showed the set of the host that is a mounted standby when the
+   Collector starts stays degraded for the life of the process: the `oracledb`
+   receiver detects the version and the CDB mode once at start, finds no
+   service, and runs without the per-PDB metrics, the version and role
+   attributes and the top-query event, and the refused set logs about 96 errors
+   a minute. Not covered: the `oracledb` receiver and the top-query receiver
+   stay pinned to the host that was primary at start. The `oracledb` receiver
+   builds its identity from its data source and its rows carry no database
+   name, so after a failover its series still say the old host while the data
+   come from the new primary. Fixing that
+   needs a change in the upstream receiver (roadmap Adoption item 5 stays open
+   until it lands); until then the lab restarts the Collector after the
+   switchback when its role labels differ from the database.
 3. **First slice: the `CDB19` Data Guard pair.** Then `CDB26` as a second
    major version in the same lab. `CDB19B` stays out until a scenario needs a
    second configuration (for example rolling patching). (Amended 2026-11-16:

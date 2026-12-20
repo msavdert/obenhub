@@ -556,9 +556,10 @@ groups:
       # not flap, the hold only absorbs the lingering series. Measured: firing
       # delivered 117.6 s after the ALTER USER, resolved 68.9 s after the
       # restore started.
-      # Quiet while every account is OPEN and when the series is absent (the
-      # primary-only receiver reports an error after a failover, see
-      # queries-primary.yaml; the heartbeat rule covers a dead Collector).
+      # Quiet while every account is OPEN and when the series is absent (a
+      # primary-only receiver that is pinned to a host reports an error after a
+      # failover, see queries-primary.yaml; the lab's follows the primary through
+      # the role service; the heartbeat rule covers a dead Collector).
       # Scenario: password-expired (lab/oracle, single trial run
       # 2026-11-14T18:44:44Z, Oracle 19.33, no suite yet).
       - alert: OracleMonitoringAccountNotOpen
@@ -796,9 +797,10 @@ groups:
       # is one failed call, the instance normally goes on. 900 s:
       # assumed, not tuned; long enough to outlast a missed collection and to
       # be seen by an operator, short enough not to hide the next incident.
-      # The receiver that reads it stays pointed at the VM that was primary
-      # when the Collector started (queries-primary.yaml), so after a
-      # failover the series ends until the Collector is restarted. -1 is no
+      # In the lab the receiver that reads it follows the primary through the
+      # role service (queries-primary.yaml), so after a failover the series
+      # continues from the new primary; a receiver pinned to a host stops
+      # until it is repointed. -1 is no
       # incident. The
       # error of the incident is the label oracledb.diag_incident.error.
       # Unit test only: no safe trigger is known (a synthetic ORA-00600 line

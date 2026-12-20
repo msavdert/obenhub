@@ -33,7 +33,8 @@
 #   3. CDB19 is a physical standby and CDB19_STBY the primary (roles swapped):
 #      "switchover to cdb19" from CDB19_STBY, retried each round until the
 #      broker accepts it (it refuses while apply is behind or the standby has
-#      not caught up).
+#      not caught up). A caller that defines rr_before_switchover has it run
+#      once before the first attempt.
 #   4. CDB19 is PRIMARY and mounted while CDB19_STBY is a physical standby
 #      (the failover never happened): alter database open.
 #   5. CDB19 PRIMARY open, CDB19_STBY physical standby: done; fast-start
@@ -53,6 +54,10 @@ RR_MOUNT_AT="" RR_REINSTATE_SEEN_AT="" RR_REINSTATE_CMD_AT="" RR_STANDBY_AT="" R
 # "yes" when the observer did not reinstate within REINSTATE_WAIT and the command was needed
 RR_REINSTATE_MANUAL=no
 RR_LAST_ERR=""
+# set once rr_before_switchover (optional, defined by the caller) has run in the current restore_roles;
+# RR_HOOK_SECONDS is what it took (added to the deadline), RR_SWITCH_LAST_AT the epoch of the latest
+# switchover command (RR_SWITCH_CMD_AT keeps the first one)
+RR_HOOK_DONE="" RR_HOOK_SECONDS="" RR_SWITCH_LAST_AT=""
 # archived log restore for a reinstate that fails with ORA-38761 (see rr_restore_archivelogs):
 # the most rounds per restore_roles run, how far below the needed sequence a round starts
 RR_ARCH_RESTORE_MAX=${RR_ARCH_RESTORE_MAX:-4}
@@ -192,8 +197,9 @@ rr_state_line() { printf 'CDB19=%s CDB19_STBY=%s' "$1" "$2"; }
 # CDB19_STBY is a physical standby, 1 when RESTORE_TIMEOUT ran out (RR_LAST_ERR
 # says where), 2 for two open primaries
 restore_roles() {
-  local deadline a b mounted_seen="" out unreadable=0 bounce=0 sid cmd
+  local deadline a b mounted_seen="" out unreadable=0 bounce=0 sid cmd h0
   deadline=$(($(date +%s) + RESTORE_TIMEOUT))
+  RR_HOOK_DONE="" RR_HOOK_SECONDS="" RR_SWITCH_LAST_AT=""
   RR_MOUNT_AT="" RR_REINSTATE_SEEN_AT="" RR_REINSTATE_CMD_AT="" RR_STANDBY_AT="" RR_SWITCH_CMD_AT="" RR_RESTORED_AT="" RR_REINSTATE_MANUAL=no RR_LAST_ERR="" RR_ARCH_RESTORE_ROUNDS=0 RR_ARCH_RESTORE_SEQS="" RR_ARCH_RESTORE_FAILED=0 RR_MARK="" RR_LAST_KEY=""
   while [ "$(date +%s)" -lt "$deadline" ]; do
     a=$(inst_state "$PRIMARY_SID") && b=$(inst_state "$STANDBY_SID") || {
@@ -262,12 +268,22 @@ restore_roles() {
     if [ "$ar" = 'PHYSICAL STANDBY' ] && [ "$br" = PRIMARY ]; then
       mounted_seen=""
       [ -n "$RR_STANDBY_AT" ] || RR_STANDBY_AT=$(date +%s)
+      # a scenario that defines rr_before_switchover is called once, here, while CDB19_STBY is
+      # still the primary (fsfo-failover reads what the receivers that follow the primary report
+      # from it before the roles move back); it returns when it is done and its failures are its own
+      # (the time it takes is added to the deadline: RESTORE_TIMEOUT counts the restore, not the hook)
+      if [ -z "$RR_HOOK_DONE" ] && declare -F rr_before_switchover >/dev/null; then
+        RR_HOOK_DONE=1; h0=$(date +%s)
+        rr_before_switchover
+        RR_HOOK_SECONDS=$(($(date +%s) - h0)); deadline=$((deadline + RR_HOOK_SECONDS))
+      fi
       # switchover to cdb19 from the primary, logged on as SYSDG (operating-system
       # authentication is refused, see dg_sysdg); the broker refuses until cdb19
       # is ready (apply running, caught up, synchronized), so validate first and
       # retry in the next round
       if dg_sysdg "$STANDBY_SID" 'validate database cdb19' | grep '^ *Ready for Switchover: *Yes' >/dev/null; then
         [ -n "$RR_SWITCH_CMD_AT" ] || RR_SWITCH_CMD_AT=$(date +%s)
+        RR_SWITCH_LAST_AT=$(date +%s)
         rr_log "switchover to cdb19"
         out=$(dg_sysdg "$STANDBY_SID" 'switchover to cdb19') || out="dgmgrl did not connect"
         rr_log "switchover: $(tr '\n' ' ' <<<"$out" | tail -c 300)"

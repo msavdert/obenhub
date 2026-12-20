@@ -513,7 +513,17 @@ MySQL, which needs the same inventory, privilege and failover model.
 - [ ] 5. Oracle primary signals follow a failover: the receivers stay on the
       old primary until their configuration is edited. Starts with a spike on
       how the Collector finds the new primary. Done when `fsfo-failover`
-      shows them from the new primary with no edit and no restart
+      shows them from the new primary with no edit and no restart.
+      Option A done (owner 2026-12-20, ADR 0008 amendment): the three
+      primary-only `sql_query` receivers of the lab (account, slow, backup)
+      connect to the role service `OBENHUB_PRIMARY`
+      (`deploy/oracle/primary-service.sql`) and `fsfo-failover` checks that
+      they report the new primary and the original one again with no
+      restart. Open: the `oracledb` receiver (metrics of the instance, top
+      queries) still reads the host it started on and labels its series with
+      that host after a failover; it waits for an upstream
+      `oracledbreceiver` change that reads the database name from the data,
+      so this item stays unticked until then
 
 After 1.0: several databases per instance without copying the receiver
 block, and Kubernetes namespaces that forbid root and `hostPath`. Not

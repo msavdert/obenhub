@@ -1,7 +1,25 @@
 # Collector on ora-dg-obs (otelcol-contrib 0.166.0): the database receivers of
 # the CDB19 pair, run once from the observer's vantage point (ADR 0008
 # decision 2), so they keep reporting while either database VM is down.
-#   oracledb            C##OBENHUB_MON on the primary's CDB root
+# Roles. Two kinds of receiver read the pair:
+#   - pinned to a host: oracledb, oracledb/primary_topquery, sql_query/primary,
+#     sql_query/standby, sql_query/primary_host_backup, sql_query/standby_backup
+#     and the tcp_check receivers
+#     connect to one VM by name, and their resource attributes say which one;
+#   - following the primary: sql_query/primary_account, sql_query/primary_slow
+#     and sql_query/primary_backup connect to the database service
+#     OBENHUB_PRIMARY (deploy/oracle/primary-service.sql, started by triggers
+#     only while the database is PRIMARY) with the standby's listener as the
+#     second address, so after a failover or a switchover they read the new
+#     primary on their next collection, with no edit and no restart (spike of
+#     2026-12-20, ADR 0008 amendment). They know no host: their identity,
+#     service.instance.id, is the oracledb.database.unique_name of the data
+#     they read (pipeline metrics/primary_role below), and server.address is
+#     left off.
+#   oracledb            C##OBENHUB_MON on the primary's CDB root (the VM that was
+#                       primary when the Collector started: it reads role and
+#                       open mode once at start and builds its identity from
+#                       the data source, which has no database name in its data)
 #   sql_query/primary   oracledb-dg pack, C##OBENHUB_DG as SYSDG on CDB19
 #   sql_query/standby   oracledb-dg pack, C##OBENHUB_DG as SYSDG on CDB19_STBY
 #   sql_query/primary_account
@@ -9,7 +27,7 @@
 #                       C##OBENHUB_* accounts from DBA_USERS, application
 #                       accounts and password expiry from CDB_USERS, ADR
 #                       incidents), primary only: a mounted standby cannot read
-#                       those views
+#                       those views; follows the primary (service)
 #   sql_query/primary_slow
 #                       oracledb-dg pack, queries-slow.yaml every 5 minutes
 #                       (foreign keys without an index from the CDB_ views, the
@@ -25,21 +43,27 @@
 #                       CDB_USERS, group 8; failed logins from the unified
 #                       audit trail, group 7; parameters, standards, release
 #                       and patch from V$ views and DBA_REGISTRY_SQLPATCH,
-#                       group 9), primary only
+#                       group 9), primary only; follows the primary (service)
 #   oracledb/primary_topquery
 #                       the db.server.top_query event of the primary (top
 #                       statements by elapsed-time delta, with their plan hash
 #                       value) as logs, every 5 minutes, off in the pack
-#   sql_query/primary_backup, sql_query/standby_backup
-#                       oracledb-backup pack (RMAN job state), same two
-#                       connections; the queries return rows on the primary
-#                       only, so the pair keeps reporting after a role change
+#   sql_query/primary_backup, sql_query/primary_host_backup, sql_query/standby_backup
+#                       oracledb-backup pack (RMAN job state and recovery
+#                       area). The recovery area belongs to a database, not to
+#                       a role, so it is read per host on both hosts by the
+#                       pinned primary_host_backup (ora-au-lab) and
+#                       standby_backup (ora-dg-stby), whose pipelines drop the
+#                       job series (they only have rows on a primary and
+#                       would repeat primary_backup's). primary_backup follows
+#                       the primary (service) and carries the job series
+#                       only: its pipeline drops the recovery area.
 #   tcp_check/primary, tcp_check/standby
 #                       TCP connect to each listener (ADR 0008 decision 7); a
 #                       connect only, no login, no pool
-# The two sql_query receivers read the same pack on both databases on every
-# collection, so roles are read again after a switchover or failover; the
-# oracledb receiver detects role and open mode once at start (contrib
+# sql_query/primary and sql_query/standby read the same pack on both databases
+# on every collection, so roles are read again after a switchover or failover;
+# the oracledb receiver detects role and open mode once at start (contrib
 # v0.164.0) and stays pointed at the VM that was primary when it started.
 # Component keys: receiver/{oracledbreceiver,sqlqueryreceiver,tcpcheckreceiver}
 # READMEs and config.go at contrib v0.164.0. The tcpcheck receiver (alpha) is
@@ -137,19 +161,33 @@ receivers:
     datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-dg-stby.lab.local:1521/CDB19_STBY?DBA%20PRIVILEGE=SYSDG"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries.yaml}
+  # The three receivers that follow the primary (see the header): the data source
+  # names the role service and lists the standby's listener as the second address
+  # (go-ora v2.9.0 "server" option, read in the spike of 2026-12-20). The service
+  # exists on the database that is PRIMARY only, so the first host that serves it
+  # answers; a refused connect (ORA-12514) on the other host moves go-ora on to the
+  # next address.
   sql_query/primary_account:
     driver: oracle
     max_open_conn: 3
-    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/CDB19?DBA%20PRIVILEGE=SYSDG"
+    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
     collection_interval: 15s
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-primary.yaml}
   sql_query/primary_slow:
     driver: oracle
     max_open_conn: 1
-    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/CDB19?DBA%20PRIVILEGE=SYSDG"
+    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
     collection_interval: 5m
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-slow.yaml}
   sql_query/primary_backup:
+    driver: oracle
+    max_open_conn: 3
+    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
+    collection_interval: 60s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-backup/queries.yaml}
+  # Pinned to the CDB19 host, like standby_backup to CDB19_STBY: the recovery area of each
+  # database is read on its own host whatever its role (never through the role service).
+  sql_query/primary_host_backup:
     driver: oracle
     max_open_conn: 3
     datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/CDB19?DBA%20PRIVILEGE=SYSDG"
@@ -217,6 +255,55 @@ processors:
       - {key: server.port, value: '1521', action: upsert}
       - {key: db.system.name, value: oracle.db, action: upsert}
       - {key: obenhub.cluster.name, value: cdb19, action: upsert}
+  # The receivers that follow the primary (pipeline metrics/primary_role) know no
+  # host. Their identity is the database they read: every query of the three files
+  # returns oracledb.database.unique_name (db_unique_name of V$DATABASE) on each row,
+  # so each data point is copied to a scratch attribute, groupbyattrs moves the scratch
+  # attribute to the resource (one resource per database, which also splits a collection
+  # that straddles a role change), and service.instance.id is set from it. The data
+  # point keeps its oracledb.database.unique_name, so the series carry the labels they
+  # carried before apart from server.address, which no one knows here.
+  transform/primary_role_in:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(attributes["obenhub.role.database"], attributes["oracledb.database.unique_name"]) where attributes["oracledb.database.unique_name"] != nil
+  groupbyattrs/primary_role:
+    keys: [obenhub.role.database]
+  transform/primary_role_out:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["service.instance.id"], attributes["obenhub.role.database"]) where attributes["obenhub.role.database"] != nil
+          - delete_key(attributes, "obenhub.role.database")
+  resource/primary_role:
+    attributes:
+      - {key: service.namespace, value: obenhub-lab, action: upsert}
+      - {key: service.name, value: oracledb, action: upsert}
+      - {key: server.port, value: '1521', action: upsert}
+      - {key: db.system.name, value: oracle.db, action: upsert}
+      - {key: obenhub.cluster.name, value: cdb19, action: upsert}
+  # The job queries of the oracledb-backup pack return rows on a primary only, so a pinned
+  # receiver returns them while its database is the primary, when sql_query/primary_backup
+  # (the role service) returns the same. Dropped from the pinned receivers' pipelines; what
+  # they are for is the recovery area, read on both hosts whatever the role.
+  filter/host_backup:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'name == "oracledb.backup.age"'
+        - 'name == "oracledb.backup.failed"'
+  # The recovery area belongs to a database: it is read by the pinned receivers, never through
+  # the role service (it would repeat their series for the database that is primary).
+  filter/primary_role_no_recovery_area:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'name == "oracledb.recovery_area.limit"'
+        - 'name == "oracledb.recovery_area.usage"'
+        - 'name == "oracledb.recovery_area.reclaimable"'
 
 # The exporter, the self-metrics, host metrics and the journal of this VM are
 # in otelcol-host.yaml, loaded with this file; the pipelines below use its
@@ -232,10 +319,22 @@ service:
       processors: [memory_limiter, transform/primary_topquery, resource/primary, batch]
       exporters: [otlp_http/gateway]
     metrics/primary:
-      receivers: [oracledb, sql_query/primary, sql_query/primary_account, sql_query/primary_slow, sql_query/primary_backup, tcp_check/primary]
+      receivers: [oracledb, sql_query/primary, tcp_check/primary]
       processors: [memory_limiter, resource/primary, batch]
       exporters: [otlp_http/gateway]
+    metrics/primary_role:
+      receivers: [sql_query/primary_account, sql_query/primary_slow, sql_query/primary_backup]
+      processors: [memory_limiter, filter/primary_role_no_recovery_area, transform/primary_role_in, groupbyattrs/primary_role, transform/primary_role_out, resource/primary_role, batch]
+      exporters: [otlp_http/gateway]
     metrics/standby:
-      receivers: [sql_query/standby, sql_query/standby_backup, tcp_check/standby]
+      receivers: [sql_query/standby, tcp_check/standby]
       processors: [memory_limiter, resource/standby, batch]
+      exporters: [otlp_http/gateway]
+    metrics/primary_host_backup:
+      receivers: [sql_query/primary_host_backup]
+      processors: [memory_limiter, filter/host_backup, resource/primary, batch]
+      exporters: [otlp_http/gateway]
+    metrics/standby_backup:
+      receivers: [sql_query/standby_backup]
+      processors: [memory_limiter, filter/host_backup, resource/standby, batch]
       exporters: [otlp_http/gateway]
