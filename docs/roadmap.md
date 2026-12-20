@@ -501,10 +501,15 @@ MySQL, which needs the same inventory, privilege and failover model.
       privilege chosen by `OBENHUB_ORACLE_DG_PRIVILEGE` (ADR 0008
       amendment); on the Free test image two queries still fail:
       `V$RESTORE_POINT` without `SYSDG`, `V$IR_FAILURE` (no such view)
-- [ ] 4. Kubernetes targets expected by count per cluster, not by pod name
+- [x] 4. Kubernetes targets expected by count per cluster, not by pod name
       in `deploy/compose/inventory.yml`; hosts keep the list. Done when a
       replaced CloudNativePG instance needs no edit and raises no false
-      alert, and a missing instance still alerts
+      alert, and a missing instance still alerts. Done in #361:
+      `obenhub.expected_instances` and `PostgresInstancesMissing`; the cnpg
+      install test (pass on f7b2c01) rebuilds a replica and changes the set
+      of pod names with no alert, and a fenced instance fires it. CloudNativePG
+      1.31 rebuilds a replica under the same name; new names come when a
+      cluster grows
 - [ ] 5. Oracle primary signals follow a failover: the receivers stay on the
       old primary until their configuration is edited. Starts with a spike on
       how the Collector finds the new primary. Done when `fsfo-failover`
