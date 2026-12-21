@@ -31,4 +31,11 @@ revert() {
   resume_backups || rc=1
   return "$rc"
 }
+# the reason of the failure must be readable where the alert's reader looks: pgBackRest's own error in VictoriaLogs
+extra_checks() {
+  local n
+  n=$(vl_count "_time:>$T_INJECT service.instance.id:=pg-primary backend_type:=archive_command error_severity:=ERROR \"Permission denied\"") || n=0
+  extra_set archive_command_errors "$n"
+  [ "$n" -ge 1 ] || FAILS+=("no archive_command error in VictoriaLogs")
+}
 run_scenario archiver-failing

@@ -604,9 +604,10 @@ class BuildTest(unittest.TestCase):
             "password ENCRYPTED " * 2000,
             "x password=" * 4000,
         ):
-            t = time.monotonic()
+            # CPU time of this process: wall time also counts waiting on a loaded machine
+            t = time.process_time()
             build.Redactor().text(text)
-            self.assertLess(time.monotonic() - t, 1.0, text[:20])
+            self.assertLess(time.process_time() - t, 1.0, text[:20])
 
     def test_redaction_tree_scope_and_keys(self):
         r = build.Redactor()

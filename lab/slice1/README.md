@@ -27,7 +27,9 @@ access to `apt.postgresql.org`.
   (pgbouncer#1354), so `sqlqueryreceiver` queries the admin console
   (`SHOW POOLS`, `SHOW DATABASES`, `SHOW LISTS`, `SHOW STATS`).
 - One `otelcol-contrib` Collector: `postgresqlreceiver`, the shared
-  PostgreSQL pack ([packs](../../packs)) and `filelog` on `jsonlog`.
+  PostgreSQL pack ([packs](../../packs)) and `filelog` on `jsonlog`, plus the
+  WARN and ERROR entries of `archive_command` (pgBackRest) from the primary's
+  standard error file, `backend_type:=archive_command` in VictoriaLogs.
   `postgresqlreceiver` v0.164.0 has no replication slot or subscription
   metrics, so the pack queries `pg_replication_slots`, `pg_subscription`,
   `pg_stat_subscription`, `pg_stat_subscription_stats` and `pg_stat_archiver`.

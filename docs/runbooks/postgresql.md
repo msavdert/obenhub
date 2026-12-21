@@ -444,6 +444,8 @@ SELECT * FROM pg_stat_archiver;
 
 The view of the archiver query of `packs/postgresql/queries.yaml`; compare `last_failed_time` with `last_archived_time`.
 
+The server log only has the exit code (`archive command failed with exit code ...`). The command's own message goes to the server's standard error: with `logging_collector` on that is the `.log` file in `log_directory`, also when `log_destination` is `jsonlog`.
+
 Seen in the lab:
 
 - slice1: `archiver-failing` (suite `slice1-20261118T134118Z-37e22f2`)

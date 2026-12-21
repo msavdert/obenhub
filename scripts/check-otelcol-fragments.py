@@ -314,6 +314,12 @@ UNMAPPED_OK = [
         "db.server.top_query events, on in slice1 only and off in the pack (ADR 0009 decision 3)",
     ),
     (
+        "lab/slice1/otelcol/config.yaml",
+        "receivers",
+        "file_log/primary-stderr",
+        "WARN and ERROR entries of archive_command from the server's standard error file; the pack reads jsonlog only",
+    ),
+    (
         "lab/oracle/files/otelcol-obs.yaml",
         "receivers",
         "oracledb/primary_topquery",
@@ -530,6 +536,10 @@ def classify(kind, cid, cfg):
             return None
         if t == "file_log":
             inc = json.dumps(cfg.get("include", ""))
+            # the server's standard error file, not the pack's jsonlog receiver:
+            # no pack maps it, so it needs an UNMAPPED_OK entry
+            if "postgresql-*.log" in inc:
+                return None
             if "postgresql-" in inc:
                 return [("postgresql", "file_log/obenhub-postgresql")]
             if "ALERT_LOG" in inc:
