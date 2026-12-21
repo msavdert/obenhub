@@ -163,8 +163,10 @@ run directories, which stay outside the repository.
   the first executions never received an event; their `event_leak` flag was set per execution and is corrected to false.
 - archiver-failing: 0 of 14 root causes, every model and arm, and always the same fact (`cause`, the mode 000 archive
   directory). 11 of the 14 answers list permissions among the candidate causes, but none commits to it; most name the
-  failing `archive_command` and its exit code 104 and say they cannot see why. Whether pgBackRest's own error text reaches
-  any source the agent reads is not checked.
+  failing `archive_command` and its exit code 104 and say they cannot see why. They could not: pgBackRest writes the
+  reason (`[13] Permission denied` on the archive path) to standard error, which PostgreSQL's logging collector puts in
+  `postgresql-*.log`, and the lab's Collector ships only `postgresql-*.json`. Checked on 2026-12-21: the file holds the
+  error 90 times, once per failed attempt, and VictoriaLogs has only the 90 "archive command failed" records.
 - The other scenarios: root cause correct in every run. checkpoint-pressure misses the `load` fact in 12 of 14 runs.
 - The diagnosis event arm did not raise the score at this n. It did reduce the mean number of tool calls per run
   (tools to event) where the tools arm needed many: checkpoint-pressure 7.3 to 2.1, sequence-near-exhaustion 8.9 to 4.9,

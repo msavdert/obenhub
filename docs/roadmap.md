@@ -566,9 +566,17 @@ workspace limit (30 USD a month).
       lines, the runbook section and the inventory entry. Done when every
       slice1 scenario's expected alert yields an event and a unit test checks
       the schema
-- [ ] L2. Evaluation on slice1: HolmesGPT, five scenarios with known causes,
+- [x] L2. Evaluation on slice1: HolmesGPT, five scenarios with known causes,
       Haiku, Sonnet and Opus, tools only against tools plus the event, three
-      repeats. Done when the results file and a one-table summary exist
+      repeats (Opus one, for budget). Done when the results file and a
+      one-table summary exist. Done 2026-12-21: `agent/eval/results.jsonl`,
+      table and reading in `agent/README.md`
+- [ ] Ship the standard error of `archive_command` in slice1: pgBackRest's
+      error goes to `postgresql-*.log`, the Collector reads only
+      `postgresql-*.json`, so neither the alert's reader nor the agent sees
+      why archiving fails (L2: 0 of 14 root causes). Done when the
+      `archiver-failing` logs in VictoriaLogs contain the pgBackRest error;
+      stage 3 reads only the JSON files too
 - [ ] L3. Memory repository: layout, a writer, an incident page per alert
       group from the lab, and a correction read back from an issue
 - [ ] L4. Homelab in shadow mode for four weeks; the owner grades each
