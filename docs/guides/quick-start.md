@@ -101,8 +101,9 @@ mise run --skip-tools lab:up
 
 This is two commands (`[tasks."lab:up"]` in `mise.toml`): generate
 `lab/slice1/.env` with random passwords (mode 0600, ignored by git), then
-`docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml up -d --wait`. It
-pulls the images, builds the PostgreSQL image locally (the pinned `postgres`
+`lab/scripts/compose-up.sh obenhub-slice1 lab/slice1/compose.yaml`, which runs
+`docker compose up -d --wait` and first recreates any running service whose
+mounted file changed since it started. It pulls the images, builds the PostgreSQL image locally (the pinned `postgres`
 image plus pgBackRest from the PGDG apt repository, so the build needs access to
 `apt.postgresql.org`), and returns when every healthcheck passes. All ports
 listen on `127.0.0.1` only.

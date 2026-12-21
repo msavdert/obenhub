@@ -191,31 +191,7 @@ phase "load client ready"
 # Backend on the box. The gateway is published on the kind network's IPv4
 # gateway, which only exists once kind has created the network.
 "${here}/scripts/gen-mon-env.sh"
-docker compose -p obenhub-k8s -f "${here}/mon/compose.yaml" up -d --wait
-# A single-file bind mount keeps the inode the container started with: a
-# checkout that replaces the file leaves the container, and every reload, on
-# the old copy, and compose sees nothing to change (the scenarios then stop on
-# the config-hash precondition). Recreate every service with a mounted file
-# replaced or changed since the container started. Directory mounts see new
-# files and are skipped. ctime, which any replacement sets, rather than
-# content: the gateway image has no tools to read the file, and docker cp
-# reads the host path, not the container's view.
-stale=()
-for svc in $(docker compose -p obenhub-k8s -f "${here}/mon/compose.yaml" config --services); do
-  cid="$(docker compose -p obenhub-k8s -f "${here}/mon/compose.yaml" ps -q "${svc}")"
-  [ -n "${cid}" ] || continue
-  started="$(docker inspect -f '{{.State.StartedAt}}' "${cid}")"
-  while read -r src; do
-    if [ -f "${src}" ] && [ -n "$(find "${src}" -newerct "${started}" -print -quit)" ]; then
-      echo "${svc} started before ${src} changed; recreating it" >&2
-      stale+=("${svc}")
-      break
-    fi
-  done < <(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{"\n"}}{{end}}{{end}}' "${cid}")
-done
-if [ "${#stale[@]}" -gt 0 ]; then
-  docker compose -p obenhub-k8s -f "${here}/mon/compose.yaml" up -d --wait --force-recreate "${stale[@]}"
-fi
+"${here}/../scripts/compose-up.sh" obenhub-k8s "${here}/mon/compose.yaml"
 phase "backend up"
 gateway_ip="$(sed -n 's/^GATEWAY_IP=//p' "${here}/mon/.env")"
 gateway_port="$(sed -n 's/^GATEWAY_PORT=//p' "${here}/mon/.env")"
