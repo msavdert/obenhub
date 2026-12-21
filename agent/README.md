@@ -75,6 +75,110 @@ keyword and the value, JSON-escaped quotes (`\"password\":`), an unterminated co
 with no keyword at all. Accepted over-masking, because the trigger matches ordinary text: `Token "abc" is invalid`,
 `SET SESSION AUTHORIZATION 'app'`, `WHERE token = 'abc'`, `the password: is rotated ...`, `Token: x`.
 
+## Evaluation (L2)
+
+ADR 0012, decision 7. `eval/` runs HolmesGPT 0.50.0 (`uv tool install --python 3.13 holmesgpt==0.50.0`) against the
+slice1 fault scenarios and grades what it names. One execution (`eval/run.sh SCENARIO REPEAT`, `mise run agent:eval --
+SCENARIO REPEAT`) starts the scenario from the main checkout with `HOLD_AFTER_DETECT`, waits for the expected alerts,
+builds the diagnosis event of each, and while the fault is held runs six agents (fewer with `MODELS`) one after another in a shuffled order
+(seeded by scenario and repeat): three models (Haiku, Sonnet, Opus 5.5) times two arms. Prompt, identical for all: a
+neutral question ("name the root cause: which object or setting, why, with the evidence you used"), the active alerts
+of the scenario from Alertmanager as JSON, and for the `event` arm the diagnosis events. Nothing names the scenario.
+The agent has `eval/holmes.yaml`: VictoriaMetrics, VictoriaLogs and a SQL toolset on a read-only role; the shell,
+docker, helm, Kubernetes and internet toolsets are disabled.
+
+The judge (`eval/judge.py`, claude-opus-5-5 through the Messages API) sees only the answer key
+(`eval/answers/<scenario>.yaml`, facts checkable in the scenario script, each with its line) and the final answer text.
+A run's score is the share of facts met; `root_cause_correct` is the judge's verdict on the main conclusion. One line per
+run goes to `eval/results.jsonl` (the answer text stays in the run directory, its sha256 is in the line).
+
+Two rules keep the harness out of what the agent reads. The role has `log_min_messages`, `log_min_error_statement` =
+`panic` and `log_statement` = `none`, so the agent's own errors (a missing extension, a permission denied) never reach
+the PostgreSQL log, which feeds the diagnosis events of the same and the next executions and the logs toolset;
+`run.sh` sets them as superuser and checks them in `pg_db_role_setting` before every execution. And before the events go
+into the prompt, `run.sh` removes the "Seen in the lab: ..." block from the runbook text, which lists scenario names,
+and replaces every `lab/<lab>/scenarios/<file>` path with `[lab script]` (`event-<alert>.json` is the raw event,
+`event-<alert>.sent.json` what the agent got). If the scenario name, "Seen in the lab" or a `scenarios/` path is still in
+the text sent, `run.sh` stops before any agent runs; the `event_leak` flag of a row is true only for an event-arm run
+that saw such text (the tools arm never sees an event). The object names the scenarios create (`obenhub_seq_exhaust`,
+`obenhub_retain`, ...) stay and are a known partial giveaway.
+
+Setup, once per evaluation. The password is a random string written to `~/work/obenhub-runs/l2/agent-db.pass` (mode 600,
+outside the repository, e.g. `umask 077; openssl rand -hex 16 >agent-db.pass`) and used as `<random>` below; `run.sh`
+passes it to the checks through `PGPASSWORD`, never in an argument list. The role, the proxy and the password file are
+removed after the evaluation.
+
+```sh
+docker exec -i obenhub-slice1-pg-primary psql -U postgres -X <<SQL
+CREATE ROLE obenhub_agent LOGIN PASSWORD '<random>' CONNECTION LIMIT 3;
+GRANT pg_monitor TO obenhub_agent;
+ALTER ROLE obenhub_agent SET default_transaction_read_only = on;
+ALTER ROLE obenhub_agent SET statement_timeout = '10s';
+SQL
+docker run -d --name obenhub-l2-pgproxy --network obenhub-slice1_mon -p 127.0.0.1:15432:5432 alpine/socat:1.8.1.3 \
+  tcp-listen:5432,fork,reuseaddr tcp-connect:pg-primary:5432
+```
+
+The role is read-only by default setting only (a client can override it), so it holds `pg_monitor` and nothing more; the
+SQL toolset connects to the database `app`, where the lab's tables and sequences are, and sees sequence names and types
+but not their values (no sequence privilege).
+
+The whole matrix, 15 executions (repeat 1 of the five scenarios, then repeat 2, then 3), is `eval/matrix.sh`, started
+detached under one `opwith`: `setsid nohup opwith obenhub-llm agent/eval/matrix.sh >matrix.log 2>&1 &`. It adds up the
+model spend (agent and judge, `SPEND_BASELINE` for what was spent before) and stops before the next execution when
+`SPEND_LIMIT` (20 USD) could be exceeded, when an execution fails, or when `STOP` exists in the run directory. It does
+not remove the role or the proxy.
+
+The matrix that ran on 2026-12-21 was narrowed for API budget after its first three executions: repeat 1 runs all three
+models, repeats 2 and 3 only Haiku and Sonnet (`MODELS_FIRST`, `MODELS_LATER`), and the hold is 300 s (`HOLD`; 720 s
+kept the backups that three scenarios pause past the lab's backup age limit and raised `PgBackRestBackupStale`). So Opus
+has n = 5, the others n = 15. The event arm of checkpoint-pressure was run again the same day (below), with
+`ARMS=event RUN_SUFFIX=rerun` and the same model split. Total model spend, agents and judge, pilots and rerun included:
+9.19 USD (7.59 in the rows, 1.6 for the pilots and smoke runs before them, `SPEND_BASELINE`).
+
+`mise run agent:eval-summary` prints the table of `eval/results.jsonl` (77 rows; the 7 leaked event-arm rows of the
+first checkpoint-pressure executions are left out, their rerun is counted):
+
+| model             | arm   | mean score | root cause | mean cost USD | mean wall s | n  |
+|-------------------|-------|------------|------------|---------------|-------------|----|
+| claude-haiku-5-5  | event | 0.84       | 12/15      | 0.0058        | 32          | 15 |
+| claude-haiku-5-5  | tools | 0.82       | 12/15      | 0.0059        | 33          | 15 |
+| claude-opus-5-5   | event | 0.87       | 4/5        | 0.2438        | 40          | 5  |
+| claude-opus-5-5   | tools | 0.93       | 4/5        | 0.2915        | 45          | 5  |
+| claude-sonnet-5-5 | event | 0.84       | 12/15      | 0.1158        | 35          | 15 |
+| claude-sonnet-5-5 | tools | 0.89       | 12/15      | 0.1039        | 36          | 15 |
+
+Costs are estimates, not billing: the agent cost is LiteLLM's price map as Holmes reports it, the judge cost uses the
+prices hard-coded in `judge.py`. The judge ran without temperature 0 (the API rejected `temperature` for claude-opus-5-5);
+rows record `judge_temperature` (null) from the rerun on.
+
+What the rows show, per scenario. Counts come from `results.jsonl`; the statements about answer texts come from the raw
+run directories, which stay outside the repository.
+
+- checkpoint-pressure: in its executions r1 to r3 the runbook in the event named the scenario script
+  (`lab/slice1/scenarios/checkpoint-pressure.sh`); all 7 event-arm runs saw it and four answers name the scenario. Those
+  rows stay in `results.jsonl` with `event_leak: true` and are left out of the table. `run.sh` now strips such paths and
+  stops before any agent runs if the scenario name or a `scenarios/` path is still in the text sent. The rerun's prompts
+  and answers contain neither; it scored as the leaked runs did (root cause correct, 0.67 each). The 7 tools-arm rows of
+  the first executions never received an event; their `event_leak` flag was set per execution and is corrected to false.
+- archiver-failing: 0 of 14 root causes, every model and arm, and always the same fact (`cause`, the mode 000 archive
+  directory). 11 of the 14 answers list permissions among the candidate causes, but none commits to it; most name the
+  failing `archive_command` and its exit code 104 and say they cannot see why. Whether pgBackRest's own error text reaches
+  any source the agent reads is not checked.
+- The other scenarios: root cause correct in every run. checkpoint-pressure misses the `load` fact in 12 of 14 runs.
+- The diagnosis event arm did not raise the score at this n. It did reduce the mean number of tool calls per run
+  (tools to event) where the tools arm needed many: checkpoint-pressure 7.3 to 2.1, sequence-near-exhaustion 8.9 to 4.9,
+  archiver-failing 10.3 to 7.7; slot-retaining-wal (4.3 to 4.1) and autovacuum-off (3.7 to 3.3) barely move. One run,
+  Sonnet on checkpoint-pressure, answered from the event alone with no tool call.
+- Per counted run Haiku costs 0.0058 USD and Sonnet 0.110 USD (about 19 times more), both with 24 of 30 root causes;
+  Opus costs 0.268 USD, 8 of 10.
+- slot-retaining-wal r1: its scenario row has `pass=false` (`PgBackRestBackupStale` after the 720 s hold); its agent runs
+  finished before the alert and are counted.
+- A run stopped by INT or TERM leaves its run directory; a restart of the same execution needs that directory moved
+  aside or a `RUN_SUFFIX`.
+- `summary.py` counts every row that is not left out: a rerun of an execution whose rows are not leaked adds to them
+  rather than replacing them (rows carry no rerun marker).
+
 ## Not in v1
 
 Deploy, version and DDL changes (only configuration-change log lines are in `recent_changes`) and the live

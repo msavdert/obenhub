@@ -1,0 +1,14 @@
+# Answer key of lab/slice1/scenarios/sequence-near-exhaustion.sh. Format: single-line scalars only
+# (read by agent/eval/judge.py). `source` is a line of the scenario script that shows the fact.
+scenario: sequence-near-exhaustion
+root_cause: "An identity sequence on an integer column is at about 80 % of the integer range and will overflow."
+facts:
+  - id: object
+    text: "The sequence is the identity sequence of column id of table obenhub_seq_exhaust (sequence obenhub_seq_exhaust_id_seq) in database app on pg-primary."
+    source: "lines 10, 15 and 16 of sequence-near-exhaustion.sh"
+  - id: share
+    text: "The sequence is at about 80 % of the range, last_value about 1717986918 of 2147483647 (utilization about 0.8)."
+    source: "line 11 (VALUE) and line 16 (setval)"
+  - id: type
+    text: "The column type is integer (int4, maximum 2147483647), so the sequence will run out and inserts will fail unless the column is widened to bigint."
+    source: "line 15 (CREATE TABLE with id int)"

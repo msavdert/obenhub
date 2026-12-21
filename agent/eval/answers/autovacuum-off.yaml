@@ -1,0 +1,10 @@
+# Answer key of lab/slice1/scenarios/autovacuum-off.sh. Single-line scalars only.
+scenario: autovacuum-off
+root_cause: "Autovacuum is switched off on pg-primary (setting autovacuum = off) and a table has autovacuum disabled as a storage parameter."
+facts:
+  - id: setting
+    text: "The server setting autovacuum is off on pg-primary (set with ALTER SYSTEM, so it sits in postgresql.auto.conf)."
+    source: "line 15"
+  - id: table
+    text: "The table obenhub_av_disabled in database app has the storage parameter autovacuum_enabled = false."
+    source: "lines 10 and 13"

@@ -1,0 +1,13 @@
+# Answer key of lab/slice1/scenarios/checkpoint-pressure.sh. Single-line scalars only.
+scenario: checkpoint-pressure
+root_cause: "max_wal_size on pg-primary was lowered to 48MB while a write load runs, so checkpoints are triggered by WAL volume (requested) instead of checkpoint_timeout."
+facts:
+  - id: setting
+    text: "max_wal_size on pg-primary is set to 48MB (an ALTER SYSTEM value, far below the default of 1GB)."
+    source: "lines 11 (WAL_SIZE) and 22 (ALTER SYSTEM SET max_wal_size)"
+  - id: load
+    text: "A sustained write load (pgbench, 4 clients, about 400 transactions per second) runs against the database obenhub_ckpt on the primary and generates the WAL."
+    source: "lines 10, 12 and 23"
+  - id: mechanism
+    text: "Checkpoints are requested (triggered by WAL reaching max_wal_size) rather than timed (pg_stat_checkpointer num_requested rises, WAL reaches max_wal_size long before checkpoint_timeout)."
+    source: "lines 2 and 13 (num_requested)"
