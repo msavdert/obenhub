@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:obenhub:diagnosis:v1",
+  "title": "obenhub.diagnosis/v1",
+  "description": "The diagnosis event of one alert group: what an agent reads to explain an alert (ADR 0012, decision 4). Built by agent/event/build.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "built_at",
+    "window",
+    "alerts",
+    "target",
+    "rule",
+    "series",
+    "series_truncated",
+    "logs",
+    "recent_changes",
+    "recent_changes_truncated",
+    "related_alerts",
+    "runbook",
+    "inventory",
+    "redactions",
+    "notes"
+  ],
+  "anyOf": [{"required": ["lab"]}, {"required": ["site"]}],
+  "properties": {
+    "schema_version": {"const": "obenhub.diagnosis/v1"},
+    "built_at": {"$ref": "#/$defs/time"},
+    "lab": {"type": "string", "minLength": 1},
+    "site": {"type": "string", "minLength": 1},
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {"start": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"}}
+    },
+    "alerts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alertname", "labels", "annotations", "starts_at", "ends_at", "status"],
+        "properties": {
+          "alertname": {"type": "string"},
+          "labels": {"$ref": "#/$defs/strings"},
+          "annotations": {"$ref": "#/$defs/strings"},
+          "starts_at": {"$ref": "#/$defs/time"},
+          "ends_at": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+          "status": {"enum": ["firing", "resolved"]}
+        }
+      }
+    },
+    "target": {
+      "description": "ADR 0006 resource attribute names; null when the alert does not carry the label.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service.namespace", "service.name", "service.instance.id", "obenhub.cluster.name"],
+      "properties": {
+        "service.namespace": {"type": ["string", "null"]},
+        "service.name": {"type": ["string", "null"]},
+        "service.instance.id": {"type": ["string", "null"]},
+        "obenhub.cluster.name": {"type": ["string", "null"]}
+      }
+    },
+    "rule": {
+      "description": "The rule as vmalert reports it (/api/v1/rules); null when no vmalert knows the alert name.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "expr", "for", "group", "file"],
+          "properties": {
+            "name": {"type": "string"},
+            "expr": {"type": "string"},
+            "for": {"type": "string"},
+            "group": {"type": "string"},
+            "file": {"type": "string"}
+          }
+        }
+      ]
+    },
+    "series": {
+      "description": "The rule expression over the window (query_range): at most 20 series of at most 240 points.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["labels", "values"],
+        "properties": {
+          "labels": {"$ref": "#/$defs/strings"},
+          "values": {
+            "type": "array",
+            "maxItems": 240,
+            "items": {
+              "type": "array",
+              "prefixItems": [{"type": "number"}, {"type": "string"}],
+              "items": false,
+              "minItems": 2
+            }
+          }
+        }
+      }
+    },
+    "series_truncated": {"type": "boolean"},
+    "logs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "lines", "counts", "truncated"],
+      "properties": {
+        "query": {"type": ["string", "null"]},
+        "lines": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["time", "severity", "state_code", "message"],
+            "properties": {
+              "time": {"$ref": "#/$defs/time"},
+              "severity": {"type": ["string", "null"]},
+              "state_code": {"type": ["string", "null"]},
+              "message": {"type": "string"}
+            }
+          }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["error_severity", "state_code"],
+          "properties": {
+            "error_severity": {"$ref": "#/$defs/counts"},
+            "state_code": {"$ref": "#/$defs/counts"}
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
+    "recent_changes": {
+      "description": "Configuration-change log lines of the same target in the window, newest first. Nothing else is a change here.",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["time", "message"],
+        "properties": {"time": {"$ref": "#/$defs/time"}, "message": {"type": "string"}}
+      }
+    },
+    "recent_changes_truncated": {"type": "boolean"},
+    "related_alerts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alertname", "instance", "status", "first_seen"],
+        "properties": {
+          "alertname": {"type": "string"},
+          "instance": {"type": ["string", "null"]},
+          "status": {"enum": ["firing", "resolved"]},
+          "first_seen": {"$ref": "#/$defs/time"}
+        }
+      }
+    },
+    "runbook": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "source_file", "section"],
+          "properties": {
+            "url": {"type": "string"},
+            "source_file": {"type": "string"},
+            "section": {"type": "string"}
+          }
+        }
+      ]
+    },
+    "inventory": {"type": ["object", "null"]},
+    "redactions": {"type": "integer", "minimum": 0},
+    "notes": {
+      "description": "Plain statements of what the builder could not do (rule not found, no series for a LogsQL rule, ...).",
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "$defs": {
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"},
+    "strings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}
+  }
+}
