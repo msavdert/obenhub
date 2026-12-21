@@ -107,6 +107,42 @@ receivers:
         type: move
         from: attributes.message
         to: body
+  # The output of archive_command goes to the server's standard error, which
+  # the logging collector writes to postgresql-*.log, never to the jsonlog
+  # file. Only pgBackRest's WARN and ERROR entries are kept: its INFO lines
+  # (two per attempt) and the server's two start-up lines are dropped. An entry
+  # is one "<time> P<nn> <level>:" line and the lines without a
+  # timestamp written right after it. Any other line without a timestamp (the
+  # shell's "not found") is dropped. Only the primary archives.
+  file_log/primary-stderr:
+    include: [/var/log/pg-primary/postgresql-*.log]
+    start_at: end
+    storage: file_storage
+    multiline:
+      line_start_pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} '
+    operators:
+      - type: filter
+        expr: 'not (body matches "^[0-9: .-]+ P[0-9]+ +(WARN|ERROR): ")'
+      - type: regex_parser
+        regex: '^(?P<timestamp>\S+ \S+) P\d+ +(?P<error_severity>WARN|ERROR): (?s:(?P<message>.*))$'
+        timestamp:
+          parse_from: attributes.timestamp
+          layout: '%Y-%m-%d %H:%M:%S.%L'
+          location: UTC
+        severity:
+          parse_from: attributes.error_severity
+          mapping:
+            warn: WARN
+            error: ERROR
+      # the name PostgreSQL uses, so one query on error_severity finds both
+      - type: add
+        if: 'attributes.error_severity == "WARN"'
+        field: attributes.error_severity
+        value: WARNING
+      - type: add
+        field: attributes.backend_type
+        value: archive_command
+      - *body
   file_log/standby:
     include: [/var/log/pg-standby/postgresql-*.json]
     start_at: beginning
@@ -388,7 +424,7 @@ service:
       processors: [memory_limiter, resource/pgbackrest, batch]
       exporters: [otlp_http/vm]
     logs/primary:
-      receivers: [file_log/primary]
+      receivers: [file_log/primary, file_log/primary-stderr]
       processors: [memory_limiter, resource/primary, batch]
       exporters: [otlp_http/vl]
     logs/primary-topquery:
