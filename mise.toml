@@ -340,6 +340,7 @@ depends = [
   "lab:k8s:tools-test",
   "target:homelab:windows-test",
   "agent:event-test",
+  "agent:eval-test",
   "lab:evidence-test",
   "lab:affected-test",
   "lab:evidence",
@@ -513,6 +514,18 @@ run = "python3 -I scripts/test-target-windows.py"
 [tasks."agent:event"]
 description = "build the diagnosis event of one alert group (agent/event/build.py, ADR 0012): --lab slice1 --alertname A --instance I --at TS, or --runs FILE --suite ID --out DIR; reads the lab's VictoriaMetrics, VictoriaLogs and vmalert over HTTP only"
 run = "python3 -I agent/event/build.py"
+
+[tasks."agent:eval"]
+description = "one scenario execution of the L2 evaluation (agent/eval/run.sh SCENARIO REPEAT): runs the slice1 scenario with a hold, six HolmesGPT runs, the judge, appends to agent/eval/results.jsonl; the Anthropic key comes from one `opwith obenhub-llm`; needs the read-only role and proxy of agent/README.md"
+run = "opwith obenhub-llm agent/eval/run.sh"
+
+[tasks."agent:eval-summary"]
+description = "print the model x arm summary table of agent/eval/results.jsonl"
+run = "python3 -I agent/eval/summary.py"
+
+[tasks."agent:eval-test"]
+description = "test the L2 evaluation helpers (agent/eval/judge.py verdict parser, summary.py) with the standard library; no network, no lab, no API call"
+run = "python3 -I agent/eval/test_eval.py"
 
 [tasks."agent:event-test"]
 description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema; no docker, no lab"

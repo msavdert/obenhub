@@ -1,0 +1,48 @@
+# HolmesGPT configuration of the L2 evaluation (ADR 0012). Tested with holmesgpt 0.50.0
+# (`uv tool install --python 3.13 holmesgpt==0.50.0`); another version may name or default
+# toolsets differently. Run with `--config` and `--refresh-toolsets`: without the refresh a
+# cached toolset status hid the metrics tools in the L0 pre-test.
+#
+# The agent gets metrics, logs and a read-only database toolset. 0.50.0 enables the `bash`,
+# `docker`, `helm`, Azure Kubernetes, `internet` and `connectivity_check` (a TCP probe from the box)
+# toolsets by default (a shell and docker on the box), so they are disabled here, together with the Kubernetes toolsets. The database
+# toolset reads POSTGRES_URL, a connection string of a read-only monitoring role to the database `app` (run.sh
+# sets it; a connection to `postgres` cannot see the lab's sequences and tables, the pilot of 2026-12-21).
+toolsets:
+  prometheus/metrics:
+    enabled: true
+    subtype: victoriametrics
+    config:
+      prometheus_url: http://127.0.0.1:18428
+  victorialogs:
+    enabled: true
+    config:
+      api_url: http://127.0.0.1:19428
+  database/sql:
+    enabled: true
+    type: database
+    config:
+      connection_url: "{{ env.POSTGRES_URL }}"
+      read_only: true
+  kubernetes/core:
+    enabled: false
+  kubernetes/logs:
+    enabled: false
+  kubernetes/kube-prometheus-stack:
+    enabled: false
+  kubernetes/live-metrics:
+    enabled: false
+  bash:
+    enabled: false
+  docker/core:
+    enabled: false
+  helm/core:
+    enabled: false
+  aks/core:
+    enabled: false
+  aks/node-health:
+    enabled: false
+  internet:
+    enabled: false
+  connectivity_check:
+    enabled: false

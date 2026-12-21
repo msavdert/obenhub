@@ -1,0 +1,13 @@
+# Answer key of lab/slice1/scenarios/slot-retaining-wal.sh. Single-line scalars only.
+scenario: slot-retaining-wal
+root_cause: "The physical replication slot obenhub_retain on pg-primary has no consumer and retains about 640 MiB of WAL."
+facts:
+  - id: slot
+    text: "The replication slot is the physical slot named obenhub_retain on pg-primary, and it is inactive (nothing consumes it)."
+    source: "lines 10 and 38 (pg_create_physical_replication_slot) and line 7 (PostgresPhysicalSlotInactive)"
+  - id: retained
+    text: "The slot retains about 640 MiB of WAL (current LSN minus restart_lsn), above the 512 MiB alert threshold."
+    source: "lines 11 and 17 (slot_retained)"
+  - id: status
+    text: "The slot is still valid (wal_status reserved or extended, not lost), because max_slot_wal_keep_size is 1GB and the retention is below it."
+    source: "lines 28 to 31 and 55 to 59"

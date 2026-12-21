@@ -1,0 +1,13 @@
+# Answer key of lab/slice1/scenarios/archiver-failing.sh. Single-line scalars only.
+scenario: archiver-failing
+root_cause: "WAL archiving on pg-primary fails because the pgBackRest archive repository directory has no access permissions, so WAL segments pile up."
+facts:
+  - id: failing
+    text: "WAL archiving is failing: pg_stat_archiver shows last_failed_time newer than last_archived_time and failed_count rising, from the archive_command (pgBackRest archive-push)."
+    source: "lines 9 and 24"
+  - id: cause
+    text: "The cause is the permissions of the pgBackRest WAL archive repository directory (/var/lib/pgbackrest/archive/slice1/19-1 in the primary container), which was set to mode 000 so archive-push cannot write to it."
+    source: "line 14 (chmod 000 of PGBR_WAL_DIR) and lib.sh line 117"
+  - id: backlog
+    text: "Unarchived WAL segments accumulate: more than 8 .ready files in pg_wal/archive_status."
+    source: "line 26"
