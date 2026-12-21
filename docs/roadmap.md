@@ -547,9 +547,20 @@ Owner decision 2026-12-20: started before the Patroni 5 chain, since it
 does not touch the labs under test; ADR 0012. Spend is capped by the
 workspace limit (30 USD a month).
 
-- [ ] L0. Pre-test: HolmesGPT on one slice1 scenario with read-only access
+- [x] L0. Pre-test: HolmesGPT on one slice1 scenario with read-only access
       to the database and the backend, Haiku and Sonnet once each. Checks
-      the wiring and the cost of a run, not the quality of an answer
+      the wiring and the cost of a run, not the quality of an answer.
+      Done 2026-12-20 with HolmesGPT 0.50.0 on `lock-blocked`: both models
+      named the blocking session with two SQL queries, 105 s each, 0.004
+      USD (Haiku 5.5) and 0.062 USD (Sonnet 5.5). Not a quality result: n=1,
+      and the scenario's application names give the cause away. For L1 and
+      L2: 0.50.0 enables the `bash`, `docker`, `helm`, Azure Kubernetes and `internet`
+      toolsets by default, so the configuration disables them; without
+      `--refresh-toolsets` a cached toolset status hid the metrics tools;
+      the metrics and logs toolsets were not used, so L2 needs scenarios
+      that require them and neutral application names. The configuration
+      and report stayed out of the repository; the configuration comes in
+      with L2
 - [ ] L1. Diagnosis event for PostgreSQL: a versioned schema and a builder
       that, for an alert group, collects the rule's series, the target's log
       lines, the runbook section and the inventory entry. Done when every
