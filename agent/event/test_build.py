@@ -1,0 +1,997 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Test build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert on 127.0.0.1.
+
+No docker, no lab. Every event the tests build is validated against schema-v1.json with check-jsonschema
+(the tool of mise.toml; run through `mise run agent:event-test`).
+"""
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+SCHEMA = HERE / "schema-v1.json"
+SPEC = importlib.util.spec_from_file_location("build", HERE / "build.py")
+build = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(build)
+
+START = "2026-12-11T11:31:15Z"  # startsAt of the fake alert
+FIRED = "2026-12-11T11:31:22.519887613Z"  # time of its firing notification
+RESOLVED = "2026-12-11T11:40:00Z"  # endsAt
+RESOLVED_SEEN = "2026-12-11T11:40:22.5Z"
+AT = build.parse_time(FIRED)
+NOW = build.parse_time("2026-12-12T00:00:00Z")
+QUERIES: list[tuple[str, dict]] = []
+STATE = {
+    "extra_rows": [],
+    "series": 1,
+    "points": 5,
+    "lines": 3,
+    "resolved": True,
+    "alertname": "PostgresBlockedSessions",
+    "secret": None,
+    "instance": "pg-primary",
+    "changes": 0,
+}
+
+
+def alert(name, status, ends, instance="pg-primary", starts=START, severity="warning"):
+    a = {
+        "status": status,
+        "labels": {
+            "alertgroup": "postgresql",
+            "alertname": name,
+            "obenhub_cluster_name": "slice1",
+            "service_instance_id": instance,
+            "service_name": "postgresql",
+            "service_namespace": "obenhub-lab",
+            "severity": severity,
+        },
+        "annotations": {
+            "summary": f"{name} on {instance}",
+            "runbook_url": f"https://msavdert.github.io/obenhub/runbooks/postgresql/#{name.lower()}",
+        },
+        "startsAt": starts,
+        "endsAt": ends,
+        "fingerprint": f"fp-{name}",
+    }
+    if STATE["secret"]:  # a secret in a label, an annotation and the runbook_url
+        a["labels"]["evil"] = f"password={STATE['secret']}"
+        a["annotations"]["summary"] += f" postgresql://u:{STATE['secret']}@h/d"
+        a["annotations"]["runbook_url"] += f"?password={STATE['secret']}"
+    return a
+
+
+def notifications():
+    i = STATE["instance"]
+    rows = [{"_time": FIRED, "alerts": json.dumps([alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", i)])}]
+    if STATE["resolved"]:
+        rows.append(
+            {"_time": RESOLVED_SEEN, "alerts": json.dumps([alert(STATE["alertname"], "resolved", RESOLVED, i)])}
+        )
+    return rows
+
+
+RULE = {
+    "name": "PostgresBlockedSessions",
+    "query": "postgresql.lock.oldest_wait_age\n  > on() group_left()\n(obenhub.postgresql.lock_wait_age.limit or on() vector(120))\n",
+    "duration": 30,
+    "labels": {"severity": "warning"},
+}
+LOG_RULE = {"name": "PostgresAuthenticationFailures", "query": "_time:5m error_severity:=FATAL", "duration": 0}
+GROUPS = {
+    "/a": [{"name": "postgresql", "file": "/etc/vmalert/pack/rules.yml", "type": "prometheus", "rules": [RULE]}],
+    "/b": [
+        {"name": "postgresql-logs", "file": "/etc/vmalert/pack/log-rules.yml", "type": "vlogs", "rules": [LOG_RULE]}
+    ],
+}
+
+
+class Fake(BaseHTTPRequestHandler):
+    def log_message(self, *args):  # noqa: ARG002
+        pass
+
+    def reply(self, body):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def do_GET(self):  # noqa: N802
+        for prefix, groups in GROUPS.items():
+            if self.path == f"{prefix}/api/v1/rules":
+                return self.reply(json.dumps({"status": "success", "data": {"groups": groups}}))
+        self.send_error(404)
+
+    def do_POST(self):  # noqa: N802
+        form = {
+            k: v[0]
+            for k, v in urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()
+        }
+        QUERIES.append((self.path, form))
+        query = form.get("query", "")
+        if self.path == "/api/v1/query_range":
+            start, step = int(form["start"]), int(form["step"])
+            result = []
+            for i in range(STATE["series"]):
+                # series 0..n-1 belong to pg-primary, one more to another instance (must be filtered out)
+                labels = {"service.instance.id": "pg-primary", "obenhub.cluster.name": "slice1", "n": str(i)}
+                values = [[start + k * step, str(k)] for k in range(STATE["points"])]
+                if STATE["secret"]:
+                    labels["evil"] = f"password: {STATE['secret']}"
+                result.append({"metric": labels, "values": values})
+            result.append({"metric": {"service.instance.id": "pg-standby", "n": "x"}, "values": [[start, "1"]]})
+            return self.reply(json.dumps({"status": "success", "data": {"result": result}}))
+        if self.path != "/select/logsql/query":
+            return self.send_error(404)
+        if "| fields _time, alerts" in query:
+            rows = notifications()
+        elif "stats by (commonLabels.alertname" in query:
+            rows = [
+                {
+                    "commonLabels.alertname": "PostgresIdleInTransaction",
+                    "commonLabels.service_instance_id": "pg-primary",
+                    "status": "firing",
+                    "first": "2026-12-11T11:31:52Z",
+                    "last": "2026-12-11T11:35:52Z",
+                },
+                {
+                    "commonLabels.alertname": "PostgresIdleInTransaction",
+                    "commonLabels.service_instance_id": "pg-primary",
+                    "status": "resolved",
+                    "first": "2026-12-11T11:40:30Z",
+                    "last": "2026-12-11T11:40:30Z",
+                },
+                {
+                    "commonLabels.alertname": STATE["alertname"],
+                    "commonLabels.service_instance_id": "pg-primary",
+                    "status": "firing",
+                    "first": FIRED,
+                    "last": FIRED,
+                },
+            ]
+            if STATE["secret"]:
+                rows.append(
+                    {
+                        "commonLabels.alertname": f"Related password={STATE['secret']}",
+                        "commonLabels.service_instance_id": "pg-primary",
+                        "status": "firing",
+                        "first": FIRED,
+                        "last": FIRED,
+                    }
+                )
+        elif "stats by (error_severity)" in query:
+            rows = [{"error_severity": "ERROR", "n": "2"}, {"error_severity": "FATAL", "n": "1"}]
+            if STATE["secret"]:
+                rows.append({"error_severity": f"password={STATE['secret']}", "n": "1"})
+        elif "stats by (state_code)" in query:
+            rows = [{"state_code": "57P01", "n": "1"}, {"state_code": "", "n": "2"}]
+        elif "received SIGHUP" in query:
+            rows = [
+                {"_time": "2026-12-11T11:30:00.5Z", "_msg": 'parameter "work_mem" changed to "8MB"'},
+                {"_time": "2026-12-11T11:30:00.4Z", "_msg": "received SIGHUP, reloading configuration files"},
+                {
+                    "_time": "2026-12-11T11:29:30Z",
+                    "_msg": 'parameter "port" cannot be changed without restarting the server',
+                },
+                {
+                    "_time": "2026-12-11T11:29:20Z",
+                    "_msg": 'configuration file "/x/postgresql.conf" contains errors; no changes were applied',
+                },
+                {"_time": "2026-12-11T11:29:00Z", "_msg": 'parameter "x" is a word, but no change'},
+            ]
+            if STATE["secret"]:
+                rows.append(
+                    {"_time": "2026-12-11T11:28:00Z", "_msg": f'parameter "w" changed to "password={STATE["secret"]}"'}
+                )
+            rows = [
+                {"_time": f"2026-12-11T11:20:{i % 60:02d}Z", "_msg": f'parameter "p{i}" changed to "{i}"'}
+                for i in range(STATE["changes"])
+            ] + rows
+            rows = rows[: int(form.get("limit", "100000"))]
+        else:
+            n = int(form.get("limit", "1000")) if STATE["lines"] > 50 else STATE["lines"]
+            rows = [dict(r) for r in STATE["extra_rows"]] + [
+                {
+                    "_time": f"2026-12-11T11:35:{i % 60:02d}.{i:03d}Z",
+                    "error_severity": "ERROR",
+                    "state_code": "23505" if i % 2 else "",
+                    "_msg": f"line {i}",
+                }
+                for i in range(min(n, STATE["lines"]))
+            ]
+        self.reply("\n".join(json.dumps(r) for r in rows) + "\n")
+
+
+def validate(path):
+    tool = shutil.which("check-jsonschema")
+    if not tool:
+        raise AssertionError("check-jsonschema is not on PATH: run through `mise run agent:event-test`")
+    done = subprocess.run([tool, "--schemafile", str(SCHEMA), str(path)], capture_output=True, text=True, check=False)
+    return done.returncode == 0, done.stdout + done.stderr
+
+
+class BuildTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
+        cls.env = {"VM": cls.base, "VL": cls.base, "VMALERT": cls.base + "/a", "VMALERT_LOGS": cls.base + "/b"}
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        QUERIES.clear()
+        STATE.update(
+            secret=None,
+            instance="pg-primary",
+            changes=0,
+            extra_rows=[],
+            series=1,
+            points=5,
+            lines=3,
+            resolved=True,
+            alertname="PostgresBlockedSessions",
+        )
+
+    def event(self, **kw):
+        ep = build.Endpoints(self.env)
+        event = build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", kw.get("at", AT), kw.get("now", NOW))
+        path = Path(self.tmp.name) / f"event-{len(QUERIES)}.json"
+        path.write_text(json.dumps(event), encoding="utf-8")
+        ok, out = validate(path)
+        self.assertTrue(ok, out)
+        return event
+
+    def test_event_shape_and_label_conversion(self):
+        e = self.event()
+        self.assertEqual(e["schema_version"], "obenhub.diagnosis/v1")
+        self.assertEqual(
+            e["target"],
+            {
+                "service.namespace": "obenhub-lab",
+                "service.name": "postgresql",
+                "service.instance.id": "pg-primary",
+                "obenhub.cluster.name": "slice1",
+            },
+        )
+        labels = e["alerts"][0]["labels"]
+        self.assertEqual(labels["service.instance.id"], "pg-primary")
+        self.assertNotIn("service_instance_id", labels)
+        self.assertEqual(labels["alertgroup"], "postgresql")  # no dotted name behind it: unchanged
+        self.assertEqual((e["alerts"][0]["status"], e["alerts"][0]["ends_at"]), ("resolved", RESOLVED))
+        self.assertEqual(e["rule"]["for"], "30s")
+        self.assertEqual(e["rule"]["group"], "postgresql")
+        self.assertIn("oldest_wait_age", e["rule"]["expr"])
+        self.assertEqual([r["alertname"] for r in e["related_alerts"]], ["PostgresIdleInTransaction"])
+        self.assertEqual(e["related_alerts"][0]["status"], "resolved")  # the later record wins
+        self.assertEqual(e["logs"]["counts"]["state_code"], {"57P01": 1, "none": 2})
+
+    def test_firing_alert_has_no_end(self):
+        STATE["resolved"] = False
+        e = self.event()
+        self.assertEqual((e["alerts"][0]["status"], e["alerts"][0]["ends_at"]), ("firing", None))
+        self.assertEqual(e["window"]["end"], build.fmt_time(NOW))
+
+    def test_not_firing_at_that_time_fails(self):
+        ep = build.Endpoints(self.env)
+        late = build.parse_time("2026-12-11T11:45:00Z")
+        with self.assertRaises(build.NotFound):
+            build.build_event(ep, "slice1", "PostgresBlockedSessions", "pg-primary", late, NOW)
+
+    def test_window_rule(self):
+        t = build.parse_time(START)
+        now = build.parse_time("2026-12-12T00:00:00Z")
+        res = t + dt.timedelta(minutes=9)
+        # for = 30 s: the 30 minute floor
+        start, end = build.window_of(t, res, 30, now)
+        self.assertEqual((t - start, end - res), (dt.timedelta(minutes=30), dt.timedelta(minutes=10)))
+        # for = 1 h: for + 15 minutes
+        start, _ = build.window_of(t, res, 3600, now)
+        self.assertEqual(t - start, dt.timedelta(minutes=75))
+        # for = 15 min: exactly the floor
+        start, _ = build.window_of(t, res, 900, now)
+        self.assertEqual(t - start, dt.timedelta(minutes=30))
+        # still firing: the build time; resolved just before now: not beyond now
+        self.assertEqual(build.window_of(t, None, 30, now)[1], now)
+        self.assertEqual(build.window_of(t, now - dt.timedelta(minutes=1), 30, now)[1], now)
+        e = self.event()
+        self.assertEqual(e["window"], {"start": "2026-12-11T11:01:15Z", "end": "2026-12-11T11:50:00Z"})
+
+    def test_series_cap_and_points(self):
+        STATE.update(series=25, points=300)
+        e = self.event()
+        self.assertEqual(len(e["series"]), 20)
+        self.assertTrue(all(len(s["values"]) == 240 for s in e["series"]))
+        self.assertTrue(e["series_truncated"])
+        self.assertTrue(all(s["labels"]["service.instance.id"] == "pg-primary" for s in e["series"]))  # standby dropped
+        form = next(f for p, f in QUERIES if p == "/api/v1/query_range")
+        span = int(form["end"]) - int(form["start"])
+        self.assertGreaterEqual(int(form["step"]) * 239, span)  # the step keeps the window within 240 points
+
+    def test_series_under_the_caps(self):
+        STATE.update(series=3, points=10)
+        e = self.event()
+        self.assertEqual((len(e["series"]), e["series_truncated"]), (3, False))
+        self.assertEqual(
+            e["series"][0]["values"][1],
+            [
+                e["series"][0]["values"][0][0] + int(next(f for p, f in QUERIES if p == "/api/v1/query_range")["step"]),
+                "1",
+            ],
+        )
+
+    def test_log_cap(self):
+        STATE["lines"] = 80
+        e = self.event()
+        self.assertEqual(len(e["logs"]["lines"]), 50)
+        self.assertTrue(e["logs"]["truncated"])
+        STATE["lines"] = 50
+        e = self.event()
+        self.assertEqual((len(e["logs"]["lines"]), e["logs"]["truncated"]), (50, False))
+        self.assertIn('service.instance.id:="pg-primary"', e["logs"]["query"])
+        self.assertIn('obenhub.cluster.name:="slice1"', e["logs"]["query"])
+        self.assertIn("error_severity:in(WARNING, ERROR, FATAL, PANIC)", e["logs"]["query"])
+
+    def test_log_lines_keep_lock_waits_and_drop_other_log_lines(self):
+        def log(msg):
+            return {"_time": "2026-12-11T11:36:00Z", "error_severity": "LOG", "state_code": "", "_msg": msg}
+
+        waits = [
+            "process 424182 still waiting for AccessShareLock on relation 17060 of database 5 after 1000.105 ms",
+            "process 7 acquired ShareLock on transaction 745 after 2500.001 ms",
+            "process 7 failed to acquire ShareLock on transaction 745 after 1000.000 ms",
+            "process 7 avoided deadlock for ShareLock on transaction 745 by rearranging queue order after 1000.000 ms",
+            "process 7 detected deadlock while waiting for ShareLock on transaction 745 after 1000.000 ms",
+        ]
+        other = [
+            "checkpoint starting: time",
+            "automatic vacuum of table x: index scans: 1",
+            "the process 7 still waiting for a coffee",  # not at the start of the message
+            "process abc still waiting for x on y after 1 ms",
+        ]
+        STATE["extra_rows"] = [log(m) for m in waits + other]
+        e = self.event()
+        messages = [line["message"] for line in e["logs"]["lines"]]
+        for m in waits:
+            self.assertIn(m, messages)
+        for m in other:
+            self.assertNotIn(m, messages)
+        self.assertEqual(e["logs"]["lines"][0]["severity"], "LOG")
+        # the same regex is in the LogsQL the server runs
+        self.assertIn("error_severity:=LOG _msg:~", e["logs"]["query"])
+        self.assertIn("still waiting for", e["logs"]["query"])
+
+    def test_diagnostic_log_pattern(self):
+        for ok in (
+            "process 1 still waiting for ShareLock on transaction 5 after 1000.1 ms",
+            "process 12 acquired ExclusiveLock on x after 3 ms",
+        ):
+            self.assertTrue(build.DIAGNOSTIC_LOG.match(ok), ok)
+        for no in ("process 1 terminated with signal 9", "checkpoint complete", " process 1 acquired x"):
+            self.assertIsNone(build.DIAGNOSTIC_LOG.match(no), no)
+
+    def test_recent_changes_only_configuration_lines(self):
+        e = self.event()
+        self.assertEqual(
+            [c["message"] for c in e["recent_changes"]],
+            [
+                'parameter "work_mem" changed to "8MB"',
+                "received SIGHUP, reloading configuration files",
+                'parameter "port" cannot be changed without restarting the server',
+                'configuration file "/x/postgresql.conf" contains errors; no changes were applied',
+            ],
+        )
+
+    def test_logsql_rule_has_no_series(self):
+        STATE["alertname"] = "PostgresAuthenticationFailures"
+        e = self.event()
+        self.assertEqual((e["series"], e["rule"]["group"]), ([], "postgresql-logs"))
+        self.assertTrue(any("LogsQL" in n for n in e["notes"]))
+
+    def test_unknown_rule_is_null(self):
+        STATE["alertname"] = "NoSuchRule"
+        e = self.event()
+        self.assertIsNone(e["rule"])
+        self.assertEqual(e["series"], [])
+        self.assertIsNone(e["runbook"])  # the anchor is no heading of the runbook page
+
+    def test_runbook_section(self):
+        url = build.packalerts.site_url() + "runbooks/postgresql/#postgresblockedsessions"
+        rb = build.build_runbook(url)
+        self.assertEqual(rb["source_file"], "docs/runbooks/postgresql.md")
+        self.assertTrue(rb["section"].startswith("## PostgresBlockedSessions\n"))
+        self.assertNotIn("\n## ", rb["section"])
+        self.assertIn("pg_blocking_pids", rb["section"])
+        ref = build.build_runbook(
+            build.packalerts.site_url() + "reference/postgresql-pack-alerts/#postgresblockedsessions"
+        )
+        self.assertEqual(ref["source_file"], "docs/reference/postgresql-pack-alerts.md")
+        self.assertIsNone(build.build_runbook(build.packalerts.site_url() + "runbooks/postgresql/#nosuchalert"))
+        self.assertIsNone(build.build_runbook("https://example.com/runbooks/postgresql/#postgresblockedsessions"))
+        self.assertIsNone(build.build_runbook(None))
+
+    def test_section_of_ignores_headings_in_code_fences(self):
+        text = "## A\nx\n```\n## not a heading\n```\ny\n## B\nz\n"
+        self.assertEqual(build.section_of(text, "A"), "## A\nx\n```\n## not a heading\n```\ny")
+
+    def test_inventory_match_and_no_match(self):
+        match = build.build_inventory("slice1", {"service.instance.id": "pg-primary", "obenhub.cluster.name": "slice1"})
+        self.assertEqual(match["id"], "pg-primary")
+        self.assertEqual(match["collector"], "otelcol-slice1")
+        self.assertIsNone(
+            build.build_inventory("slice1", {"service.instance.id": "pg-nowhere", "obenhub.cluster.name": "slice1"})
+        )
+        self.assertIsNone(
+            build.build_inventory("slice1", {"service.instance.id": "pg-primary", "obenhub.cluster.name": "other"})
+        )
+        self.assertIsNone(
+            build.build_inventory("slice1", {"service.instance.id": None, "obenhub.cluster.name": "slice1"})
+        )
+        self.assertIsNone(
+            build.build_inventory("nolab", {"service.instance.id": "pg-primary", "obenhub.cluster.name": "slice1"})
+        )
+        self.assertIsNotNone(self.event()["inventory"])
+
+    # (text, secret that must be gone): every case of the auditor's red.py and red2.py that the rule covers
+    MASKED = (
+        ("CREATE USER app PASSWORD 'secret1'", "secret1"),
+        ("CREATE USER app WITH ENCRYPTED PASSWORD 'secret2'", "secret2"),
+        ("alter role x password 'it''s secret3'", "secret3"),
+        ("ALTER ROLE x PASSWORD E'it\\'s secret4'", "secret4"),
+        ("ALTER ROLE x PASSWORD $$secret5$$", "secret5"),
+        ("ALTER ROLE x PASSWORD $tag$secret6$tag$", "secret6"),
+        ("ALTER ROLE x PASSWORD\n'secret7'", "secret7"),
+        ("ALTER ROLE x PASSWORD /*c*/ 'secret8'", "secret8"),
+        ("ALTER ROLE x PASSWORD U&'secret9'", "secret9"),
+        ("host=h user=u password='sec ret10' dbname=d", "ret10"),
+        ("host=h user=u password=secret11 dbname=d", "secret11"),
+        ('host=h password = "sec ret12"', "ret12"),
+        ("host=h password='it\\'s secret13'", "secret13"),
+        ("PGPASSWORD=secret14 psql", "secret14"),
+        ("sslpassword=secret15", "secret15"),
+        ("db_password=secret15b", "secret15b"),
+        ("postgresql://user:pa@ss16@host/db", "ss16"),
+        ("postgres://user:p%40ss18@host:5432/db", "ss18"),
+        ("postgresql://user:secret19@host/db?password=secret20&sslmode=require", "secret19"),
+        ("postgresql://user:secret19@host/db?password=secret20&sslmode=require", "secret20"),
+        ("postgresql://host/db?user=u&password=secret21", "secret21"),
+        ("POSTGRESQL://U:secret22@h/d", "secret22"),
+        ("jdbc:postgresql://h/d?user=u&password=secret23", "secret23"),
+        ("password: secret24", "secret24"),
+        ('"password":"secret25"', "secret25"),
+        ("password=pa,secret25b", "secret25b"),
+        ("ALTER USER a PASSWORD 'md5abcdef0123456789abcdef0123456789'", "md5abcdef"),
+        ("statement: CREATE ROLE r LOGIN PASSWORD 'sec;ret26'; SELECT 1", "ret26"),
+        ("ALTER USER a PASSWORD 'unterminated27", "unterminated27"),
+        ("PASSWORD 'a' PASSWORD 'b'", "'b'"),
+        ("pwd=secret30", "secret30"),
+        ("token=secret32", "secret32"),
+        ("client_secret: secret32b", "secret32b"),
+        ("Authorization: Bearer secret33", "secret33"),
+        ("CREATE SUBSCRIPTION s CONNECTION 'host=h password=secret34 dbname=d'", "secret34"),
+        ("CREATE SERVER s OPTIONS (password 'secret35')", "secret35"),
+        ("CREATE USER MAPPING FOR x SERVER s OPTIONS (user 'u', password 'secret36')", "secret36"),
+        ("ALTER USER a PASSWORD\t'secret37'", "secret37"),
+        ("password=secret38\u00a0x", "secret38"),
+        ("PASSWORD  'x'' ' ", "x''"),
+        ("ALTER ROLE x PASSWORD 'abc\nSECRETLINE2'", "SECRETLINE2"),
+        ("host=h password='abc\nSECRETLINE2' dbname=d", "SECRETLINE2"),
+        ("ALTER ROLE x PASSWORD /* c1\n c2 */ 'SECRETLINE3'", "SECRETLINE3"),
+        ("ALTER ROLE x PASSWORD -- c\n'SECRETLINE4'", "SECRETLINE4"),
+        ("ALTER ROLE x PASSWORD -- c\n-- d\n'SECRETLINE5'", "SECRETLINE5"),
+        ("ALTER ROLE x PASSWORD /* c */ 'SECRETLINE5c'", "SECRETLINE5c"),
+        ("Key (password)=(S3CRET) already exists", "S3CRET"),
+        ("DETAIL:  Key (token)=(abc123) already exists.", "abc123"),
+        ("Key (a, secret)=(1, S3CRETB) already exists", "S3CRETB"),
+        ('{"password" : "SECRETJSON"}', "SECRETJSON"),
+        ('{"db_token":"SECRETJSON2"}', "SECRETJSON2"),
+        ("secret=secret31 token=secret32c", "secret32c"),
+        ("password=$PGPASSWORD", "PGPASSWORD"),
+        ("FATAL:  no pg_hba.conf entry; password: required", "required"),
+        ("the password: is rotated by the operator; see runbook", "rotated"),
+        ('rotate the password "regularly" per policy', "regularly"),
+        ("PASSWORD ''", "''"),
+        ("ALTER ROLE x PASSWORD $$abc\nSECRETLINE6$$", "SECRETLINE6"),
+        ("ALTER ROLE x PASSWORD \r\n 'SECRETLINE7'", "SECRETLINE7"),
+        ("statement: ALTER ROLE x\n PASSWORD 'SECRETLINE8'\n; select 1", "SECRETLINE8"),
+        ("statement: ALTER ROLE x\n PASSWORD 'SECRETLINE8'\n; select 1", "select 1"),  # to the end of the string
+        ("PASSWORD\u00a0'SECRETNBSP'", "SECRETNBSP"),
+        ("PASSWORD\u2028'SECRETLS'", "SECRETLS"),
+        ("PASSWORD 'SECRET9' \\g", "SECRET9"),
+        ("postgres://u:SEC%40RETURL4@h/d", "RETURL4"),
+        ("postgres://:SECRETURL5@h/d", "SECRETURL5"),
+        ("http://u:SECRETURL7@h and mail a@b", "SECRETURL7"),
+        ("mongodb+srv://u:SECRETURL8@h", "SECRETURL8"),
+        ('"dsn":"postgres://u:SECRETURL9@h/d","x":"a@b"', "SECRETURL9"),
+        ("postgres://app:S21@db:5432/x", "S21"),
+    )
+    INTACT = (
+        "ALTER ROLE x PASSWORD NULL",
+        "ALTER ROLE app PASSWORD NULL; -- reset",
+        'password authentication failed for user "app"',
+        'FATAL:  password authentication failed for user "app"',
+        "password_encryption = scram",
+        "user=app password_encryption=md5",
+        'parameter "password_encryption" changed to "scram-sha-256"',
+        "no password supplied",
+        "PASSWORD '***'",
+        "password=***",
+        'column "db_password" does not exist',
+        'ERROR:  column "client_secret" of relation "t" does not exist',
+        'ERROR:  syntax error at or near "auth_token"',
+        'SELECT "password" "alias" FROM t',
+        'ERROR:  invalid value for parameter "password_encryption": "x"',
+        "ALTER ROLE x PASSWORD /* reset */ NULL",
+        "SELECT password /* col */ FROM users",
+        "SELECT password $1 FROM users",
+        "SELECT token $5",
+        "host=h user=u passfile=/x password_file=/y",
+        'ERROR: column "password" does not exist at character 8',
+        'ERROR:  permission denied for column "password" of relation "users"',
+        "LOG:  statement: SELECT password, name FROM users WHERE id = 3",
+        "Password authentication failures high on pg-primary: 5",
+        "DETAIL:  Process holding the lock: 99. Wait queue: 123. password reset blocked",
+        "process 123 still waiting for ShareLock on transaction 5 after 1000.121 ms",
+        "process 7 acquired ShareLock on transaction 745 after 2500.001 ms",
+        # token and secret in ordinary PostgreSQL messages
+        'ERROR:  syntax error at or near "token" at character 15',
+        'ERROR:  syntax error at or near "secret"',
+        'ERROR:  column "secret" does not exist',
+        'ERROR:  invalid input syntax for type integer: "token"',
+        'ERROR:  unterminated quoted identifier at or near "token',
+        "LOG:  tokens issued: 5",
+        "checkpoint starting: time",
+        "https://example.com:8080/profile/@alice",
+        "http://host:8080/q?email=a@b.com",
+        "postgres://app@db:5432/x and host:port",
+        "postgresql://user:pa/ss17@host/db",  # a raw `/` is not user-info (RFC 3986 3.2.1): not a valid URL, not masked
+    )
+
+    def test_redaction_masks_every_secret_of_the_audit_cases(self):
+        for text, secret in self.MASKED:
+            r = build.Redactor()
+            out = r.text(text)
+            self.assertNotIn(secret, out, text)
+            self.assertGreater(r.count, 0, text)
+            self.assertEqual(build.Redactor().text(out), out, f"not idempotent: {text}")
+
+    def test_redaction_leaves_plain_text_alone(self):
+        for text in self.INTACT:
+            r = build.Redactor()
+            self.assertEqual(r.text(text), text)
+            self.assertEqual(r.count, 0, text)
+
+    def test_redaction_forms(self):
+        red = lambda t: build.Redactor().text(t)  # noqa: E731
+        self.assertEqual(red("host=h password=S dbname=d"), "host=h password=***")
+        self.assertEqual(red("PASSWORD 'S26'\nand password=S27"), "PASSWORD ***")  # to the end of the string
+        self.assertEqual(red("postgres://app:S@db/x"), "postgres://app:***@db/x")
+        self.assertEqual(red("postgresql://user:pa@ss@host/db"), "postgresql://user:***@host/db")
+        self.assertEqual(red('{"password": "S", "user": "u"}'), '{"password":***')
+        self.assertEqual(red("password:"), "password:")  # nothing after the colon
+
+    def test_redaction_is_linear_on_long_tokens(self):
+        for text in (
+            "a" * 40000,
+            "x://" * 10000,
+            "x://u:" * 8000,
+            "password/*" * 5000,
+            "password " * 5000,
+            "a.a." * 10000 + "://",
+            "http://" + "u:" * 20000 + "@",
+            "password --" * 4000,
+            "-- password " * 4000,
+            "password -- " * 4000,
+            "password /* " * 4000,
+            "password ENCRYPTED " * 2000,
+            "x password=" * 4000,
+        ):
+            t = time.monotonic()
+            build.Redactor().text(text)
+            self.assertLess(time.monotonic() - t, 1.0, text[:20])
+
+    def test_redaction_tree_scope_and_keys(self):
+        r = build.Redactor()
+        tree = {
+            "schema_version": "obenhub.diagnosis/v1",
+            "alerts": [
+                {"starts_at": "2026-12-11T11:31:15Z", "labels": {"password=S1": "v", "starts_at": "password=S2"}}
+            ],
+            "rule": {"expr": "x # password=repo", "file": "password: repo"},
+            "runbook": {"section": "stale password: fix the client"},
+            "inventory": {"note": "token=repo"},
+            "logs": {"query": 'x password="q"', "lines": [{"time": "t", "message": "password=S3"}]},
+            "notes": ["password=S4"],
+            "n": 3,
+        }
+        out = r.tree(tree)
+        self.assertEqual(out["alerts"][0]["starts_at"], "2026-12-11T11:31:15Z")
+        self.assertEqual(out["alerts"][0]["labels"], {"password=***": "***", "starts_at": "password=***"})
+        self.assertEqual(out["rule"], tree["rule"])
+        self.assertEqual(out["runbook"], tree["runbook"])
+        self.assertEqual(out["inventory"], tree["inventory"])
+        self.assertEqual(out["logs"]["query"], "x password=***")  # logs.query interpolates labels: scanned
+        self.assertEqual(out["logs"]["lines"][0], {"time": "t", "message": "password=***"})
+        self.assertEqual(out["notes"], ["password=***"])
+        self.assertEqual((out["n"], r.count), (3, 6))
+
+    # documented gaps: not masked today; asserted so that a later change is noticed
+    GAPS = (
+        'password("S")',
+        "secret_key=S",
+        "password_hash=S",
+        "pass=S",
+        "passwd=S",
+        "pw=S",
+        "apikey=S",
+        "api_key: S",
+        "password\u200b= 'S'",
+        "PASSWORD\x00'S'",
+        "PASSWORD /* unterminated\n'S'",
+        'x \\"password\\":\\"S\\"',
+        'x "password"="S"',
+        "\"password\" 'S'",
+        "user:S@host:5432/db",
+        "//user:S@host/db",
+        "postgres://user:S @host",
+        "postgres://u:S\n@h/d",
+    )
+    # accepted over-masking: the trigger matches ordinary text
+    OVERMASKED = (
+        ('Token "abc" is invalid', "Token ***"),
+        ("SET SESSION AUTHORIZATION 'app'", "SET SESSION AUTHORIZATION ***"),
+        ("SELECT * FROM users WHERE token = 'abc'", "SELECT * FROM users WHERE token =***"),
+        ("the password: is rotated by the operator", "the password:***"),
+    )
+
+    def test_documented_gaps_are_not_masked(self):
+        for text in self.GAPS:
+            r = build.Redactor()
+            self.assertEqual(r.text(text), text, text)
+            self.assertEqual(r.count, 0, text)
+
+    def test_accepted_over_masking(self):
+        for text, want in self.OVERMASKED:
+            self.assertEqual(build.Redactor().text(text), want, text)
+
+    def test_exact_outputs(self):
+        red = lambda t: build.Redactor().text(t)  # noqa: E731
+        self.assertEqual(red("PASSWORD ''"), "PASSWORD ***")
+        self.assertEqual(red("secret=secret31 token=x"), "secret=***")
+        self.assertEqual(red("password=$PGPASSWORD"), "password=***")
+        self.assertEqual(
+            red("FATAL:  no pg_hba.conf entry; password: required"), "FATAL:  no pg_hba.conf entry; password:***"
+        )
+        self.assertEqual(red("Key (password)=(S3CRET) already exists"), "Key (password)=(***")
+        self.assertEqual(red("PASSWORD /* c1\n c2 */ 'S'"), "PASSWORD /* c1\n c2 */ ***")
+        self.assertEqual(red('"password":"S"'), '"password":***')
+
+    def test_value_of_a_key_that_names_a_secret_is_masked_whole(self):
+        r = build.Redactor()
+        out = r.tree(
+            {
+                "alerts": [
+                    {
+                        "labels": {"db_password": "hunter2", "TOKEN_ID": "abc def", "x": "y"},
+                        "annotations": {"nested": {"client_secret": ["a", {"b": "c"}]}},
+                    }
+                ]
+            }
+        )
+        self.assertEqual(out["alerts"][0]["labels"], {"db_password": "***", "TOKEN_ID": "***", "x": "y"})
+        self.assertEqual(out["alerts"][0]["annotations"], {"nested": {"client_secret": ["***", {"b": "***"}]}})
+        self.assertEqual(r.count, 3)
+
+    def test_long_outside_text_is_cut_before_redaction(self):
+        STATE["extra_rows"] = [
+            {
+                "_time": "2026-12-11T11:36:00Z",
+                "error_severity": "ERROR",
+                "state_code": "",
+                "_msg": "x" * 10000 + " password=S",
+            }
+        ]
+        e = self.event()
+        msg = e["logs"]["lines"][0]["message"]
+        self.assertEqual(len(msg), 4096 + len(build.CUT_MARK))
+        self.assertTrue(msg.endswith(build.CUT_MARK))
+        self.assertTrue(any("cut at 4096" in n for n in e["notes"]))
+
+    def test_secret_in_the_instance_label_is_not_in_the_query(self):
+        secret = "SeCr3tVal"
+        STATE["instance"] = f"db-password={secret}"
+        ep = build.Endpoints(self.env)
+        e = build.build_event(ep, "slice1", STATE["alertname"], STATE["instance"], AT, NOW)
+        self.assertNotIn(secret, json.dumps(e))
+        self.assertIsNotNone(e["logs"]["query"])
+        self.assertIn("***", e["logs"]["query"])
+
+    def test_runbook_text_stays_intact_in_an_event(self):
+        STATE["alertname"] = "PostgresAuthenticationFailures"
+        e = self.event()
+        want = build.build_runbook(e["alerts"][0]["annotations"]["runbook_url"])
+        self.assertIsNotNone(want)
+        self.assertIn("stale password: fix the client", e["runbook"]["section"])
+        self.assertEqual(e["runbook"], want)
+
+    def test_secret_in_every_outside_field_source_is_gone(self):
+        secret = "SeCr3tVal"
+        STATE["secret"] = secret
+        STATE["extra_rows"] = [
+            {
+                "_time": "2026-12-11T11:36:00Z",
+                "error_severity": "ERROR",
+                "state_code": "28P01",
+                "_msg": f"statement: ALTER ROLE x PASSWORD '{secret}'",
+            }
+        ]
+        e = self.event()  # also validates against the schema
+        text = json.dumps(e)
+        self.assertNotIn(secret, text)
+        self.assertGreaterEqual(e["redactions"], 7)
+        # the secret really went through every source: the fake put it in each (a leak shows as the keyword kept)
+        self.assertIn("password=***", e["alerts"][0]["labels"]["evil"])
+        self.assertIn("***", e["alerts"][0]["annotations"]["summary"])
+        self.assertIn("PASSWORD ***", e["logs"]["lines"][0]["message"])
+        self.assertTrue(any("password=***" in c["message"] for c in e["recent_changes"]))
+        self.assertTrue(any(r["alertname"].startswith("Related password=***") for r in e["related_alerts"]))
+        self.assertIn("password=***", " ".join(e["logs"]["counts"]["error_severity"]))
+        self.assertTrue(any("password" in n and "***" in n for n in e["notes"]))  # the runbook_url note
+        self.assertTrue(
+            any("password: ***" in s["labels"]["evil"] or "***" in s["labels"]["evil"] for s in e["series"])
+        )
+
+    def test_whole_event_is_redacted_once_at_the_end(self):
+        # the tree call is what removes the secrets: build_event must call Redactor.tree
+        STATE["secret"] = "SeCr3tVal"
+        original = build.Redactor.tree
+        build.Redactor.tree = lambda self, value, parent=None: value  # noqa: ARG005
+        try:
+            ep = build.Endpoints(self.env)
+            e = build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", AT, NOW)
+        finally:
+            build.Redactor.tree = original
+        self.assertIn("SeCr3tVal", json.dumps(e))
+
+    def test_changes_cap_and_exact_filter(self):
+        STATE["changes"] = 80
+        e = self.event()
+        self.assertEqual(len(e["recent_changes"]), 50)
+        self.assertTrue(e["recent_changes_truncated"])
+        # the server runs the same pattern as the Python filter, and is asked for one row more than it keeps
+        form = next(f for p, f in QUERIES if "received SIGHUP" in f.get("query", ""))
+        self.assertIn(json.dumps(build.CHANGE.pattern), form["query"])
+        self.assertEqual(form["limit"], "51")
+        STATE["changes"] = 0
+        self.assertFalse(self.event()["recent_changes_truncated"])
+
+    def test_subsecond_now_keeps_the_last_notification(self):
+        now = build.parse_time("2026-12-11T11:31:22.800Z")
+        STATE["resolved"] = False
+        ep = build.Endpoints(self.env)
+        e = build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", AT, now)
+        self.assertGreaterEqual(build.parse_time(e["window"]["end"]), now)
+        self.assertEqual(e["window"]["end"], "2026-12-11T11:31:23Z")
+        notifications_query = next(f["query"] for p, f in QUERIES if "| fields _time, alerts" in f.get("query", ""))
+        self.assertIn("2026-12-11T11:31:23Z]", notifications_query)  # a notification at :22.519 is inside
+        self.assertEqual(
+            build.ceil_second(build.parse_time("2026-12-11T11:31:23Z")), build.parse_time("2026-12-11T11:31:23Z")
+        )
+
+    def test_dotted_names_are_read_from_the_rule_files(self):
+        got = build.dotted_labels(
+            {"postgresql_replication_slot_name": "s", "service_instance_id": "i", "alertgroup": "g", "severity": "w"}
+        )
+        self.assertEqual(
+            got,
+            {"postgresql.replication_slot.name": "s", "service.instance.id": "i", "alertgroup": "g", "severity": "w"},
+        )
+
+    def run_cli(self, *args, env=None):
+        full = {"PATH": os.environ["PATH"], **(env if env is not None else self.env)}
+        return subprocess.run(
+            [sys.executable, "-I", str(HERE / "build.py"), *args], capture_output=True, text=True, env=full, check=False
+        )
+
+    def test_unreachable_endpoint_fails(self):
+        dead = {**self.env, "VL": "http://127.0.0.1:1"}
+        out = Path(self.tmp.name) / "never.json"
+        done = self.run_cli(
+            "--lab",
+            "slice1",
+            "--alertname",
+            "PostgresBlockedSessions",
+            "--instance",
+            "pg-primary",
+            "--at",
+            FIRED,
+            "--out",
+            str(out),
+            env=dead,
+        )
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("endpoint http://127.0.0.1:1/select/logsql/query failed", done.stderr)
+        self.assertFalse(out.exists())
+        self.assertEqual(done.stdout, "")
+        dead = {**self.env, "VMALERT": "http://127.0.0.1:1"}
+        done = self.run_cli(
+            "--lab",
+            "slice1",
+            "--alertname",
+            "PostgresBlockedSessions",
+            "--instance",
+            "pg-primary",
+            "--at",
+            FIRED,
+            env=dead,
+        )
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+
+    def test_single_mode_cli(self):
+        done = self.run_cli(
+            "--lab", "slice1", "--alertname", "PostgresBlockedSessions", "--instance", "pg-primary", "--at", FIRED
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["alerts"][0]["alertname"], "PostgresBlockedSessions")
+
+    def test_retrospective_mode(self):
+        runs = Path(self.tmp.name) / "runs.jsonl"
+        rows = [
+            {
+                "suite": "S1",
+                "scenario": "lock-blocked",
+                "expected_alert": ["PostgresBlockedSessions:pg-primary"],
+                "detected_at": {"PostgresBlockedSessions:pg-primary": FIRED},
+                "detected": FIRED,
+            },
+            {"suite": "S1", "scenario": "control", "expected_alert": [], "detected_at": {}, "detected": None},
+            {
+                "suite": "S1",
+                "scenario": "never",
+                "expected_alert": ["PostgresBlockedSessions:pg-primary"],
+                "detected_at": {},
+                "detected": None,
+            },
+            {
+                "suite": "S2",
+                "scenario": "other-suite",
+                "expected_alert": ["PostgresBlockedSessions:pg-primary"],
+                "detected_at": {},
+                "detected": FIRED,
+            },
+        ]
+        runs.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        out = Path(self.tmp.name) / "retro"
+        done = self.run_cli("--lab", "slice1", "--runs", str(runs), "--suite", "S1", "--out", str(out))
+        lines = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([(s["scenario"], s["built"]) for s in lines], [("lock-blocked", True), ("never", False)])
+        self.assertEqual(done.returncode, 1)  # one event could not be built
+        good = lines[0]
+        self.assertEqual(
+            (good["series"], good["log_lines"], good["runbook_found"], good["schema_valid"]), (1, 3, True, True)
+        )
+        self.assertEqual(good["bytes"], (out / "lock-blocked-PostgresBlockedSessions-pg-primary.json").stat().st_size)
+        self.assertEqual(
+            sorted(p.name for p in out.iterdir()), ["lock-blocked-PostgresBlockedSessions-pg-primary.json"]
+        )
+        # a suite of other rows only, and an empty alert is read as "no instance"
+        self.assertEqual(
+            build.suite_alerts(runs, "S2"), [("other-suite", "PostgresBlockedSessions", "pg-primary", FIRED)]
+        )
+        self.assertEqual(
+            self.run_cli("--lab", "slice1", "--runs", str(runs), "--suite", "none", "--out", str(out)).returncode, 2
+        )
+
+    def test_retrospective_same_alertname_on_two_instances_and_stale_output(self):
+        runs = Path(self.tmp.name) / "runs-two.jsonl"
+        entries = ["PostgresBlockedSessions:pg-primary", "PostgresBlockedSessions:pg-standby"]
+        row = {
+            "suite": "S3",
+            "scenario": "two",
+            "expected_alert": entries,
+            "detected_at": {entries[0]: FIRED},
+            "detected": FIRED,
+        }
+        runs.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        out = Path(self.tmp.name) / "retro-two"
+        done = self.run_cli("--lab", "slice1", "--runs", str(runs), "--suite", "S3", "--out", str(out))
+        built = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([b["built"] for b in built], [True, False])  # the standby has no notification in the fake
+        self.assertEqual([p.name for p in out.iterdir()], ["two-PostgresBlockedSessions-pg-primary.json"])
+        # a second run into the now non-empty directory is refused before anything is written
+        done = self.run_cli("--lab", "slice1", "--runs", str(runs), "--suite", "S3", "--out", str(out))
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertIn("not an empty directory", done.stderr)
+        # a suite without rows does not create the directory
+        new = Path(self.tmp.name) / "never-created"
+        done = self.run_cli("--lab", "slice1", "--runs", str(runs), "--suite", "none", "--out", str(new))
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse(new.exists())
+        self.assertEqual(build.re.sub(r"[^A-Za-z0-9._-]", "_", "a/b c:d"), "a_b_c_d")
+        # the directory is created with the first event: a suite whose alerts all fail leaves none
+        only_bad = Path(self.tmp.name) / "only-bad.jsonl"
+        only_bad.write_text(
+            json.dumps({"suite": "S4", "scenario": "x", "expected_alert": ["A:i"], "detected_at": {}, "detected": None})
+            + "\n",
+            encoding="utf-8",
+        )
+        lazy = Path(self.tmp.name) / "lazy"
+        done = self.run_cli("--lab", "slice1", "--runs", str(only_bad), "--suite", "S4", "--out", str(lazy))
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse(lazy.exists())
+
+    def test_unreadable_rule_file_is_a_build_error(self):
+        root = Path(self.tmp.name) / "fakeroot"
+        (root / "packs/x/rules.yml").mkdir(
+            parents=True
+        )  # a directory where a rule file should be: unreadable as a file
+        saved = (build.ROOT, build.packalerts.ROOT)
+        build.ROOT = build.packalerts.ROOT = root
+        build.underscored_names.cache_clear()
+        try:
+            with self.assertRaises(build.BuildError) as ctx:
+                build.dotted_labels({"service_name": "x"})
+            self.assertIn("cannot read the rule file", str(ctx.exception))
+        finally:
+            build.ROOT, build.packalerts.ROOT = saved
+            build.underscored_names.cache_clear()
+        self.assertEqual(build.dotted_labels({"service_name": "x"}), {"service.name": "x"})
+
+    def test_bad_runs_file_is_exit_2_without_a_traceback(self):
+        tmp = Path(self.tmp.name)
+        (tmp / "bad.jsonl").write_text('{"suite": "S1", "scenario"\n', encoding="utf-8")
+        (tmp / "notdict.jsonl").write_text("[1, 2]\n", encoding="utf-8")
+        (tmp / "noscenario.jsonl").write_text('{"suite": "S1", "expected_alert": ["A:i"]}\n', encoding="utf-8")
+        for name in ("missing.jsonl", "bad.jsonl", "notdict.jsonl", "noscenario.jsonl"):
+            out = tmp / f"out-{name}"
+            done = self.run_cli("--lab", "slice1", "--runs", str(tmp / name), "--suite", "S1", "--out", str(out))
+            self.assertEqual(done.returncode, 2, name)
+            self.assertNotIn("Traceback", done.stderr, name)
+            self.assertIn("build.py:", done.stderr, name)
+            self.assertFalse(out.exists(), name)
+
+    def test_lab_must_be_a_lab_directory(self):
+        for lab in ("nolab", "../lab/slice1", "Slice1", "slice1/"):
+            done = self.run_cli("--lab", lab, "--alertname", "A", "--at", FIRED)
+            self.assertEqual(done.returncode, 2, lab)
+            self.assertIn("--lab", done.stderr)
+
+    def test_usage_errors(self):
+        self.assertEqual(self.run_cli("--lab", "slice1", "--alertname", "A").returncode, 2)
+        self.assertEqual(self.run_cli("--lab", "slice1", "--suite", "S1").returncode, 2)
+
+    def test_schema_rejects_a_broken_event(self):
+        e = self.event()
+        for mutate in (
+            lambda d: d.update(schema_version="obenhub.diagnosis/v2"),
+            lambda d: d.update(extra=1),
+            lambda d: d["target"].pop("service.name"),
+            lambda d: d.pop("lab"),
+        ):
+            bad = json.loads(json.dumps(e))
+            mutate(bad)
+            path = Path(self.tmp.name) / "bad.json"
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            self.assertFalse(validate(path)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

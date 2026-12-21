@@ -15,6 +15,7 @@ obenhub = "obenhub"
 Patroni = "Patroni"
 pgbouncer = "pgbouncer"
 PgBouncer = "PgBouncer"
+certifi = "certifi"
 
 [files]
 extend-exclude = ["LICENSE"]
