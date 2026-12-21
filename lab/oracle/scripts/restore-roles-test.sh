@@ -112,7 +112,8 @@ rr_before_switchover() { HOOKS=$((HOOKS + 1)); command sleep 3; }
 RESTORE_TIMEOUT=2
 swstub 0; HOOKS=0; rc=0; restore_roles || rc=$?
 expect "a hook longer than RESTORE_TIMEOUT does not cost the restore its time" "0 1" "$rc $HOOKS"
-expect "the hook's seconds are recorded" "3" "$RR_HOOK_SECONDS"
+# whole-second date +%s on both sides: a 3 s sleep reads as 3 or 4
+expect "the hook's seconds are recorded (3 or 4)" "yes" "$(case "$RR_HOOK_SECONDS" in 3 | 4) echo yes ;; *) echo "no: $RR_HOOK_SECONDS" ;; esac)"
 unset -f rr_before_switchover
 
 # --- follow_check and rr_before_switchover of fsfo-failover.sh, against a stub VictoriaMetrics export ---
