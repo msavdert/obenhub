@@ -13,6 +13,7 @@
 | [0009](0009-query-and-relation-cardinality.md) | Query-level and relation-scaled signals - cardinality | Accepted |
 | [0010](0010-oracle-depth.md) | Oracle depth - signal catalogue and order | Accepted |
 | [0011](0011-long-running-target.md) | A long-running target - identity, stack and evidence | Accepted |
+| [0012](0012-llm-layer.md) | An LLM layer - read-only agent, memory repository, evaluation | Proposed |
 
 ## Template
 
