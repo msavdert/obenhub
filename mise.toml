@@ -375,7 +375,7 @@ run = "python3 scripts/check-eol.py"
 description = "start the slice 1 lab (PostgreSQL primary, standby, logical subscriber and PgBouncer, collector, VictoriaMetrics/Logs)"
 run = """
 lab/scripts/gen-env.sh lab/slice1/.env POSTGRES_PASSWORD REPLICATOR_PASSWORD LOGICAL_PASSWORD OTEL_MONITOR_PASSWORD APP_PASSWORD GRAFANA_ADMIN_PASSWORD
-docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml up -d --wait
+lab/scripts/compose-up.sh obenhub-slice1 lab/slice1/compose.yaml
 """
 
 [tasks."lab:down"]
@@ -428,7 +428,7 @@ run = "exec scripts/lab-affected.sh --run k8s"
 description = "start the stage 3 lab (three etcd members, three Patroni nodes, load client, collector, VictoriaMetrics/Logs)"
 run = """
 lab/scripts/gen-env.sh lab/stage3/.env POSTGRES_PASSWORD REPLICATOR_PASSWORD OTEL_MONITOR_PASSWORD APP_PASSWORD GRAFANA_ADMIN_PASSWORD
-docker compose -p obenhub-stage3 -f lab/stage3/compose.yaml up -d --build --wait
+lab/scripts/compose-up.sh obenhub-stage3 lab/stage3/compose.yaml --build
 """
 
 [tasks."lab:stage3:down"]
@@ -448,7 +448,7 @@ description = "start the pgha backend on this box (gateway Collector on the LAN 
 run = """
 lab/pgha/scripts/gen-mon-env.sh
 [ -s lab/pgha/pki/gateway/gateway.crt ] || lab/pgha/scripts/pki.sh
-docker compose -p obenhub-pgha -f lab/pgha/mon/compose.yaml up -d --wait
+lab/scripts/compose-up.sh obenhub-pgha lab/pgha/mon/compose.yaml
 """
 
 [tasks."lab:pgha:mon:down"]
@@ -468,7 +468,7 @@ description = "start the homelab target's backend on this box (gateway Collector
 run = """
 targets/homelab/scripts/gen-mon-env.sh
 [ -s targets/homelab/pki/gateway/gateway.crt ] || targets/homelab/scripts/pki.sh
-docker compose -p obenhub-homelab -f targets/homelab/mon/compose.yaml up -d --wait
+lab/scripts/compose-up.sh obenhub-homelab targets/homelab/mon/compose.yaml
 """
 
 [tasks."target:homelab:mon:down"]
@@ -512,7 +512,7 @@ description = "start the Oracle backend on this box (gateway Collector on the LA
 run = """
 lab/oracle/scripts/gen-mon-env.sh
 lab/oracle/scripts/pki.sh
-docker compose -p obenhub-oracle -f lab/oracle/mon/compose.yaml up -d --wait
+lab/scripts/compose-up.sh obenhub-oracle lab/oracle/mon/compose.yaml
 """
 
 [tasks."lab:oracle:collector"]
