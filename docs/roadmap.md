@@ -541,6 +541,34 @@ labs under test.
 After that: MySQL, then SQL Server, one at a time. Each starts with an ADR
 (scope, licences, first lab) checked against ADR 0001.
 
+## LLM layer
+
+Owner decision 2026-12-20: started before the Patroni 5 chain, since it
+does not touch the labs under test; ADR 0012. Spend is capped by the
+workspace limit (30 USD a month).
+
+- [ ] L0. Pre-test: HolmesGPT on one slice1 scenario with read-only access
+      to the database and the backend, Haiku and Sonnet once each. Checks
+      the wiring and the cost of a run, not the quality of an answer
+- [ ] L1. Diagnosis event for PostgreSQL: a versioned schema and a builder
+      that, for an alert group, collects the rule's series, the target's log
+      lines, the runbook section and the inventory entry. Done when every
+      slice1 scenario's expected alert yields an event and a unit test checks
+      the schema
+- [ ] L2. Evaluation on slice1: HolmesGPT, five scenarios with known causes,
+      Haiku, Sonnet and Opus, tools only against tools plus the event, three
+      repeats. Done when the results file and a one-table summary exist
+- [ ] L3. Memory repository: layout, a writer, an incident page per alert
+      group from the lab, and a correction read back from an issue
+- [ ] L4. Homelab in shadow mode for four weeks; the owner grades each
+      report, grades recorded
+- [ ] L5. Periodic digest, alert quality review, upgrade notes against the
+      inventory, questions answered in issues
+- [ ] L6. Diagnosis event for Oracle
+- [ ] L7. Improvement pull requests (ADR 0012, decisions 10 and 11): the
+      agent proposes runbook, rule and panel changes from graded incidents;
+      the share merged unchanged is recorded
+
 ## Stage 5: cloud-managed PostgreSQL
 
 Cut on 2026-11-19 to one free and one paid provider. The free part, the
