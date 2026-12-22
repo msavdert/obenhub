@@ -55,7 +55,7 @@ services:
       - mon
 
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
+    image: victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
     restart: unless-stopped
     mem_limit: 512m
     command: ["-retentionPeriod=7d", "-opentelemetry.promoteScopeMetadata=false"]
@@ -72,7 +72,7 @@ services:
       - mon
 
   victorialogs:
-    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
     restart: unless-stopped
     mem_limit: 256m
     ports:
@@ -87,7 +87,7 @@ services:
   # and the user-owned inventory.yml. No *-parameters group is loaded: the
   # thresholds are the defaults written in the rule expressions (C4).
   vmalert:
-    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+    image: victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
     restart: unless-stopped
     mem_limit: 128m
     command:
@@ -117,7 +117,7 @@ services:
   # packs directory is mounted whole, so a pack without log-rules.yml adds
   # nothing, as for rules.yml above.
   vmalert-logs:
-    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+    image: victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
     restart: unless-stopped
     mem_limit: 128m
     command:
@@ -165,13 +165,13 @@ services:
   # is copied into this repository. Plugins are downloaded at start.
   # Anonymous access is off: log in as admin with GRAFANA_ADMIN_PASSWORD.
   grafana:
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     restart: unless-stopped
     mem_limit: 512m
     environment:
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?copy .env.example to .env and set GRAFANA_ADMIN_PASSWORD}"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_PLUGINS_PREINSTALL_SYNC: victoriametrics-metrics-datasource@1.0.3,victoriametrics-logs-datasource@0.34.0
+      GF_PLUGINS_PREINSTALL_SYNC: victoriametrics-metrics-datasource@1.0.3,victoriametrics-logs-datasource@0.36.1
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
