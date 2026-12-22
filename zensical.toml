@@ -20,6 +20,9 @@ nav = [
       "guides/monitor/managed.md",
       "guides/monitor/oracle.md",
     ] },
+    { "Upgrade" = [
+      "guides/upgrade/patroni-4-to-5.md",
+    ] },
   ] },
   { "Decisions" = [
     "adr/README.md",
