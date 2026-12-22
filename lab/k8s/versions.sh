@@ -31,14 +31,14 @@ CNPG_MANIFEST_SHA256=8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a4
 # PostgreSQL 19 operand: DefaultImageName at tags v1.30.3 and v1.31.0 of
 # pkg/versions/versions.go in cloudnative-pg/cloudnative-pg is
 # ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie (read 2026-12-10 and
-# 2026-12-11; the digest below re-read on 2026-12-11, unchanged);
+# 2026-12-11);
 # 19.0 is the newest 19 minor in the registry tag list of that day (the
 # dated 19.0-<timestamp>-system-trixie tags are rebuilds of 19.0). The digest
 # is the multi-arch index digest, read from the registry with `docker buildx
-# imagetools inspect` on 2026-12-10. Moving from 18 to 19 is a manual stage
+# imagetools inspect` on 2026-12-22. Moving from 18 to 19 is a manual stage
 # decision: renovate.json disables major updates of this image.
 # renovate: datasource=docker
-PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
+PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:9bcb0686d78d4e9cd31e704c30356364d705233284e88c30f219460edf2257bf
 
 # Collector Helm chart opentelemetry-collector, release tag
 # opentelemetry-collector-<version> of open-telemetry/opentelemetry-helm-charts

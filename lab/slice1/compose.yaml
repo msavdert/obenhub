@@ -6,10 +6,10 @@
 name: obenhub-slice1
 
 x-postgres: &postgres
-  # postgres/Dockerfile: the pinned postgres image plus pgBackRest 2.60.1 (PGDG)
+  # postgres/Dockerfile: the pinned postgres image plus pgBackRest 2.60.2 (PGDG)
   build:
     context: ./postgres
-  image: obenhub-slice1-postgres:19.0-pgbackrest-2.60.1
+  image: obenhub-slice1-postgres:19.0-pgbackrest-2.60.2
   entrypoint: ["/entrypoint.sh"]
   shm_size: 256mb
   # same as stage 3; observed use of the slice 1 containers is far below it (docker stats, 2026-11-11)
@@ -149,13 +149,13 @@ services:
       - mon
 
   # Connection pooler for database `app`. Image: CloudNativePG's PgBouncer
-  # 1.26.1 (image label Apache-2.0; PgBouncer itself is ISC, see
+  # 1.26.2 (image label Apache-2.0; PgBouncer itself is ISC, see
   # /usr/share/doc/pgbouncer/copyright in the image). Runs as uid 998
   # (pgbouncer); the entrypoint is /usr/bin/pgbouncer with the config path as
   # its argument. The image is multi-arch (amd64, arm64). It has no metrics
   # endpoint: the Collector queries the admin console (database pgbouncer).
   pgbouncer:
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
     container_name: obenhub-slice1-pgbouncer
     mem_limit: 64m
     restart: unless-stopped
@@ -188,7 +188,7 @@ services:
   # Scenarios that count checkpoints pause the service (pause_backups in
   # scenarios/lib.sh).
   pgbackrest-backup:
-    image: obenhub-slice1-postgres:19.0-pgbackrest-2.60.1
+    image: obenhub-slice1-postgres:19.0-pgbackrest-2.60.2
     container_name: obenhub-slice1-pgbackrest-backup
     user: postgres
     init: true
@@ -210,7 +210,7 @@ services:
   # woblerr/pgbackrest_exporter v0.25.0 (MIT): runs `pgbackrest info` against
   # the repository and serves Prometheus metrics, scraped by the Collector.
   # The image bundles pgBackRest 2.60.0 (checked 2026-11-22 with `pgbackrest version`);
-  # the primary image has 2.60.1, a patch release of the same minor (assumption:
+  # the primary image has 2.60.2, a patch release of the same minor (assumption:
   # the repository format is unchanged; the backup and restore scenarios show it).
   # It starts as root, then runs as BACKREST_USER; uid and gid 999 are the
   # postgres user of the postgres image, the owner of the repository.
@@ -275,7 +275,7 @@ services:
 
   # one-shot: the Collector (uid 10001) must own its file_storage volume
   otelcol-init:
-    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    image: postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     container_name: obenhub-slice1-otelcol-init
     user: root
     network_mode: none
