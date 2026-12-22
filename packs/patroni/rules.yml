@@ -1,4 +1,4 @@
-# Patroni alert rules (Patroni 4.1.5 REST /metrics), shared by the labs. The
+# Patroni alert rules (Patroni 5.0.0 REST /metrics), shared by the labs. The
 # inventory these rules read (obenhub.expected_scrape with service.name
 # "patroni", each with an obenhub.collector label naming the Collector that
 # scrapes it, next to obenhub.expected_collector) is per lab, for example
@@ -66,7 +66,7 @@ groups:
       # running: Patroni keeps the leader key and the primary role while it
       # restarts or recovers a crashed PostgreSQL, so writes fail although
       # PatroniNoWritablePrimary stays quiet (the sum of patroni_primary is 1).
-      # Patroni 4.1.5 patroni/api.py: patroni_postgres_running is 1 only in
+      # Patroni 5.0.0 patroni/api.py: patroni_postgres_running is 1 only in
       # state "running"; when its status query fails, patroni_primary comes
       # from Patroni's own role, which stays primary until it demotes or gives
       # up the key (primary_start_timeout, 300 s by default, when recovery

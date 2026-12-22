@@ -283,8 +283,8 @@ and `synchronous_mode_strict` through `patronictl edit-config`, removes both
 keys again in revert, and refuses to start while either key or the table
 `inet obenhub_fault2` is left over. Strict mode is part of it: the
 [Patroni replication modes page](https://patroni.readthedocs.io/en/latest/replication_modes.html)
-(the `latest` docs, read 2026-11-11; no version stated, the pinned Patroni is
-4.1.5) says that without strict the primary falls back to asynchronous
+(the `latest` docs, read 2026-11-11; no version stated, the pinned Patroni was
+then 4.1.5) says that without strict the primary falls back to asynchronous
 replication after the HA loop; that case was not run.
 Step 1 isolates the synchronous standby (`isolate_node`, as
 `network-partition-replica`); step 2 then drops tcp 5432 between the leader and
@@ -295,8 +295,8 @@ of every WAL sender and the duration of a transactional
 the client's limit (`statement_timeout` does not cut it); the probe stops after
 20 waiting samples so that a long hold cannot exhaust connections.
 
-Three smoke runs (2026-11-12 01:03, 01:38 and 02:08 UTC) showed the same
-sequence. The raw sampler data was not kept, so what follows is "observed in
+Three smoke runs (2026-11-12 01:03, 01:38 and 02:08 UTC, Patroni 4.1.5) showed
+the same sequence. The raw sampler data was not kept, so what follows is "observed in
 smoke runs" unless it names the Patroni journal of the 01:38 run (VictoriaLogs):
 
 - Commits waited from the cut until Patroni changed the setting (37.8 s after
@@ -311,7 +311,13 @@ smoke runs" unless it names the Patroni journal of the 01:38 run (VictoriaLogs):
   privilege temporarily from ['pgha-2'] to []` and `Assigning synchronous
   standby status to ['*']`, repeated every 10 s until revert: strict mode
   leaves the setting at `*` and does not fall back. No commit succeeded from
-  then until revert.
+  then until revert. Patroni 5.0.0 differs in the source (`ha.py`
+  `_handle_synchronous_strict_mode`, `postgresql/sync.py`; not yet observed in
+  the lab): the setting keeps the standbys of the `/sync` key, so it goes on
+  naming the last synchronous standby, and becomes
+  `__patroni_strict_sync_replica_placeholder__` only when that key names none.
+  Instead of the two log lines above it warns `No active replication
+  connections from Patroni members and synchronous_mode_strict is requested.`
 - Leader, timeline and boot ids did not change in any run.
 - Alerts: `EtcdNoLeader`, `PostgresStandbyNotStreaming` for both standbys,
   `PostgresPhysicalSlotInactive` for the leader, and

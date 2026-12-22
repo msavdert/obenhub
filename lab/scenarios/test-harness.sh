@@ -390,5 +390,14 @@ LOGS=1 rc reload_config; rc_rc=$?
 check "vmalert-logs rejecting its rule files fails reload_config and names it" bash -c 'test "$1" -ne 0 && grep -q "PRE_ERR vmalert-logs rejected the rule files" "$2"' _ "$rc_rc" "$work/out"
 rm -f "${work:?}/vma/"*
 
+echo "--- first_replica (patronictl list roles)"
+# picks MEMBERS_JSON: what first_replica returns for that member list
+picks() { TREE=$tree bash -c '. "$TREE/lab/scenarios/lib-core.sh"; ptl() { printf "%s\n" "$LIST"; }; first_replica'; }
+m() { printf '{"Member":"%s","Role":"%s"}' "$1" "$2"; }
+check "a leader still promoting (Promoted) listed first is skipped" test "$(LIST="[$(m a Promoted),$(m b Replica)]" picks)" = b
+check "Leader is skipped, a Sync Standby is picked" test "$(LIST="[$(m a Leader),$(m b 'Sync Standby')]" picks)" = b
+check "a Quorum Standby is picked" test "$(LIST="[$(m a Leader),$(m b 'Quorum Standby')]" picks)" = b
+check "no standby: nothing, also with a Promoted member" test -z "$(LIST="[$(m a Promoted)]" picks)"
+
 [ "$FAILED" = 0 ] && echo "all harness tests passed"
 exit "$FAILED"

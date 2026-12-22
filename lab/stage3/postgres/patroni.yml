@@ -1,6 +1,6 @@
 # Patroni configuration shared by pg-1, pg-2 and pg-3. Per-node values and
 # passwords arrive as PATRONI_* environment variables (compose.yaml), which
-# Patroni 4.1.5 reads over this file (Patroni docs, environment configuration).
+# Patroni reads over this file (Patroni docs, environment configuration).
 # Adapted from patroni/patroni at tag v4.1.5 (commit 235fdb3990513c7852da8dc51e9cb92b6d0e4907), MIT licence:
 # the bootstrap.dcs block, the initdb list and the use_pg_rewind setting come
 # from its postgres0.yml (ttl, loop_wait, retry_timeout and

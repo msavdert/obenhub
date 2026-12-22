@@ -11,9 +11,10 @@ ETCD_VERSION=3.7.4
 OTELCOL_VERSION=0.166.0
 
 # PGDG (apt.postgresql.org, suite trixie-pgdg), versions seen with apt-cache
-# madison on 2026-11-09 (PostgreSQL 18.7 candidate seen 2026-11-12; 18.7-1.pgdg13+5 seen with apt-cache madison on 2026-11-22). Same Patroni and PostgreSQL as lab/stage3/postgres.
+# madison on 2026-11-09 (patroni 5.0.0-1.pgdg13+1 installed from there on
+# 2026-12-22; PostgreSQL 18.7 candidate seen 2026-11-12; 18.7-1.pgdg13+5 seen with apt-cache madison on 2026-11-22). Same Patroni and PostgreSQL as lab/stage3/postgres.
 PG_MAJOR=18
 # renovate: datasource=deb depName=postgresql-18
 PG_PACKAGE_VERSION=18.7-1.pgdg13+5
 # renovate: datasource=deb depName=patroni
-PATRONI_PACKAGE_VERSION=4.1.5-3.pgdg13+1
+PATRONI_PACKAGE_VERSION=5.0.0-1.pgdg13+1

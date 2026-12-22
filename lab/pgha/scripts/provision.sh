@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Provision the pgha VMs from this box over ssh: etcd (TLS), PostgreSQL
-# 18 and Patroni 4 (PGDG packages), and the per-node otelcol-contrib that
+# 18 and Patroni 5 (PGDG packages), and the per-node otelcol-contrib that
 # pushes to the gateway of lab/pgha/mon, plus the fault-scenario support
 # (nftables, client load unit).
 # Usage: provision.sh [node...]   (default: all of lab/pgha/nodes.sh)
@@ -9,7 +9,8 @@
 # replaced only when their content, mode or owner differ, packages and
 # binaries only when the pinned version is not installed, and a service is
 # restarted/reloaded only when its own config or its binary changed (etcd:
-# rolling restart; PostgreSQL: patronictl restart --pg-version, replicas first).
+# rolling restart; PostgreSQL: patronictl restart --pg-version, replicas first;
+# a Patroni upgrade: one node at a time in maintenance mode, replicas first).
 # A rerun on a healthy cluster therefore touches nothing.
 # Fail closed: all three templates are rendered for every node before anything is
 # written; put refuses empty or truncated input. Converge: a file that needs an
@@ -64,6 +65,26 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
 # ssh joins its arguments into one remote command line, so quote each one
 rn() { local n="$1"; shift; ssh "${SSH_OPTS[@]}" "$n" "sudo $(printf '%q ' "$@")"; }
 log() { echo "[$1] $2"; }
+
+# Maintenance mode is ended in one place only, after a complete Patroni upgrade.
+# After any other end of the script the note says what to look at.
+MAINT=unknown # no: read from the cluster, or ended by this run
+paused_note() {
+  echo "Maintenance mode (shown by 'patronictl list') means no automatic failover. End it with 'patronictl resume pgha --wait' only when the list shows one running Leader and every other member streaming AND 'systemctl is-active patroni' says active on every node: the list keeps a dead Patroni for up to 30 s, and resuming without the primary's Patroni can promote a second primary." >&2
+}
+on_exit() {
+  local rc=$?
+  if [ "$rc" != 0 ] && [ "$MAINT" != no ]; then
+    echo "provision stopped, and the cluster may be in maintenance mode. Repair the cause and rerun this script; it upgrades the nodes that are left." >&2
+    paused_note
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
 
 # render <template> <node>: fill @NAME@ placeholders (bash expansion, so no
 # secret reaches a command line)
@@ -183,14 +204,17 @@ SRC
   fi
 
   have="$(rn "$n" dpkg-query -W -f '${Version}' "postgresql-$PG_MAJOR" 2>/dev/null || true)"
-  local havep
+  local havep pkgs
   havep="$(rn "$n" dpkg-query -W -f '${Version}' patroni 2>/dev/null || true)"
   if [ "$have" != "$PG_PACKAGE_VERSION" ] || [ "$havep" != "$PATRONI_PACKAGE_VERSION" ]; then
     # python3-etcd: Patroni's etcd3 DCS imports it, see lab/stage3/postgres/Dockerfile
     rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Options::=--force-confold \
-      "postgresql-$PG_MAJOR=$PG_PACKAGE_VERSION" "patroni=$PATRONI_PACKAGE_VERSION" python3-etcd
-    log "$n" "installed postgresql-$PG_MAJOR $PG_PACKAGE_VERSION, patroni $PATRONI_PACKAGE_VERSION"
+    # Patroni only where there is none: upgrading the package restarts the
+    # service, which is done below, in maintenance mode
+    pkgs=("postgresql-$PG_MAJOR=$PG_PACKAGE_VERSION" python3-etcd)
+    [ -n "$havep" ] || pkgs+=("patroni=$PATRONI_PACKAGE_VERSION")
+    rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Options::=--force-confold "${pkgs[@]}"
+    log "$n" "installed ${pkgs[*]}"
   elif [ "$repo_changed" = 1 ]; then
     rn "$n" apt-get update -qq
   fi
@@ -466,7 +490,7 @@ PGPASSWORD=$APP_PASSWORD"
 for n in $want; do phase_scenarios "$n"; done
 
 # Success: the members are exactly NODES, one is the running Leader and every
-# other one is a Replica, Sync Standby or Quorum Standby in state streaming (patronictl list -f json, Patroni 4). Deadline
+# other one is a Replica, Sync Standby or Quorum Standby in state streaming (patronictl list -f json, Patroni 5). Deadline
 # 240 s; on failure the last listing is printed.
 first="${want%% *}"
 n_nodes=$(wc -w <<<"$NODES")
@@ -487,17 +511,118 @@ wait_cluster() {
   local out="" deadline=$((SECONDS + 240))
   leader=""
   while [ "$SECONDS" -lt "$deadline" ]; do
-    out=$(rn "$first" sudo -u postgres patronictl -c /etc/patroni/config.yml list -f json 2>/dev/null || true)
+    out=$(rn "$first" timeout 30 sudo -u postgres patronictl -c /etc/patroni/config.yml list -f json 2>/dev/null || true)
     if leader=$(python3 -I -c "$check_cluster" "$n_nodes" "${node_names[@]}" <<<"$out" 2>/dev/null); then return 0; fi
     leader=""
     sleep 3
   done
   echo "cluster not healthy after 240 s: want $n_nodes members, one running Leader and $((n_nodes - 1)) streaming Replicas/Sync Standbys; last patronictl list:" >&2
-  rn "$first" sudo -u postgres patronictl -c /etc/patroni/config.yml list >&2 || printf '%s\n' "$out" >&2
+  rn "$first" timeout 30 sudo -u postgres patronictl -c /etc/patroni/config.yml list >&2 || printf '%s\n' "$out" >&2
   exit 1
 }
+
+# Patroni upgrade. The package's postinst restarts patroni.service on an
+# upgrade: it ships /etc/init.d/patroni and calls "invoke-rc.d patroni restart",
+# which on systemd is "systemctl restart" (4.1.5-3 and 5.0.0-1 alike). So the
+# package is installed here, one node at a time in maintenance mode: a paused
+# member stops without stopping PostgreSQL or giving up the leader key
+# (patroni/ha.py shutdown(), the same in 4.1.5, which handles this stop, and
+# in 5.0.0).
+# Maintenance mode is ended here only after every node passed the checks. After
+# a failure or a signal it stays on: resuming while the primary has no working
+# Patroni, or one that lost etcd, lets a replica be promoted next to it.
+patroni_version="${PATRONI_PACKAGE_VERSION%%-*}"
+# timeout: patronictl does not return on a node that cannot reach etcd
+pctl() { rn "$1" timeout 120 sudo -u postgres patronictl -c /etc/patroni/config.yml "${@:2}"; }
+# prints yes or no; fails when the dynamic configuration cannot be read
+patroni_paused() {
+  local c
+  c="$(pctl "$1" show-config)" || return 1
+  if grep -qx 'pause: true' <<<"$c"; then echo yes; else echo no; fi
+}
+# wait_patroni <node> <pattern> [seconds]: sets patroni_now to "<version> <paused 0|1>" of
+# the RUNNING Patroni (GET /patroni needs no password; the server certificate
+# names 127.0.0.1, pki.sh) once it matches; fails after 120 s, or [seconds]. A
+# Patroni that has not reached etcd for 30 s (by the node's clock) does not count.
+wait_patroni() {
+  local out deadline=$((SECONDS + ${3:-120}))
+  patroni_now=""
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    out="$(rn "$1" sh -c 'date +%s; curl -sS --max-time 10 --cacert /etc/patroni/tls/ca.crt https://127.0.0.1:8008/patroni' 2>/dev/null)" || out=""
+    patroni_now="$(python3 -I -c 'import json,sys; now=int(sys.stdin.readline()); d=json.load(sys.stdin); assert now - d["dcs_last_seen"] < 30; print(d["patroni"]["version"], int(d.get("pause") is True))' <<<"$out" 2>/dev/null)" || patroni_now=""
+    # shellcheck disable=SC2053  # $2 is a pattern
+    if [[ $patroni_now == $2 ]]; then return 0; fi
+    sleep 2
+  done
+  echo "[$1] running Patroni (version, paused) is '${patroni_now:-no answer, or no contact with etcd for 30 s}', want '$2' (GET /patroni, ${3:-120} s)" >&2
+  exit 1
+}
+upgrade_patroni() {
+  local n="$1"
+  wait_cluster
+  wait_patroni "$n" '?* 1'
+  # the postinst restarts the service; a node that already has the package but
+  # still runs the old code is restarted here
+  rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Options::=--force-confold "patroni=$PATRONI_PACKAGE_VERSION" python3-etcd
+  wait_patroni "$n" '?*'
+  if [ "${patroni_now%% *}" != "$patroni_version" ]; then rn "$n" systemctl restart patroni; fi
+  wait_patroni "$n" "$patroni_version 1"
+  log "$n" "patroni $PATRONI_PACKAGE_VERSION running"
+  wait_cluster
+}
+
 wait_cluster
 for n in $PATRONI_DONE; do rn "$n" rm -f "$PATRONI_MARK"; done
+
+upgrade=""
+for n in $want; do
+  havep="$(rn "$n" dpkg-query -W -f '${Version}' patroni)"
+  wait_patroni "$n" '?*'
+  if [ "$havep" != "$PATRONI_PACKAGE_VERSION" ] || [ "${patroni_now%% *}" != "$patroni_version" ]; then upgrade="$upgrade $n"; fi
+done
+paused="$(patroni_paused "$first")" || { echo "[$first] patronictl show-config failed" >&2; exit 1; }
+if [ "$paused" = no ]; then MAINT=no; fi
+if [ -n "$upgrade" ]; then
+  old_leader="$leader"
+  # replicas first, also when only some nodes were named
+  case " $upgrade " in *" $old_leader "*)
+    for e in $NODES; do
+      n="${e%%=*}"
+      case " $upgrade " in *" $n "*) continue ;; esac
+      wait_patroni "$n" '?*'
+      if [ "${patroni_now%% *}" != "$patroni_version" ]; then
+        echo "[$old_leader] is the leader and $n still runs Patroni ${patroni_now%% *}: upgrade the replicas first (run without node names)" >&2
+        exit 1
+      fi
+    done ;;
+  esac
+  if [ "$paused" = no ]; then
+    MAINT=unknown
+    pctl "$first" pause pgha --wait >/dev/null
+    log "$first" "patroni paused (maintenance mode)"
+    wait_cluster
+    if [ "$leader" != "$old_leader" ]; then echo "the leader changed from $old_leader to $leader before the pause; rerun" >&2; exit 1; fi
+  fi
+  for n in $upgrade; do
+    if [ "$n" != "$old_leader" ]; then upgrade_patroni "$n"; fi
+  done
+  case " $upgrade " in *" $old_leader "*) upgrade_patroni "$old_leader" ;; esac
+  if [ "$paused" = no ]; then
+    # The member list comes from etcd and keeps a dead Patroni for the ttl
+    # (30 s): outlast it, then ask every node itself right before the resume.
+    sleep 35
+    wait_cluster
+    for e in $NODES; do wait_patroni "${e%%=*}" '?* 1'; done
+    # once more without waiting, so that no answer is old when a node was slow
+    for e in $NODES; do wait_patroni "${e%%=*}" '?* 1' 5; done
+    # patronictl exits 0 also when the request is refused, so read it back
+    pctl "$first" resume pgha --wait >/dev/null
+    if [ "$(patroni_paused "$first")" != no ]; then echo "[$first] patronictl resume had no effect" >&2; exit 1; fi
+    MAINT=no
+    log "$first" "patroni resumed"
+  fi
+  wait_cluster
+fi
 
 # PostgreSQL minor upgrade: the package replaces the binaries, the running
 # server keeps the old ones until it restarts (the Patroni data directory is
@@ -510,7 +635,7 @@ for n in $PATRONI_DONE; do rn "$n" rm -f "$PATRONI_MARK"; done
 # (HTTP 503), so the running version is checked afterwards.
 pg_version="${PG_PACKAGE_VERSION%%-*}"
 pg_restart() {
-  rn "$first" sudo -u postgres patronictl -c /etc/patroni/config.yml restart pgha "$1" --pg-version "$pg_version" --force >/dev/null
+  rn "$first" timeout 600 sudo -u postgres patronictl -c /etc/patroni/config.yml restart pgha "$1" --pg-version "$pg_version" --force >/dev/null
   wait_cluster
 }
 # wait_cluster updates $leader; a failover during the loop must not skip the
@@ -521,6 +646,7 @@ for n in $want; do
 done
 case " $want " in *" $old_leader "*) pg_restart "$old_leader" ;; esac
 for n in $want; do
+  wait_patroni "$n" "$patroni_version ?"
   running="$(rn "$n" sudo -u postgres /usr/lib/postgresql/"$PG_MAJOR"/bin/psql -X -qAt -c 'show server_version' | cut -d' ' -f1)" ||
     { echo "[$n] cannot read server_version" >&2; exit 1; }
   if [ "$running" != "$pg_version" ]; then
@@ -528,10 +654,13 @@ for n in $want; do
     exit 1
   fi
 done
-rn "$first" sudo -u postgres patronictl -c /etc/patroni/config.yml list
+rn "$first" timeout 30 sudo -u postgres patronictl -c /etc/patroni/config.yml list
 
 # The client load runs as the non-superuser role app, which post-bootstrap.sh
 # creates. A cluster loaded before that change has pgbench tables owned by
 # postgres: hand them to app on the leader (idempotent; replicates).
 rn "$leader" sudo -u postgres /usr/lib/postgresql/"$PG_MAJOR"/bin/psql -X -d app -v ON_ERROR_STOP=1 -qAt -c \
   "DO \$\$ DECLARE t text; BEGIN FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'pgbench\\_%' AND tableowner <> 'app' LOOP EXECUTE format('ALTER TABLE public.%I OWNER TO app', t); END LOOP; END \$\$"
+
+# set by an operator, or left by a run that failed: not ours to end
+if [ "$paused" = yes ]; then paused_note; fi

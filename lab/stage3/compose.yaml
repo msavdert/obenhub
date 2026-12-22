@@ -37,7 +37,7 @@ x-etcd: &etcd
 x-node: &node
   build:
     context: ./postgres
-  image: obenhub-stage3-node:4.1.5
+  image: obenhub-stage3-node:5.0.0
   restart: "no"
   shm_size: 128mb
   mem_limit: 768m
