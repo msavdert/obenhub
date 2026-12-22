@@ -13,6 +13,33 @@
     "load": {"metrics": "sum(rate({\"postgresql.statement.call\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"obenhub_ckpt\"}[5m])) > 100 and on() rate({\"postgresql.wal.written\",\"service.instance.id\"=\"pg-primary\"}[5m]) > 100000"},
     "mechanism": {"metrics": "increase({\"postgresql.bgwriter.checkpoint.count\",\"service.instance.id\"=\"pg-primary\",\"type\"=\"requested\"}[5m]) >= 3"}
   },
+  "double-wal": {
+    "slot": {"metrics": "({\"postgresql.replication_slot.retained_wal\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"dr_site_b\"} > 536870912) and ({\"postgresql.replication_slot.active\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"dr_site_b\"} == 0)"},
+    "failing": {"metrics": "{\"postgresql.archiver.failing\",\"service.instance.id\"=\"pg-primary\"} == 1"},
+    "cause": {"logs": "\"service.instance.id\":=\"pg-primary\" \"/var/lib/pgbackrest/archive\" \"Permission denied\""},
+    "separate": {"advice": "advice, not evidence"}
+  },
+  "dropped-index": {
+    "statement": {"logs": "event_name:=\"db.server.top_query\" db.namespace:=\"app\" db.query.text:~\"FROM order_lines WHERE product_id\" postgresql.total_exec_time:>5"},
+    "seqscan": {"metrics": "sum(rate({\"postgresql.blocks_read\",\"service.instance.id\"=\"pg-primary\",\"postgresql.table.name\"=\"public.order_lines\",source=~\"heap_.*\"}[2m])) > 20 * sum(rate({\"postgresql.blocks_read\",\"service.instance.id\"=\"pg-primary\",\"postgresql.table.name\"=\"public.order_lines\",source=~\"heap_.*\"}[2m] offset 5m))"},
+    "index": {"metrics": "present_over_time({\"postgresql.index.scans\",\"service.instance.id\"=\"pg-primary\",\"postgresql.index.name\"=\"order_lines_product_id_idx\"}[2m] offset 5m) unless present_over_time({\"postgresql.index.scans\",\"service.instance.id\"=\"pg-primary\",\"postgresql.index.name\"=\"order_lines_product_id_idx\"}[1m])"},
+    "fix": {"advice": "advice, not evidence"}
+  },
+  "permission-revoked": {
+    "privilege": {"logs": "\"service.instance.id\":=\"pg-primary\" \"permission denied for function pg_last_wal_receive_lsn\""},
+    "healthy": {"metrics": "count(present_over_time({\"postgresql.replication.data_delay\",\"service.instance.id\"=\"pg-primary\"}[2m])) >= 2 unless on() present_over_time({\"postgresql.wal_receiver.streaming\",\"service.instance.id\"=\"pg-standby\"}[2m])"},
+    "fix": {"advice": "advice, not evidence"}
+  },
+  "planned-import": {
+    "volume": {"metrics": "sum(rate({\"postgresql.operations\",\"service.instance.id\"=\"pg-primary\",\"postgresql.table.name\"=\"public.stock_import_staging\",\"operation\"=\"ins\"}[2m])) > 10000 and on() rate({\"postgresql.wal.written\",\"service.instance.id\"=\"pg-primary\"}[2m]) > 4e6"},
+    "planned": {"gap": "the calendar is a table and nothing collects its rows: an agent needs SQL for it"},
+    "advice": {"advice": "advice, not evidence"}
+  },
+  "pool-lock": {
+    "lock": {"logs": "\"service.instance.id\":=\"pg-primary\" \"still waiting for\" statement:\"stock_levels\""},
+    "holder": {"gap": "no metric or log names the holding session: the lock wait lines give its process id only, and postgresql.transaction.idle_age is per instance, without the application name"},
+    "fix": {"advice": "advice, not evidence"}
+  },
   "sequence-near-exhaustion": {
     "object": {"gap": "postgresql.sequence.highest_utilization is the highest value per database and does not name the sequence; the table's name is on postgresql.table.size and similar series, without a link to it"},
     "share": {"metrics": "(last_over_time({\"postgresql.sequence.highest_utilization\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"app\"}[10m]) > 0.79) < 0.81"},

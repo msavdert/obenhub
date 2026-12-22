@@ -43,8 +43,9 @@ def scalar(s):
 
 
 def load_key(path):
-    """The answer key subset of YAML: `scenario:`, `root_cause:`, and `facts:` with `- id:` items
-    whose `text:` and `source:` are single-line scalars. Comments start a line with #."""
+    """The answer key subset of YAML: `scenario:`, `root_cause:`, the optional `page:` and `question:` of run.sh (not
+    sent to the judge), and `facts:` with `- id:` items whose `text:` and `source:` are single-line scalars. Comments
+    start a line with #."""
     key = {"facts": []}
     cur = None
     with open(path, encoding="utf-8") as f:
@@ -52,7 +53,7 @@ def load_key(path):
             line = raw.rstrip("\n")
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
-            m = re.match(r"^(scenario|root_cause):\s*(.+)$", line)
+            m = re.match(r"^(scenario|root_cause|page|question):\s*(.+)$", line)
             if m:
                 key[m.group(1)] = scalar(m.group(2))
                 continue

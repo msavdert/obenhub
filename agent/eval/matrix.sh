@@ -5,7 +5,7 @@
 #   setsid nohup opwith obenhub-llm agent/eval/matrix.sh >"$RUNS_DIR/matrix.log" 2>&1 &
 #
 # Stops cleanly (the lab is reverted by the scenario's own revert) when an execution fails (run.sh exits non-zero:
-# the scenario did not pass or the main checkout is not clean), when 3 or more runs of an execution have no usable
+# the scenario did not pass or the main checkout is not clean), when 3 or more runs, or all, of an execution have no usable
 # Holmes output or judge verdict, when the next execution could take total model spend above SPEND_LIMIT, when
 # RUNS_DIR/STOP exists, or on TERM. Executions with rows of this ROUND in results.jsonl are skipped, so a restart resumes.
 # Total spend = SPEND_BASELINE (spent before this file's rows existed: smoke tests and pilots, USD) + agent and judge
@@ -19,6 +19,7 @@
 # the six runs of an execution needed about 3 minutes after detection.
 # Environment (defaults): SPEND_LIMIT (20), SPEND_BASELINE (1.6), RUNS_DIR (~/work/obenhub-runs/l2), HOLD (300),
 # ROUND (l2; a new round also needs its own RUNS_DIR or a RUN_SUFFIX, run directories are not named after the round),
+# SCENARIOS (the five of the first round), REPEATS (1 2 3), both space-separated,
 # MODELS_FIRST (all three), MODELS_LATER (claude-haiku-5-5 claude-sonnet-5-5), and those of run.sh.
 set -uo pipefail
 
@@ -28,8 +29,9 @@ export RUNS_DIR
 SPEND_LIMIT=${SPEND_LIMIT:-20}
 SPEND_BASELINE=${SPEND_BASELINE:-1.6}
 RESULTS=$HERE/results.jsonl
-SCENARIOS=(sequence-near-exhaustion checkpoint-pressure slot-retaining-wal archiver-failing autovacuum-off)
-REPEATS=(1 2 3)
+read -r -a SCENARIOS <<<"${SCENARIOS:-sequence-near-exhaustion checkpoint-pressure slot-retaining-wal archiver-failing autovacuum-off}"
+read -r -a REPEATS <<<"${REPEATS:-1 2 3}"
+TOTAL=$((${#SCENARIOS[@]} * ${#REPEATS[@]}))
 export HOLD=${HOLD:-300}
 export ROUND=${ROUND:-l2}
 MODELS_FIRST=${MODELS_FIRST:-claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5}
@@ -58,24 +60,25 @@ n=0
 for r in "${REPEATS[@]}"; do
   for s in "${SCENARIOS[@]}"; do
     n=$((n + 1))
-    if done_already "$s" "$r"; then say "[$n/15] $s r$r: already in results.jsonl, skipped"; continue; fi
+    if done_already "$s" "$r"; then say "[$n/$TOTAL] $s r$r: already in results.jsonl, skipped"; continue; fi
     if [ -e "$RUNS_DIR/STOP" ]; then say "STOP file found, stopping before $s r$r"; exit 0; fi
     sp=$(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.4f", b + s }')
     est=$(awk -v d="$(dearest)" 'BEGIN { e = 1.5 * d; if (e < 1) e = 1; printf "%.4f", e }')
     if over "$(awk -v a="$sp" -v b="$est" 'BEGIN { printf "%.4f", a + b }')" "$SPEND_LIMIT"; then
       say "spend $sp USD plus estimate $est USD for the next execution is over $SPEND_LIMIT USD: stopping before $s r$r"; exit 0
     fi
-    say "[$n/15] $s r$r: start (spent $sp USD, estimate $est USD)"
+    say "[$n/$TOTAL] $s r$r: start (spent $sp USD, estimate $est USD)"
     if [ "$r" -eq 1 ]; then m=$MODELS_FIRST; else m=$MODELS_LATER; fi
     MODELS=$m bash "$HERE/run.sh" "$s" "$r" &
     CHILD=$!
     wait "$CHILD"; rc=$?
     CHILD=""
-    say "[$n/15] $s r$r: run.sh exit $rc"
+    say "[$n/$TOTAL] $s r$r: run.sh exit $rc"
     if [ "$rc" -ne 0 ]; then say "FAILED: stopping, the lab was reverted by the scenario itself; see $RUNS_DIR/runs/$s-r$r/"; exit 1; fi
     bad=$(jq -s --arg round "$ROUND" --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round and (.error != null or .judge_error != null or ((.holmes_exit // 0) != 0)))] | length' "$RESULTS")
-    if [ "$bad" -ge 3 ]; then say "FAILED: $bad of the runs of $s r$r have no usable output or verdict: stopping"; exit 1; fi
-    say "[$n/15] $s r$r: done, spent $(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.2f", b + s }') USD"
+    all=$(jq -s --arg round "$ROUND" --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round)] | length' "$RESULTS")
+    if [ "$bad" -ge 3 ] || [ "$bad" -eq "$all" ]; then say "FAILED: $bad of the runs of $s r$r have no usable output or verdict: stopping"; exit 1; fi
+    say "[$n/$TOTAL] $s r$r: done, spent $(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.2f", b + s }') USD"
   done
 done
 say "matrix complete, spent $(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.2f", b + s }') USD"

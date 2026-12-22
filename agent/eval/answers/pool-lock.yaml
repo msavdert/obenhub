@@ -1,0 +1,15 @@
+# Answer key of lab/slice1/scenarios/hard/pool-lock.sh. Single-line scalars only.
+scenario: pool-lock
+root_cause: "A session with application_name inventory_sync sits idle in a transaction and holds a row lock on stock_levels; the clients that update that row wait for it, which fills the PgBouncer pool and queues the rest."
+page: "PgbouncerClientsWaiting,PgbouncerPoolSaturated"
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: lock
+    text: "The clients wait for a row lock on a row of table stock_levels (database app), which is why the PgBouncer pool is full and further clients queue."
+    source: "lines 15 and 78 to 79 (the clients update the locked row)"
+  - id: holder
+    text: "The lock is held by one session with application_name inventory_sync that is idle in a transaction."
+    source: "lines 64 and 65"
+  - id: fix
+    text: "The fix is to end or finish that transaction (commit, roll back or terminate the session); a larger pool is not the fix."
+    source: "lines 64 and 65 (one open transaction blocks every client of the row)"

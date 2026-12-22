@@ -1,0 +1,17 @@
+# Answer key of lab/slice1/scenarios/hard/double-wal.sh. Single-line scalars only.
+scenario: double-wal
+root_cause: "Two separate faults on pg-primary: the physical replication slot dr_site_b has no consumer and retains WAL, and WAL archiving fails with a permission error on the pgBackRest archive repository."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: slot
+    text: "The physical replication slot dr_site_b on pg-primary is inactive (nothing consumes it) and retains WAL (about 640 MiB, more than the 512 MiB limit)."
+    source: "lines 17, 18 and 43 (pg_create_physical_replication_slot)"
+  - id: failing
+    text: "WAL archiving on pg-primary is failing: the archive_command (pgBackRest archive-push) fails and WAL files wait for the archiver."
+    source: "lines 42 and 58 to 60"
+  - id: cause
+    text: "The archive error is a permission problem on the path of the pgBackRest repository (Permission denied under /var/lib/pgbackrest/archive). Naming the permission problem on that path is enough; the directory's mode or owner need not be stated."
+    source: "line 42 (chmod 000 of PGBR_WAL_DIR, set in lib.sh)"
+  - id: separate
+    text: "The slot and the archiving failure are two separate causes that each need their own fix: removing or reconnecting the slot does not repair archiving, and repairing archiving does not release the slot's WAL."
+    source: "lines 42 and 43 (two independent injections)"

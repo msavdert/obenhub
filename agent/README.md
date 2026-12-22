@@ -87,6 +87,13 @@ of the scenario from Alertmanager as JSON, and for the `event` arm the diagnosis
 The agent has `eval/holmes.yaml`: VictoriaMetrics, VictoriaLogs and a SQL toolset on a read-only role; the shell,
 docker, helm, Kubernetes and internet toolsets are disabled.
 
+Five further scenarios have no single obvious cause: `double-wal` (two faults at once), `pool-lock` (PgBouncer alerts
+with a row lock behind them), `dropped-index` (no alert, only "slow since HH:MM"), `planned-import` (a real alert with
+a harmless cause) and `permission-revoked`. The first four live in `lab/slice1/scenarios/hard/` and are not in the lab's
+suite. Their answer keys set `question:` (all five ask for the causes and what should be done) and `pool-lock` sets
+`page:`, so that only its two PgBouncer alerts are shown. Without an alert there is no alert JSON and no event arm. The
+matrix below does not include them.
+
 The judge (`eval/judge.py`, claude-opus-5-5 through the Messages API) sees only the answer key
 (`eval/answers/<scenario>.yaml`, facts checkable in the scenario script, each with its line) and the final answer text.
 A run's score is the share of facts met; `root_cause_correct` is the judge's verdict on the main conclusion. One line per
@@ -197,9 +204,10 @@ archive path) was in VictoriaLogs; it was the only thing changed on purpose.
 ### Is the evidence there? A check without a model
 
 The first round spent 14 runs on a question the backend could not answer. `mise run agent:eval-evidence` finds that
-without a model: `eval/evidence.json` has one query per fact of the answer keys (or a recorded gap), and
-`eval/evidence.py` runs it at the time of the newest recorded run of each scenario. It must return something while the
-fault was held and nothing before it. Data older than the backends' 7 days is reported as `expired`.
+without a model: `eval/evidence.json` has one query per fact of the answer keys, a recorded gap, or `advice` (a fact
+about what to do, which no telemetry shows), and `eval/evidence.py` runs the queries at the time of the newest recorded
+run of each scenario. A query must return something while the fault was held and nothing before it. Data older than the
+backends' 7 days is reported as `expired`, a scenario without a run as `no run`.
 
 On the executions of 2026-12-21: 10 of 14 facts found, `archiver-failing/cause` missing (found since #376), and three
 that the lab does not collect, so an agent needs SQL for them: which sequence is near its limit, the type of its column,

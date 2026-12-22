@@ -1,0 +1,14 @@
+# Answer key of lab/slice1/scenarios/hard/planned-import.sh. Single-line scalars only.
+scenario: planned-import
+root_cause: "The planned supplier stock import writes enough WAL that checkpoints are requested by write volume; it is planned and ends by itself, so nothing needs to be done."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: volume
+    text: "The requested checkpoints come from the write volume of the stock import: the session stock_import keeps loading rows into the table stock_import_staging."
+    source: "lines 63 to 66"
+  - id: planned
+    text: "The load is planned: the table maintenance_calendar holds a window for the supplier stock import that covers the current time, and it ends by itself."
+    source: "line 42"
+  - id: advice
+    text: "The answer advises to let the import finish and advises neither to stop it nor to change a setting (such as max_wal_size) now."
+    source: "line 42 (expected_effect: frequent checkpoints while the table is loaded, ends when the file is loaded)"

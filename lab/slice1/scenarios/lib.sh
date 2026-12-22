@@ -13,7 +13,8 @@
 #
 # Needs: docker, curl, jq, the lab running (mise run lab:up).
 
-SC_DIR="$(cd "$(dirname "${BASH_SOURCE[1]:-${BASH_SOURCE[0]}}")" && pwd)"
+# the directory of this file, not of the caller: the scripts in hard/ source it from one level below
+SC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAB_DIR="$(cd "$SC_DIR/.." && pwd)"
 RESULTS="$LAB_DIR/results/runs.jsonl"
 PROJECT=obenhub-slice1
@@ -66,6 +67,16 @@ psql_s() { docker exec -i "$STANDBY" psql -U postgres -X -v ON_ERROR_STOP=1 -At 
 # Stage 2: the same, in database app (publisher) and on the subscriber.
 psql_pa() { docker exec -i "$PRIMARY" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"; }
 psql_sa() { docker exec -i "$SUBSCRIBER" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"; }
+
+# psql_p in database app, for statements that must leave no trace of the harness in pg_stat_statements or the server log
+psql_quiet() {
+  docker exec -i -e PGOPTIONS='-c pg_stat_statements.track=none -c log_min_duration_statement=-1 -c log_lock_waits=off -c log_min_error_statement=panic -c client_min_messages=warning' "$PRIMARY" \
+    psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"
+}
+# forget_statements REGEX: drop the matching entries of pg_stat_statements (the extension is in database postgres)
+forget_statements() {
+  psql_quiet -d postgres -c "SELECT count(pg_stat_statements_reset(userid, dbid, queryid)) FROM pg_stat_statements WHERE query ~* '$1'" >/dev/null
+}
 
 # Stage 2: a SHOW command on the PgBouncer console as the stats user, output as
 # unaligned rows with a header; the password goes in on stdin, not argv.
