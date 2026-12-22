@@ -65,8 +65,8 @@ write_prompts() {
 }
 
 # strip_event FILE -> the diagnosis event as sent to the agent: without the runbook's "Seen in the lab:" block and
-# with every lab/<lab>/scenarios/<file> path (subdirectories included) replaced
+# with every lab/<lab>/scenarios/<file> and lab/scenarios/<file> path (subdirectories included) replaced
 strip_event() {
   jq '.runbook.section |= (if type == "string" then sub("\n*Seen in the lab:\n(\n|- [^\n]*\n?)*"; "\n") else . end)
-      | walk(if type == "string" then gsub("lab/[A-Za-z0-9_./-]*/scenarios/[A-Za-z0-9_./-]+"; "[lab script]") else . end)' "$1"
+      | walk(if type == "string" then gsub("lab/([A-Za-z0-9_./-]*/)?scenarios/[A-Za-z0-9_./-]+"; "[lab script]") else . end)' "$1"
 }

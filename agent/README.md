@@ -91,8 +91,8 @@ Five further scenarios have no single obvious cause: `double-wal` (two faults at
 with a row lock behind them), `dropped-index` (no alert, only "slow since HH:MM"), `planned-import` (a real alert with
 a harmless cause) and `permission-revoked`. The first four live in `lab/slice1/scenarios/hard/` and are not in the lab's
 suite. Their answer keys set `question:` (all five ask for the causes and what should be done) and `pool-lock` sets
-`page:`, so that only its two PgBouncer alerts are shown. Without an alert there is no alert JSON and no event arm. The
-matrix below does not include them.
+`page:`, so that only its two PgBouncer alerts are shown. Without an alert there is no alert JSON and no event arm. Their
+results are in [round `hard`](#five-hard-scenarios), not in the first matrix.
 
 The judge (`eval/judge.py`, claude-opus-5-5 through the Messages API) sees only the answer key
 (`eval/answers/<scenario>.yaml`, facts checkable in the scenario script, each with its line) and the final answer text.
@@ -104,7 +104,7 @@ Two rules keep the harness out of what the agent reads. The role has `log_min_me
 the PostgreSQL log, which feeds the diagnosis events of the same and the next executions and the logs toolset;
 `run.sh` sets them as superuser and checks them in `pg_db_role_setting` before every execution. And before the events go
 into the prompt, `run.sh` removes the "Seen in the lab: ..." block from the runbook text, which lists scenario names,
-and replaces every `lab/<lab>/scenarios/<file>` path with `[lab script]` (`event-<alert>.json` is the raw event,
+and replaces every `lab/<lab>/scenarios/<file>` and `lab/scenarios/<file>` path with `[lab script]` (`event-<alert>.json` is the raw event,
 `event-<alert>.sent.json` what the agent got). If the scenario name, "Seen in the lab" or a `scenarios/` path is still in
 the text sent, `run.sh` stops before any agent runs; the `event_leak` flag of a row is true only for an event-arm run
 that saw such text (the tools arm never sees an event). The object names the scenarios create (`obenhub_seq_exhaust`,
@@ -201,6 +201,42 @@ archive path) was in VictoriaLogs; it was the only thing changed on purpose.
 - The repeats are not independent: they ran back to back, and answers of repeats 2 and 3 quote log lines of earlier ones.
 - Mean tool calls per run: 5.6 with tools, 3.4 with the event.
 
+### Five hard scenarios
+
+Round `hard`, 2026-12-22: Haiku and Sonnet, two repeats, hold 300 s, 36 runs; then Opus on `planned-import` only, which
+neither model had solved (one execution, 2 runs; the spend limit stopped the second). 4.94 USD with the judge. All 38 runs
+gave a usable answer, the fault was held in each, and no prompt or answer names a scenario. Root cause correct, of 2 runs
+per cell:
+
+| scenario           | Haiku tools | Haiku event | Sonnet tools | Sonnet event | Opus tools and event |
+|--------------------|-------------|-------------|--------------|--------------|----------------------|
+| double-wal         | 1           | 1           | 2            | 2            | -                    |
+| pool-lock          | 1           | 2           | 1            | 2            | -                    |
+| dropped-index      | 0           | no event    | 2            | no event     | -                    |
+| planned-import     | 0           | 0           | 0            | 1            | 0                    |
+| permission-revoked | 2           | 2           | 2            | 2            | -                    |
+
+Haiku has 9 of 18 at 0.014 USD per run, Sonnet 14 of 18 at 0.178 USD; in the first round both had 24 of 30.
+
+- planned-import: all 10 answers find the import, none says that it is planned, and all 10 offer a larger `max_wal_size`,
+  at least as an option. The window is in the table `maintenance_calendar`, which the agent's role can read. Its name was
+  in the tool results of four runs (three Haiku, one Opus) and no run read it. Nothing in the prompt says that a calendar
+  exists, so this measures whether an agent looks for one unasked. The one verdict "correct" is generous: that answer says
+  "if the import is expected, treat the alert as noise", which others say too.
+- pool-lock: the four runs that queried `pg_stat_activity` name the holding session and score 1.00; the four that did not
+  query it never name the holder. No metric or log has it (below).
+- dropped-index: both Haiku runs blame the row lock of the scenario before it, whose lines were still in the logs, although
+  it had ended before the time in the question. Sonnet names the missing index and the fix both times, but not that the
+  index existed before.
+- Three answers (two Haiku, one Sonnet) say that they had no access to SQL or to `pg_stat_activity`. The SQL toolset was up
+  in every run and these runs never tried such a query: a statement about missing access has to be checked against the
+  tool calls.
+- In the four scenarios with both arms the event arm has 12 of 16 root causes against 9 of 16, with 5.1 tool calls per run
+  against 9.8. With two repeats that is a hint, not a result.
+
+The scenarios ran in one fixed order on one lab, so each run sees the traces of the ones before it. The matrix stopped once
+before any agent ran: a runbook names `lab/scenarios/lib-core.sh`, which the path filter did not cover. The filter does now.
+
 ### Is the evidence there? A check without a model
 
 The first round spent 14 runs on a question the backend could not answer. `mise run agent:eval-evidence` finds that
@@ -211,7 +247,8 @@ backends' 7 days is reported as `expired`, a scenario without a run as `no run`.
 
 On the executions of 2026-12-21: 10 of 14 facts found, `archiver-failing/cause` missing (found since #376), and three
 that the lab does not collect, so an agent needs SQL for them: which sequence is near its limit, the type of its column,
-and which table has autovacuum disabled.
+and which table has autovacuum disabled. On round `hard`: 10 of 12 found; the session that holds the lock (`pool-lock`)
+and the maintenance window (`planned-import`) need SQL.
 
 "Found" means the value is visible, not that every word of the fact is: that a setting was made with `ALTER SYSTEM`, or
 that a load has four clients, is not checked. A repeat started within ten minutes of the previous one can report

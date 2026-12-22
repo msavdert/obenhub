@@ -596,9 +596,11 @@ Phase 0, two weeks, in obenhub:
 - [x] A check without a model, per scenario with an answer key: the evidence
       for each required fact is found in the backend while the fault is held
       (`mise run agent:eval-evidence`; 11 of 14 facts, three are not collected)
-- [ ] Five hard scenarios with answer keys, among them two faults at once, an
+- [x] Five hard scenarios with answer keys, among them two faults at once, an
       alert that points away from the cause, a slowdown with no alert, and a
-      case where the right answer is to do nothing
+      case where the right answer is to do nothing (Haiku 9 of 18 root causes,
+      Sonnet 14 of 18; no model noticed that the import was planned:
+      [agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#five-hard-scenarios))
 - [ ] One runner interface with Claude API, Claude Code and Antigravity CLI
       behind it, compared on the same scenarios; the loop is chosen from the
       numbers
