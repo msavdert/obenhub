@@ -538,8 +538,10 @@ merged since 0.31.0 and no release is cut before it. While it runs, the
 groundwork of the LLM track is written (an ADR first), without touching the
 labs under test.
 
-After that: MySQL, then SQL Server, one at a time. Each starts with an ADR
-(scope, licences, first lab) checked against ADR 0001.
+Owner decision 2026-12-21: MySQL and SQL Server wait until phase 2 of the LLM
+layer below is done, at the earliest. The chain above, dependency updates and
+the conditions of 1.0 go on. When they start, one at a time, each begins with
+an ADR (scope, licences, first lab) checked against ADR 0001.
 
 ## LLM layer
 
@@ -579,16 +581,45 @@ workspace limit (30 USD a month).
       VictoriaLogs (suite `slice1-20261221T230201Z-b044748`). Open until the
       next full slice1 suite; the agent was not run again, and stage 3 still
       reads only the JSON files
-- [ ] L3. Memory repository: layout, a writer, an incident page per alert
-      group from the lab, and a correction read back from an issue
-- [ ] L4. Homelab in shadow mode for four weeks; the owner grades each
-      report, grades recorded
-- [ ] L5. Periodic digest, alert quality review, upgrade notes against the
-      inventory, questions answered in issues
-- [ ] L6. Diagnosis event for Oracle
-- [ ] L7. Improvement pull requests (ADR 0012, decisions 10 and 11): the
-      agent proposes runbook, rule and panel changes from graded incidents;
-      the share merged unchanged is recorded
+- [ ] L6. Diagnosis event for Oracle (with phase 3)
+
+L3 to L5 and L7 of the first plan are replaced by the phases below (owner
+decision 2026-12-21; reasons in ADR 0012, Amendments). Durations are
+estimates. The L2 scores are a smoke test: every failure was in one scenario
+whose cause was not collected, so they do not separate the models.
+
+Phase 0, two weeks, in obenhub:
+
+- [ ] `archiver-failing` evaluated again, now that its error is collected
+- [ ] A check without a model, per scenario with an answer key: the evidence
+      for each required fact is found in the backend while the fault is held
+- [ ] Five hard scenarios with answer keys, among them two faults at once, an
+      alert that points away from the cause, a slowdown with no alert, and a
+      case where the right answer is to do nothing
+- [ ] One runner interface with Claude API, Claude Code and Antigravity CLI
+      behind it, compared on the same scenarios; the loop is chosen from the
+      numbers
+- [ ] A local model answers from recorded diagnosis events in a one to two hour
+      Colab session, model and caller in the same runtime, no tunnel. Checks that
+      it works, not how good it is
+- [ ] Acme's first system (orders, on slice1): business schema, load, one
+      change, and one incident report written end to end
+- [ ] The agent repository opened and everything that calls a model moved there
+
+Later phases, detailed in the agent repository when it exists:
+
+- [ ] Phase 1, six weeks: Acme on slice1, pgha and k8s, with a few Oracle
+      scenarios; four weeks of shadow mode with faults the agent is not told
+      about; memory. Done when the cause is right in at least 80% of the graded
+      reports and a comparison with and without memory is recorded
+- [ ] Phase 2, six weeks: skills and lessons by pull request; in obenhub, wait
+      events, statement statistics and plans in every PostgreSQL lab, and a
+      change event. Done when 60% of at least ten pull requests are merged
+      unchanged and a wrong page planted on purpose is found
+- [ ] Phase 3, six weeks: Oracle, and proposed actions graded against what the
+      scenarios' revert does. Done at 80% agreement and no unsafe proposal
+- [ ] Phase 4, eight weeks: three approved actions, labs only (ADR 0012,
+      decision 12). Done after 20 clean runs of each
 
 ## Stage 5: cloud-managed PostgreSQL
 
