@@ -70,3 +70,95 @@ strip_event() {
   jq '.runbook.section |= (if type == "string" then sub("\n*Seen in the lab:\n(\n|- [^\n]*\n?)*"; "\n") else . end)
       | walk(if type == "string" then gsub("lab/([A-Za-z0-9_./-]*/)?scenarios/[A-Za-z0-9_./-]+"; "[lab script]") else . end)' "$1"
 }
+
+# run_effort RUNNER EFFORT -> the effort argument of the runner: EFFORT when given, else medium, and none (send no
+# effort) for holmes-native, whose earlier rounds ran that way
+run_effort() {
+  if [ -n "$2" ]; then printf '%s\n' "$2"; elif [ "$1" = holmes-native ]; then echo none; else echo medium; fi
+}
+
+# result_row RUN_JSON JQ_ARGS... -> the results.jsonl line of one run (judge fields are added later). JQ_ARGS set
+# $t $id $s $r $m $a $o $x (runner) $rc $wall $held $sha $evb $leak $hold. Without a readable run.json the row
+# says so and is invalid.
+result_row() {
+  local run=$1 data
+  shift
+  data=$(jq -c . "$run" 2>/dev/null) || data=
+  [ -n "$data" ] || data=null
+  jq -n -c "$@" --argjson d "$data" '
+    {time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, runner: $x}
+    + (if $d == null then {exit: $rc, cost_usd: null, cost_source: null, invalid: "the runner wrote no run.json", error: "no runner output"}
+       else ($d | del(.runner, .model)) end)
+    + (if $d == null and $x == "agy" then {cost_source: "subscription"} else {} end)
+    + (if ($x | startswith("holmes")) then {holmes_version: ($d.runner_version // null), holmes_exit: $rc} else {} end)
+    + {wall_s: $wall, event_bytes: $evb, event_leak: $leak, hold_s: $hold, fault_held: $held, answer_sha256: $sha}'
+}
+
+# unknown_cost RESULTS ROUND SCENARIO REPEAT -> how many of its done_rows spent an API key and have no cost
+unknown_cost() {
+  done_rows "$@" | jq '[.[] | select(.skipped == null and .cost_usd == null and .cost_source != "subscription")] | length'
+}
+
+# the skip reason of a run whose PostgreSQL MCP server was not fresh; an execution with such a row is not done
+RESTART_SKIP="the PostgreSQL MCP server did not restart"
+
+# done_rows RESULTS ROUND SCENARIO REPEAT -> the rows (a JSON array) of the executions that count as done for resume
+done_rows() {
+  jq -s --arg round "$2" --arg s "$3" --argjson r "$4" --arg why "$RESTART_SKIP" \
+    '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round)] | group_by(.execution)
+     | map(select(any(.[]; .skipped == $why) | not)) | add // []' "$1"
+}
+
+# broken_executions RESULTS ROUND SCENARIO REPEAT -> how many executions of it have a RESTART_SKIP row
+broken_executions() {
+  jq -s --arg round "$2" --arg s "$3" --argjson r "$4" --arg why "$RESTART_SKIP" \
+    '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round and .skipped == $why) | .execution]
+     | unique | length' "$1"
+}
+
+# agy_bin -> the agy binary itself (under mise the found path is the shim of mise)
+agy_bin() {
+  local bin
+  bin=$(command -v agy) || return 1
+  bin=$(realpath -- "$bin") || return 1
+  [ "${bin##*/}" = agy ] || bin=$(mise which agy) || return 1
+  printf '%s\n' "$bin"
+}
+
+# agy_env BIN CMD... -> CMD with the environment agy gets, in a run and in the check before it
+agy_env() {
+  local bin=$1
+  shift
+  env -i HOME="$HOME" USER="${USER:-agent}" PATH="$(dirname "$bin"):/usr/bin:/bin" LANG=C.UTF-8 "$@"
+}
+
+# missing_runners RESULTS ROUND SCENARIO REPEAT RUNNER... -> the wanted runners that the rows of an execution lack,
+# space separated; nothing when the execution has no rows at all
+missing_runners() {
+  local results=$1 round=$2 scenario=$3 repeat=$4
+  shift 4
+  done_rows "$results" "$round" "$scenario" "$repeat" | jq -r --arg want "$*" \
+    '[.[] | .runner // "holmes-native"] as $have
+     | if $have == [] then "" else ($want | split(" ")) - $have | join(" ") end'
+}
+
+# preflight_runner RUNNER MODEL EFFORT -> fails with a reason on stderr when the runner cannot run. Calls no model.
+preflight_runner() {
+  case $1 in
+    holmes | holmes-native)
+      [ "$(holmes version 2>/dev/null | tail -1)" = 0.50.0 ] || { echo "holmes version is not 0.50.0" >&2; return 1; } ;;
+    claude-code)
+      docker image inspect obenhub-eval-claude:2.1.356 >/dev/null 2>&1 \
+        || { echo "no image obenhub-eval-claude:2.1.356 (build agent/eval/claude-code)" >&2; return 1; } ;;
+    agy)
+      local bin models
+      bin=$(agy_bin) || { echo "agy not found" >&2; return 1; }
+      # assumption: `agy models` needs the login, as `agy -p` does, and lists full model names; its output, which
+      # may hold a login URL, is only searched and never written anywhere
+      if ! models=$(agy_env "$bin" timeout 120 "$bin" models </dev/null 2>/dev/null) ||
+        ! grep -qE "(^|[[:space:]])$2-$3([[:space:]]|\$)" <<<"$models"; then
+        echo "agy does not list $2-$3 (not logged in, or no such model)" >&2
+        return 1
+      fi ;;
+  esac
+}

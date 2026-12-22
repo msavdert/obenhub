@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runner `agy` (optional): the Antigravity CLI on the host with the person's own login; this script reads nothing
+# under ~/.gemini. It runs in an empty workspace of its own with the three MCP servers of mcp.sh, a custom agent
+# without default components, deny rules for files, commands and URLs, and a PreToolUse hook (agy_gate.py) that
+# denies every call but an allowlisted MCP tool, and every call after MAX_STEPS (agy has no turn limit). Not
+# contained: the process runs as the user, with the user's global agy configuration, and agy keeps the
+# conversation under ~/.gemini. The model is MODEL-EFFORT. Needs `mcp.sh up`. Usage: see common.sh.
+set -uo pipefail
+# shellcheck source=agent/eval/runners/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+runner_args "$@"
+# shellcheck source=agent/eval/runlib.sh
+. "$EVAL/runlib.sh"
+[ "$EFFORT" != none ] || { echo "runner: agy needs an effort, it is part of the model name" >&2; exit 64; }
+AGY=$(agy_bin) || { echo "runner: agy not found" >&2; exit 69; }
+VERSION=$("$AGY" --version 2>/dev/null | head -n1)
+WORK=$(mktemp -d) || exit 70
+trap 'rm -rf -- "${WORK:?}"' EXIT
+CWD=$WORK/cwd
+mkdir -p "$CWD/.agents/agents" || exit 70
+rm -f "${PREFIX:?}.gate.jsonl"
+jq '{mcpServers: with_entries(.value = {serverUrl: .value.host_url})}' "$EVAL/mcp/allowlist.json" >"$CWD/.agents/mcp_config.json" || exit 70
+TOOLS_TEXT=$(python3 -I "$EVAL/mcp/check.py" --describe) || { echo "runner: the MCP servers do not answer (mcp.sh up)" >&2; exit 69; }
+cat >"$CWD/.agents/agents/obenhub-eval.md" <<AGENT
+---
+name: obenhub-eval
+description: Investigates incidents with the MCP tools only.
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+commandExecutionPolicy: off
+tools: []
+---
+$SYSTEM_LINE
+
+$TOOLS_TEXT
+AGENT
+printf '%s\n' "$EVAL/runners/agy_gate.py" "$EVAL/mcp/allowlist.json" "$PREFIX.gate.jsonl" |
+  jq -R . | jq -s --argjson max "$MAX_STEPS" \
+  '{"obenhub-gate": {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 10,
+     command: ("python3 -I " + (.[0]|@sh) + " " + (.[1]|@sh) + " " + (.[2]|@sh) + " " + ($max|tostring))}]}]}}' \
+  >"$CWD/.agents/hooks.json" || exit 70
+jq --arg cwd "$CWD" '{toolPermission: "request-review", trustedWorkspaces: [$cwd], permissions: {
+    allow: [to_entries[] | .key as $s | .value.tools | keys[] | "mcp(\($s)/\(.))"],
+    deny: ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "unsandboxed(*)"]}}' \
+  "$EVAL/mcp/allowlist.json" >"$WORK/settings.json" || exit 70
+(cd "$CWD" && agy_env "$AGY" \
+  timeout -k 10 "$TIMEOUT" "$AGY" -p "$(cat "$PROMPT_FILE")" --model "$MODEL-$EFFORT" --agent obenhub-eval \
+  --no-server --sandbox --disable-slash-commands --settings "$WORK/settings.json" \
+  --print-timeout "${TIMEOUT}s" --output-format stream-json --log-file /dev/null) \
+  </dev/null >"$PREFIX.events.jsonl" 2>"$PREFIX.log"
+RC=$?
+MODEL=$MODEL-$EFFORT
+finish agy "$VERSION" "$RC" "$PREFIX.events.jsonl"

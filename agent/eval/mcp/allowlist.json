@@ -1,0 +1,44 @@
+{
+  "metrics": {
+    "host_url": "http://127.0.0.1:18501/mcp",
+    "net_url": "http://obenhub-eval-mcp-metrics:8080/mcp",
+    "tools": {
+      "query": "instant MetricsQL query; reads series",
+      "query_range": "range query; reads series over a window",
+      "metrics": "metric names; discovery",
+      "metrics_metadata": "type, help and unit of a metric",
+      "labels": "label names; discovery",
+      "label_values": "values of one label; discovery",
+      "series": "series matching a selector; discovery",
+      "alerts": "firing and pending alerts of the rule evaluator",
+      "rules": "alerting and recording rule definitions"
+    }
+  },
+  "logs": {
+    "host_url": "http://127.0.0.1:18502/mcp",
+    "net_url": "http://obenhub-eval-mcp-logs:8080/mcp",
+    "tools": {
+      "query": "LogsQL query; reads log lines",
+      "hits": "matching log lines per time bucket",
+      "facets": "most frequent values per field",
+      "field_names": "log field names; discovery",
+      "field_values": "values of one field; discovery",
+      "stats_query": "statistics over log lines at one time",
+      "stats_query_range": "statistics over log lines per time step",
+      "streams": "log streams; discovery",
+      "stream_field_names": "stream field names; discovery",
+      "stream_field_values": "values of one stream field; discovery"
+    }
+  },
+  "postgres": {
+    "host_url": "http://127.0.0.1:18503/mcp/v1",
+    "net_url": "http://obenhub-eval-mcp-postgres:8080/mcp/v1",
+    "tools": {
+      "query_database": "SQL as obenhub_agent; the role is read-only and holds pg_monitor only",
+      "get_schema_info": "tables, columns and indexes the role can see",
+      "count_rows": "row count of one table, in a read-only transaction",
+      "execute_explain": "EXPLAIN ANALYZE of a SELECT in a read-only transaction, same role",
+      "read_resource": "reads the server's one resource, pg://system_info; the server has no switch to remove it"
+    }
+  }
+}

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests of the L2 evaluation helpers: judge.parse_verdict and load_key, summary.summarize, the verdicts of
-evidence.py, the answer keys and the functions of runlib.sh (needs bash, sed, grep and awk). No network, no lab, no API
-call. Run: python3 -I agent/eval/test_eval.py"""
+evidence.py, the answer keys, the functions of runlib.sh (needs bash, sed, grep, awk and jq), and of the runners the
+event-log parsers, allowlist verdict, cost paths and secret masking of runlog.py on testdata/, and the agy hook. No
+network, no lab, no API call. Run: python3 -I agent/eval/test_eval.py"""
 
 import importlib.util
 import io
 import json
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +34,31 @@ def load(name):
 judge = load("judge")
 summary = load("summary")
 evidence = load("evidence")
+runlog = load("runlog")
+gate = load("runners/agy_gate")
+DATA = HERE / "testdata"
+ALLOW = runlog.allowed_tools()
+PRICES = json.loads((HERE / "prices.json").read_text(encoding="utf-8"))
+
+
+def data(name):
+    return (DATA / name).read_text(encoding="utf-8")
+
+
+def run_log(runner, raw, gate_log="", model="claude-sonnet-5-5"):
+    return runlog.evaluate(runner, raw, gate_log, model, ALLOW, PRICES)
+
+
+def bash(code, *args):
+    out = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail; . "$0"; {code}', str(HERE / "runlib.sh"), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return out.stdout.strip()
+
+
 KEY = {"facts": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]}
 
 
@@ -132,7 +160,8 @@ class Summary(unittest.TestCase):
         ]
         out = summary.summarize(rows)
         self.assertIn(
-            "4 runs counted; left out: 1 for event leak, 1 for judge error or no answer, 2 for fault not held", out
+            "4 runs counted; left out: 1 for event leak, 0 invalid, 1 for judge error or no answer, 2 for fault not held",
+            out,
         )
         lines = out.splitlines()
         tools = next(x for x in lines if "| tools" in x)
@@ -388,6 +417,876 @@ class AnswerKeys(unittest.TestCase):
             key = self.key(name)
             self.assertNotIn("page", key)
             self.assertNotIn("question", key)
+
+
+class Parsing(unittest.TestCase):
+    def test_claude(self):
+        fields, answer = run_log("claude-code", data("claude.jsonl"))
+        self.assertEqual(answer, "answer")
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(fields["tool_calls"], ["metrics/query"])
+        self.assertEqual(fields["denied_calls"], ["claude:Bash", "logs/query"])
+        self.assertEqual(
+            (fields["steps"], fields["tokens_in"], fields["tokens_out"], fields["tokens_cached"]), (3, 1300, 50, 1000)
+        )
+        self.assertEqual((fields["cost_usd"], fields["cost_source"]), (0.0123, "reported"))
+
+    def test_agy(self):
+        fields, answer = run_log("agy", data("agy.jsonl"), data("agy.gate.jsonl"))
+        self.assertEqual(answer, "answer")
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(fields["tool_calls"], ["postgres/query_database"])
+        self.assertEqual(fields["denied_calls"], ["agy:run_command", "agy:invoke_subagent"])
+        self.assertEqual((fields["steps"], fields["tokens_in"], fields["tokens_cached"]), (2, 50, 30))
+        self.assertEqual((fields["cost_usd"], fields["cost_source"]), (None, "subscription"))
+
+    def test_agy_error_result_is_invalid_and_parsed(self):
+        raw = data("agy.jsonl").replace('"step_type": "user_input"', '"step_type": "error_message"')
+        raw = raw.replace('"status": "SUCCESS"', '"status": "ERROR"')
+        fields, _ = run_log("agy", raw, data("agy.gate.jsonl"))
+        self.assertEqual(fields["invalid"], "result status ERROR")
+
+    def test_holmes(self):
+        fields, answer = run_log("holmes", data("holmes.json"))
+        self.assertEqual(answer, "answer")
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(fields["tool_calls"], ["metrics/query", "postgres/query_database"])
+        self.assertEqual(fields["denied_calls"], ["bash"])
+        self.assertEqual((fields["steps"], fields["cost_usd"], fields["cost_source"]), (3, 0.02, "reported"))
+
+    def test_holmes_native_keeps_its_tool_names(self):
+        fields, _ = run_log("holmes-native", data("holmes.json"))
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(fields["tool_calls"], ["metrics__query", "query_database", "bash"])
+
+
+class Verdict(unittest.TestCase):
+    def test_every_allowlisted_tool_is_named_server_slash_tool(self):
+        self.assertIn("postgres/query_database", ALLOW)
+        self.assertIn("logs/query", ALLOW)
+
+    def test_executed_foreign_tool(self):
+        raw = data("claude.jsonl").replace(
+            '"content": "<tool_use_error>Error: No such tool available: Bash</tool_use_error>", "is_error": true',
+            '"content": "uid=0", "is_error": false',
+        )
+        self.assertIn("executed outside the allowlist: claude:Bash", run_log("claude-code", raw)[0]["invalid"])
+        raw = data("agy.jsonl").replace('"state": "ERROR", "step_type": "tool"', '"state": "DONE", "step_type": "tool"')
+        self.assertIn("agy:run_command", run_log("agy", raw, data("agy.gate.jsonl"))[0]["invalid"])
+        raw = data("holmes.json").replace("Failed to find tool bash", "exit 1")
+        self.assertIn("executed outside the allowlist: bash", run_log("holmes", raw)[0]["invalid"])
+
+    def test_gate_deny_that_still_ran_is_invalid(self):
+        raw = data("agy.jsonl").replace(
+            '"state": "ERROR", "step_type": "subagent"', '"state": "DONE", "step_type": "subagent"'
+        )
+        self.assertIn("agy:invoke_subagent", run_log("agy", raw, data("agy.gate.jsonl"))[0]["invalid"])
+
+    def test_offered_tools_differ(self):
+        raw = data("claude.jsonl").replace('"mcp__metrics__query", ', '"mcp__metrics__query", "WebFetch", ', 1)
+        self.assertIn("claude:WebFetch", run_log("claude-code", raw)[0]["invalid"])
+
+    def test_server_not_connected(self):
+        raw = data("claude.jsonl").replace('"status": "connected"', '"status": "failed"', 1)
+        self.assertIn("is failed", run_log("claude-code", raw)[0]["invalid"])
+
+    def test_truncated_log(self):
+        for runner, name in (("claude-code", "claude.jsonl"), ("agy", "agy.jsonl"), ("holmes", "holmes.json")):
+            text = data(name)
+            lines = text.splitlines(keepends=True)
+            for cut in (text[: len(text) // 2], "".join(lines[:-1]), ""):
+                fields, answer = run_log(runner, cut)
+                self.assertIn("cannot be parsed completely", fields["invalid"], (runner, len(cut)))
+                self.assertEqual(answer, "")
+
+    def test_agy_step_that_never_ended(self):
+        raw = "".join(
+            x for x in data("agy.jsonl").splitlines(keepends=True) if '"state": "DONE", "step_type": "tool"' not in x
+        )
+        self.assertIn("never ended", run_log("agy", raw, data("agy.gate.jsonl"))[0]["invalid"])
+
+    def test_holmes_call_missing_from_tool_calls(self):
+        doc = json.loads(data("holmes.json"))
+        doc["tool_calls"].pop()
+        self.assertIn("not in tool_calls", run_log("holmes", json.dumps(doc))[0]["invalid"])
+
+
+class Gate(unittest.TestCase):
+    ALLOW = {"logs": {"tools": {"query": "r"}}}
+
+    def decide(self, call, used=0):
+        return gate.decide(call, self.ALLOW, used, 2)[0]
+
+    def test_only_allowlisted_mcp_calls(self):
+        ok = {"name": "call_mcp_tool", "args": {"ServerName": '"logs"', "ToolName": '"query"'}}
+        self.assertEqual(self.decide(ok), "allow")
+        self.assertEqual(self.decide(ok, used=2), "deny")
+        self.assertEqual(
+            self.decide({"name": "call_mcp_tool", "args": {"ServerName": "logs", "ToolName": "x"}}), "deny"
+        )
+        self.assertEqual(
+            self.decide({"name": "run_command", "args": {"ServerName": "logs", "ToolName": "query"}}), "deny"
+        )
+        self.assertEqual(self.decide({}), "deny")
+
+
+class Cost(unittest.TestCase):
+    def test_computed_from_tokens(self):
+        doc = json.loads(data("holmes.json"))
+        doc["total_cost"] = 0
+        fields, _ = run_log("holmes", json.dumps(doc))
+        # 100 fresh at 2, 1000 read at 0.1, 200 written at 2.5, 100 out at 10, per million
+        self.assertEqual((fields["cost_usd"], fields["cost_source"]), (0.0018, "computed"))
+
+    def test_unknown_price_or_tokens(self):
+        doc = json.loads(data("holmes.json"))
+        doc["total_cost"] = 0
+        fields, _ = run_log("holmes", json.dumps(doc), model="claude-unknown-9")
+        self.assertEqual((fields["cost_usd"], fields["cost_source"]), (None, None))
+        fields, _ = run_log("claude-code", "")
+        self.assertEqual((fields["cost_usd"], fields["cost_source"]), (None, None))
+
+    def test_unknown_cost_stops_the_matrix_but_a_subscription_does_not(self):
+        base = {"scenario": "s", "repeat": 1, "round": "r", "cost_usd": None}
+        rows = [
+            base | {"cost_source": None},
+            base | {"cost_source": "subscription"},
+            base | {"cost_source": None, "skipped": "hold over"},
+            base | {"cost_usd": 0.1, "cost_source": "reported"},
+        ]
+        with tempfile.NamedTemporaryFile("w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+            f.flush()
+            self.assertEqual(bash('unknown_cost "$1" r s 1', f.name), "1")
+
+
+class Rows(unittest.TestCase):
+    ARGS = (
+        "--arg t T --arg id I --arg s S --argjson r 1 --arg m anthropic/claude-sonnet-5-5 --arg a tools "
+        '--argjson o 1 --arg x "$2" --argjson rc 0 --argjson wall 5 --argjson held true --arg sha h '
+        "--argjson evb 0 --argjson hold 300 --argjson leak false"
+    )
+
+    def make(self, run, runner):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.run.json"
+            if run is not None:
+                path.write_text(json.dumps(run), encoding="utf-8")
+            return json.loads(bash(f'result_row "$1" {self.ARGS}', str(path), runner))
+
+    def test_runner_row(self):
+        row = self.make(
+            {
+                "runner": "agy",
+                "model": "m-medium",
+                "effort": "medium",
+                "cost_source": "subscription",
+                "cost_usd": None,
+                "invalid": None,
+                "runner_version": "1.6.2",
+                "exit": 0,
+            },
+            "agy",
+        )
+        self.assertEqual((row["runner"], row["model"], row["effort"]), ("agy", "anthropic/claude-sonnet-5-5", "medium"))
+        self.assertNotIn("holmes_version", row)
+
+    def test_holmes_native_row_has_no_effort(self):
+        row = self.make(
+            {"runner": "holmes-native", "effort": None, "runner_version": "0.50.0", "exit": 0}, "holmes-native"
+        )
+        self.assertIsNone(row["effort"])
+        self.assertEqual((row["holmes_version"], row["holmes_exit"]), ("0.50.0", 0))
+
+    def test_no_run_json_is_invalid(self):
+        row = self.make(None, "agy")
+        self.assertEqual((row["invalid"], row["cost_source"]), ("the runner wrote no run.json", "subscription"))
+
+    def test_effort_defaults(self):
+        self.assertEqual(
+            bash('run_effort holmes-native ""; run_effort holmes ""; run_effort agy high'), "none\nmedium\nhigh"
+        )
+
+
+class SummaryRunners(unittest.TestCase):
+    def test_groups_by_runner_and_effort_and_leaves_invalid_out(self):
+        out = summary.summarize(
+            [
+                row(),
+                row(runner="agy", effort="medium", cost_usd=None),
+                row(runner="holmes", effort="medium", score=0.0, root_cause_correct=False),
+                row(runner="holmes", effort="medium", invalid="executed outside the allowlist: x", score=1.0),
+            ]
+        )
+        self.assertIn("3 runs counted", out)
+        self.assertIn("1 invalid", out)
+        table = [x for x in out.splitlines() if x.startswith("| ")][1:]
+        self.assertEqual(len(table), 3)
+        self.assertTrue(any("holmes-native" in x and "| -" in x for x in table))
+
+    def test_an_execution_that_is_run_again_is_not_counted(self):
+        broken = [
+            row(execution="e1", score=0.0),
+            row(execution="e1", runner="agy", skipped=summary.RESTART_SKIP, score=None),
+        ]
+        again = [row(execution="e2", score=1.0), row(execution="e2", runner="agy", score=1.0)]
+        out = summary.summarize(broken + again)
+        self.assertIn("2 runs counted", out)
+        self.assertIn("2 of an execution that is run again", out)
+        self.assertNotIn("0.50", out)
+        self.assertIn(f'RESTART_SKIP="{summary.RESTART_SKIP}"', (HERE / "runlib.sh").read_text(encoding="utf-8"))
+
+
+class Secrets(unittest.TestCase):
+    def test_masked_in_every_file_of_the_run(self):
+        # built here, so that no secret scanner takes the made-up values for real ones
+        key, password = "-".join(["sk", "test", "0" * 16]), "pw" + "0" * 16
+        with tempfile.TemporaryDirectory() as d:
+            prefix = Path(d) / "1-run"
+            doc = json.loads(data("holmes.json"))
+            doc["result"] = f"the key is {key} and {password}"
+            Path(f"{prefix}.json").write_text(json.dumps(doc), encoding="utf-8")
+            Path(f"{prefix}.log").write_text(f"postgresql://u:{password}@h/db {key}\n", encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": key, "POSTGRES_URL": f"postgresql://u:{password}@h/db"}
+            proc = subprocess.run(
+                [
+                    "python3",
+                    "-I",
+                    str(HERE / "runlog.py"),
+                    "--runner",
+                    "holmes",
+                    "--version",
+                    "0",
+                    "--model",
+                    "m",
+                    "--effort",
+                    "none",
+                    "--exit",
+                    "0",
+                    "--raw",
+                    f"{prefix}.json",
+                    "--prefix",
+                    str(prefix),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            files = sorted(Path(d).iterdir())
+            self.assertEqual({f.name for f in files}, {"1-run.answer.txt", "1-run.json", "1-run.log", "1-run.run.json"})
+            for text in [f.read_text(encoding="utf-8") for f in files] + [proc.stdout, proc.stderr]:
+                self.assertNotIn(key, text)
+                self.assertNotIn(password, text)
+
+    def test_runners_put_no_secret_into_argv(self):
+        for name in ("holmes", "holmes-native", "claude-code", "agy"):
+            text = (HERE / "runners" / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\$\{?(ANTHROPIC_API_KEY|POSTGRES_URL)\b(?!.*unset)")
+
+
+def lines(*docs):
+    return "".join(json.dumps(d) + "\n" for d in docs)
+
+
+def edited(name, fn):
+    """The testdata stream with its events changed by fn(list of dicts)."""
+    docs = [json.loads(x) for x in data(name).splitlines() if x.strip()]
+    fn(docs)
+    return lines(*docs)
+
+
+def agy_step(index, name, state, error=None):
+    info = {"parameters": {"ServerName": "postgres", "ToolName": name}}
+    if error:
+        info["error"] = {"type": "TOOL_ERROR", "message": error}
+    step = {"step_index": index, "step_type": "tool", "tool_name": "call_mcp_tool", "state": state, "tool_info": info}
+    return {"event": "step_update", "step_update": step}
+
+
+def agy_gate(name, decision):
+    args = {"ServerName": "postgres", "ToolName": name}
+    return {"tool": "call_mcp_tool", "args": args, "decision": decision}
+
+
+def agy_run(steps, gate):
+    end = {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}}
+    return run_log("agy", lines({"event": "init"}, *steps, end), lines(*gate))[0]
+
+
+class Strict(unittest.TestCase):
+    def invalid(self, runner, raw, part, gate_log=None):
+        if runner == "agy" and gate_log is None:
+            gate_log = data("agy.gate.jsonl")
+        self.assertIn(part, run_log(runner, raw, gate_log or "")[0]["invalid"] or "")
+
+    def test_claude_error_result(self):
+        for change, part in (
+            ({"is_error": True}, "is_error True"),
+            ({"subtype": "error_max_turns"}, "error_max_turns"),
+        ):
+            self.invalid("claude-code", edited("claude.jsonl", lambda d, c=change: d[-1].update(c)), part)
+
+    def test_harness_exit_status(self):
+        fields, _ = runlog.evaluate("holmes", data("holmes.json"), "", "claude-sonnet-5-5", ALLOW, PRICES, 1)
+        self.assertEqual(fields["invalid"], "the harness exited 1")
+
+    def test_holmes_text_that_is_not_an_answer(self):
+        doc = json.loads(data("holmes.json"))
+        for change, part in (
+            ({"result": "The model ended its turn without an answer (finish_reason: length)."}, "no answer"),
+            ({"result": "The model declined to answer this request: x"}, "no answer"),
+            ({"result": ""}, "no answer"),
+            ({"metadata": {"finish_reason": "length"}}, "finish_reason length"),
+        ):
+            self.invalid("holmes", json.dumps(doc | change), part)
+
+    def test_claude_call_without_a_result(self):
+        raw = edited("claude.jsonl", lambda d: d.pop(2))
+        self.invalid("claude-code", raw, "tool call without a result: metrics/query")
+
+    def test_claude_server_tool_use_and_subagent(self):
+        used = {"server_tool_use": {"web_search_requests": 1}}
+        raw = edited("claude.jsonl", lambda d: d[-1].update(usage=used))
+        self.invalid("claude-code", raw, "server-side tool use")
+        raw = edited("claude.jsonl", lambda d: d[-1].update(subagent_stats={"spawned": 1}))
+        self.invalid("claude-code", raw, "a subagent was spawned")
+
+    def test_claude_unknown_shapes(self):
+        block = {"type": "server_tool_use", "id": "s", "name": "web_search"}
+        for change, part in (
+            (lambda d: d.insert(1, {"type": "new_event"}), "unknown event"),
+            (lambda d: d.insert(1, {"type": "system", "subtype": "task_started"}), "unknown event"),
+            (lambda d: d[1]["message"]["content"].append(block), "unknown assistant block"),
+            (lambda d: d[2]["message"]["content"].append({"type": "image"}), "unknown user block"),
+            (lambda d: d.append(d[-1]), "2 result events"),
+            (lambda d: d.insert(1, d[0]), "2 init"),
+            (lambda d: d[1]["message"].update(content="text"), "content is not a list"),
+        ):
+            self.invalid("claude-code", edited("claude.jsonl", change), part)
+
+    def test_claude_no_such_tool_only_at_the_start(self):
+        def change(d):
+            d[4]["message"]["content"][0]["content"] = "query failed: No such tool available: x"
+
+        self.invalid("claude-code", edited("claude.jsonl", change), "executed outside the allowlist: claude:Bash")
+
+    def test_agy_unknown_shapes(self):
+        for change, part in (
+            (lambda d: d.insert(1, {"event": "new_event"}), "unknown event"),
+            (
+                lambda d: d.insert(
+                    1,
+                    {"event": "step_update", "step_update": {"step_index": 9, "step_type": "browser", "state": "DONE"}},
+                ),
+                "unknown step type",
+            ),
+            (lambda d: d.insert(1, agy_step(9, "query_database", "WAITING")), "unknown step type or state"),
+            (lambda d: d.insert(0, {"event": "init"}), "2 init"),
+            (lambda d: d.append(d[-1]), "2 result"),
+        ):
+            self.invalid("agy", edited("agy.jsonl", change), part)
+
+    def test_agy_error_is_not_a_denial(self):
+        fields = agy_run(
+            [agy_step(1, "query_database", "ERROR", "ERROR: permission denied for function pg_read_file")],
+            [agy_gate("query_database", "allow")],
+        )
+        self.assertEqual((fields["tool_calls"], fields["denied_calls"]), (["postgres/query_database"], []))
+        self.assertIsNone(fields["invalid"])
+
+    def test_agy_later_denial_of_the_same_tool(self):
+        fields = agy_run(
+            [agy_step(1, "query_database", "ERROR", "boom"), agy_step(2, "query_database", "ERROR", "hook")],
+            [agy_gate("query_database", "allow"), agy_gate("query_database", "deny")],
+        )
+        self.assertEqual(fields["tool_calls"], ["postgres/query_database"])
+        self.assertEqual(fields["denied_calls"], ["postgres/query_database"])
+        self.assertIsNone(fields["invalid"])
+
+    def test_agy_every_executed_call_has_its_own_allow(self):
+        two = [agy_step(1, "query_database", "DONE"), agy_step(2, "query_database", "DONE")]
+        one = [agy_gate("query_database", "allow")]
+        self.assertIn("without the gate's allow", agy_run(two, one)["invalid"])
+        self.assertIn("without a tool step", agy_run(two[:1], one + one)["invalid"])
+        self.assertIn("no gate log", agy_run(two[:1], [])["invalid"])
+        self.assertIn("without the gate's allow", agy_run(two[:1], [agy_gate("count_rows", "allow")])["invalid"])
+
+    def test_agy_step_index(self):
+        step = agy_step(1, "query_database", "DONE")
+        del step["step_update"]["step_index"]
+        self.assertIn("without step_index", agy_run([step], [])["invalid"])
+        other = agy_step(1, "query_database", "DONE")
+        other["step_update"]["tool_name"] = "run_command"
+        steps = [agy_step(1, "query_database", "ACTIVE"), other]
+        self.assertIn("changes its tool_name", agy_run(steps, [agy_gate("query_database", "allow")])["invalid"])
+
+
+class Rare(unittest.TestCase):
+    def test_shapes_claude_code_emits_rarely_are_known(self):
+        fields, _ = run_log("claude-code", data("claude-rare.jsonl"))
+        self.assertIsNone(fields["invalid"])
+
+    def test_unknown_shape_is_invalid_and_the_rest_is_read(self):
+        fields, answer = run_log("claude-code", data("claude-unknown.jsonl"))
+        self.assertEqual(fields["invalid"], "unknown event 'system' 'not_yet_known'")
+        self.assertEqual((answer, fields["tool_calls"], fields["cost_usd"]), ("answer", ["metrics/query"], 0.0123))
+        for change in (
+            lambda d: d[-1].update(subtype="error_new"),
+            lambda d: d.insert(1, {"type": "new_event"}),
+            lambda d: d[1]["message"]["content"].append({"type": "new_block"}),
+        ):
+            fields, _ = run_log("claude-code", edited("claude.jsonl", change))
+            self.assertIsNotNone(fields["invalid"])
+            self.assertEqual((fields["tool_calls"], fields["cost_usd"]), (["metrics/query"], 0.0123))
+        fields, _ = run_log("claude-code", "warning: x\n" + data("claude.jsonl"))
+        self.assertEqual((fields["invalid"], fields["cost_usd"]), ("line 1 is not a JSON object", 0.0123))
+
+    def test_agy_unknown_shape_is_invalid_and_the_rest_is_read(self):
+        step = {"step_index": 99, "step_type": "browser", "state": "DONE"}
+        for extra in ({"event": "new_event"}, {"event": "step_update", "step_update": step}):
+            raw = edited("agy.jsonl", lambda d, x=extra: d.insert(1, x))
+            fields, answer = run_log("agy", raw, data("agy.gate.jsonl"))
+            self.assertIn("unknown", fields["invalid"])
+            self.assertEqual(
+                (answer, fields["tool_calls"], fields["tokens_in"]), ("answer", ["postgres/query_database"], 50)
+            )
+
+    def test_no_init_or_no_result_is_not_read(self):
+        for name, runner in (("claude.jsonl", "claude-code"), ("agy.jsonl", "agy")):
+            for cut in (0, -1):
+                raw = edited(name, lambda d, i=cut: d.pop(i))
+                fields, _ = run_log(runner, raw, data("agy.gate.jsonl"))
+                self.assertIn("cannot be parsed completely", fields["invalid"])
+                self.assertEqual(fields["tool_calls"], [])
+
+    def test_agy_step_that_changes_server_or_tool(self):
+        for key, value in (("ServerName", "logs"), ("ToolName", "count_rows")):
+            first, last = agy_step(1, "query_database", "ACTIVE"), agy_step(1, "query_database", "DONE")
+            first["step_update"]["tool_info"]["parameters"] = {"ServerName": "postgres", "ToolName": "query_database"}
+            last["step_update"]["tool_info"]["parameters"][key] = value
+            name = "logs/query_database" if key == "ServerName" else "postgres/count_rows"
+            server, tool = name.split("/")
+            gate_row = {"tool": "call_mcp_tool", "args": {"ServerName": server, "ToolName": tool}, "decision": "allow"}
+            self.assertIn(f"step 1 changes its {key}", agy_run([first, last], [gate_row])["invalid"])
+
+    def test_empty_answer_of_every_harness(self):
+        claude = edited("claude.jsonl", lambda d: d[-1].update(result=" "))
+        agy = edited("agy.jsonl", lambda d: d[-1]["result"].update(response=""))
+        holmes = json.dumps(json.loads(data("holmes.json")) | {"result": ""})
+        for runner, raw in (("claude-code", claude), ("agy", agy), ("holmes", holmes), ("holmes-native", holmes)):
+            self.assertEqual(run_log(runner, raw, data("agy.gate.jsonl"))[0]["invalid"], "no answer", runner)
+
+    def test_an_answer_that_is_not_text_keeps_the_cost(self):
+        fields, answer = run_log("claude-code", edited("claude.jsonl", lambda d: d[-1].update(result=1)))
+        self.assertIn("the answer is not text", fields["invalid"])
+        self.assertEqual((answer, fields["cost_usd"]), ("", 0.0123))
+
+    def test_main_passes_the_exit_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "1.json").write_text(data("holmes.json"), encoding="utf-8")
+            argv = "--runner holmes --version 0 --model m --effort none --exit 7".split()
+            subprocess.run(
+                ["python3", "-I", str(HERE / "runlog.py"), *argv, "--raw", f"{d}/1.json", "--prefix", f"{d}/1"],
+                env={"PATH": "/usr/bin:/bin"},
+                check=True,
+            )
+            row_ = json.loads(Path(d, "1.run.json").read_text(encoding="utf-8"))
+            self.assertEqual(row_["invalid"], "the harness exited 7")
+
+
+class GateDefault(unittest.TestCase):
+    def test_denies_what_it_cannot_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            for stdin in ("", "not json", "{}"):
+                proc = subprocess.run(
+                    [
+                        "python3",
+                        "-I",
+                        str(HERE / "runners/agy_gate.py"),
+                        str(HERE / "mcp/allowlist.json"),
+                        f"{d}/log",
+                        "5",
+                    ],
+                    input=stdin,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(json.loads(proc.stdout)["decision"], "deny", stdin)
+
+
+def stub(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/usr/bin/env bash\n" + text, encoding="utf-8")
+    path.chmod(0o755)
+
+
+class Stubbed(unittest.TestCase):
+    """A copy of agent/eval in a temporary directory, with every external program a stub."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.bin, self.runs, self.log = self.d / "bin", self.d / "runs", self.d / "calls"
+        self.eval = self.d / "wt/agent/eval"
+        shutil.copytree(HERE, self.eval, ignore=shutil.ignore_patterns("__pycache__", "results.jsonl"))
+        (self.eval / "results.jsonl").write_text("", encoding="utf-8")
+        self.runs.mkdir()
+        self.bin.mkdir()
+        self.log.write_text("", encoding="utf-8")
+        (self.runs / "agent-db.pass").write_text("x" * 16 + "\n", encoding="utf-8")
+        self.env = {
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "HOME": str(self.d),
+            "RUNS_DIR": str(self.runs),
+            "DB_PASS_FILE": str(self.runs / "agent-db.pass"),
+            "ANTHROPIC_API_KEY": "stub",
+        }
+
+    def calls(self):
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def rows(self):
+        return [json.loads(x) for x in (self.eval / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def run_bash(self, *argv, **env):
+        return subprocess.run(
+            ["bash", *map(str, argv)], env=self.env | env, capture_output=True, text=True, timeout=600, check=False
+        )
+
+
+class RunSh(Stubbed):
+    def setUp(self):
+        super().setUp()
+        self.main = self.d / "main"
+        stub(
+            self.main / "lab/slice1/scenarios/stub.sh",
+            'EXPECT=()\necho "$(date -u +%H:%M:%S) holding the fault for 300 s"\nsleep 3\n'
+            'echo \'{"scenario":"stub","pass":true}\' >>lab/slice1/results/runs.jsonl\n',
+        )
+        (self.main / "lab/slice1/results").mkdir()
+        (self.main / "lab/slice1/results/runs.jsonl").write_text("", encoding="utf-8")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"]
+        for repo in (self.d / "wt", self.main):
+            for cmd in (["init", "-qb", "main"], ["add", "-A"], ["commit", "-qm", "x"]):
+                subprocess.run([*git, "-C", str(repo), *cmd], check=True)
+        (self.eval / "answers/stub.yaml").write_text(
+            'scenario: stub\nroot_cause: "r"\nfacts:\n  - id: a\n    text: "a"\n', encoding="utf-8"
+        )
+        settings = (
+            "log_min_messages=panic log_min_error_statement=panic log_statement=none "
+            "default_transaction_read_only=on statement_timeout=10s"
+        )
+        stub(
+            self.bin / "docker",
+            f'echo "docker $*" >>{self.log}\n'
+            f'case "$*" in *pg_db_role_setting*) echo "{settings}" ;; "image inspect"*) exit ${{NO_IMAGE:-0}} ;;\n'
+            '*pg_terminate_backend*) [ "${NO_TERMINATE:-}" != false ] || echo f; [ "${NO_TERMINATE:-}" != error ] ;; esac\n',
+        )
+        stub(
+            self.bin / "psql",
+            'case "${@: -1}" in "select 1") echo 1 ;; "show log_min_messages") echo panic ;; '
+            '"show statement_timeout") echo 10s ;; *) echo on ;; esac\n',
+        )
+        stub(self.bin / "curl", """echo '[{"labels":{"alertname":"Watchdog"}}]'\n""")
+        stub(self.bin / "holmes", "echo 0.50.0\n")
+        stub(self.bin / "agy", '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n')
+        stub(self.bin / "mise", "exit 1\n")
+        stub(self.bin / "flock", "exit 0\n")
+        stub(
+            self.eval / "mcp.sh",
+            f'echo "mcp $1" >>{self.log}\n[ "$1" != restart-postgres ] || exit ${{NO_RESTART:-0}}\n',
+        )
+        verdict = {
+            "facts": [{"id": "a", "met": True, "quote": "q"}],
+            "score": 1,
+            "root_cause_correct": True,
+            "judge_model": "stub",
+            "judge_temperature": None,
+            "judge_cost_usd": 0,
+        }
+        (self.eval / "judge.py").write_text(
+            f"open({str(self.log)!r}, 'a').write('judge\\n')\nprint({json.dumps(json.dumps(verdict))})\n",
+            encoding="utf-8",
+        )
+        for name, invalid in (("holmes-native", None), ("agy", "executed outside the allowlist: x")):
+            doc = {"runner": name, "exit": 0, "invalid": invalid, "cost_source": "subscription"}
+            stub(
+                self.eval / "runners" / name,
+                f'echo "runner {name}" >>{self.log}\necho "$5" >>{self.d}/limits\necho answer >"$4.answer.txt"\n'
+                '[ -z "${STOP_RUN:-}" ] || kill -TERM $PPID\n'
+                f"echo '{json.dumps(doc)}' >\"$4.run.json\"\n",
+            )
+
+    def execute(self, **env):
+        env = {"MAIN": str(self.main), "MODELS": "claude-haiku-5-5", "ARMS": "tools"} | env
+        return self.run_bash(self.eval / "run.sh", "stub", "1", **env)
+
+    def test_invalid_rows_are_not_judged_and_mcp_runs_start_fresh(self):
+        proc = self.execute(RUNNERS="holmes-native agy")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        rows = {r["runner"]: r for r in self.rows()}
+        self.assertEqual(rows["holmes-native"]["score"], 1)
+        self.assertIsNone(rows["agy"]["score"])
+        self.assertIsNone(rows["agy"]["root_cause_correct"])
+        calls = self.calls()
+        self.assertEqual(calls.count("judge"), 1)
+        # one restart, directly before the MCP runner, after the role's backends were ended; none for holmes-native
+        self.assertEqual(calls.count("mcp restart-postgres"), 1)
+        at = calls.index("runner agy")
+        self.assertEqual(calls[at - 1], "mcp restart-postgres")
+        self.assertIn("pg_terminate_backend", calls[at - 2])
+
+    def test_no_run_without_a_restart(self):
+        proc = self.execute(RUNNERS="agy", NO_RESTART="1")
+        self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
+        self.assertNotIn("runner agy", self.calls())
+        self.assertEqual(self.rows()[0]["skipped"], "the PostgreSQL MCP server did not restart")
+
+    def terminate(self):
+        sql = "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = 'obenhub_agent'"
+        return f"docker exec -i obenhub-slice1-pg-primary psql -U postgres -X -At -v ON_ERROR_STOP=1 -c {sql}"
+
+    def test_backends_of_the_role_only_are_ended_before_and_after(self):
+        self.assertEqual(self.execute(RUNNERS="agy").returncode, 0)
+        calls = self.calls()
+        at = calls.index("runner agy")
+        self.assertEqual(calls[at - 2 : at], [self.terminate(), "mcp restart-postgres"])
+        self.assertEqual(calls[at + 1], self.terminate())
+        self.assertEqual(calls.count(self.terminate()), 2)
+
+    def test_backends_are_ended_when_run_sh_is_stopped(self):
+        proc = self.execute(RUNNERS="agy", STOP_RUN="1")
+        self.assertEqual(proc.returncode, 130, proc.stderr[-2000:])
+        calls = self.calls()
+        self.assertIn(self.terminate(), calls[calls.index("runner agy") :])
+
+    def test_no_restart_and_no_run_after_a_failed_end_of_the_backends(self):
+        for how in ("error", "false"):
+            self.log.write_text("", encoding="utf-8")
+            proc = self.execute(RUNNERS="agy", NO_TERMINATE=how, RUN_SUFFIX=how)
+            self.assertEqual(proc.returncode, 1, how)
+            self.assertNotIn("mcp restart-postgres", self.calls())
+            self.assertNotIn("runner agy", self.calls())
+
+    def test_a_runner_gets_no_more_than_the_hold(self):
+        self.assertEqual(self.execute(RUNNERS="agy", HOLD="300", HOLMES_TIMEOUT="600").returncode, 0)
+        self.assertEqual(self.execute(RUNNERS="agy", HOLMES_TIMEOUT="100", RUN_SUFFIX="b").returncode, 0)
+        first, second = map(int, (self.d / "limits").read_text(encoding="utf-8").split())
+        self.assertTrue(200 < first <= 300, first)
+        self.assertEqual(second, 100)
+
+    def test_no_run_starts_with_little_of_the_hold_left(self):
+        self.execute(RUNNERS="agy", HOLD="100")
+        self.assertNotIn("runner agy", self.calls())
+        self.assertEqual(self.rows()[0]["skipped"], "hold over before the run started")
+
+    def test_runners_are_checked_before_the_scenario(self):
+        for runner, env, breaks, part in (
+            ("claude-code", {"NO_IMAGE": "1"}, None, "no image"),
+            ("agy", {}, "echo https://accounts.example/login-url; exit 1\n", "agy does not list"),
+            ("agy", {}, "echo another-model\n", "agy does not list"),
+            ("holmes", {}, None, "holmes version"),
+        ):
+            stub(
+                self.bin / "agy", breaks or '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n'
+            )
+            stub(self.bin / "holmes", "echo 0.49.0\n" if runner == "holmes" else "echo 0.50.0\n")
+            proc = self.execute(RUNNERS=runner, **env)
+            self.assertNotEqual(proc.returncode, 0, runner)
+            self.assertIn(part, proc.stderr)
+            self.assertNotIn("login-url", proc.stdout + proc.stderr)
+            self.assertNotIn("execution l2-", proc.stderr)
+            self.assertFalse((self.runs / "runs").exists())
+
+
+class MatrixSh(Stubbed):
+    def matrix(self, row, **env):
+        stub(
+            self.eval / "run.sh",
+            f'echo "run $1 $2${{RUN_SUFFIX:+ $RUN_SUFFIX}}" >>{self.log}\nfor i in 1 2 3 4; do\n'
+            f'  echo \'{json.dumps(row)}\' >>"$(dirname "$0")/results.jsonl"\n  [ $i -lt ${{N:-1}} ] || break\ndone\n',
+        )
+        env = {"SCENARIOS": "s", "REPEATS": "1", "ROUND": "r", "SPEND_BASELINE": "0"} | env
+        return self.run_bash(self.eval / "matrix.sh", **env)
+
+    BASE = {"scenario": "s", "repeat": 1, "round": "r", "execution": "e", "cost_usd": 0.01, "cost_source": "reported"}
+
+    def test_invalid_rows_stop_it(self):
+        proc = self.matrix(self.BASE | {"invalid": "x"}, N="3")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("3 of the runs", proc.stdout)
+
+    def test_unknown_cost_stops_it_and_a_subscription_does_not(self):
+        rows = [self.BASE | {"runner": "holmes-native"}]
+        (self.eval / "results.jsonl").write_text(lines(*rows).replace('"r"', '"old"'), encoding="utf-8")
+        proc = self.matrix(self.BASE | {"cost_usd": None, "cost_source": None})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("unknown cost", proc.stdout)
+        (self.eval / "results.jsonl").write_text("", encoding="utf-8")
+        proc = self.matrix(
+            self.BASE | {"cost_usd": None, "cost_source": "subscription", "runner": "agy"}, RUNNERS="agy"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_done_execution_must_hold_every_wanted_runner(self):
+        (self.eval / "results.jsonl").write_text(lines(self.BASE), encoding="utf-8")
+        proc = self.matrix(self.BASE)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("skipped", proc.stdout)
+        proc = self.matrix(self.BASE, RUNNERS="holmes-native agy")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("agy: set a new ROUND", proc.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_execution_without_a_restart_is_run_again(self):
+        why = "the PostgreSQL MCP server did not restart"
+        broken = [self.BASE | {"runner": "holmes-native"}, self.BASE | {"runner": "agy", "skipped": why}]
+        (self.eval / "results.jsonl").write_text(lines(*broken), encoding="utf-8")
+        proc = self.matrix(self.BASE | {"execution": "e2", "runner": "agy"}, RUNNERS="agy")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(self.calls(), ["run s 1 retry1"])
+        self.assertEqual(self.matrix(self.BASE, RUNNERS="agy").returncode, 0)
+        self.assertEqual(self.calls(), ["run s 1 retry1"])
+
+    def test_rows_of_the_broken_execution_do_not_stop_the_rerun(self):
+        why = "the PostgreSQL MCP server did not restart"
+        bad = self.BASE | {"runner": "holmes", "cost_usd": None, "cost_source": None, "invalid": "x"}
+        (self.eval / "results.jsonl").write_text(
+            lines(bad, bad, bad, self.BASE | {"runner": "agy", "skipped": why}), encoding="utf-8"
+        )
+        proc = self.matrix(self.BASE | {"execution": "e2", "runner": "agy"}, RUNNERS="agy")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_the_cost_of_invalid_rows_counts(self):
+        (self.eval / "results.jsonl").write_text(
+            lines(self.BASE | {"round": "old", "cost_usd": 30, "invalid": "x"}), encoding="utf-8"
+        )
+        proc = self.matrix(self.BASE)
+        self.assertIn("spend 30.0000 USD plus estimate", proc.stdout)
+        self.assertEqual(self.calls(), [])
+
+
+class McpSh(Stubbed):
+    def setUp(self):
+        super().setUp()
+        stub(
+            self.bin / "docker",
+            f'echo "docker $*" >>{self.log}\ncase "$1 $*" in\n'
+            '  "create "*obenhub-eval-mcp-logs*) [ "${FAIL:-}" != create ] || exit 1 ;;\n'
+            f'  start\\ *) touch {self.d}/started; case "${{FAIL:-}}" in signal | twice) kill -TERM $PPID ;; esac ;;\n'
+            f'  rm\\ *) [ "${{FAIL:-}}" != twice ] || [ ! -e {self.d}/started ] || kill -TERM $PPID ;;\n'
+            "  inspect\\ *) case $2 in obenhub-eval-*) exit 1 ;; esac ;;\n"
+            "  port\\ *) case $2 in *metrics) p=18501 ;; *logs) p=18502 ;; *) p=18503 ;; esac\n"
+            '    echo "8080/tcp -> ${BIND:-127.0.0.1}:$p" ;;\nesac\n',
+        )
+        stub(self.bin / "python3", f"echo ready >>{self.log}\nexit ${{NOT_READY:-0}}\n")
+        stub(self.bin / "sleep", "exit 0\n")
+
+    def mcp(self, *args, **env):
+        return self.run_bash(self.eval / "mcp.sh", *args, **env)
+
+    def removed_after_create(self):
+        calls = self.calls()
+        last = max(i for i, c in enumerate(calls) if c.startswith("docker create "))
+        after = calls[last:]
+        self.assertIn("docker network rm obenhub-eval-net", after)
+        for name in ("metrics", "logs", "postgres"):
+            self.assertIn(f"docker rm -f obenhub-eval-mcp-{name}", after)
+        self.assertFalse((self.runs / "mcp-pgpass").exists())
+
+    def test_published_on_localhost_only(self):
+        proc = self.mcp("up")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        published = re.findall(r" -p (\S+)", "\n".join(self.calls()))
+        self.assertEqual(published, [f"127.0.0.1:{p}:8080" for p in (18501, 18502, 18503)])
+        self.assertTrue((self.runs / "mcp-pgpass").exists())
+        self.assertNotEqual(self.mcp("check", BIND="0.0.0.0").returncode, 0)
+
+    def test_restart_restarts_postgres_and_waits_for_it(self):
+        self.assertEqual(self.mcp("restart-postgres").returncode, 0)
+        self.assertEqual(self.calls()[:2], ["docker restart obenhub-eval-mcp-postgres", "ready"])
+        self.assertNotEqual(self.mcp("restart-postgres", NOT_READY="1").returncode, 0)
+
+    def test_failure_or_signal_takes_everything_down(self):
+        for env in ({"FAIL": "create"}, {"FAIL": "signal"}, {"FAIL": "twice"}, {"NOT_READY": "1"}):
+            self.log.write_text("", encoding="utf-8")
+            (self.d / "started").unlink(missing_ok=True)
+            proc = self.mcp("up", **env)
+            self.assertNotEqual(proc.returncode, 0, env)
+            self.removed_after_create()
+
+
+class Runners(Stubbed):
+    def runner(self, name, **env):
+        prompt = self.d / "prompt.txt"
+        prompt.write_text("why\n", encoding="utf-8")
+        return self.run_bash(
+            self.eval / "runners" / name, "claude-sonnet-5-5", "medium", prompt, self.d / "out", "60", "5", **env
+        )
+
+    def test_claude_has_no_built_in_tools_and_asks_nobody(self):
+        stub(self.bin / "docker", f'[ "$1" != run ] || printf "%s\\n" "$@" >{self.log}\n')
+        self.runner("claude-code")
+        argv = self.calls()
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
+
+    def test_agy_denies_commands_and_has_no_default_components(self):
+        stub(
+            self.bin / "agy",
+            '[ "$1" != --version ] || { echo 1.6.2; exit; }\n'
+            f"cp .agents/agents/obenhub-eval.md {self.d}/agent.md\n"
+            f'while [ $# -gt 0 ]; do [ "$1" != --settings ] || cp "$2" {self.d}/settings.json; shift; done\n',
+        )
+        (self.eval / "mcp/check.py").write_text("print('tools')\n", encoding="utf-8")
+        self.runner("agy")
+        deny = json.loads((self.d / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+        for rule in ("command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"):
+            self.assertIn(rule, deny)
+        agent = (self.d / "agent.md").read_text(encoding="utf-8")
+        self.assertIn("\nexcludeDefaultComponents: true\n", agent)
+        self.assertIn("\ncommandExecutionPolicy: off\n", agent)
+
+    def test_holmes_does_not_get_the_database_url(self):
+        stub(self.bin / "holmes", f'[ "$1" != version ] || {{ echo 0.50.0; exit; }}\nenv >{self.d}/env\n')
+        self.runner("holmes", POSTGRES_URL="postgresql://u:p@h/db")
+        self.assertNotIn("POSTGRES_URL", (self.d / "env").read_text(encoding="utf-8"))
+
+
+class Configuration(unittest.TestCase):
+    def test_holmes_mcp_offers_the_allowlist_and_no_toolset(self):
+        text = (HERE / "holmes-mcp.yaml").read_text(encoding="utf-8")
+        servers, toolsets = text.split("\ntoolsets:\n")
+        offered = {}
+        for block in re.split(r"\n  (?=\w+:\n)", servers.split("mcp_servers:")[1])[1:]:
+            name = block.split(":")[0]
+            offered[name] = re.findall(r"\n      - (\w+)", block.split("allowed_tools:")[1])
+        self.assertEqual(
+            {s: sorted(t) for s, t in offered.items()},
+            {
+                s: sorted(v["tools"])
+                for s, v in json.loads((HERE / "mcp/allowlist.json").read_text(encoding="utf-8")).items()
+            },
+        )
+        entries = dict(re.findall(r"^  (\S+):\n    enabled: (\w+)$", toolsets, re.M))
+        self.assertEqual(entries["bash"], "false")
+        self.assertEqual(set(entries.values()), {"false"})
+
+    def test_password_file_value_is_masked(self):
+        with tempfile.TemporaryDirectory() as d:
+            secret = "pw" + "1" * 16
+            Path(d, "pass").write_text(secret + "\n", encoding="utf-8")
+            self.assertEqual(runlog.secrets_of({"DB_PASS_FILE": f"{d}/pass"}), [secret])
+
+    def test_role_password_is_not_tracked(self):
+        text = (HERE.parent / "README.md").read_text(encoding="utf-8")
+        self.assertLess(
+            text.index("SET pg_stat_statements.track_utility = off;"), text.index("CREATE ROLE obenhub_agent")
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+# pgEdge Postgres MCP 1.2.0 for the runner evaluation (agent/eval/mcp.sh). No password here: the server reads
+# the libpq password file that mcp.sh mounts (PGPASSFILE). Read-only comes from the role obenhub_agent
+# (agent/README.md), not from this file.
+http:
+  enabled: true
+  address: ":8080"
+  auth:
+    enabled: false
+databases:
+  - name: app
+    host: pg-primary
+    port: 5432
+    database: app
+    user: obenhub_agent
+    sslmode: disable
+    allow_writes: false
+    # the role has CONNECTION LIMIT 3 and run.sh's own checks need one
+    pool_max_conns: 2
+    pool_max_conn_idle_time: 10s
+builtins:
+  tools:
+    query_database: true
+    get_schema_info: true
+    count_rows: true
+    execute_explain: true
+    similarity_search: false
+    generate_embedding: false
+    search_knowledgebase: false
+    llm_connection_selection: false
+  prompts:
+    explore_database: false
+    setup_semantic_search: false
+    diagnose_query_issue: false
+    design_schema: false

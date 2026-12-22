@@ -6,8 +6,12 @@
 #
 # Stops cleanly (the lab is reverted by the scenario's own revert) when an execution fails (run.sh exits non-zero:
 # the scenario did not pass or the main checkout is not clean), when 3 or more runs, or all, of an execution have no usable
-# Holmes output or judge verdict, when the next execution could take total model spend above SPEND_LIMIT, when
-# RUNS_DIR/STOP exists, or on TERM. Executions with rows of this ROUND in results.jsonl are skipped, so a restart resumes.
+# runner output or judge verdict or are invalid, when a run on an API key has an unknown cost (tokens or price unknown,
+# so the spend cannot be added up; agy runs on a subscription and does not stop it), when the next execution could take total model spend above SPEND_LIMIT, when
+# RUNS_DIR/STOP exists, or on TERM. Executions with rows of this ROUND in results.jsonl are skipped, so a restart resumes;
+# one whose rows lack a runner of RUNNERS stops the matrix (set a new ROUND). An execution with a run skipped because
+# the PostgreSQL MCP server did not restart does not count and is run again (RUN_SUFFIX retry1, ...); its other rows
+# stay in results.jsonl.
 # Total spend = SPEND_BASELINE (spent before this file's rows existed: smoke tests and pilots, USD) + agent and judge
 # cost of every line of results.jsonl. The next execution is started only when spend plus 1.5 times the dearest
 # execution so far (at least 1 USD) stays within the limit. The role, the proxy and the password file stay: the
@@ -37,6 +41,8 @@ export ROUND=${ROUND:-l2}
 MODELS_FIRST=${MODELS_FIRST:-claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5}
 MODELS_LATER=${MODELS_LATER:-claude-haiku-5-5 claude-sonnet-5-5}
 
+# shellcheck source=agent/eval/runlib.sh
+. "$HERE/runlib.sh"
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 [ -n "${ANTHROPIC_API_KEY:-}" ] || { say "ANTHROPIC_API_KEY is not set (run under opwith obenhub-llm)"; exit 1; }
 mkdir -p "$RUNS_DIR" || exit 1
@@ -52,7 +58,8 @@ trap on_term TERM INT
 [ -e "$RESULTS" ] || : >"$RESULTS"
 spent() { jq -s '[.[] | (.cost_usd // 0) + (.judge_cost_usd // 0)] | add // 0' "$RESULTS"; }
 dearest() { jq -s 'group_by(.execution) | map(map((.cost_usd // 0) + (.judge_cost_usd // 0)) | add) | max // 0' "$RESULTS"; }
-done_already() { [ "$(jq -s --arg round "$ROUND" --arg s "$1" --argjson r "$2" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round)] | length' "$RESULTS")" -gt 0 ]; }
+read -r -a WANT <<<"${RUNNERS:-holmes-native}"
+done_already() { [ "$(done_rows "$RESULTS" "$ROUND" "$1" "$2" | jq length)" -gt 0 ]; }
 over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
 
 say "matrix start, pid $$, limit ${SPEND_LIMIT} USD, baseline ${SPEND_BASELINE} USD, results $RESULTS"
@@ -60,6 +67,8 @@ n=0
 for r in "${REPEATS[@]}"; do
   for s in "${SCENARIOS[@]}"; do
     n=$((n + 1))
+    missing=$(missing_runners "$RESULTS" "$ROUND" "$s" "$r" "${WANT[@]}") || { say "FAILED: cannot read $RESULTS"; exit 1; }
+    if [ -n "$missing" ]; then say "FAILED: $s r$r has rows of round $ROUND but none of the runner(s) $missing: set a new ROUND"; exit 1; fi
     if done_already "$s" "$r"; then say "[$n/$TOTAL] $s r$r: already in results.jsonl, skipped"; continue; fi
     if [ -e "$RUNS_DIR/STOP" ]; then say "STOP file found, stopping before $s r$r"; exit 0; fi
     sp=$(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.4f", b + s }')
@@ -69,14 +78,21 @@ for r in "${REPEATS[@]}"; do
     fi
     say "[$n/$TOTAL] $s r$r: start (spent $sp USD, estimate $est USD)"
     if [ "$r" -eq 1 ]; then m=$MODELS_FIRST; else m=$MODELS_LATER; fi
-    MODELS=$m bash "$HERE/run.sh" "$s" "$r" &
+    # an execution that is run again needs a run directory of its own
+    broken=$(broken_executions "$RESULTS" "$ROUND" "$s" "$r") || { say "FAILED: cannot read $RESULTS"; exit 1; }
+    suffix=${RUN_SUFFIX:-}
+    [ "$broken" -eq 0 ] || suffix=${suffix}retry$broken
+    MODELS=$m RUN_SUFFIX=$suffix bash "$HERE/run.sh" "$s" "$r" &
     CHILD=$!
     wait "$CHILD"; rc=$?
     CHILD=""
     say "[$n/$TOTAL] $s r$r: run.sh exit $rc"
     if [ "$rc" -ne 0 ]; then say "FAILED: stopping, the lab was reverted by the scenario itself; see $RUNS_DIR/runs/$s-r$r/"; exit 1; fi
-    bad=$(jq -s --arg round "$ROUND" --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round and (.error != null or .judge_error != null or ((.holmes_exit // 0) != 0)))] | length' "$RESULTS")
-    all=$(jq -s --arg round "$ROUND" --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round)] | length' "$RESULTS")
+    unknown=$(unknown_cost "$RESULTS" "$ROUND" "$s" "$r")
+    if [ "$unknown" -gt 0 ]; then say "FAILED: $unknown runs of $s r$r have an unknown cost: stopping (look it up in the console and add it to SPEND_BASELINE before you go on)"; exit 1; fi
+    rows=$(done_rows "$RESULTS" "$ROUND" "$s" "$r")
+    bad=$(jq '[.[] | select(.error != null or .judge_error != null or .invalid != null or ((.exit // .holmes_exit // 0) != 0))] | length' <<<"$rows")
+    all=$(jq length <<<"$rows")
     if [ "$bad" -ge 3 ] || [ "$bad" -eq "$all" ]; then say "FAILED: $bad of the runs of $s r$r have no usable output or verdict: stopping"; exit 1; fi
     say "[$n/$TOTAL] $s r$r: done, spent $(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.2f", b + s }') USD"
   done

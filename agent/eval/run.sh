@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # One scenario execution of the L2 evaluation (ADR 0012, roadmap L2): run a slice1 fault scenario from the
-# main checkout with a hold, and while the fault is held run six HolmesGPT runs (3 models x 2 arms) one after
-# the other in shuffled order, judge them and append one line each to agent/eval/results.jsonl.
+# main checkout with a hold, and while the fault is held run the agent runs (runners x models x arms; by default six
+# HolmesGPT runs) one after the other in shuffled order, judge them and append one line each to
+# agent/eval/results.jsonl. A runner is a program of agent/eval/runners/ (see runners/common.sh); an invalid run
+# (run.json `invalid`) is written with its reason and never judged.
 #
 # usage: opwith obenhub-llm agent/eval/run.sh SCENARIO REPEAT
 #
@@ -11,14 +13,20 @@
 # prompt is the question alone and the event arm is left out.
 #
 # Needs ANTHROPIC_API_KEY in the environment (the caller's one `opwith`), the slice1 lab up, the read-only role
-# obenhub_agent and its proxy (agent/README.md), and a clean main checkout with no lab run active.
+# obenhub_agent and its proxy (agent/README.md), and a clean main checkout with no lab run active. The runners
+# holmes, claude-code and agy also need the MCP servers (`agent/eval/mcp.sh up`); before each of their runs the role's
+# backends are ended and the PostgreSQL one is restarted, and after each the backends are ended again. No run goes on
+# after the hold: its time limit is HOLMES_TIMEOUT or what is left of the hold, whichever is less (a run cut there is
+# invalid, and its cost may be unknown). Every wanted runner is checked (version, image, agy's login) before the scenario starts.
 # Environment (defaults): HOLD (300 s, the hold of the fault after detection; 720 s outlived the lab's 780 s
 # backup age limit for the backup-pausing scenarios), DB_NAME (app, the database the
 # agent's SQL toolset connects to: the lab's sequence and table scenarios live there, a connection to postgres
 # cannot see them), MAIN (~/work/obenhub, where the
 # scenario runs), RUNS_DIR (~/work/obenhub-runs/l2: raw outputs, scenario rows, DB password file),
-# DB_PASS_FILE (RUNS_DIR/agent-db.pass), AM (Alertmanager, http://127.0.0.1:19093), HOLMES_TIMEOUT (600 s a run),
-# MODELS (space-separated, all three by default), ARMS (space-separated, "tools event" by default),
+# DB_PASS_FILE (RUNS_DIR/agent-db.pass), AM (Alertmanager, http://127.0.0.1:19093), HOLMES_TIMEOUT (600 s a run,
+# every runner), MAX_STEPS (25), RUNNERS (space-separated, holmes-native by default), EFFORT (unset: medium,
+# except holmes-native, which sends none, as the rounds before the runners did), MODELS (space-separated, all
+# three by default), ARMS (space-separated, "tools event" by default),
 # RUN_SUFFIX (appended to the run directory name, for a rerun of an execution that already has one),
 # ROUND (l2, written to every row: the summary prints one table per round, so runs made after the lab's telemetry
 # changed are not averaged with the earlier ones).
@@ -43,6 +51,10 @@ read -r -a MODELS <<<"${MODELS:-claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5
 read -r -a ARMS <<<"${ARMS:-tools event}"
 for a in "${ARMS[@]}"; do case $a in tools | event) ;; *) echo "unknown arm: $a" >&2; exit 1 ;; esac; done
 [ "${#ARMS[@]}" -gt 0 ] || { echo "ARMS is empty" >&2; exit 1; }
+read -r -a RUNNERS <<<"${RUNNERS:-holmes-native}"
+[ "${#RUNNERS[@]}" -gt 0 ] || { echo "RUNNERS is empty" >&2; exit 1; }
+for x in "${RUNNERS[@]}"; do case $x in holmes-native | holmes | claude-code | agy) ;; *) echo "unknown runner: $x" >&2; exit 1 ;; esac; done
+MAX_STEPS=${MAX_STEPS:-25}
 PRIMARY=obenhub-slice1-pg-primary
 KEY=$HERE/answers/$SCENARIO.yaml
 RESULTS=$HERE/results.jsonl
@@ -64,7 +76,15 @@ SCRIPT=$(scenario_script "$MAIN" "$SCENARIO") || die "no scenario script $SCENAR
 [ -z "$(git -C "$MAIN" status --porcelain)" ] || die "$MAIN is not clean"
 [ "$(git -C "$MAIN" rev-parse --abbrev-ref HEAD)" = main ] || die "$MAIN is not on main"
 flock -n "$LOCK" true 2>/dev/null || [ ! -e "$LOCK" ] || die "the lab run lock $LOCK is held"
-[ "$(holmes version 2>/dev/null | tail -1)" = 0.50.0 ] || die "holmes version is not 0.50.0"
+for x in "${RUNNERS[@]}"; do
+  for m in "${MODELS[@]}"; do
+    preflight_runner "$x" "$m" "$(run_effort "$x" "${EFFORT:-}")" || die "runner $x cannot run"
+    [ "$x" = agy ] || break
+  done
+done
+export DB_PASS_FILE
+[ "${RUNNERS[*]}" = holmes-native ] || RUNS_DIR=$RUNS_DIR DB_PASS_FILE=$DB_PASS_FILE bash "$HERE/mcp.sh" check >&2 \
+  || die "the MCP servers are not as expected (agent/eval/mcp.sh up)"
 POSTGRES_URL="postgresql://obenhub_agent:$(cat "$DB_PASS_FILE")@127.0.0.1:15432/$DB_NAME"
 export POSTGRES_URL LITELLM_LOCAL_MODEL_COST_MAP=True
 # the checks below pass the password through PGPASSWORD, never in the argv of psql
@@ -110,14 +130,13 @@ EXEC_ID="l2-$(date -u +%Y%m%dT%H%M%SZ)-$SHA-$SCENARIO-r$REPEAT"
 RD=$RUNS_DIR/runs/$SCENARIO-r$REPEAT${RUN_SUFFIX:+-$RUN_SUFFIX}
 mkdir -p "$RD" || die "cannot create $RD"
 [ -z "$(ls -A "$RD")" ] || die "$RD is not empty"
-HOLMES_VERSION=$(holmes version 2>/dev/null | tail -1)
 say "execution $EXEC_ID, hold ${HOLD}s, expect ${EXPECT[*]:-no alert}"
 
 # --- the scenario, in the background, without the API key in its environment
 SPID=""
 cleanup() { if [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null; then say "stopping the scenario (pid $SPID)"; kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; fi; }
 # cleanup waits for the scenario's own EXIT trap (it reverts the lab); then the main checkout is made clean again
-trap 'cleanup; git -C "$MAIN" checkout -- lab/slice1/results/runs.jsonl; exit 130' INT TERM
+trap 'cleanup; git -C "$MAIN" checkout -- lab/slice1/results/runs.jsonl; exit 130' INT TERM HUP
 (cd "$MAIN" && exec env -u ANTHROPIC_API_KEY HOLD_AFTER_DETECT="$HOLD" "${SCRIPT#"$MAIN"/}") >"$RD/scenario.log" 2>&1 &
 SPID=$!
 
@@ -180,57 +199,80 @@ write_prompts "$RD" "$QUESTION"
 say "events built in ${EVENT_SECONDS}s, ${EVENT_BYTES} bytes"
 
 # --- the runs (six by default), shuffled with a seed derived from the execution (reproducible)
-COMBOS=(); for m in "${MODELS[@]}"; do for a in "${ARMS[@]}"; do COMBOS+=("$m:$a"); done; done
+COMBOS=(); for x in "${RUNNERS[@]}"; do for m in "${MODELS[@]}"; do for a in "${ARMS[@]}"; do COMBOS+=("$x:$m:$a"); done; done; done
 mapfile -t ORDER < <(printf '%s\n' "${COMBOS[@]}" | shuf --random-source=<(openssl enc -aes-256-ctr -pass "pass:$SCENARIO-$REPEAT" -nosalt </dev/zero 2>/dev/null))
 printf '%s\n' "${ORDER[@]}" >"$RD/order.txt"
+# a statement still running for the agent role outlives its server (pgEdge's restart closes the socket, the backend
+# goes on), with whatever it has locked: the role's backends are ended first
+end_backends() {
+  local out
+  out=$(docker exec -i "$PRIMARY" psql -U postgres -X -At -v ON_ERROR_STOP=1 \
+    -c "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = 'obenhub_agent'") || return 1
+  ! grep -qx f <<<"$out"
+}
+fresh_sessions() {
+  end_backends && RUNS_DIR=$RUNS_DIR DB_PASS_FILE=$DB_PASS_FILE bash "$HERE/mcp.sh" restart-postgres
+}
+# the backends are ended after every MCP run too, and on every exit while one may be left
+LEFT=0 SESSIONS_LEFT=0
+trap '[ "$LEFT" = 0 ] || end_backends >&2 || say "WARNING: backends of obenhub_agent may be left"' EXIT
+RESTART_FAILED=0
+# a run that is cut at the end of the hold reports no cost, so none starts with less than this left (seconds)
+MIN_LEFT=120
 idx=0
 for c in "${ORDER[@]}"; do
-  idx=$((idx + 1)); m=${c%%:*}; arm=${c#*:}
-  out=$RD/$idx-$m-$arm
+  idx=$((idx + 1)); IFS=: read -r runner m arm <<<"$c"
+  out=$RD/$idx-$runner-$m-$arm
+  effort=$(run_effort "$runner" "${EFFORT:-}")
+  skip=""
+  # a model can change session settings (statement_timeout, search_path) that the server's pooled connections keep:
+  # every run of an MCP runner gets a freshly started PostgreSQL MCP server; the time is not part of the run
+  if [ "$runner" != holmes-native ] && ! fresh_sessions >>"$out.log" 2>&1; then
+    skip=$RESTART_SKIP
+    RESTART_FAILED=1
+  fi
   start=$(date +%s)
-  if [ $((HOLD_END - start)) -lt 30 ]; then
-    say "run $idx $m $arm skipped: the hold is over"
-    jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" --arg round "$ROUND" \
-      '{round: $round, time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, skipped: "hold over before the run started", fault_held: false}' >>"$RESULTS"
+  [ -n "$skip" ] || [ $((HOLD_END - start)) -ge "$MIN_LEFT" ] || skip="hold over before the run started"
+  if [ -n "$skip" ]; then
+    say "run $idx $runner $m $arm skipped: $skip"
+    jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" --arg round "$ROUND" --arg x "$runner" --arg why "$skip" \
+      '{round: $round, time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, runner: $x, skipped: $why, fault_held: false}' >>"$RESULTS"
     continue
   fi
-  say "run $idx: $m $arm"
-  timeout "$HOLMES_TIMEOUT" holmes ask -n --max-steps 25 --log-costs --refresh-toolsets --config "$HERE/holmes.yaml" \
-    --json-output-file "$out.json" --model "anthropic/$m" -pf "$RD/prompt-$arm.txt" >"$out.log" 2>&1
+  # no runner goes on after the hold: its time limit is what is left of it, at most HOLMES_TIMEOUT
+  limit=$((HOLD_END - start))
+  [ "$limit" -le "$HOLMES_TIMEOUT" ] || limit=$HOLMES_TIMEOUT
+  say "run $idx: $runner $m $arm effort $effort, limit ${limit}s"
+  [ "$runner" = holmes-native ] || LEFT=1
+  "$HERE/runners/$runner" "$m" "$effort" "$RD/prompt-$arm.txt" "$out" "$limit" "$MAX_STEPS" >>"$out.log" 2>&1
   rc=$?
   end=$(date +%s)
-  held=false; [ "$end" -le "$HOLD_END" ] && held=true
-  if [ -s "$out.json" ] && jq -e '.result' "$out.json" >/dev/null 2>&1; then
-    jq -r '.result // ""' "$out.json" >"$out.answer.txt"
-  else
-    : >"$out.answer.txt"
+  if [ "$LEFT" = 1 ]; then
+    if end_backends >>"$out.log" 2>&1; then LEFT=0; else SESSIONS_LEFT=1; fi
   fi
+  held=false; [ "$end" -le "$HOLD_END" ] && held=true
+  [ -f "$out.answer.txt" ] || : >"$out.answer.txt"
   ANS_SHA=$(sha256sum "$out.answer.txt" | cut -d' ' -f1)
-  jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" \
-    --arg hv "$HOLMES_VERSION" --argjson rc "$rc" --argjson wall $((end - start)) --argjson held "$held" --arg sha "$ANS_SHA" \
-    --argjson evb "$([ "$arm" = event ] && echo "$EVENT_BYTES" || echo 0)" --argjson hold "$HOLD" --argjson leak "$([ "$arm" = event ] && echo "$LEAK" || echo false)" \
-    --slurpfile j "$out.json" '
-    ($j[0] // {}) as $d
-    | {time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, holmes_version: $hv,
-       holmes_exit: $rc, steps: ($d.num_llm_calls // null), tool_calls: [($d.tool_calls // [])[].tool_name],
-       tokens_in: ($d.prompt_tokens // null), tokens_out: ($d.completion_tokens // null),
-       tokens_cached: ($d.cached_tokens // null), cost_usd: ($d.total_cost // null), wall_s: $wall,
-       event_bytes: $evb, event_leak: $leak, hold_s: $hold, fault_held: $held, answer_sha256: $sha}' >"$out.row.json" 2>>"$out.log" \
-    || jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" \
-      --arg hv "$HOLMES_VERSION" --argjson rc "$rc" --argjson wall $((end - start)) --argjson held "$held" --arg sha "$ANS_SHA" --argjson hold "$HOLD" \
-      --argjson leak "$([ "$arm" = event ] && echo "$LEAK" || echo false)" \
-      '{time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, holmes_version: $hv, holmes_exit: $rc,
-        wall_s: $wall, event_leak: $leak, hold_s: $hold, fault_held: $held, answer_sha256: $sha, error: "no holmes output"}' >"$out.row.json"
-  say "run $idx done: rc=$rc wall=$((end - start))s cost=$(jq -r '.cost_usd' "$out.row.json") held=$held"
+  result_row "$out.run.json" \
+    --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" \
+    --arg x "$runner" --argjson rc "$rc" --argjson wall $((end - start)) --argjson held "$held" --arg sha "$ANS_SHA" \
+    --argjson evb "$([ "$arm" = event ] && echo "$EVENT_BYTES" || echo 0)" --argjson hold "$HOLD" \
+    --argjson leak "$([ "$arm" = event ] && echo "$LEAK" || echo false)" >"$out.row.json" 2>>"$out.log" \
+    || die "cannot write the row of run $idx (see $out.log)"
+  say "run $idx done: rc=$rc wall=$((end - start))s cost=$(jq -r '.cost_usd' "$out.row.json") invalid=$(jq -r '.invalid // "no"' "$out.row.json") held=$held"
 done
 
 # --- judge (after the runs, so the hold is not spent on it)
 idx=0
 for c in "${ORDER[@]}"; do
-  idx=$((idx + 1)); m=${c%%:*}; arm=${c#*:}
-  out=$RD/$idx-$m-$arm
+  idx=$((idx + 1)); IFS=: read -r runner m arm <<<"$c"
+  out=$RD/$idx-$runner-$m-$arm
   [ -f "$out.row.json" ] || continue   # skipped run: its line is already written
-  if [ -s "$out.answer.txt" ]; then
+  if [ "$(jq -r '.invalid // ""' "$out.row.json")" != "" ]; then
+    jq -c --arg round "$ROUND" '{round: $round} + . + {score: null, root_cause_correct: null}' "$out.row.json" >>"$RESULTS"
+    continue
+  fi
+  if [ -s "$out.answer.txt" ] && grep -q . "$out.answer.txt"; then
     python3 -I "$HERE/judge.py" "$KEY" "$out.answer.txt" >"$out.judge.json" 2>>"$out.log" || : >"$out.judge.json"
   else
     : >"$out.judge.json"
@@ -248,6 +290,8 @@ say "$(jq -s --arg id "$EXEC_ID" '[.[] | select(.execution == $id)] | length' "$
 finish_scenario
 # a non-zero exit stops the matrix driver: the scenario failed, or the main checkout is not clean
 RC=0
+[ "$RESTART_FAILED" = 0 ] || { say "WARNING: the PostgreSQL MCP server did not restart for a run"; RC=1; }
+[ "$SESSIONS_LEFT" = 0 ] || { say "WARNING: backends of obenhub_agent were not ended after a run"; RC=1; }
 [ "$SPASS" = true ] || { say "WARNING: the scenario row says pass=$SPASS (see $RUNS_DIR/scenario-rows.jsonl)"; RC=1; }
 [ -z "$(git -C "$MAIN" status --porcelain)" ] || { say "WARNING: $MAIN is not clean"; RC=1; }
 exit "$RC"

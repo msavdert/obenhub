@@ -50,7 +50,7 @@ What was read before this decision (2026-12-20; secondary sources marked):
    - obenhub works without an agent and calls no model. It owns the
      telemetry, the labs and scenarios with their answer keys, and the
      diagnosis event (decision 4), which is deterministic code.
-   - A public agent repository (Apache-2.0) owns everything that calls a
+   - A public agent repository, `obenhub-sre` (Apache-2.0), owns everything that calls a
      model: the runners, prompts, generic skills, the judge and the
      evaluation results. It opens when phase 0 of the roadmap ends; until
      then that code stays in `agent/eval/`.

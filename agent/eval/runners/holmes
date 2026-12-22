@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Runner `holmes`: HolmesGPT 0.50.0 with the three MCP servers of mcp.sh and every built-in toolset off
+# (holmes-mcp.yaml). HOME is an empty directory, so that nothing of ~/.holmes (configuration, skills, cached
+# toolset state) is read. Needs ANTHROPIC_API_KEY. Usage: see common.sh.
+set -uo pipefail
+# shellcheck source=agent/eval/runners/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+runner_args "$@"
+unset POSTGRES_URL
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+HOLMES=$(command -v holmes) || { echo "runner: holmes not found" >&2; exit 69; }
+VERSION=$("$HOLMES" version 2>/dev/null | tail -1)
+WORK=$(mktemp -d) || exit 70
+trap 'rm -rf -- "${WORK:?}"' EXIT
+mkdir "$WORK/home" "$WORK/cwd" || exit 70
+holmes_effort "$WORK" || exit 70
+rm -f "${PREFIX:?}.json"
+(cd "$WORK/cwd" && HOME=$WORK/home timeout -k 10 "$TIMEOUT" "$HOLMES" ask -n --max-steps "$MAX_STEPS" --log-costs \
+  --refresh-toolsets --config "$EVAL/holmes-mcp.yaml" --json-output-file "$PREFIX.json" --model "anthropic/$MODEL" \
+  -pf "$PROMPT_FILE") >"$PREFIX.log" 2>&1
+finish holmes "$VERSION" $? "$PREFIX.json"

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Runner `holmes-native`, the default: HolmesGPT 0.50.0 with its own toolsets (holmes.yaml), as the earlier rounds
+# ran it. Needs ANTHROPIC_API_KEY and POSTGRES_URL. Usage: see common.sh.
+set -uo pipefail
+# shellcheck source=agent/eval/runners/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+runner_args "$@"
+WORK=$(mktemp -d) || exit 70
+trap 'rm -rf -- "${WORK:?}"' EXIT
+holmes_effort "$WORK" || exit 70
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+VERSION=$(holmes version 2>/dev/null | tail -1)
+rm -f "${PREFIX:?}.json"
+timeout "$TIMEOUT" holmes ask -n --max-steps "$MAX_STEPS" --log-costs --refresh-toolsets --config "$EVAL/holmes.yaml" \
+  --json-output-file "$PREFIX.json" --model "anthropic/$MODEL" -pf "$PROMPT_FILE" >"$PREFIX.log" 2>&1
+finish holmes-native "$VERSION" $? "$PREFIX.json"

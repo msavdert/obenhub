@@ -117,6 +117,8 @@ removed after the evaluation.
 
 ```sh
 docker exec -i obenhub-slice1-pg-primary psql -U postgres -X <<SQL
+-- keeps the password out of pg_stat_statements; accepted without the extension too
+SET pg_stat_statements.track_utility = off;
 CREATE ROLE obenhub_agent LOGIN PASSWORD '<random>' CONNECTION LIMIT 3;
 GRANT pg_monitor TO obenhub_agent;
 ALTER ROLE obenhub_agent SET default_transaction_read_only = on;
@@ -253,6 +255,68 @@ and the maintenance window (`planned-import`) need SQL.
 "Found" means the value is visible, not that every word of the fact is: that a setting was made with `ALTER SYSTEM`, or
 that a load has four clients, is not checked. A repeat started within ten minutes of the previous one can report
 `always`, because the logs of the previous fault are still in the window before it (seen in repeat 3 of the round above).
+
+## Runners
+
+`eval/runners/` runs one prompt through one harness (ADR 0012, decision 6). Every runner takes
+`MODEL EFFORT PROMPT_FILE OUTPUT_PREFIX TIMEOUT MAX_STEPS` and writes `<prefix>.answer.txt`, the raw event log and
+`<prefix>.run.json` (tool calls, denied calls, tokens, cost and its source, `invalid`).
+
+| runner          | what runs                                                                      | tools                                     |
+|-----------------|--------------------------------------------------------------------------------|-------------------------------------------|
+| `holmes-native` | HolmesGPT 0.50.0 with `eval/holmes.yaml`, as in the rounds above (the default) | its Prometheus, VictoriaLogs, SQL toolsets |
+| `holmes`        | the same binary with `eval/holmes-mcp.yaml`, every built-in toolset off        | the three MCP servers                     |
+| `claude-code`   | Claude Code 2.1.356 in a container (`eval/claude-code/Dockerfile`), API key    | the three MCP servers                     |
+| `agy`           | Antigravity CLI on the host with the person's own login (optional)             | the three MCP servers                     |
+
+`eval/mcp.sh up` starts the servers (mcp-victoriametrics 1.23.0, mcp-victorialogs 1.12.0, pgedge-postgres-mcp 1.2.0, by
+image digest), one of each on 127.0.0.1, after the role below exists; `check` and `down` follow it. The tools they
+offer are those of `eval/mcp/allowlist.json`, each with its reason; all read. `check` fails when a server lists another
+set. A run is `invalid`, written to `results.jsonl` but never judged or counted, when a call outside the allowlist was
+executed, the harness failed or reported an error instead of an answer, or its event log cannot be parsed completely
+(an event, step or block type that was not in the recorded logs counts as that); a denied attempt is only recorded.
+Before every run that uses the servers, `run.sh` ends the role's database backends and restarts the PostgreSQL MCP
+server; after it, it ends the backends again. A run's time limit is what is left of the
+hold of the fault, and none starts with less than 120 s left. A run cut there has no known cost: the matrix stops, and
+its spend has to be added to `SPEND_BASELINE` by hand. `run.sh` checks before the
+scenario starts that each wanted runner can run.
+
+```sh
+docker build -t obenhub-eval-claude:2.1.356 agent/eval/claude-code
+RUNS_DIR=~/work/obenhub-runs/l2 agent/eval/mcp.sh up
+RUNNERS="holmes claude-code agy" MODELS=claude-sonnet-5-5 opwith obenhub-llm agent/eval/run.sh SCENARIO 1
+```
+
+`EFFORT` is sent explicitly to every runner and defaults to `medium` (the runners were decided on `claude-sonnet-5-5`
+at `medium`; agy's model is then `claude-sonnet-5-5-medium`). `holmes-native` sends none by default and its rows record
+a null effort: that is the API default, `high` for `claude-sonnet-5-5`
+([effort](https://platform.claude.com/docs/en/build-with-claude/effort), read 2026-12-22), and it is how the rounds above
+ran. Their rows are therefore not directly comparable with `medium` rows.
+
+The prompt file is the same for all runners. Each harness adds its own text around it: HolmesGPT its system prompt and
+a preamble to the question; Claude Code and agy get one system line and add the environment notes of their harness.
+agy without its default components tells the model nothing about MCP tools, so its runner puts the servers' tool
+descriptions and schemas into the agent file. The MCP servers' own instructions (replaced by one line in `mcp.sh` for metrics and logs) reach a
+model only where the harness forwards them. Scores compare harnesses with
+these additions, not models alone.
+
+What is not contained:
+
+- The MCP servers have no authentication: any process of this machine can use them while they run, with the rights of
+  `obenhub_agent`. Their containers have network access like any other container.
+- Within one run, the role's session settings are no limit: through `query_database` a model can set
+  `statement_timeout = 0` or change `search_path`, and the pooled session keeps it (lab run, pgEdge 1.2.0 against
+  PostgreSQL 19, 2026-12-22; the next run does not). A read-only transaction also still allows advisory locks,
+  `pg_notify` and `pg_logical_emit_message`, which writes WAL. The limit is what `obenhub_agent` is granted.
+- `claude-code`: the container reaches the MCP servers and, through docker's NAT, the internet and services of the host
+  that listen on all addresses; only its built-in tools being off keeps the model from them. The API key is in the
+  container's environment while it runs.
+- `holmes`, `holmes-native`: processes of the user on the host; only the toolset configuration limits the model.
+- `agy`: a process of the user on the host, with the person's global agy configuration; files, commands and URLs are
+  denied by its permission rules and by a hook that allows only the allowlisted MCP tools. The deny rules for URLs
+  and for writing files were not exercised by any run: no call reached them. It keeps the conversation,
+  lab data included, under `~/.gemini`. It reports no cost (a subscription), and `MAX_STEPS` limits its tool calls
+  through the hook.
 
 ## Not in v1
 
