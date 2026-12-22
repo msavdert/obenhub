@@ -184,5 +184,5 @@ run directories, which stay outside the repository.
 ## Not in v1
 
 Deploy, version and DDL changes (only configuration-change log lines are in `recent_changes`) and the live
-webhook mode: the event is built on demand, not when Alertmanager notifies. L4 in
-[the roadmap](../docs/roadmap.md) (shadow mode on the homelab) will need it; it has no item of its own there.
+webhook mode: the event is built on demand, not when Alertmanager notifies. Phase 1 in
+[the roadmap](../docs/roadmap.md) (shadow mode) will need it; it has no item of its own there.
