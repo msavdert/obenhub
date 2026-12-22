@@ -6,8 +6,8 @@ set -uo pipefail
 
 EXPECT=("PostgresSeriesVanished:pg-primary" "PostgresSeriesVanished:pg-standby")
 BROKEN_METRICS='["postgresql.recovery.active","postgresql.replay.backlog","postgresql.replay.paused","postgresql.wal_receiver.streaming"]'
-# The slot query also calls pg_last_wal_receive_lsn (in its CASE; the privilege check does not depend on the branch), so on the primary, the only node with slots, its six metrics vanish too. The standby has no slot series, so nothing of them vanishes there.
-BROKEN_PRIMARY=$(jq -c '. + ["postgresql.replication_slot.active","postgresql.replication_slot.inactive_age","postgresql.replication_slot.invalidated","postgresql.replication_slot.retained_wal","postgresql.replication_slot.unconfirmed_wal","postgresql.replication_slot.wal_status"] | sort' <<<"$BROKEN_METRICS")
+# The slot query also calls pg_last_wal_receive_lsn (in its CASE; the privilege check does not depend on the branch), so on the primary, the only node with slots, the four metrics of that query vanish too (inactive_age and invalidated have a query of their own). The standby has no slot series, so nothing of them vanishes there.
+BROKEN_PRIMARY=$(jq -c '. + ["postgresql.replication_slot.active","postgresql.replication_slot.retained_wal","postgresql.replication_slot.unconfirmed_wal","postgresql.replication_slot.wal_status"] | sort' <<<"$BROKEN_METRICS")
 BROKEN_METRICS=$(jq -c 'sort' <<<"$BROKEN_METRICS")
 inject() { psql_p -c "REVOKE EXECUTE ON FUNCTION pg_last_wal_receive_lsn() FROM PUBLIC" >/dev/null; }
 revert() { psql_p -c "GRANT EXECUTE ON FUNCTION pg_last_wal_receive_lsn() TO PUBLIC" >/dev/null; }

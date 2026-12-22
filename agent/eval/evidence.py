@@ -3,14 +3,15 @@
 """Is the evidence for each fact of an answer key in the backend? No model is called.
 
 evidence.json holds, per scenario and fact id of answers/<scenario>.yaml, one query that returns something only when
-the fact can be read from VictoriaMetrics (`metrics`, MetricsQL) or VictoriaLogs (`logs`, LogsQL), or a `gap`: what the
-lab does not collect. For the newest row of each scenario in --runs, a query must return something while the fault was
-held and nothing before it was injected (a query that is always true proves nothing).
+the fact can be read from VictoriaMetrics (`metrics`, MetricsQL) or VictoriaLogs (`logs`, LogsQL), a `gap`: what the
+lab does not collect, or `advice`: the fact is about what to do, so no telemetry can show it (not a collection gap). For
+the newest row of each scenario in --runs, a query must return something while the fault was held and nothing before it
+was injected (a query that is always true proves nothing).
 
 usage: evidence.py --runs FILE [--scenario NAME] [--metrics URL] [--logs URL]
 FILE has rows of lab/slice1/results/runs.jsonl; a row older than the backends' retention is reported as expired.
-Exit 0: every fact is found or a recorded gap; 1: evidence is missing or not specific; 2: usage, no row, no backend,
-or only expired rows stand in the way.
+Exit 0: every fact is found, a recorded gap or advice; 1: evidence is missing or not specific; 2: usage, no backend, or
+only expired rows and scenarios without a run stand in the way.
 """
 
 import argparse
@@ -24,7 +25,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KINDS = ("metrics", "logs", "gap")
+KINDS = ("metrics", "logs", "gap", "advice")
+NOT_QUERIED = ("gap", "advice")
 RETENTION = timedelta(days=7)  # VictoriaMetrics: set in the lab; VictoriaLogs: its default
 
 
@@ -93,11 +95,13 @@ def found(kind, query, urls, begin, end):
 
 
 def check(spec, row, urls, now):
-    """'found', 'gap', 'missing' (not there while held), 'always' (there before the fault too) or 'expired' (the
-    row is older than the retention, so an empty answer would prove nothing)."""
+    """'found', 'gap', 'advice', 'missing' (not there while held), 'always' (there before the fault too), 'expired'
+    (the row is older than the retention, so an empty answer would prove nothing) or 'no run' (row is None)."""
     kind, query = next(iter(spec.items()))
-    if kind == "gap":
-        return "gap"
+    if kind in NOT_QUERIED:
+        return kind
+    if row is None:
+        return "no run"
     before, start, held = moments(row)
     lookback = before - timedelta(minutes=9)
     if lookback < now - RETENTION:
@@ -121,21 +125,21 @@ def main(argv=None):
         if a.scenario:
             data = {a.scenario: data[a.scenario]}
         rows = newest_rows(Path(a.runs).read_text(encoding="utf-8").splitlines(), data)
-        if set(data) - set(rows):
-            raise ValueError(f"no detected row for {sorted(set(data) - set(rows))}")
         jobs = [(s, f, spec) for s, facts in sorted(data.items()) for f, spec in facts.items()]
         with ThreadPoolExecutor(4) as pool:
-            results = list(pool.map(lambda j: check(j[2], rows[j[0]], urls, now), jobs))
+            results = list(pool.map(lambda j: check(j[2], rows.get(j[0]), urls, now), jobs))
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as e:
         print(f"evidence.py: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     for (s, f, spec), result in zip(jobs, results, strict=True):
         note = f"  ({spec['gap']})" if result == "gap" else ""
-        print(f"{result:8} {s}/{f}  [{rows[s]['start']}]{note}")
-    print(", ".join(f"{results.count(k)} {k}" for k in ("found", "gap", "missing", "always", "expired")))
+        start = rows[s]["start"] if s in rows else "-"
+        print(f"{result:8} {s}/{f}  [{start}]{note}")
+    kinds = ("found", "gap", "advice", "missing", "always", "expired", "no run")
+    print(", ".join(f"{results.count(k)} {k}" for k in kinds))
     if {"missing", "always"} & set(results):
         return 1
-    return 2 if "expired" in results else 0
+    return 2 if {"expired", "no run"} & set(results) else 0
 
 
 if __name__ == "__main__":

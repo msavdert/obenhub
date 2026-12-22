@@ -201,7 +201,11 @@ def scenario_alerts():
     scenario waits for counts as fired by it.
     """
     fired = {}
-    scripts = [s for s in sorted((ROOT / "lab").glob("**/scenarios/**/*.sh")) if not s.name.startswith("test-")]
+    scripts = [
+        s
+        for s in sorted((ROOT / "lab").glob("**/scenarios/**/*.sh"))
+        if not s.name.startswith("test-") and s.parent.name != "hard"
+    ]
     for path in dict.fromkeys(scripts):
         text = path.read_text(encoding="utf-8")
         for block in EXPECT.findall(text):

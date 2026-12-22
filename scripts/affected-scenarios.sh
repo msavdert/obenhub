@@ -341,6 +341,7 @@ for f in "${changed[@]}"; do
       while IFS= read -r s; do [ -z "$s" ] || names[$s]=1; done <<<"$new"
       if [ -n "$new" ]; then out "$f" "new in suite.txt: ${new//$'\n'/ }"; else out "$f" "nothing (no names added to suite.txt)"; fi
       ;;
+    "lab/$lab/scenarios/hard/"*) out "$f" "nothing (agent evaluation scenario, not in the suite)" ;;
     "lab/$lab/scenarios/"*.sh)
       s=${f##*/}
       s=${s%.sh}

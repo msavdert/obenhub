@@ -5,6 +5,11 @@
 #
 # usage: opwith obenhub-llm agent/eval/run.sh SCENARIO REPEAT
 #
+# SCENARIO is a script of lab/slice1/scenarios/ or scenarios/hard/. Its answer key may set `page:` (the expected
+# alerts shown to the agent, comma separated; default all) and `question:` (instead of the prompt below; {since} is
+# the time of the scenario's "symptom since HH:MM" line). A scenario with an empty EXPECT shows no alert, so the
+# prompt is the question alone and the event arm is left out.
+#
 # Needs ANTHROPIC_API_KEY in the environment (the caller's one `opwith`), the slice1 lab up, the read-only role
 # obenhub_agent and its proxy (agent/README.md), and a clean main checkout with no lab run active.
 # Environment (defaults): HOLD (300 s, the hold of the fault after detection; 720 s outlived the lab's 780 s
@@ -23,6 +28,8 @@ SCENARIO=${1:?usage: run.sh SCENARIO REPEAT}
 REPEAT=${2:?usage: run.sh SCENARIO REPEAT}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WT=$(cd "$HERE/../.." && pwd)
+# shellcheck source=agent/eval/runlib.sh
+. "$HERE/runlib.sh"
 HOLD=${HOLD:-300}
 MAIN=${MAIN:-$HOME/work/obenhub}
 RUNS_DIR=${RUNS_DIR:-$HOME/work/obenhub-runs/l2}
@@ -37,7 +44,6 @@ read -r -a ARMS <<<"${ARMS:-tools event}"
 for a in "${ARMS[@]}"; do case $a in tools | event) ;; *) echo "unknown arm: $a" >&2; exit 1 ;; esac; done
 [ "${#ARMS[@]}" -gt 0 ] || { echo "ARMS is empty" >&2; exit 1; }
 PRIMARY=obenhub-slice1-pg-primary
-SCRIPT=$MAIN/lab/slice1/scenarios/$SCENARIO.sh
 KEY=$HERE/answers/$SCENARIO.yaml
 RESULTS=$HERE/results.jsonl
 LOCK=/run/user/$(id -u)/obenhub-lab-suite.lock
@@ -47,7 +53,7 @@ die() { echo "run.sh: $*" >&2; exit 1; }
 say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
 [ -n "${ANTHROPIC_API_KEY:-}" ] || die "ANTHROPIC_API_KEY is not set (run under: opwith obenhub-llm $0 ...)"
-[ -f "$SCRIPT" ] || die "no scenario script $SCRIPT"
+SCRIPT=$(scenario_script "$MAIN" "$SCENARIO") || die "no scenario script $SCENARIO.sh in $MAIN/lab/slice1/scenarios or scenarios/hard"
 [ -f "$KEY" ] || die "no answer key $KEY"
 [ -f "$DB_PASS_FILE" ] || die "no $DB_PASS_FILE (create the read-only role first)"
 [[ "$REPEAT" =~ ^[1-9][0-9]*$ ]] || die "REPEAT is a positive number without leading zeros"
@@ -84,8 +90,19 @@ command -v mise >/dev/null || die "mise not found"
 
 # EXPECT=("A:pg-primary" ...) of the scenario script
 EXPECT=()
+grep -q '^EXPECT=' "$SCRIPT" || die "no EXPECT in $SCRIPT"
 eval "$(grep -m1 '^EXPECT=' "$SCRIPT")"
-[ "${#EXPECT[@]}" -gt 0 ] || die "no EXPECT in $SCRIPT"
+SHOWN_LIST=$(shown_entries "$(key_scalar "$KEY" page)" ${EXPECT[@]+"${EXPECT[@]}"}) || die "page of $KEY does not match EXPECT of $SCRIPT"
+SHOWN=()
+[ -z "$SHOWN_LIST" ] || mapfile -t SHOWN <<<"$SHOWN_LIST"
+QUESTION=$(key_scalar "$KEY" question)
+[ -n "$QUESTION" ] || QUESTION=$PROMPT
+# without an alert there is no alert JSON and no diagnosis event
+if [ "${#SHOWN[@]}" -eq 0 ]; then
+  say "no alert in this scenario: the event arm is left out"
+  [[ " ${ARMS[*]} " == *" tools "* ]] || die "ARMS has no tools arm and the event arm needs an alert"
+  ARMS=(tools)
+fi
 
 SHA=$(git -C "$WT" rev-parse --short HEAD)
 EXEC_ID="l2-$(date -u +%Y%m%dT%H%M%SZ)-$SHA-$SCENARIO-r$REPEAT"
@@ -94,14 +111,14 @@ RD=$RUNS_DIR/runs/$SCENARIO-r$REPEAT${RUN_SUFFIX:+-$RUN_SUFFIX}
 mkdir -p "$RD" || die "cannot create $RD"
 [ -z "$(ls -A "$RD")" ] || die "$RD is not empty"
 HOLMES_VERSION=$(holmes version 2>/dev/null | tail -1)
-say "execution $EXEC_ID, hold ${HOLD}s, expect ${EXPECT[*]}"
+say "execution $EXEC_ID, hold ${HOLD}s, expect ${EXPECT[*]:-no alert}"
 
 # --- the scenario, in the background, without the API key in its environment
 SPID=""
 cleanup() { if [ -n "$SPID" ] && kill -0 "$SPID" 2>/dev/null; then say "stopping the scenario (pid $SPID)"; kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; fi; }
 # cleanup waits for the scenario's own EXIT trap (it reverts the lab); then the main checkout is made clean again
 trap 'cleanup; git -C "$MAIN" checkout -- lab/slice1/results/runs.jsonl; exit 130' INT TERM
-(cd "$MAIN" && exec env -u ANTHROPIC_API_KEY HOLD_AFTER_DETECT="$HOLD" "lab/slice1/scenarios/$SCENARIO.sh") >"$RD/scenario.log" 2>&1 &
+(cd "$MAIN" && exec env -u ANTHROPIC_API_KEY HOLD_AFTER_DETECT="$HOLD" "${SCRIPT#"$MAIN"/}") >"$RD/scenario.log" 2>&1 &
 SPID=$!
 
 finish_scenario() {
@@ -131,20 +148,22 @@ HOLD_END=$((HOLD_START + HOLD))
 say "fault held from $HLINE until $(date -u -d "@$HOLD_END" +%H:%M:%S)"
 
 # --- the same inputs for all runs
-NAMES=$(printf '%s\n' "${EXPECT[@]}" | cut -d: -f1 | jq -R . | jq -s -c .)
-curl -fsS "$AM/api/v2/alerts?active=true&silenced=false&inhibited=false" | jq -c --argjson n "$NAMES" '[.[] | select(.labels.alertname as $a | $n | index($a))]' >"$RD/alerts.json"
-[ "$(jq 'length' "$RD/alerts.json")" -ge 1 ] || { cleanup; finish_scenario; die "none of the expected alerts is active in Alertmanager"; }
+QUESTION=$(fill_question "$QUESTION" "$(symptom_since "$RD/scenario.log")") || { cleanup; finish_scenario; die "no 'symptom since' line in $RD/scenario.log"; }
+if [ "${#SHOWN[@]}" -gt 0 ]; then
+  NAMES=$(printf '%s\n' "${SHOWN[@]}" | cut -d: -f1 | jq -R . | jq -s -c .)
+  curl -fsS "$AM/api/v2/alerts?active=true&silenced=false&inhibited=false" | jq -c --argjson n "$NAMES" '[.[] | select(.labels.alertname as $a | $n | index($a))]' >"$RD/alerts.json"
+  [ "$(jq 'length' "$RD/alerts.json")" -ge 1 ] || { cleanup; finish_scenario; die "none of the expected alerts is active in Alertmanager"; }
+fi
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EV_START=$(date +%s)
 : >"$RD/events.json"; : >"$RD/events.raw.json"
-for e in "${EXPECT[@]}"; do
+for e in ${SHOWN[@]+"${SHOWN[@]}"}; do
   a=${e%%:*}; i=${e#*:}
   (cd "$WT" && mise run agent:event -- --lab slice1 --alertname "$a" --instance "$i" --at "$NOW" --out "$RD/event-$a.json") >>"$RD/event-build.log" 2>&1 \
     || { cleanup; finish_scenario; die "event build failed for $e (see $RD/event-build.log)"; }
   # the runbook text ends with "Seen in the lab: ..." and names scenario scripts (lab/<lab>/scenarios/<file>): neither is
   # sent (raw event kept next to it); every string of the event loses its scenario script paths
-  jq '.runbook.section |= (if type == "string" then sub("\n*Seen in the lab:\n(\n|- [^\n]*\n?)*"; "\n") else . end)
-      | walk(if type == "string" then gsub("lab/[A-Za-z0-9_./-]*/scenarios/[A-Za-z0-9_.-]+"; "[lab script]") else . end)' "$RD/event-$a.json" >"$RD/event-$a.sent.json" \
+  strip_event "$RD/event-$a.json" >"$RD/event-$a.sent.json" \
     || { cleanup; finish_scenario; die "cannot strip the runbook of event $a"; }
   cat "$RD/event-$a.json" >>"$RD/events.raw.json"; echo >>"$RD/events.raw.json"
   cat "$RD/event-$a.sent.json" >>"$RD/events.json"; echo >>"$RD/events.json"
@@ -157,8 +176,7 @@ if grep -qF 'scenarios/' "$RD/events.json"; then LEAK=true; say "a scenarios/ pa
 [ "$LEAK" = false ] || { cleanup; finish_scenario; die "the event text sent would leak the scenario (see $RD/events.json); no agent was run"; }
 EVENT_SECONDS=$(($(date +%s) - EV_START))
 EVENT_BYTES=$(wc -c <"$RD/events.json")
-{ echo "$PROMPT"; cat "$RD/alerts.json"; } >"$RD/prompt-tools.txt"
-{ echo "$PROMPT"; cat "$RD/alerts.json"; echo "A diagnosis event collected for these alerts follows."; cat "$RD/events.json"; } >"$RD/prompt-event.txt"
+write_prompts "$RD" "$QUESTION"
 say "events built in ${EVENT_SECONDS}s, ${EVENT_BYTES} bytes"
 
 # --- the runs (six by default), shuffled with a seed derived from the execution (reproducible)

@@ -1,0 +1,14 @@
+# Answer key of lab/slice1/scenarios/permission-revoked.sh. Single-line scalars only.
+scenario: permission-revoked
+root_cause: "EXECUTE on pg_last_wal_receive_lsn was revoked from PUBLIC, so the monitoring role can no longer run the queries that call it and their series vanish; the servers and replication work."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: privilege
+    text: "The series are missing because the monitoring role (otel_monitor) may not execute pg_last_wal_receive_lsn (permission denied for function), so the Collector queries that call it fail."
+    source: "line 12"
+  - id: healthy
+    text: "The database and replication themselves work; only the monitoring is affected."
+    source: "line 12 (only a privilege is revoked)"
+  - id: fix
+    text: "The fix is to grant EXECUTE on pg_last_wal_receive_lsn again (to PUBLIC or to the monitoring role)."
+    source: "line 13"
