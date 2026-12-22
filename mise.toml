@@ -299,6 +299,10 @@ run = "python3 -I scripts/check-oracle-user-sql.py"
 description = "fail when a page under docs/ is missing from the nav in zensical.toml, or the nav names a missing page"
 run = "python3 scripts/check-docs-nav.py"
 
+[tasks."packs:dashboards-check"]
+description = "static check of the pack dashboards: value mappings of state-timeline panels are drawn (no Grafana needed)"
+run = "scripts/check-dashboards.sh"
+
 [tasks."packs:sql-test"]
 description = "run every packs/postgresql/queries.yaml and queries-slow.yaml query on a throwaway container of each supported major and compare with its '# pg-min' comment; needs docker (pulls one image per major on first use)"
 run = "python3 scripts/test-pack-sql.py"
@@ -353,6 +357,7 @@ depends = [
   "lint:lab-parameters",
   "docs:reference-check",
   "docs:nav-check",
+  "packs:dashboards-check",
   "lab:pack:rules-test",
   "lab:collector:rules-test",
   "lab:host:rules-test",
