@@ -328,11 +328,10 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionsaturation
 
       # Wraparound: age as a fraction of 2^31 (2147483648), the point where
-      # PostgreSQL stops accepting commands. 50 % and 75 % are pgMonitor's
-      # "percent towards wraparound" thresholds as recorded in the private
-      # dbsight survey (pgMonitor at 862ff68, crunchy-alert-rules-pg.yml.example
-      # L320-L359); that file was not re-read here, so the numbers are an
-      # unconfirmed assumption. `kind` tells transaction ids from multixact ids;
+      # PostgreSQL stops accepting commands. 50 % and 75 % are the thresholds of
+      # pgMonitor's PGXIDWraparound (Apache-2.0; at 862ff68,
+      # prometheus/common/alert-rules.d/crunchy-alert-rules-pg.yml.example,
+      # read 2026-12-22). `kind` tells transaction ids from multixact ids;
       # postgresql.database.name comes from the pack. Primary only: a physical standby repeats the
       # primary's datfrozenxid, so it would alert twice. Not reachable in a lab
       # run (it takes about a billion transactions): unit tests only, the metric
@@ -385,9 +384,9 @@ groups:
       # Idle in a transaction is a session that stopped talking, not a long
       # statement: postgresql.transaction.idle_age counts from the moment it
       # went idle. PostgresSnapshotHeldTooLong is the other half (the xmin horizon,
-      # held by a running query as well). Defaults: 300 s warning (pgMonitor's, same
-      # survey, L199-L216, unconfirmed here) and 1800 s critical (the owner's
-      # production value); the labs scale them down to 60 s and 180 s. Tiers as
+      # held by a running query as well). Defaults: 300 s warning (pgMonitor's
+      # PGIdleTxn, same file; its critical is 900 s) and 1800 s critical (the
+      # owner's production value); the labs scale them down to 60 s and 180 s. Tiers as
       # described above, old for 30s, W' = 45s (3 points): critical above the
       # critical limit, warning above the warning limit up to and including it.
       - alert: PostgresIdleInTransaction

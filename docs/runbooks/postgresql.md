@@ -151,10 +151,13 @@ SELECT state, count(*) FROM pg_stat_activity
 WHERE backend_type = 'client backend' GROUP BY state ORDER BY count(*) DESC;
 SELECT current_setting('max_connections')::int
      - current_setting('superuser_reserved_connections')::int
-     - current_setting('reserved_connections')::int AS client_connection_limit;
+     - coalesce(current_setting('reserved_connections', true), '0')::int AS client_connection_limit;
+SELECT usename, application_name, client_addr, state, count(*)
+FROM pg_stat_activity WHERE backend_type = 'client backend'
+GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
 ```
 
-The count and the limit of the third query of `packs/postgresql/queries.yaml`; `state` is grouped here to see who holds the connections.
+The count and the limit of the third query of `packs/postgresql/queries.yaml`; the last statement shows who holds the connections.
 
 Seen in the lab:
 
@@ -194,9 +197,18 @@ SELECT pid, locktype, mode, clock_timestamp() - waitstart AS waiting
 FROM pg_locks WHERE NOT granted ORDER BY waitstart;
 SELECT pid, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
 WHERE cardinality(pg_blocking_pids(pid)) > 0;
+-- the sessions at the head of the queue: they block others and wait for nobody
+WITH w AS MATERIALIZED (
+  SELECT pid, unnest(pg_blocking_pids(pid)) AS blocker
+  FROM pg_stat_activity WHERE wait_event_type = 'Lock')
+SELECT a.pid, a.usename, a.application_name, a.state, a.xact_start,
+       count(DISTINCT w.pid) AS blocks_directly, left(a.query, 60) AS last_query
+FROM w JOIN pg_stat_activity a ON a.pid = w.blocker
+WHERE a.pid NOT IN (SELECT pid FROM w)
+GROUP BY a.pid, a.usename, a.application_name, a.state, a.xact_start, a.query;
 ```
 
-The first statement is the lock-wait query of `packs/postgresql/queries.yaml` per row; that file's comment names `pg_blocking_pids()` as left out of the collection on purpose, which is why the second statement is for a person to run once.
+The last statement names the session to look at when sessions wait in a chain; often it is `idle in transaction`. A prepared transaction shows as blocker pid 0 and is missing there: look in `pg_prepared_xacts`. When the head is a long read and an `ALTER TABLE` waits behind it, every later query on the table queues behind the `ALTER TABLE`: cancel that one (its pid is in the second statement), not the read, and run it again with `lock_timeout` set. The statement that finds the head needs `pg_monitor`: without it other users' sessions are missing and it returns no row, without an error. Cancelling needs the role of that session, or `pg_signal_backend` (not enough for a superuser's session). The first statement is the lock-wait query of `packs/postgresql/queries.yaml` per row; that file's comment names `pg_blocking_pids()` as left out of the collection on purpose, which is why the second statement is for a person to run once.
 
 Seen in the lab:
 

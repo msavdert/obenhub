@@ -8,7 +8,7 @@
 
 Prometheus stores metrics only. Query samples, execution plans, lock-wait
 trees and log correlation do not fit metric labels; a multi-model review of
-the private predecessor dbsight reached the same conclusion (5 of 7
+an earlier private project of the owner reached the same conclusion (5 of 7
 reviewers). The vendors often cited as "the future" were checked on
 2026-11-06:
 

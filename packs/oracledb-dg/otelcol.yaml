@@ -88,8 +88,8 @@ receivers:
           timeout: 5s
   # An alert log entry is an ISO 8601 timestamp line followed by one or more
   # message lines. The recombine, timestamp and ORA- code operators and the
-  # severity statements are from the alert log receiver of the owner's
-  # predecessor dbsight (collector/oracle.yaml at ad450d7, Apache-2.0).
+  # severity statements come from an earlier project of the same author
+  # (Apache-2.0, not published).
   file_log/obenhub-oracledb-dg-alert:
     include: ["${env:OBENHUB_ORACLE_ALERT_LOG}"]
     storage: file_storage/obenhub
@@ -136,7 +136,6 @@ processors:
   # Assumption: that is the fitting semantic-conventions name; not checked
   # against the registry. An entry without a code is INFO, with a code ERROR,
   # except the codes that report a client or application event (WARN).
-  # Statements copied from dbsight collector/oracle.yaml at ad450d7 (Apache-2.0).
   transform/obenhub-oracledb-dg-alert:
     error_mode: ignore
     log_statements:

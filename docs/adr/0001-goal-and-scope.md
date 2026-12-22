@@ -15,11 +15,11 @@ in paid editions. The aim is one fully open-source project that collects the
 best ideas of the existing PostgreSQL monitoring tools and does them on
 OpenTelemetry standards.
 
-obenhub is the fourth start on this theme, after dbsight, dbmedic and
-dbwitness, all private repositories. dbsight grew to seven engines, 74
-commits and about 63k lines (47% Markdown) without one end-to-end result. A
-"depth before breadth" rule was written there and not followed. dbmedic and
-dbwitness stopped before their first measured result.
+obenhub is the fourth start on this theme, after three private projects that
+were given up. The first grew to seven engines, 74 commits and about 63k lines
+(47% Markdown) without one end-to-end result. A "depth before breadth" rule
+was written there and not followed. The other two stopped before their first
+scored result.
 
 ## Decision
 
