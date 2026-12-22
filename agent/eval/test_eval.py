@@ -320,6 +320,7 @@ class RunLib(unittest.TestCase):
         event = {
             "runbook": {"section": "Look.\n\nSeen in the lab:\n\n- slice1: `x` (suite `s`)\n- slice1: `y`\n\nMore."},
             "note": "see lab/slice1/scenarios/hard/pool-lock.sh and lab/slice1/scenarios/top-query.sh",
+            "query": "as `vl` in `lab/scenarios/lib-core.sh`.",
         }
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
             json.dump(event, f)
@@ -327,6 +328,7 @@ class RunLib(unittest.TestCase):
             out = json.loads(lib('strip_event "$1"', f.name).stdout)
         self.assertEqual(out["runbook"]["section"], "Look.\nMore.")
         self.assertEqual(out["note"], "see [lab script] and [lab script]")
+        self.assertEqual(out["query"], "as `vl` in `[lab script]`.")
 
     def test_prompts(self):
         with tempfile.TemporaryDirectory() as d:
