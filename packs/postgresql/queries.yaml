@@ -184,7 +184,9 @@
 # runtime-config-replication): "FIRST num_sync (...)", "ANY num_sync (...)" and
 # "num_sync (...)" give num_sync; a plain list ("a, b", FIRST 1 by the docs) or
 # "*" (a one-entry plain list; inferred, the page does not say) means 1; empty
-# means 0 (asynchronous). count is the number of connected standbys that
+# means 0 (asynchronous). Patroni 5 in strict mode with no known standby writes
+# __patroni_strict_sync_replica_placeholder__, a one-entry plain list
+# (patroni/postgresql/sync.py of 5.0.0). count is the number of connected standbys that
 # pg_stat_replication lists as sync or quorum. Both are reported on every node;
 # only a primary has senders and a non-empty setting that matters. A num_sync
 # beyond the int range is capped (PostgreSQL accepts it in the setting).

@@ -92,7 +92,8 @@ leader_name() { members | jq -r '[.[] | select(.Role == "Leader")] | if length =
 # leader_or NAME: the current leader, or NAME when there is none (leader_name
 # succeeds with empty output then, so `leader_name || echo` would not fall back)
 leader_or() { local l; l=$(leader_name); echo "${l:-$1}"; }
-first_replica() { members | jq -r '[.[] | select(.Role != "Leader")] | .[0].Member // empty'; }
+# standby roles only: Patroni 5 lists a leader whose promotion has not completed as "Promoted"
+first_replica() { members | jq -r '[.[] | select(.Role == "Replica" or .Role == "Sync Standby" or .Role == "Quorum Standby")] | .[0].Member // empty'; }
 timeline() { members | jq -r '[.[] | select(.Role == "Leader")][0].TL // empty'; }
 # three members, one running leader, two streaming replicas, no pending restart
 cluster_healthy() {
