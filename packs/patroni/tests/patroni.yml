@@ -1,6 +1,7 @@
 # One test group per Patroni rule: PatroniNoWritablePrimary,
 # PatroniFailoverHappened, PatroniReplicaNotEligible, PatroniClusterPaused,
-# PatroniPendingRestart, PatroniMultiplePrimaries, PatroniPrimaryNotRunning.
+# PatroniPendingRestart, PatroniMultiplePrimaries, PatroniPrimaryNotRunning,
+# PatroniRESTCertificateExpiring.
 # Series shapes follow what Patroni 4.1.5 reports:
 # timeline and xlog_location are 0 on a replica, received/replayed are 0 on
 # the leader.
@@ -768,3 +769,153 @@ tests:
         groupname: patroni
         alertname: PatroniFailsafeActive
         exp_alerts: []
+
+  # --- REST API certificate expiry (unit tests only) -------------------------
+  # time() in vmalert-tool starts at 946684800 (2000-01-01T00:00:00Z, read with a
+  # time() probe on the pinned image), so an expiry is that plus an offset.
+
+  - name: certificate expiry default limits - one second either side of 14 d and of 3 d
+    interval: 15s
+    # At the 1 m evaluation pg-1 has 14 d + 1 s left, pg-2 14 d - 1 s,
+    # pg-3 3 d + 1 s and pg-4 3 d - 1 s.
+    input_series:
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '947894461x8'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '947894459x8'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '946944061x8'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-4"}'
+        values: '946944059x8'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-2}
+            exp_annotations:
+              summary: REST API certificate of pg-2 expires in 13d 23h 59m 59s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+          - exp_labels: {severity: warning, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-3}
+            exp_annotations:
+              summary: REST API certificate of pg-3 expires in 3d 0h 0m 1s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-4}
+            exp_annotations:
+              summary: REST API certificate of pg-4 expires in 2d 23h 59m 59s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+
+  - name: warning hands over to critical at the next evaluation, without a gap
+    interval: 15s
+    # 3 d + 7 s left at 5 m, 3 d - 8 s at 5 m 15 s.
+    input_series:
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '946944307x24'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: REST API certificate of pg-1 expires in 3d 0h 0m 7s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+      - eval_time: 5m15s
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: REST API certificate of pg-1 expires in 2d 23h 59m 52s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+
+  - name: an expired certificate is critical and stays so after a verifying scrape stops
+    interval: 15s
+    # Expires at 2 m; the series ends there, as the scrape fails from then on.
+    input_series:
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '946684920x8 _x112'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: REST API certificate of pg-1 has expired
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+      - eval_time: 30m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: REST API certificate of pg-1 has expired
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+
+  - name: a renewed certificate resolves the alert at its next sample
+    interval: 15s
+    input_series:
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '946857600x40 949276800x20'
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-1}
+            exp_annotations:
+              summary: REST API certificate of pg-1 expires in 1d 23h 52m 0s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+      - eval_time: 11m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts: []
+
+  - name: no certificate metric (Patroni 4, or an http REST API) stays silent
+    interval: 15s
+    input_series:
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts: []
+
+  - name: recorded limits replace the defaults (a 24 h certificate at 1 h and 15 min)
+    interval: 15s
+    input_series:
+      - series: 'obenhub.patroni.certificate_expiry.limit{severity="warning"}'
+        values: '3600x60'
+      - series: 'obenhub.patroni.certificate_expiry.limit{severity="critical"}'
+        values: '900x60'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-1"}'
+        values: '946728600x60'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-2"}'
+        values: '946687200x60'
+      - series: 'patroni_restapi_certificate_expiry{obenhub.cluster.name="stage3",scope="stage3",service.instance.id="pg-3"}'
+        values: '946685700x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: patroni
+        alertname: PatroniRESTCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-2}
+            exp_annotations:
+              summary: REST API certificate of pg-2 expires in 30m 0s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+          - exp_labels: {severity: critical, obenhub.cluster.name: stage3, scope: stage3, service.instance.id: pg-3}
+            exp_annotations:
+              summary: REST API certificate of pg-3 expires in 5m 0s
+              description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring

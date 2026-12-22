@@ -13,6 +13,9 @@
 # Names follow the naming contract (ADR 0006). Identity (ADR 0006, decision 7):
 # rules group and join on obenhub.cluster.name, with service.instance.id for a
 # member; Patroni's own `scope` label stays as it arrives but no rule reads it.
+# Unit of the limit series, read by scripts/gen-pack-alerts.py for
+# docs/reference/patroni-pack-alerts.md:
+# unit obenhub.patroni.certificate_expiry.limit s
 groups:
   - name: patroni
     interval: 15s
@@ -297,3 +300,53 @@ groups:
           summary: '{{ (index $labels "service.instance.id") }} runs in failsafe mode, the DCS is unreachable'
           description: "Patroni reports failsafe mode (patroni_failsafe_mode_is_active 1): the DCS is unreachable and the leader keeps running on the failsafe topology. Check the DCS (etcd) and the network to it."
           runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronifailsafeactive
+
+      # The certificate the REST API listener loaded expires soon or has expired.
+      # UNIT TESTS ONLY: no scenario. Only an https REST API of Patroni 5.0.0
+      # reports the metric (patroni/api.py; 4.1.5 has none), so elsewhere both
+      # tiers are silent. Defaults 14 d (warning) and 3 d (critical) of time
+      # left: a 90 day certificate renewed 30 days before its end stays quiet.
+      # A certificate with less time left than that at its normal renewal (24 h
+      # ones for example) alerts permanently: record BOTH severities of
+      # obenhub.patroni.certificate_expiry.limit, in seconds, below the time
+      # left at renewal (ADR 0006, lab parameters); one alone leaves the other
+      # at its default, which then fires permanently. No "for": the time left
+      # only falls until the certificate is replaced, so it cannot flap, and
+      # with a hold the warning would resolve at the critical limit before the
+      # critical alert fires. last_over_time over 1 d: a Collector that
+      # verifies the certificate stops scraping once it has expired, and the
+      # last sample keeps the alert firing for a day (PatroniTargetAbsent
+      # covers the failed scrape itself). Accepted: a removed member whose last
+      # sample was under a limit alerts that day too.
+      # Who verifies this certificate (Patroni 5.0.0 source): patronictl unless
+      # ctl.insecure or -k (ctl.py, request.py); members calling each other only
+      # when ctl.certfile is set (request.py, __main__.py). A replaced file is
+      # read on SIGHUP or POST /reload, not on its own (__main__.py
+      # reload_config, api.py reload_local_certificate).
+      - alert: PatroniRESTCertificateExpiring
+        expr: |
+          WITH (
+            remaining = last_over_time(patroni_restapi_certificate_expiry[1d]) - time()
+          )
+          (remaining < on() group_left() (obenhub.patroni.certificate_expiry.limit{severity="warning"} or on() vector(1209600)))
+            unless
+          (remaining < on() group_left() (obenhub.patroni.certificate_expiry.limit{severity="critical"} or on() vector(259200)))
+        labels:
+          severity: warning
+        annotations:
+          summary: 'REST API certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+          runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
+
+      - alert: PatroniRESTCertificateExpiring
+        expr: |
+          WITH (
+            remaining = last_over_time(patroni_restapi_certificate_expiry[1d]) - time()
+          )
+          remaining < on() group_left() (obenhub.patroni.certificate_expiry.limit{severity="critical"} or on() vector(259200))
+        labels:
+          severity: critical
+        annotations:
+          summary: 'REST API certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          description: "The REST API certificate of a member (the one Patroni loaded, patroni_restapi_certificate_expiry) has less than 14 days left (critical: less than 3 days, or expired), unless obenhub.patroni.certificate_expiry.limit is recorded; for short-lived certificates record both severities, one alone leaves the other at its default. Once it expires, clients that verify it fail: a scrape with a CA file (this pack over https), health checks that verify it, patronictl restart, reload and reinit. Replace the certificate files, then send Patroni SIGHUP; it does not reread them on its own."
+          runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronirestcertificateexpiring
