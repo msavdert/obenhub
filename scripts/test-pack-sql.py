@@ -481,7 +481,7 @@ def check_locks_indexes(fleet, queries, majors):
         f, err = one_row(major, idx_sql, 2)
         if f is None or int(f[1]) != 1:
             out.append(f"invalid indexes on {major}: after the failed build {f} {err}, want 1")
-        writer = bg(major, "BEGIN; INSERT INTO ixb VALUES (1); SELECT pg_sleep(14); COMMIT;")
+        writer = bg(major, "BEGIN; INSERT INTO ixb VALUES (1); SELECT pg_sleep(40); COMMIT;")
         time.sleep(2)
         builder = bg(major, "CREATE INDEX CONCURRENTLY ixb_i ON ixb (b)")
 
@@ -493,12 +493,16 @@ def check_locks_indexes(fleet, queries, majors):
             out.append(
                 f"invalid indexes on {major}: otel_monitor sees no pg_stat_progress_create_index row of the build"
             )
-        raw = fleet.psql(major, "SELECT count(*) FROM pg_index WHERE NOT indisvalid", role="postgres", tuples=True)
+
+        def invalid():
+            p = fleet.psql(major, "SELECT count(*) FROM pg_index WHERE NOT indisvalid", role="postgres", tuples=True)
+            return p.stdout.strip()
+
+        # the progress row is there before the new index is committed to the catalog, so wait for that too
+        raw = until(invalid, "2")
         f, err = one_row(major, idx_sql, 2)
-        if raw.stdout.strip() != "2" or f is None or int(f[1]) != 1:
-            out.append(
-                f"invalid indexes on {major}: during the build catalog {raw.stdout.strip()!r} (want 2), query {f} (want 1)"
-            )
+        if raw != "2" or f is None or int(f[1]) != 1:
+            out.append(f"invalid indexes on {major}: during the build catalog {raw!r} (want 2), query {f} (want 1)")
         for proc in (writer, builder):
             proc.wait(timeout=60)
         f, err = one_row(major, idx_sql, 2)

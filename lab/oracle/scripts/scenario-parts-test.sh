@@ -235,9 +235,11 @@ expect "redo-gap inject and revert: net armed for the new name, rename, rename b
 rr_of() ( load redo-gap; RN=$1; rn() { eval "$RN"; }; rman_running somehost; echo $? )
 expect "rman_running: rc=1 is not running, rc=0 running, rc=2 or no answer unreadable" "1 0 2 2" "$(rr_of 'echo rc=1') $(rr_of 'echo rc=0') $(rr_of 'echo rc=2') $(rr_of 'return 1')"
 
-# O6: the process check on the VM side runs here for real, with a process named exactly rman (a copy of sleep) and without one
+# O6: the process check on the VM side runs here for real, with a process named exactly rman (a copy of sleep) and without
+# one; pgrep sees only children of this script, because rman-test.sh (or another checkout's tests) runs rman-backup.sh in parallel
 mkdir -p "$T/bin"; cp "$(command -v sleep)" "$T/bin/rman"
-rr_real() ( load redo-gap; rn() { shift; "$@"; }; rman_running somehost; echo $? )
+printf '#!/bin/sh\nexec %s -P %s "$@"\n' "$(command -v pgrep)" "$$" >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep"
+rr_real() ( load redo-gap; rn() { shift; PATH="$T/bin:$PATH" "$@"; }; rman_running somehost; echo $? )
 expect "rman_running: no process named rman or rman-backup.sh is not running" 1 "$(rr_real)"
 "$T/bin/rman" 60 & rpid=$!
 sleep 0.3
