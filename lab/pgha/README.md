@@ -311,13 +311,13 @@ smoke runs" unless it names the Patroni journal of the 01:38 run (VictoriaLogs):
   privilege temporarily from ['pgha-2'] to []` and `Assigning synchronous
   standby status to ['*']`, repeated every 10 s until revert: strict mode
   leaves the setting at `*` and does not fall back. No commit succeeded from
-  then until revert. Patroni 5.0.0 differs in the source (`ha.py`
-  `_handle_synchronous_strict_mode`, `postgresql/sync.py`; not yet observed in
-  the lab): the setting keeps the standbys of the `/sync` key, so it goes on
-  naming the last synchronous standby, and becomes
-  `__patroni_strict_sync_replica_placeholder__` only when that key names none.
-  Instead of the two log lines above it warns `No active replication
-  connections from Patroni members and synchronous_mode_strict is requested.`
+  then until revert. Patroni 5.0.0 does not write `*`: in the run of
+  2026-12-22 the setting stayed on the last synchronous standby (`pgha-3`) from
+  the moment it was cut off until revert, and no commit succeeded in that time.
+  When the `/sync` key names no standby, 5.0.0 writes
+  `__patroni_strict_sync_replica_placeholder__`
+  ([the upgrade guide](../../docs/guides/upgrade/patroni-4-to-5.md#6-if-you-use-synchronous-replication)
+  has both cases).
 - Leader, timeline and boot ids did not change in any run.
 - Alerts: `EtcdNoLeader`, `PostgresStandbyNotStreaming` for both standbys,
   `PostgresPhysicalSlotInactive` for the leader, and
