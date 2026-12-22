@@ -7,7 +7,7 @@
 # Stops cleanly (the lab is reverted by the scenario's own revert) when an execution fails (run.sh exits non-zero:
 # the scenario did not pass or the main checkout is not clean), when 3 or more runs of an execution have no usable
 # Holmes output or judge verdict, when the next execution could take total model spend above SPEND_LIMIT, when
-# RUNS_DIR/STOP exists, or on TERM. Executions with rows in results.jsonl are skipped, so a restart resumes.
+# RUNS_DIR/STOP exists, or on TERM. Executions with rows of this ROUND in results.jsonl are skipped, so a restart resumes.
 # Total spend = SPEND_BASELINE (spent before this file's rows existed: smoke tests and pilots, USD) + agent and judge
 # cost of every line of results.jsonl. The next execution is started only when spend plus 1.5 times the dearest
 # execution so far (at least 1 USD) stays within the limit. The role, the proxy and the password file stay: the
@@ -18,6 +18,7 @@
 # archiver-failing past the lab's 780 s backup age limit (slot-retaining-wal r1 stopped on PgBackRestBackupStale);
 # the six runs of an execution needed about 3 minutes after detection.
 # Environment (defaults): SPEND_LIMIT (20), SPEND_BASELINE (1.6), RUNS_DIR (~/work/obenhub-runs/l2), HOLD (300),
+# ROUND (l2; a new round also needs its own RUNS_DIR or a RUN_SUFFIX, run directories are not named after the round),
 # MODELS_FIRST (all three), MODELS_LATER (claude-haiku-5-5 claude-sonnet-5-5), and those of run.sh.
 set -uo pipefail
 
@@ -30,6 +31,7 @@ RESULTS=$HERE/results.jsonl
 SCENARIOS=(sequence-near-exhaustion checkpoint-pressure slot-retaining-wal archiver-failing autovacuum-off)
 REPEATS=(1 2 3)
 export HOLD=${HOLD:-300}
+export ROUND=${ROUND:-l2}
 MODELS_FIRST=${MODELS_FIRST:-claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5}
 MODELS_LATER=${MODELS_LATER:-claude-haiku-5-5 claude-sonnet-5-5}
 
@@ -48,7 +50,7 @@ trap on_term TERM INT
 [ -e "$RESULTS" ] || : >"$RESULTS"
 spent() { jq -s '[.[] | (.cost_usd // 0) + (.judge_cost_usd // 0)] | add // 0' "$RESULTS"; }
 dearest() { jq -s 'group_by(.execution) | map(map((.cost_usd // 0) + (.judge_cost_usd // 0)) | add) | max // 0' "$RESULTS"; }
-done_already() { [ "$(jq -s --arg s "$1" --argjson r "$2" '[.[] | select(.scenario == $s and .repeat == $r)] | length' "$RESULTS")" -gt 0 ]; }
+done_already() { [ "$(jq -s --arg round "$ROUND" --arg s "$1" --argjson r "$2" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round)] | length' "$RESULTS")" -gt 0 ]; }
 over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
 
 say "matrix start, pid $$, limit ${SPEND_LIMIT} USD, baseline ${SPEND_BASELINE} USD, results $RESULTS"
@@ -71,7 +73,7 @@ for r in "${REPEATS[@]}"; do
     CHILD=""
     say "[$n/15] $s r$r: run.sh exit $rc"
     if [ "$rc" -ne 0 ]; then say "FAILED: stopping, the lab was reverted by the scenario itself; see $RUNS_DIR/runs/$s-r$r/"; exit 1; fi
-    bad=$(jq -s --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.error != null or .judge_error != null or ((.holmes_exit // 0) != 0)))] | length' "$RESULTS")
+    bad=$(jq -s --arg round "$ROUND" --arg s "$s" --argjson r "$r" '[.[] | select(.scenario == $s and .repeat == $r and (.round // "l2") == $round and (.error != null or .judge_error != null or ((.holmes_exit // 0) != 0)))] | length' "$RESULTS")
     if [ "$bad" -ge 3 ]; then say "FAILED: $bad of the runs of $s r$r have no usable output or verdict: stopping"; exit 1; fi
     say "[$n/15] $s r$r: done, spent $(awk -v b="$SPEND_BASELINE" -v s="$(spent)" 'BEGIN { printf "%.2f", b + s }') USD"
   done

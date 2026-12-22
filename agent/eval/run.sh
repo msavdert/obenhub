@@ -14,7 +14,9 @@
 # scenario runs), RUNS_DIR (~/work/obenhub-runs/l2: raw outputs, scenario rows, DB password file),
 # DB_PASS_FILE (RUNS_DIR/agent-db.pass), AM (Alertmanager, http://127.0.0.1:19093), HOLMES_TIMEOUT (600 s a run),
 # MODELS (space-separated, all three by default), ARMS (space-separated, "tools event" by default),
-# RUN_SUFFIX (appended to the run directory name, for a rerun of an execution that already has one).
+# RUN_SUFFIX (appended to the run directory name, for a rerun of an execution that already has one),
+# ROUND (l2, written to every row: the summary prints one table per round, so runs made after the lab's telemetry
+# changed are not averaged with the earlier ones).
 set -uo pipefail
 
 SCENARIO=${1:?usage: run.sh SCENARIO REPEAT}
@@ -28,6 +30,7 @@ DB_PASS_FILE=${DB_PASS_FILE:-$RUNS_DIR/agent-db.pass}
 DB_NAME=${DB_NAME:-app}
 AM=${AM:-http://127.0.0.1:19093}
 HOLMES_TIMEOUT=${HOLMES_TIMEOUT:-600}
+ROUND=${ROUND:-l2}
 read -r -a MODELS <<<"${MODELS:-claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5}"
 [ "${#MODELS[@]}" -gt 0 ] || { echo "MODELS is empty" >&2; exit 1; }
 read -r -a ARMS <<<"${ARMS:-tools event}"
@@ -49,6 +52,7 @@ say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 [ -f "$DB_PASS_FILE" ] || die "no $DB_PASS_FILE (create the read-only role first)"
 [[ "$REPEAT" =~ ^[1-9][0-9]*$ ]] || die "REPEAT is a positive number without leading zeros"
 [[ "$HOLD" =~ ^[0-9]+$ ]] || die "HOLD is a number of seconds"
+[[ "$ROUND" =~ ^[a-z0-9-]+$ ]] || die "ROUND is lower-case letters, digits and - only"
 
 # --- setup checks: nothing is started before all of them pass
 [ -z "$(git -C "$MAIN" status --porcelain)" ] || die "$MAIN is not clean"
@@ -168,8 +172,8 @@ for c in "${ORDER[@]}"; do
   start=$(date +%s)
   if [ $((HOLD_END - start)) -lt 30 ]; then
     say "run $idx $m $arm skipped: the hold is over"
-    jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" \
-      '{time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, skipped: "hold over before the run started", fault_held: false}' >>"$RESULTS"
+    jq -n -c --arg t "$(date -u +%FT%TZ)" --arg id "$EXEC_ID" --arg s "$SCENARIO" --argjson r "$REPEAT" --arg m "anthropic/$m" --arg a "$arm" --argjson o "$idx" --arg round "$ROUND" \
+      '{round: $round, time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, skipped: "hold over before the run started", fault_held: false}' >>"$RESULTS"
     continue
   fi
   say "run $idx: $m $arm"
@@ -214,11 +218,11 @@ for c in "${ORDER[@]}"; do
     : >"$out.judge.json"
   fi
   if [ -s "$out.judge.json" ]; then
-    jq -c --slurpfile v "$out.judge.json" '. + {judge_facts: ($v[0].facts | map({(.id): .met}) | add), judge_quotes: ($v[0].facts | map({(.id): .quote}) | add),
+    jq -c --arg round "$ROUND" --slurpfile v "$out.judge.json" '{round: $round} + . + {judge_facts: ($v[0].facts | map({(.id): .met}) | add), judge_quotes: ($v[0].facts | map({(.id): .quote}) | add),
       score: $v[0].score, root_cause_correct: $v[0].root_cause_correct, judge_model: $v[0].judge_model,
       judge_temperature: $v[0].judge_temperature, judge_cost_usd: $v[0].judge_cost_usd}' "$out.row.json" >>"$RESULTS"
   else
-    jq -c '. + {judge_error: "no verdict", score: null, root_cause_correct: null}' "$out.row.json" >>"$RESULTS"
+    jq -c --arg round "$ROUND" '{round: $round} + . + {judge_error: "no verdict", score: null, root_cause_correct: null}' "$out.row.json" >>"$RESULTS"
   fi
 done
 say "$(jq -s --arg id "$EXEC_ID" '[.[] | select(.execution == $id)] | length' "$RESULTS") lines of $EXEC_ID in $RESULTS"

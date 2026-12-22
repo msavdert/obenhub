@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests of the L2 evaluation helpers: judge.parse_verdict and summary.summarize. Standard library only,
-no network, no lab, no API call. Run: python3 -I agent/eval/test_eval.py"""
+"""Unit tests of the L2 evaluation helpers: judge.parse_verdict, summary.summarize and the verdicts of evidence.py.
+Standard library only, no network, no lab, no API call. Run: python3 -I agent/eval/test_eval.py"""
 
 import importlib.util
 import io
 import json
+import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -22,6 +24,7 @@ def load(name):
 
 judge = load("judge")
 summary = load("summary")
+evidence = load("evidence")
 KEY = {"facts": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]}
 
 
@@ -121,6 +124,96 @@ class Summary(unittest.TestCase):
     def test_all_null_cost(self):
         out = summary.summarize([row(cost_usd=None, wall_s=None)])
         self.assertIn("| -", out)
+
+    def test_rounds_are_not_mixed(self):
+        out = summary.summarize([row(), row(round="l2", score=0.5), row(round="p0", score=0.0)])
+        l2, p0 = out.split("round p0")
+        self.assertTrue(l2.startswith("round l2"))
+        self.assertIn("2 runs counted", l2)
+        self.assertIn("0.75", l2)
+        self.assertIn("1 runs counted", p0)
+        self.assertIn("0.00", p0)
+
+
+class Evidence(unittest.TestCase):
+    ROW = {
+        "scenario": "s",
+        "start": "2026-01-01T00:10:00.5Z",
+        "detected": "2026-01-01T00:12:00.123456789Z",
+        "hold_seconds": 300,
+    }
+
+    NOW = evidence.parse_time("2026-01-02T00:00:00Z")
+
+    def result(self, spec, answers, now=None):
+        """check() with a backend that answers `answers` in order: the held query first, then the one before the fault."""
+        calls = []
+
+        def fake(kind, query, urls, begin, end):
+            calls.append((begin, end))
+            return answers[len(calls) - 1]
+
+        with mock.patch.object(evidence, "found", fake):
+            return evidence.check(spec, self.ROW, {}, now or self.NOW), calls
+
+    def test_verdicts(self):
+        spec = {"metrics": "q"}
+        self.assertEqual(self.result(spec, [True, False])[0], "found")
+        self.assertEqual(self.result(spec, [True, True])[0], "always")
+        self.assertEqual(self.result(spec, [False])[0], "missing")
+        self.assertEqual(self.result(spec, [], evidence.parse_time("2026-01-08T00:05:00Z")), ("expired", []))
+        self.assertEqual(self.result({"gap": "why"}, []), ("gap", []))
+
+    def test_before_ends_before_the_start(self):
+        (_, held), (lookback, before) = self.result({"logs": "q"}, [True, False])[1]
+        self.assertLess(before, evidence.parse_time(self.ROW["start"]))
+        self.assertEqual((before - lookback).total_seconds(), 540)
+        self.assertEqual((held - evidence.parse_time(self.ROW["detected"])).total_seconds(), 60)
+
+    def test_no_hold_reads_at_detection(self):
+        row = dict(self.ROW, hold_seconds=0)
+        self.assertEqual(evidence.moments(row)[2], evidence.parse_time(row["detected"]))
+
+    def test_newest_detected_row(self):
+        new = dict(self.ROW, start="2026-01-02T00:00:00Z")
+        undetected = dict(self.ROW, start="2026-01-03T00:00:00Z", detected=None)
+        lines = [json.dumps(r) for r in (new, self.ROW, undetected)]
+        self.assertEqual(evidence.newest_rows(lines, {"s"})["s"], new)
+
+    def test_empty_results_are_not_found(self):
+        t = evidence.parse_time(self.ROW["start"])
+        urls = {"metrics": "m", "logs": "l"}
+        for kind, body, want in (
+            ("metrics", '{"data":{"result":[]}}', False),
+            ("metrics", '{"data":{"result":[{"value":[0,"0"]}]}}', True),
+            ("logs", "\n", False),
+            ("logs", '{"_msg":"x"}\n', True),
+        ):
+            with mock.patch.object(evidence, "get", lambda url, params, body=body: body):
+                self.assertIs(evidence.found(kind, "q", urls, t, t), want)
+
+    def test_exit_codes(self):
+        row = dict(self.ROW, scenario="archiver-failing")
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+            for verdicts, want in (
+                (["found", "found", "found"], 0),
+                (["found", "missing", "expired"], 1),
+                (["found", "always", "found"], 1),
+                (["found", "expired", "found"], 2),
+                ([OSError("down")], 2),
+            ):
+                f.seek(0)
+                f.write(json.dumps(row) + "\n")
+                f.flush()
+                with (
+                    mock.patch.object(evidence, "check", side_effect=verdicts * 3),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(evidence.main(["--runs", f.name, "--scenario", "archiver-failing"]), want)
+
+    def test_queries_cover_the_answer_keys(self):
+        self.assertTrue(evidence.load_queries())
 
 
 if __name__ == "__main__":

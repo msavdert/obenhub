@@ -1,0 +1,26 @@
+{
+  "archiver-failing": {
+    "failing": {"metrics": "{\"postgresql.archiver.failing\",\"service.instance.id\"=\"pg-primary\"} == 1"},
+    "cause": {"logs": "\"service.instance.id\":=\"pg-primary\" \"/var/lib/pgbackrest/archive\" \"Permission denied\""},
+    "backlog": {"metrics": "{\"postgresql.archiver.ready_file.count\",\"service.instance.id\"=\"pg-primary\"} > 8"}
+  },
+  "autovacuum-off": {
+    "setting": {"metrics": "last_over_time({\"postgresql.autovacuum.enabled\",\"service.instance.id\"=\"pg-primary\"}[10m]) == 0"},
+    "table": {"gap": "postgresql.autovacuum.disabled_table.count gives a number per database; the table's name is on postgresql.table.size and similar series, but nothing says that autovacuum is disabled on it"}
+  },
+  "checkpoint-pressure": {
+    "setting": {"logs": "\"service.instance.id\":=\"pg-primary\" \"max_wal_size\" \"48MB\""},
+    "load": {"metrics": "sum(rate({\"postgresql.statement.call\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"obenhub_ckpt\"}[5m])) > 100 and on() rate({\"postgresql.wal.written\",\"service.instance.id\"=\"pg-primary\"}[5m]) > 100000"},
+    "mechanism": {"metrics": "increase({\"postgresql.bgwriter.checkpoint.count\",\"service.instance.id\"=\"pg-primary\",\"type\"=\"requested\"}[5m]) >= 3"}
+  },
+  "sequence-near-exhaustion": {
+    "object": {"gap": "postgresql.sequence.highest_utilization is the highest value per database and does not name the sequence; the table's name is on postgresql.table.size and similar series, without a link to it"},
+    "share": {"metrics": "(last_over_time({\"postgresql.sequence.highest_utilization\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"app\"}[10m]) > 0.79) < 0.81"},
+    "type": {"gap": "no metric or log carries the data type of the column or the sequence"}
+  },
+  "slot-retaining-wal": {
+    "slot": {"metrics": "{\"postgresql.replication_slot.active\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\",\"postgresql.replication_slot.type\"=\"physical\"} == 0"},
+    "retained": {"metrics": "{\"postgresql.replication_slot.retained_wal\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\"} > 536870912"},
+    "status": {"metrics": "({\"postgresql.replication_slot.wal_status\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\"} >= 0) <= 1"}
+  }
+}

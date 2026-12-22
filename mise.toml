@@ -523,8 +523,12 @@ run = "opwith obenhub-llm agent/eval/run.sh"
 description = "print the model x arm summary table of agent/eval/results.jsonl"
 run = "python3 -I agent/eval/summary.py"
 
+[tasks."agent:eval-evidence"]
+description = "is the evidence for each fact of the answer keys in the slice1 backend (agent/eval/evidence.py, queries in evidence.json)? reads the newest run of each scenario within log retention; no model, no fault injected"
+run = "python3 -I agent/eval/evidence.py --runs lab/slice1/results/runs.jsonl"
+
 [tasks."agent:eval-test"]
-description = "test the L2 evaluation helpers (agent/eval/judge.py verdict parser, summary.py) with the standard library; no network, no lab, no API call"
+description = "test the L2 evaluation helpers (agent/eval/judge.py verdict parser, summary.py, evidence.py) with the standard library; no network, no lab, no API call"
 run = "python3 -I agent/eval/test_eval.py"
 
 [tasks."agent:event-test"]
