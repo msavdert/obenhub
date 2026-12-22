@@ -12,9 +12,8 @@
 #   2026-11-14T05:39:43.403142+00:00
 #   Recovery of Online Redo Log: Thread 1 Group 5 Seq 291 Reading mem 0
 # The recombine, timestamp and ORA- code operators and the severity statements
-# are from the alert log receiver of the owner's predecessor dbsight
-# (collector/oracle.yaml at ad450d7, Apache-2.0, LICENSE read), without its PDB,
-# trace-file, ORA-01555 and alert.category parsing.
+# come from an earlier project of the same author (Apache-2.0, not published),
+# without its PDB, trace-file, ORA-01555 and alert.category parsing.
 receivers:
   file_log/oracle_alert:
     include: ["${env:OBENHUB_ALERT_LOG}"]
@@ -51,9 +50,6 @@ receivers:
       # write some codes unpadded (ORA-3136, ORA-1109, read on ora-au-lab
       # 2026-11-14) and some padded (ORA-00313), so one to five digits match and
       # transform/oracle_alert pads the number to five.
-      # Copied from dbsight collector/oracle.yaml at ad450d7, Apache-2.0
-      # (its LICENSE read 2026-11-14): this operator, and the pad and WARN
-      # statements of transform/oracle_alert below.
       - type: regex_parser
         if: body matches "\\bORA-\\d{1,5}\\b"
         regex: '\bORA-(?P<ora_number>\d{1,5})\b'
@@ -66,9 +62,7 @@ processors:
   # codes that report a client or application event and need no DBA action,
   # which are WARN (ORA-00060 deadlock, 00028 killed session, 01013 user
   # cancelled, 02396 idle time limit, 03136 inbound connection timed out);
-  # an entry without a code is INFO. Statements copied from dbsight
-  # collector/oracle.yaml at ad450d7 (Apache-2.0, LICENSE read), with the
-  # attribute renamed from error_code and the alert.category rules left out.
+  # an entry without a code is INFO.
   transform/oracle_alert:
     error_mode: ignore
     log_statements:

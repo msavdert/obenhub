@@ -15,11 +15,11 @@ PostgreSQL: every candidate below is taken, the critical ones first.
 
 Sources of the candidates, all read on 2026-12-02:
 
-- The owner's earlier material: two research reports on a former team's
-  check archive (`~/work/dbsight-ops/research/inspirit-20261101/`, outside
-  this repository). The archive belongs to a former employer: it is used
-  for ideas and thresholds only, nothing is copied and it is not named in
-  this repository.
+- The owner's experience of running Oracle, from private notes: used for
+  ideas and starting thresholds only, nothing is copied. The notes are not
+  needed to follow this record: the candidates are listed below, and the
+  query, rule or runbook of a signal cites the Oracle document or lab run it
+  rests on.
 - Upstream: the `oracledbreceiver` `metadata.yaml` on contrib `main` (latest
   release v0.166.0, 2026-11-24): about 125 metrics and five events that are
   off by default, among them redo retries, shared pool and library cache
@@ -81,7 +81,9 @@ views.
       `V$RECOVER_FILE`, `V$IR_FAILURE`, `V$DATABASE_BLOCK_CORRUPTION`,
       `V$DIAG_INCIDENT`; corruption is induced on a lab-only tablespace
    4. Accounts expiring within seven days or locked, application and
-      monitoring users (ORA-28001 once stopped the archive's monitoring) -
+      monitoring users (an expired password refuses the monitoring account's
+      next login with ORA-28001; pooled sessions keep collecting until then,
+      scenario `password-expired`) -
       `DBA_USERS`
    5. Resource limits near their ceiling: sessions, transactions, enqueue
       locks, DML locks - `V$RESOURCE_LIMIT`; sessions grouped by machine and

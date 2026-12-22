@@ -122,8 +122,9 @@
 # Accounts that expire or are not open, in every open container (ADR 0010
 # tier 1, group 4). Why: an application account whose password reaches
 # PASSWORD_LIFE_TIME, or that a failed-login lockout locks, stops its
-# application at the next login; ORA-28001 once stopped the archive's
-# monitoring. oracledb.user.open above covers only the project's own accounts
+# application at the next login; for the monitoring account that is
+# the next login after its pooled sessions end (ORA-28001, scenario
+# password-expired). oracledb.user.open above covers only the project's own accounts
 # in the root; these two read every account that Oracle does not maintain,
 # in the root and in each PDB.
 # Source (Oracle Database 19c Database Reference, DBA_USERS,

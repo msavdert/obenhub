@@ -31,7 +31,7 @@ psql -h 127.0.0.1 -p 6432 -U otel_monitor -X -A -d pgbouncer -c 'SHOW POOLS'
 psql -h 127.0.0.1 -p 6432 -U otel_monitor -X -A -d pgbouncer -c 'SHOW DATABASES'
 ```
 
-Query behind the metric: `packs/pgbouncer/queries.yaml`. Read `cl_waiting` and `maxwait` of the database named in the alert, and `pool_size`.
+Query behind the metric: `packs/pgbouncer/queries.yaml`. Read `cl_waiting` and `maxwait` of the database named in the alert, and `pool_size`. Server connections held by sessions that wait for a lock look the same here: check the lock queue on the server ([PostgresBlockedSessions](postgresql.md#postgresblockedsessions)).
 
 Seen in the lab:
 

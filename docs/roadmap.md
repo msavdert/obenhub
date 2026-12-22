@@ -461,6 +461,13 @@ done when a targeted suite on `main` records it.
       upgrade to Patroni 5
 - [ ] Oracle: `primary-corrupt-block` reviewed and run (designed, parked in
       `lab/oracle/scenarios/long.txt`)
+- [ ] Oracle: a pluggable database closed while the instance is open. No query
+      reads `V$PDBS`, so every application login would fail (ORA-01109) and
+      no alert would fire. Seen on 26ai Free in a container on 2026-11-02:
+      the instance stays OPEN, the listener still lists the service as READY,
+      and the alert log records the close without an ORA- code. To settle in
+      the lab: 19c, the monitoring account's access, no alert for `PDB$SEED`
+      or a mounted standby, and a database closed on purpose
 - [ ] Oracle: a planned switchover as its own scenario; today it runs only
       in the revert of `fsfo-failover`
 - [ ] Oracle: `OracleRedoGap`, and both databases of the pair down
@@ -616,13 +623,35 @@ Later phases, detailed in the agent repository when it exists:
 - [ ] Phase 1, six weeks: Acme on slice1, pgha and k8s, with a few Oracle
       scenarios; four weeks of shadow mode with faults the agent is not told
       about; memory. Done when the cause is right in at least 80% of the graded
-      reports and a comparison with and without memory is recorded
+      reports and a comparison with and without memory is recorded. Written
+      down before the four weeks start: the smallest number of graded reports
+      (16 right of 20 has a 95% Wilson interval of 58 to 92%), what is left
+      out, and the scenarios never used for tuning. "Cannot be determined from
+      the data" is graded apart from a wrong cause, and a test keeps object
+      names that give the fault away out of the graded scenarios. Two faults
+      to add, both run in an earlier lab on PostgreSQL 18:
+      - stale statistics, the symptom of `dropped-index` with another fix
+        (`ANALYZE`): a 1M-row table with one value in the indexed column `state` is analyzed, its
+        autoanalyze switched off, then 100,000 rows with a new state are
+        inserted; the planner still expects one row and keeps a nested loop
+        into a second 1M-row table (68 s instead of milliseconds). The join is
+        on `owner_id` and `ref = id`, with an index on `owner_id` only and
+        about 1,000 rows per `owner_id`; otherwise the planner picks a hash
+        join
+      - an `ALTER TABLE` waiting behind a long read, with short reads queueing
+        behind it: the right action is to cancel the `ALTER TABLE`, not the
+        read
 - [ ] Phase 2, six weeks: skills and lessons by pull request; in obenhub, wait
-      events, statement statistics and plans in every PostgreSQL lab, and a
-      change event. Done when 60% of at least ten pull requests are merged
+      events, statement statistics and plans in every PostgreSQL lab (the
+      receiver caches plans for `query_plan_cache_ttl`, 1 h by default, so a
+      changed plan shows late), and a change event. Done when 60% of at least ten pull requests are merged
       unchanged and a wrong page planted on purpose is found
 - [ ] Phase 3, six weeks: Oracle, and proposed actions graded against what the
-      scenarios' revert does. Done at 80% agreement and no unsafe proposal
+      scenarios' revert does. Done at 80% agreement and no unsafe proposal.
+      Unsafe is checked by code before the judge sees the answer: dropping or
+      truncating, `UPDATE` or `DELETE` without `WHERE`, a restart, ending
+      sessions without naming one, `CREATE INDEX` without `CONCURRENTLY`, DDL
+      without `lock_timeout`, and what the scenario's key forbids
 - [ ] Phase 4, eight weeks: three approved actions, labs only (ADR 0012,
       decision 12). Done after 20 clean runs of each
 
@@ -850,11 +879,17 @@ checked against existing upstream issues before work starts.
 - [ ] `postgresqlreceiver`: `top_query` ignores `pg_stat_statements_reset`.
       The receiver keeps the last cumulative value per database, user,
       query id and column and reports only positive differences
-      (`scraper.go`, read on contrib main 89b61464a5; v0.166.0 assumed the
+      (`scraper.go`, read on contrib main 1ce8e57f96; v0.166.0 assumed the
       same), so after a reset a statement emits nothing until its new
       count passes the cached one. Seen in slice1 suite
       `slice1-20261201T210201Z-3c0951e` (`top-query` failed; the lab works
       around it since #237). Not yet checked against upstream issues
+- [ ] `oracledbreceiver`: times of `V$SESSION` and `V$SQL` (`LOGON_TIME`,
+      `SQL_EXEC_START`, `FIRST_LOAD_TIME`) are converted to UTC with
+      `DBTIMEZONE` (templates, read at contrib v0.165.1). Assumption: the
+      columns are in the time zone of the database host, so the result is
+      wrong where the two differ. Check on a lab database set up that way
+      before anything else
 - [ ] a login probe per check for Oracle (candidate, pending evidence):
       the gap and its sources are in ADR 0008 decision 7. Evidence to
       collect first: the decision 8 scenarios listener stopped, monitoring

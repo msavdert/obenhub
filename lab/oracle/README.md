@@ -223,8 +223,7 @@ name, not checked against the registry) and the resource attributes
 (the log writes both `ORA-3136` and `ORA-00313`, so `ORA-3136` is stored as
 `ORA-03136`), and the severity is `ERROR` for an entry with a code, `WARN` for
 the client-event codes 00060, 00028, 01013, 02396 and 03136, and `INFO`
-without a code (rules copied from the predecessor project's alert log
-receiver, source in the YAML). The record starts at the end of the file, so
+without a code. The record starts at the end of the file, so
 history is not sent. The observer unit is a oneshot whose journal holds only
 its start and stop lines; the observer's own log file (`observer.log`) is not
 read, so no observer events are collected. The database Collector needs `OBENHUB_NODE`,

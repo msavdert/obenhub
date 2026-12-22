@@ -68,8 +68,8 @@ scenarios and alerting; `lab/README.md` lists them.
 
 ## Keeping it real
 
-The private predecessor dbsight was judged AI slop by more than half of the
-reviewers the owner asked: 47% of its lines were Markdown and nothing it
+An earlier private project on the same theme was judged AI slop by more than
+half of the reviewers the owner asked: 47% of its lines were Markdown and nothing it
 promised ran end to end. These are habits to keep, not gates:
 
 - Running code and lab evidence come first; prose follows them. A page is

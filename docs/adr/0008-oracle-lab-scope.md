@@ -34,11 +34,11 @@ needs no Oracle client. `db.system.name` has `oracle.db` (development). The
 labs pin Collector contrib 0.164.0; which oracledb changes lie between 0.164.0
 and 0.165.1 is unchecked.
 
-From the private predecessor dbsight (Oracle in containers, never
+From an earlier private project of the owner (Oracle in containers, never
 on these VMs): the receiver reads role and open mode once at start, so they go
 stale after a switchover; its `oracledb_up` stayed 1 with a stopped
-listener (scenario ORA-LSNR-01; the record does not say which component
-produced that metric and marks the connection reuse as an assumption); the receiver's query samples cost about
+listener (it was not recorded which component
+produced that metric; connection reuse is an assumption); the receiver's query samples cost about
 300 ms CPU per run against under 1 ms for a `V$SESSION` query through the
 `sql_query` receiver; no Data Guard metric was ever built.
 
@@ -360,6 +360,6 @@ produced that metric and marks the connection reuse as an assumption); the recei
   without these VMs gets the monitoring parts, not the databases. Oracle
   Database Free in a container stays a possible later variant for readers.
 - Queries copied from `oracle/oracle-db-appdev-monitoring` (MIT and UPL-1.0)
-  or from dbsight record source, licence and commit (ADR 0004).
+  record source, licence and commit (ADR 0004).
 - Pack views stay unused even though these instances could answer them; a
   scenario that needs ASH or AWR is a separate decision.

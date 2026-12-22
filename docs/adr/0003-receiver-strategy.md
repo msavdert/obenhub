@@ -58,10 +58,19 @@ oldest WAL file", which the code does not compute) and is silently absent
 when nothing was archived yet (`errNoLastArchive`, `scraper.go`,
 `collectWalAge`).
 
-Earlier source reviews (private dbsight and dbwitness notes, contrib
-v0.164.1) also found row caps without `ORDER BY` (blockers can be dropped),
-facts detected only at start, and top-query deltas that misreport after a
-restart or a `pg_stat_statements_reset()`.
+Two more limits, read at contrib v0.164.1 and v0.165.1 on 2026-12-22:
+
+- Row caps without `ORDER BY`: `postgresqlreceiver`'s
+  `querySampleTemplate.tmpl` ends in a bare `LIMIT`, and `oracledbreceiver`'s
+  `oracleQuerySampleSql.tmpl` and `oracleQuerySampleCDBSql.tmpl` in
+  `FETCH FIRST :1 ROWS ONLY`. With more
+  sessions than the cap, the blocker's row can be the one dropped.
+- `postgresqlreceiver` top queries (`scraper.go`, `p.cache.Get(cacheKey)`): a
+  statement that is not in the cache, as after a Collector restart, is
+  reported with its lifetime totals as if they were one interval. The cache
+  is updated only on a positive difference, so after
+  `pg_stat_statements_reset()` a statement is left out until its
+  `total_exec_time` passes the old value.
 
 ## Decision
 

@@ -25,10 +25,16 @@ amounts of Go; it also runs third-party services in its labs.
    source file, the upstream licence and the commit are recorded next to it,
    and the upstream licence must be compatible with Apache 2.0. Ideas and
    designs are reimplemented rather than copied when the licence is unclear.
-5. Every dependency of what the project ships or builds is listed with its
-   licence and the source checked, in a machine-checked table (the
-   `licences.toml` pattern from the private dbwitness repository), from the first such dependency
-   on. There is none yet. Development tools (`mise.toml`) and workflow
+   The owner's own unpublished code needs only a statement of its origin.
+5. Every dependency of what the project ships or builds is listed in a table
+   in the repository, `licences.toml`, from the first such dependency on.
+   There is none yet. An entry has the package name, the SPDX licence, where
+   the licence was read (a URL at a tag, or package metadata with its
+   version) and the date; native libraries bundled in a binary package have
+   their own entries. The first such dependency comes with a CI check that
+   compares the table with the lock file and fails on a dependency without an entry, an entry without a dependency, a licence that
+   disagrees with the package metadata, an unverified source, and a licence
+   this ADR does not allow. Development tools (`mise.toml`) and workflow
    actions are not shipped; Renovate keeps them current.
 
 ## Consequences
