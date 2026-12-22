@@ -3,7 +3,8 @@
 """One-table summary of agent/eval/results.jsonl: model x arm, mean score, root-cause rate, mean cost,
 mean wall time and n. A run is counted when it has a score, its fault was held and, for the event arm, the
 event text did not leak the scenario (event_leak is not true). The others are left out and counted by reason in
-the footer line. A null cost or wall time is left out of its mean.
+the footer line. A null cost or wall time is left out of its mean. Rows of different rounds (`round`, "l2" when a
+row has none) get a table each: a round is a set of runs under the same lab telemetry.
 
 usage: summary.py [results.jsonl]   (default: results.jsonl next to this file)
 """
@@ -34,7 +35,17 @@ def classify(row):
 
 
 def summarize(rows):
-    """The report text for a list of result rows."""
+    """The report text: one table per round, in order of first appearance, with a heading when there are several."""
+    rounds = {}
+    for r in rows:
+        rounds.setdefault(r.get("round", "l2"), []).append(r)
+    if len(rounds) < 2:
+        return summarize_round(rows)
+    return "\n\n".join(f"round {name}\n\n{summarize_round(rs)}" for name, rs in rounds.items())
+
+
+def summarize_round(rows):
+    """The table and footer of one round."""
     kinds = [classify(r) for r in rows]
     counted = [r for r, k in zip(rows, kinds, strict=True) if k == "counted"]
     groups = {}

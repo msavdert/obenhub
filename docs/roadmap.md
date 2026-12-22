@@ -590,9 +590,12 @@ whose cause was not collected, so they do not separate the models.
 
 Phase 0, two weeks, in obenhub:
 
-- [ ] `archiver-failing` evaluated again, now that its error is collected
-- [ ] A check without a model, per scenario with an answer key: the evidence
+- [x] `archiver-failing` evaluated again, now that its error is collected: root
+      cause correct in 14 of 14 runs, 0 of 14 before
+      ([agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#archiver-failing-again-with-its-error-collected))
+- [x] A check without a model, per scenario with an answer key: the evidence
       for each required fact is found in the backend while the fault is held
+      (`mise run agent:eval-evidence`; 11 of 14 facts, three are not collected)
 - [ ] Five hard scenarios with answer keys, among them two faults at once, an
       alert that points away from the cause, a slowdown with no alert, and a
       case where the right answer is to do nothing

@@ -136,8 +136,8 @@ has n = 5, the others n = 15. The event arm of checkpoint-pressure was run again
 `ARMS=event RUN_SUFFIX=rerun` and the same model split. Total model spend, agents and judge, pilots and rerun included:
 9.19 USD (7.59 in the rows, 1.6 for the pilots and smoke runs before them, `SPEND_BASELINE`).
 
-`mise run agent:eval-summary` prints the table of `eval/results.jsonl` (77 rows; the 7 leaked event-arm rows of the
-first checkpoint-pressure executions are left out, their rerun is counted):
+`mise run agent:eval-summary` prints a table per round of `eval/results.jsonl`. Round `l2` (77 rows; the 7 leaked event-arm rows of the
+first checkpoint-pressure executions are left out, their rerun is counted; a row without `round` belongs to it):
 
 | model             | arm   | mean score | root cause | mean cost USD | mean wall s | n  |
 |-------------------|-------|------------|------------|---------------|-------------|----|
@@ -180,6 +180,34 @@ run directories, which stay outside the repository.
   aside or a `RUN_SUFFIX`.
 - `summary.py` counts every row that is not left out: a rerun of an execution whose rows are not leaked adds to them
   rather than replacing them (rows carry no rerun marker).
+
+### archiver-failing again, with its error collected
+
+Round `archive-stderr`, 2026-12-22, after the lab began to collect the standard error of `archive_command` (#376): same
+scenario, prompt, arms, hold and model split, 14 runs, 1.74 USD with the judge. The root cause was correct in 14 of 14
+runs, against 0 of 14 before. All 14 answers were given while the same pgBackRest line (`[13] Permission denied` on the
+archive path) was in VictoriaLogs; it was the only thing changed on purpose.
+
+- The `cause` fact was met in 9 of 14 runs, all 5 misses by Sonnet. Its answers name the same path and the same
+  error as the others but leave open whether owner or mode is wrong, and the judge did not count that. No agent can see
+  the mode: the fact asks for more than the lab shows. Read the scores of this round (0.67 and 1.00) with that in mind.
+- The repeats are not independent: they ran back to back, and answers of repeats 2 and 3 quote log lines of earlier ones.
+- Mean tool calls per run: 5.6 with tools, 3.4 with the event.
+
+### Is the evidence there? A check without a model
+
+The first round spent 14 runs on a question the backend could not answer. `mise run agent:eval-evidence` finds that
+without a model: `eval/evidence.json` has one query per fact of the answer keys (or a recorded gap), and
+`eval/evidence.py` runs it at the time of the newest recorded run of each scenario. It must return something while the
+fault was held and nothing before it. Data older than the backends' 7 days is reported as `expired`.
+
+On the executions of 2026-12-21: 10 of 14 facts found, `archiver-failing/cause` missing (found since #376), and three
+that the lab does not collect, so an agent needs SQL for them: which sequence is near its limit, the type of its column,
+and which table has autovacuum disabled.
+
+"Found" means the value is visible, not that every word of the fact is: that a setting was made with `ALTER SYSTEM`, or
+that a load has four clients, is not checked. A repeat started within ten minutes of the previous one can report
+`always`, because the logs of the previous fault are still in the window before it (seen in repeat 3 of the round above).
 
 ## Not in v1
 
