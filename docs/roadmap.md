@@ -616,7 +616,7 @@ Phase 0, two weeks, in obenhub:
       it works, not how good it is
 - [ ] Acme's first system (orders, on slice1): business schema, load, one
       change, and one incident report written end to end
-- [ ] The agent repository opened and everything that calls a model moved there
+- [ ] The agent repository, `obenhub-sre`, opened and everything that calls a model moved there
 
 Later phases, detailed in the agent repository when it exists:
 

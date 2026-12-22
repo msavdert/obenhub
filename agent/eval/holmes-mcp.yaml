@@ -1,0 +1,143 @@
+# HolmesGPT 0.50.0 as runner `holmes` (agent/eval/runners/holmes): only the three MCP servers of mcp.sh, the
+# tools of mcp/allowlist.json, every built-in toolset off. `holmes.yaml` is the configuration of `holmes-native`.
+mcp_servers:
+  metrics:
+    description: "VictoriaMetrics of the PostgreSQL environment"
+    config:
+      mode: streamable-http
+      url: http://127.0.0.1:18501/mcp
+    allowed_tools:
+      - query
+      - query_range
+      - metrics
+      - metrics_metadata
+      - labels
+      - label_values
+      - series
+      - alerts
+      - rules
+  logs:
+    description: "VictoriaLogs of the PostgreSQL environment"
+    config:
+      mode: streamable-http
+      url: http://127.0.0.1:18502/mcp
+    allowed_tools:
+      - query
+      - hits
+      - facets
+      - field_names
+      - field_values
+      - stats_query
+      - stats_query_range
+      - streams
+      - stream_field_names
+      - stream_field_values
+  postgres:
+    description: "SQL on the PostgreSQL primary, database app"
+    config:
+      mode: streamable-http
+      url: http://127.0.0.1:18503/mcp/v1
+    allowed_tools:
+      - query_database
+      - get_schema_info
+      - count_rows
+      - execute_explain
+      - read_resource
+# every built-in toolset 0.50.0 lists (holmes toolset list, 2026-12-22), the ones it enables by default included
+toolsets:
+  grafana/loki:
+    enabled: false
+  grafana/tempo:
+    enabled: false
+  newrelic:
+    enabled: false
+  grafana/dashboards:
+    enabled: false
+  kafka/admin:
+    enabled: false
+  datadog/logs:
+    enabled: false
+  datadog/general:
+    enabled: false
+  datadog/metrics:
+    enabled: false
+  datadog/traces:
+    enabled: false
+  coralogix:
+    enabled: false
+  rabbitmq/core:
+    enabled: false
+  bash:
+    enabled: false
+  confluence:
+    enabled: false
+  MongoDBAtlas:
+    enabled: false
+  servicenow/tables:
+    enabled: false
+  victorialogs:
+    enabled: false
+  database/sql:
+    enabled: false
+  elasticsearch/data:
+    enabled: false
+  elasticsearch/cluster:
+    enabled: false
+  prometheus/metrics:
+    enabled: false
+  prometheus/multi-tenant-metrics:
+    enabled: false
+  aks/node-health:
+    enabled: false
+  docker/core:
+    enabled: false
+  kubernetes/core:
+    enabled: false
+  kubernetes/kube-prometheus-stack:
+    enabled: false
+  helm/core:
+    enabled: false
+  aks/core:
+    enabled: false
+  core_investigation:
+    enabled: false
+  internet:
+    enabled: false
+  connectivity_check:
+    enabled: false
+  skills:
+    enabled: false
+  kubernetes/logs:
+    enabled: false
+  slab:
+    enabled: false
+  crossplane/core:
+    enabled: false
+  inspektor-gadget/node:
+    enabled: false
+  inspektor-gadget/tcpdump:
+    enabled: false
+  cilium/core:
+    enabled: false
+  hubble/observability:
+    enabled: false
+  kubernetes/live-metrics:
+    enabled: false
+  openshift/core:
+    enabled: false
+  openshift/logs:
+    enabled: false
+  openshift/live-metrics:
+    enabled: false
+  openshift/security:
+    enabled: false
+  kubevela/core:
+    enabled: false
+  argocd/core:
+    enabled: false
+  robusta:
+    enabled: false
+  notion:
+    enabled: false
+  opensearch/query_assist:
+    enabled: false

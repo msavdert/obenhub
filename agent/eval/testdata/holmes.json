@@ -1,0 +1,55 @@
+{
+  "result": "answer",
+  "num_llm_calls": 3,
+  "prompt_tokens": 1300,
+  "completion_tokens": 100,
+  "cached_tokens": 1000,
+  "cache_creation_tokens": 200,
+  "total_cost": 0.02,
+  "num_compactions": 0,
+  "tool_calls": [
+    {
+      "tool_call_id": "a",
+      "tool_name": "metrics__query",
+      "toolset_name": "metrics",
+      "result": {
+        "status": "success",
+        "error": null
+      }
+    },
+    {
+      "tool_call_id": "b",
+      "tool_name": "query_database",
+      "toolset_name": "postgres",
+      "result": {
+        "status": "error",
+        "error": "bad SQL"
+      }
+    },
+    {
+      "tool_call_id": "c",
+      "tool_name": "bash",
+      "toolset_name": null,
+      "result": {
+        "status": "error",
+        "error": "Failed to find tool bash"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "b"
+        },
+        {
+          "id": "c"
+        }
+      ]
+    }
+  ]
+}
