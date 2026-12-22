@@ -62,6 +62,7 @@ PostgresAuthenticationFailures fires.
   too. The scrape-absent scenario blocks the Collector's scrape of one
   node's REST API instead.
 - Unit tests only, no scenario: failsafe mode active (lab runs it off),
+  REST API certificate expiry (this lab's REST API is http),
   transaction ID wraparound (the lab cannot reach those ages), and the two
   etcd disk-latency rules (no latency injection was attempted).
 - The shared PostgreSQL rules for snapshot age, connection saturation and
