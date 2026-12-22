@@ -325,7 +325,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "red"
           },
           "thresholds": {
             "mode": "absolute",
@@ -403,7 +404,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "red"
           },
           "thresholds": {
             "mode": "absolute",
@@ -486,7 +488,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "red"
           },
           "thresholds": {
             "mode": "absolute",

@@ -353,7 +353,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "red"
           },
           "thresholds": {
             "mode": "absolute",
@@ -701,7 +702,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "orange"
           },
           "thresholds": {
             "mode": "absolute",
@@ -801,7 +803,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "gray"
           },
           "thresholds": {
             "mode": "absolute",
@@ -923,7 +926,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
           "thresholds": {
             "mode": "absolute",
@@ -1019,7 +1023,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "red"
           },
           "thresholds": {
             "mode": "absolute",
