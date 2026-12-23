@@ -396,6 +396,14 @@ lab/scripts/compose-up.sh obenhub-slice1 lab/slice1/compose.yaml
 description = "stop the slice 1 lab and delete its volumes"
 run = "docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml down -v"
 
+[tasks."lab:acme:up"]
+description = "Acme Corp (fictional): create database orders_prod on the running slice 1 lab, seed it and start the load (lab/acme)"
+run = "lab/acme/orders/acme.sh up"
+
+[tasks."lab:acme:down"]
+description = "remove Acme's database, role and load from the slice 1 lab"
+run = "lab/acme/orders/acme.sh down"
+
 [tasks."lab:ps"]
 description = "show the slice 1 lab containers"
 run = "docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml ps"
