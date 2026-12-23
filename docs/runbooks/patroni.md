@@ -81,7 +81,7 @@ From `do_GET_failsafe` in `patroni/api.py` (Patroni 5.0.0) and the `restapi` blo
 
 Seen in the lab:
 
-- pgha: `failsafe-active` (written 2026-12-23, not run yet)
+- pgha: `failsafe-active` (run 2026-12-23, no suite yet)
 - stage3: `failsafe-active` (trial 2026-12-23, no suite yet)
 
 ## PatroniReplicaNotEligible

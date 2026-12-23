@@ -290,7 +290,7 @@ groups:
       # Failsafe mode: the DCS is unreachable and the leader keeps running on
       # the failsafe topology. Scenario failsafe-active switches failsafe_mode
       # on for its run (the labs otherwise keep it off, so quorum-lost demotes
-      # the leader). Trial on stage3 2026-12-23, no suite yet; not run on pgha.
+      # the leader). Runs on stage3 and pgha 2026-12-23, no suite yet.
       # pigsty has no "for"; 30 s (two evaluations) is a lab value.
       - alert: PatroniFailsafeActive
         expr: patroni_failsafe_mode_is_active == 1

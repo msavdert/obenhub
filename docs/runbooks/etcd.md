@@ -23,7 +23,7 @@ Seen in the lab:
 - pgha: `etcd-member-down`, `quorum-lost` (suite `pgha-20261118T225346Z-e47dc14`)
 - pgha: `filesystem-full`, etcd's data directory is on the full filesystem (trial 2026-12-17, no suite yet)
 - stage3: `etcd-member-down`, `quorum-lost` (suite `stage3-20261118T214721Z-e47dc14`)
-- pgha: `failsafe-active` (written 2026-12-23, not run yet)
+- pgha: `failsafe-active` (run 2026-12-23, no suite yet)
 - stage3: `failsafe-active` (trial 2026-12-23, no suite yet)
 
 ## EtcdInsufficientMembers
@@ -36,7 +36,7 @@ Seen in the lab:
 
 - pgha: `quorum-lost` (suite `pgha-20261118T225346Z-e47dc14`)
 - stage3: `quorum-lost` (suite `stage3-20261118T214721Z-e47dc14`)
-- pgha: `failsafe-active` (written 2026-12-23, not run yet)
+- pgha: `failsafe-active` (run 2026-12-23, no suite yet)
 - stage3: `failsafe-active` (trial 2026-12-23, no suite yet)
 
 ## EtcdNoLeader
@@ -49,7 +49,7 @@ Seen in the lab:
 
 - pgha: `network-partition-replica`, `quorum-lost`, `synchronous-standby-cut` (suite `pgha-20261118T225346Z-e47dc14`)
 - stage3: `quorum-lost` (suite `stage3-20261118T214721Z-e47dc14`)
-- pgha: `failsafe-active` (written 2026-12-23, not run yet)
+- pgha: `failsafe-active` (run 2026-12-23, no suite yet)
 - stage3: `failsafe-active` (trial 2026-12-23, no suite yet)
 
 ## EtcdHighLeaderChanges
