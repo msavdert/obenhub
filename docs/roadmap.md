@@ -619,9 +619,11 @@ Phase 0, two weeks, in obenhub:
       Left: the choice of the loop
 - [x] Alert descriptions state the limit in force: vmalert reads the override
       series when it sends the alert, the rule's default where none is recorded
-- [ ] A local model answers from recorded diagnosis events in a one to two hour
-      Colab session, model and caller in the same runtime, no tunnel. Checks that
-      it works, not how good it is
+- [x] A local model answers from recorded diagnosis events in a Colab session,
+      model and caller in the same runtime, no tunnel: Qwen3.5-9B answered 7 of
+      8, one ran into the time limit
+      ([agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#a-local-model-without-a-hosted-api)).
+      Shows that it works, not how good it is
 - [ ] Acme's first system (orders, on slice1): business schema, load, one
       change, and one incident report written end to end
 - [ ] The agent repository, `obenhub-sre`, opened and everything that calls a model moved there

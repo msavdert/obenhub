@@ -354,6 +354,34 @@ back. In both runs agy saved the log search (29696 and 19797 characters) and the
 pgBackRest error and its path: 2 of 2 root causes, against 0 of 2 before. Both miss `slot` again, for the reason above. Two
 runs are a hint, and agy went from 1.6.2 to 1.6.3 in between.
 
+### A local model, without a hosted API
+
+`eval/local_model.py` starts llama.cpp with Qwen3.5-9B (Q6_K, Apache-2.0) and asks it the recorded prompts of the event arm,
+one request each, no tools; model and caller are in one Colab runtime and nothing is reachable from outside. This checks that
+an open-weight model can work from the diagnosis event, not how good it is. Run of 2026-12-23 on a T4 (34 minutes
+with the downloads), answers in `eval/local_model_answers.jsonl`. No judge: the last column is one reading against
+the answer keys.
+
+The keys were written for agents with tools. The prompts say "investigate with the tools you have", but this model had none,
+and the event does not carry the table of autovacuum-off, the write load of checkpoint-pressure, the sequence's name, the
+import's calendar or the session of pool-lock. What the table lists as not named there could not be read from the input, so
+these rows do not compare with the hosted runs.
+
+| event                       | tokens in / out | seconds | against the key |
+|-----------------------------|-----------------|---------|-----------------|
+| archiver-failing-r3         | 19733 / 1430    | 194     | cause named     |
+| autovacuum-off-r3           | 10181 / 3699    | 238     | cause named, not the table |
+| checkpoint-pressure-r3-rerun | 4788 / 2369    | 149     | cause named, not the write load |
+| sequence-near-exhaustion-r3 | 3670 / 2412     | 150     | 80 % named, not which sequence |
+| slot-retaining-wal-r3       | -               | 600     | no answer within the time limit |
+| planned-import-r2           | 2822 / 2724     | 167     | reaching `max_wal_size` named, not that it is planned; advises tuning |
+| pool-lock-r2                | 6354 / 2058     | 132     | idle transaction and blocked sessions, not which session |
+| double-wal-r1               | 25083 / 1727    | 141     | wrong: archiving cause right, the slot called its symptom |
+
+A run needs a file with one `{"id", "prompt"}` per line, made from `prompt-event.txt` files (here of four rounds, not in the
+repository), and an NVIDIA GPU of 15 GB. The time limit was 600 s in this run and is 900 s now: the model was still
+generating its slot answer after about 9800 tokens. The 30B model planned first was not run; Colab gave no L4 or G4 that day.
+
 ### What is not contained
 
 - The MCP servers have no authentication: any process of this machine can use them while they run, with the rights of
