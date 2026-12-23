@@ -400,7 +400,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "oracledb.dataguard.lag.type") }} lag on standby {{ (index $labels "service.instance.id") }} is {{ $value | printf "%.0f" }}s'
-          description: "Transport or apply lag on a standby is above the limit (300 s unless the lab sets obenhub.oracledb.standby_lag.limit) for 2 minutes. Check V$DATAGUARD_STATS and whether redo still arrives (OracleStandbyDataStale) and is applied (OracleStandbyApplyStopped)."
+          description: "Transport or apply lag on a standby is above the limit ({{ with query \"obenhub.oracledb.standby_lag.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for 2 minutes. Check V$DATAGUARD_STATS and whether redo still arrives (OracleStandbyDataStale) and is applied (OracleStandbyApplyStopped)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclestandbylag
 
       # The lag value on a standby is stale: lag.data_age is the time since the
@@ -419,7 +419,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Lag data of type {{ (index $labels "oracledb.dataguard.lag.type") }} on standby {{ (index $labels "service.instance.id") }} is {{ $value | printf "%.0f" }}s old'
-          description: "The data the standby's lag is computed from is older than the limit (300 s unless the lab sets obenhub.oracledb.standby_data_age.limit) for 2 minutes: redo has stopped arriving even if the lag itself is low. Check redo transport from the primary and the archive destination status there."
+          description: "The data the standby's lag is computed from is older than the limit ({{ with query \"obenhub.oracledb.standby_data_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for 2 minutes: redo has stopped arriving even if the lag itself is low. Check redo transport from the primary and the archive destination status there."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclestandbydatastale
 
       # A reporting standby (apply.running seen in the last 30s) with fewer
@@ -930,8 +930,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses more than 85% of its PROCESSES limit'
-          description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses more of its PROCESSES limit than the warning threshold'
+          description: "Instance process slots in use are above {{ with query `obenhub.oracledb.processes_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of the PROCESSES parameter (critical at {{ with query `obenhub.oracledb.processes_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
       - alert: OracleProcessesSaturation
@@ -948,8 +948,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-          description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+          description: "Instance process slots in use are above {{ with query `obenhub.oracledb.processes_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of the PROCESSES parameter (critical at {{ with query `obenhub.oracledb.processes_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
       # Resource limits other than PROCESSES: oracledb.{sessions,transactions,
@@ -1019,8 +1019,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses more than 85% of its {{ (index $labels "resource") }} limit'
-          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses more of its {{ (index $labels "resource") }} limit than the warning threshold'
+          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above {{ with query `obenhub.oracledb.resource_ratio.limit{severity="warning"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of its limit (critical at {{ with query `obenhub.oracledb.resource_ratio.limit{severity="critical"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
       - alert: OracleResourceLimitSaturation
@@ -1041,8 +1041,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses 95% or more of its {{ (index $labels "resource") }} limit: the next request for it fails'
-          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+          summary: 'Oracle instance {{ (index $labels "service.instance.id") }} reached the critical threshold of its {{ (index $labels "resource") }} limit: the next request for it fails'
+          description: 'A V$RESOURCE_LIMIT resource ({{ (index $labels "resource") }}) is above {{ with query `obenhub.oracledb.resource_ratio.limit{severity="warning"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of its limit (critical at {{ with query `obenhub.oracledb.resource_ratio.limit{severity="critical"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
       # oracledb.tablespace_size.usage / oracledb.tablespace_size.limit from
@@ -1107,8 +1107,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Tablespace {{ (index $labels "tablespace_name") }} ({{ (index $labels "oracle.db.pdb") }}) of Oracle instance {{ (index $labels "service.instance.id") }} is more than 85% full of its maximum size'
-          description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+          summary: 'Tablespace {{ (index $labels "tablespace_name") }} ({{ (index $labels "oracle.db.pdb") }}) of Oracle instance {{ (index $labels "service.instance.id") }} is above the warning fill level of its maximum size'
+          description: "A tablespace is above {{ with query `obenhub.oracledb.tablespace_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of its limit (critical at {{ with query `obenhub.oracledb.tablespace_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
       - alert: OracleTablespaceUsageHigh
@@ -1125,8 +1125,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: 'Tablespace {{ (index $labels "tablespace_name") }} ({{ (index $labels "oracle.db.pdb") }}) of Oracle instance {{ (index $labels "service.instance.id") }} is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-          description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+          summary: 'Tablespace {{ (index $labels "tablespace_name") }} ({{ (index $labels "oracle.db.pdb") }}) of Oracle instance {{ (index $labels "service.instance.id") }} reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+          description: "A tablespace is above {{ with query `obenhub.oracledb.tablespace_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of its limit (critical at {{ with query `obenhub.oracledb.tablespace_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
       # A session has waited for a lock held by another session:
@@ -1159,7 +1159,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session on Oracle instance {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock held by another session'
-          description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+          description: "A session has waited more than the limit ({{ with query \"obenhub.oracledb.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
       # ADR 0010 tier 1, group 6: resumable statements, temporary space and
@@ -1260,7 +1260,7 @@ groups:
           severity: warning
         annotations:
           summary: 'The oldest open transaction in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
-          description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+          description: "The oldest open transaction of a container is older than {{ with query `obenhub.oracledb.transaction_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }} (critical over {{ with query `obenhub.oracledb.transaction_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
       - alert: OracleLongTransaction
@@ -1276,7 +1276,7 @@ groups:
           severity: critical
         annotations:
           summary: 'The oldest open transaction in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old (critical)'
-          description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+          description: "The oldest open transaction of a container is older than {{ with query `obenhub.oracledb.transaction_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }} (critical over {{ with query `obenhub.oracledb.transaction_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
       - alert: OracleLongActiveCall
@@ -1296,7 +1296,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A call in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }}'
-          description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+          description: "A user session in a container has been inside one call for more than {{ with query `obenhub.oracledb.active_call_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }} (critical over {{ with query `obenhub.oracledb.active_call_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}14400 s{{ end }}): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
       - alert: OracleLongActiveCall
@@ -1312,7 +1312,7 @@ groups:
           severity: critical
         annotations:
           summary: 'A call in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }} (critical)'
-          description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+          description: "A user session in a container has been inside one call for more than {{ with query `obenhub.oracledb.active_call_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }} (critical over {{ with query `obenhub.oracledb.active_call_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}14400 s{{ end }}): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
       # ADR 0010 tier 1, group 8: redo. Four signals of one fault family, from
@@ -1357,7 +1357,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Thread {{ (index $labels "oracledb.redo.thread") }} of Oracle instance {{ (index $labels "service.instance.id") }} switches its redo log {{ $value | printf "%.0f" }} times an hour'
-          description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
+          description: "The redo log of a thread switched more than {{ with query \"obenhub.oracledb.log_switch_rate.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}12{{ end }} times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation); the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
 
       # OracleRedoNoArchivedGroup: every non-current group of the thread waits
@@ -1437,7 +1437,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Commits on Oracle instance {{ (index $labels "service.instance.id") }} wait for the redo write: {{ $value | humanizePercentage }} of the commit waits of the last 5 minutes took 32 ms or more'
-          description: "More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
+          description: "More than {{ with query \"obenhub.oracledb.commit_latency.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}50%{{ end }} of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecommitlatencyhigh
 
       # OracleSingleBlockReadSlow: the average db file sequential read (a
@@ -1468,7 +1468,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Single-block reads on Oracle instance {{ (index $labels "service.instance.id") }} average {{ $value | humanizeDuration }}'
-          description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
+          description: "The average db file sequential read of the last 5 minutes took more than {{ with query \"obenhub.oracledb.single_block_read_latency.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.01 s{{ end }}, at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow
 
       # ADR 0010 tier 2, group 3: Resource Manager throttling. The counter is
@@ -1516,7 +1516,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Resource Manager holds back sessions of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}: {{ $value | humanize }} s of CPU wait per second under plan {{ (index $labels "oracledb.resource_plan.name") }}'
-          description: "Sessions of {{ (index $labels \"oracledb.container.name\") }} spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan {{ (index $labels \"oracledb.resource_plan.name\") }}, enabled by the scheduler window {{ (index $labels \"oracledb.scheduler.window.name\") }} (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
+          description: "Sessions of {{ (index $labels \"oracledb.container.name\") }} spent more than {{ with query \"obenhub.oracledb.resource_manager_wait.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.5 s{{ end }} per second waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan {{ (index $labels \"oracledb.resource_plan.name\") }}, enabled by the scheduler window {{ (index $labels \"oracledb.scheduler.window.name\") }} (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling
 
       # ADR 0010 tier 2, group 4: sustained TM enqueue contention. The counter is
@@ -1556,7 +1556,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for table locks: {{ $value | humanize }} s of TM enqueue wait per second'
-          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.tm_wait.limit) on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
+          description: "Sessions waited more than {{ with query \"obenhub.oracledb.tm_wait.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.5 s{{ end }} per second on enq: TM - contention over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). A TM enqueue is a table lock: the usual cause is DML on a child table while another session deletes or updates a parent key and the foreign key has no index (full table lock on the child); DDL against a table under DML and LOCK TABLE do the same. Open the dashboard panel of foreign keys without an index (oracledb.foreign_key.unindexed.count, per container and owner), and see OracleBlockedSessions and oracledb.lock.oldest_wait_age for the waiter, the blocker and the table."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletmlockcontention
 
       # ADR 0010 tier 2, group 5 (cursor contention), first signal: sustained wait on
@@ -1593,7 +1593,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for cursors being built: {{ $value | humanize }} s of cursor: pin S wait on X per second'
-          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.cursor_mutex_wait.limit) on cursor: pin S wait on X over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). The event is in wait class Concurrency (V$EVENT_NAME); by its name a session waits for a shared pin on a cursor that another session holds exclusively (inferred from the name: the 19c Database Reference page for the view lists columns, not events). In the lab it appeared while three sessions ran one statement and a fourth gathered statistics with NO_INVALIDATE => FALSE on its table every second; which cursor the sessions waited for was not established. See the dashboard panel of the highest version count per container (oracledb.sql.max_version_count) and the runbook for the statements (V$SQLAREA, V$SQL_SHARED_CURSOR, V$SESSION)."
+          description: "Sessions waited more than {{ with query \"obenhub.oracledb.cursor_mutex_wait.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.5 s{{ end }} per second on cursor: pin S wait on X over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). The event is in wait class Concurrency (V$EVENT_NAME); by its name a session waits for a shared pin on a cursor that another session holds exclusively (inferred from the name: the 19c Database Reference page for the view lists columns, not events). In the lab it appeared while three sessions ran one statement and a fourth gathered statistics with NO_INVALIDATE => FALSE on its table every second; which cursor the sessions waited for was not established. See the dashboard panel of the highest version count per container (oracledb.sql.max_version_count) and the runbook for the statements (V$SQLAREA, V$SQL_SHARED_CURSOR, V$SESSION)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecursormutexcontention
 
       # ADR 0010 tier 2, group 5, second signal: a statement with a very high number of
@@ -1622,7 +1622,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A statement in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanize }} versions in the shared pool'
-          description: "The statement with the most child cursors in {{ (index $labels \"oracledb.container.name\") }} has more than 100 versions (unless the lab sets obenhub.oracledb.sql_version_count.limit), read from V$SQLAREA VERSION_COUNT every 5 minutes, for 10 minutes. VERSION_COUNT is the number of child cursors present in the cache under the parent (19c Database Reference, V$SQLAREA). The reasons are the columns that are Y in V$SQL_SHARED_CURSOR for that SQL_ID; the runbook has the queries."
+          description: "The statement with the most child cursors in {{ (index $labels \"oracledb.container.name\") }} has more than {{ with query \"obenhub.oracledb.sql_version_count.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}100{{ end }} versions, read from V$SQLAREA VERSION_COUNT every 5 minutes, for 10 minutes. VERSION_COUNT is the number of child cursors present in the cache under the parent (19c Database Reference, V$SQLAREA). The reasons are the columns that are Y in V$SQL_SHARED_CURSOR for that SQL_ID; the runbook has the queries."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclehighcursorversioncount
 
       # ADR 0010 tier 2, group 6 (sequences without cache under load): sustained wait on
@@ -1666,7 +1666,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Sessions of Oracle instance {{ (index $labels "service.instance.id") }} wait for sequences or the dictionary cache: {{ $value | humanize }} s of row cache lock and enq: SQ wait per second'
-          description: "Sessions waited more than half a second per second (unless the lab sets obenhub.oracledb.sequence_wait.limit) on row cache lock and enq: SQ - contention together over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). row cache lock is a wait for a data dictionary lock (19c Database Reference, Descriptions of Wait Events), so first read the cache id of the waiting sessions (V$SESSION P1): 13 is dc_sequences in V$ROWCACHE on the lab's CDB19, which the lab run showed for three sessions calling NEXTVAL of one NOCACHE sequence (a small cache and the meaning of other ids were not measured). In the lab only row cache lock appeared, with about 1.9 s per second from those three sessions; enq: SQ - contention did not occur. Open the dashboard panel of sequences without a cache (oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count, per container) and the runbook for the waiting sessions and the sequences."
+          description: "Sessions waited more than {{ with query \"obenhub.oracledb.sequence_wait.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.5 s{{ end }} per second on row cache lock and enq: SQ - contention together over the last 5 minutes, summed over the instance (V$SYSTEM_EVENT). row cache lock is a wait for a data dictionary lock (19c Database Reference, Descriptions of Wait Events), so first read the cache id of the waiting sessions (V$SESSION P1): 13 is dc_sequences in V$ROWCACHE on the lab's CDB19, which the lab run showed for three sessions calling NEXTVAL of one NOCACHE sequence (a small cache and the meaning of other ids were not measured). In the lab only row cache lock appeared, with about 1.9 s per second from those three sessions; enq: SQ - contention did not occur. Open the dashboard panel of sequences without a cache (oracledb.sequence.nocache.count and oracledb.sequence.small_cache.count, per container) and the runbook for the waiting sessions and the sequences."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesequencecontention
 
       # ADR 0010 tier 2, group 8 (memory), first signal: one session close to open_cursors.
@@ -1700,7 +1700,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session of {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has {{ $value | humanizePercentage }} of open_cursors open'
-          description: "The user session of {{ (index $labels \"oracledb.container.name\") }} with the most open cursors holds more than 90 percent (unless the lab sets obenhub.oracledb.open_cursors_ratio.limit) of open_cursors for 5 minutes (V$SESSTAT 'opened cursors current' against the parameter in force for the container). open_cursors limits one session (19c Database Reference, OPEN_CURSORS); at the limit its next cursor fails with ORA-01000. The usual cause is an application that does not close cursors (a leak). The session is not a label: the runbook has the query that names it."
+          description: "The user session of {{ (index $labels \"oracledb.container.name\") }} with the most open cursors holds more than {{ with query \"obenhub.oracledb.open_cursors_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}90%{{ end }} of open_cursors for 5 minutes (V$SESSTAT 'opened cursors current' against the parameter in force for the container). open_cursors limits one session (19c Database Reference, OPEN_CURSORS); at the limit its next cursor fails with ORA-01000. The usual cause is an application that does not close cursors (a leak). The session is not a label: the runbook has the query that names it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleopencursorsnearlimit
 
       # ADR 0010 tier 2, group 8, second signal: the PGA of the instance close to
@@ -1731,7 +1731,7 @@ groups:
           severity: warning
         annotations:
           summary: 'The PGA of Oracle instance {{ (index $labels "service.instance.id") }} is at {{ $value | humanizePercentage }} of PGA_AGGREGATE_LIMIT'
-          description: "The PGA allocated by the instance (V$PGASTAT total PGA allocated) has been above 85 percent (unless the lab sets obenhub.oracledb.pga_ratio.limit) of PGA_AGGREGATE_LIMIT for 5 minutes. Above the limit Oracle ends the calls and then the sessions that use the most untunable PGA (ORA-04036; 19c Database Reference, PGA_AGGREGATE_LIMIT). A PDB can have a limit of its own that this series does not see. Read V$PROCESS (PGA_ALLOC_MEM) and V$SESSTAT 'session pga memory' for the sessions that hold it."
+          description: "The PGA allocated by the instance (V$PGASTAT total PGA allocated) has been above {{ with query \"obenhub.oracledb.pga_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of PGA_AGGREGATE_LIMIT for 5 minutes. Above the limit Oracle ends the calls and then the sessions that use the most untunable PGA (ORA-04036; 19c Database Reference, PGA_AGGREGATE_LIMIT). A PDB can have a limit of its own that this series does not see. Read V$PROCESS (PGA_ALLOC_MEM) and V$SESSTAT 'session pga memory' for the sessions that hold it."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclepganearlimit
 
       # ADR 0010 tier 2, group 8, third signal: over allocation of PGA kept up. oracledb.pga.over_allocation.count
@@ -1788,7 +1788,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} ran {{ $value | humanize }} parallel executions serial in the last 5 minutes'
-          description: "In every 5 minute window for 10 minutes more than 5 executions (unless the lab sets obenhub.oracledb.parallel_serial_downgrade.limit) were requested in parallel and ran serial because there were not enough parallel execution servers (V$SYSSTAT 'Parallel operations downgraded to serial', 19c Database Reference). The partial downgrades (1 to 99 percent) are on the dashboard. V$PX_PROCESS_SYSSTAT 'Servers Highwater' equal to PARALLEL_MAX_SERVERS means the instance ran out of servers; raising the parameter or running fewer parallel statements at once is the owner's decision."
+          description: "In every 5 minute window for 10 minutes more than {{ with query \"obenhub.oracledb.parallel_serial_downgrade.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} executions were requested in parallel and ran serial because there were not enough parallel execution servers (V$SYSSTAT 'Parallel operations downgraded to serial', 19c Database Reference). The partial downgrades (1 to 99 percent) are on the dashboard. V$PX_PROCESS_SYSSTAT 'Servers Highwater' equal to PARALLEL_MAX_SERVERS means the instance ran out of servers; raising the parameter or running fewer parallel statements at once is the owner's decision."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleparalleldowngradedtoserial
 
       # ADR 0010 tier 3, group 1 (Scheduler jobs failed, broken or running long), first signal: a job
@@ -1881,7 +1881,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Scheduler job {{ (index $labels "oracledb.user.name") }}.{{ (index $labels "oracledb.scheduler.job.name") }} in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been running for {{ $value | humanizeDuration }}'
-          description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than 4 hours (unless the lab sets obenhub.oracledb.scheduler_job_run.limit), for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
+          description: "The job runs longer than its MAX_RUN_DURATION, or, when it has none, longer than {{ with query \"obenhub.oracledb.scheduler_job_run.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}14400 s{{ end }}, for 10 minutes (DBA_SCHEDULER_RUNNING_JOBS ELAPSED_TIME against DBA_SCHEDULER_JOBS MAX_RUN_DURATION, 19c Database Reference). The Scheduler does not stop the job when it passes MAX_RUN_DURATION, it only raises the job_over_max_dur event (19c Administrator's Guide). The session of the job is in DBA_SCHEDULER_RUNNING_JOBS (SESSION_ID): see what it waits for in V$SESSION before stopping it with DBMS_SCHEDULER.STOP_JOB."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleschedulerjobrunninglong
 
       # ADR 0010 tier 3, group 2 (invalid objects and unusable indexes), first signal: an index of an
@@ -2008,7 +2008,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A guaranteed restore point in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
-          description: "The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES, 19c Database Reference) is older than 86400 seconds unless the lab sets obenhub.oracledb.restore_point_age.limit, for 10 minutes. It keeps the flashback logs needed to flash back to it, and Oracle does not delete or reuse those under space pressure (19c Backup and Recovery User's Guide), so the recovery area use grows with every changed block until the restore point is dropped; a full area stops archiving (OracleArchiverStuck, OracleRecoveryAreaFull). Drop it with DROP RESTORE POINT when the upgrade or test it protects is done, or keep it on purpose and raise the limit. CDB means a restore point of the whole CDB. The runbook has the query that lists them and the space held."
+          description: "The oldest guaranteed restore point of the container (V$RESTORE_POINT, GUARANTEE_FLASHBACK_DATABASE YES, 19c Database Reference) is older than {{ with query \"obenhub.oracledb.restore_point_age.limit\" }}{{ . | first | value | humanizeDuration }}{{ else }}1d 0h 0m 0s{{ end }}, for 10 minutes. It keeps the flashback logs needed to flash back to it, and Oracle does not delete or reuse those under space pressure (19c Backup and Recovery User's Guide), so the recovery area use grows with every changed block until the restore point is dropped; a full area stops archiving (OracleArchiverStuck, OracleRecoveryAreaFull). Drop it with DROP RESTORE POINT when the upgrade or test it protects is done, or keep it on purpose and raise the limit. CDB means a restore point of the whole CDB. The runbook has the query that lists them and the space held."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleguaranteedrestorepointold
 
       # Datafiles against db_files (ADR 0010 tier 3, group 5). oracledb.datafile.count (V$DATAFILE per container, summed
@@ -2046,7 +2046,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} uses {{ $value | humanizePercentage }} of DB_FILES'
-          description: "The larger of the instance's datafile count and its highest datafile number (V$DATAFILE, seed included) is above 90 % of DB_FILES (V$SYSTEM_PARAMETER), unless the lab sets obenhub.oracledb.datafiles_ratio.limit, for 10 minutes. At DB_FILES a new datafile fails with ORA-00059, and raising DB_FILES needs a restart of every instance (19c Database Reference). Check the count per container in the dashboard, drop unused tablespaces or plan the parameter change (set it the same on the standby)."
+          description: "The larger of the instance's datafile count and its highest datafile number (V$DATAFILE, seed included) is above {{ with query \"obenhub.oracledb.datafiles_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}90%{{ end }} of DB_FILES (V$SYSTEM_PARAMETER), for 10 minutes. At DB_FILES a new datafile fails with ORA-00059, and raising DB_FILES needs a restart of every instance (19c Database Reference). Check the count per container in the dashboard, drop unused tablespaces or plan the parameter change (set it the same on the standby)."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oracledatafilesnearlimit
 
       # Tablespaces that are not ONLINE (ADR 0010 tier 3, group 5). oracledb.tablespace.not_online.count (queries-primary.yaml, primary only,
@@ -2098,7 +2098,7 @@ groups:
           severity: info
         annotations:
           summary: 'An application session in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }} has been idle for {{ $value | humanizeDuration }}'
-          description: "The longest idle time of an application session of the container (V$SESSION STATUS INACTIVE or SNIPED, LAST_CALL_ET, 19c Database Reference) is over 86400 seconds unless the lab sets obenhub.oracledb.session_idle.limit, for 10 minutes. An idle session holds a server process and its PGA; sessions that are never closed by their client or pool end in OracleResourceLimitSaturation (sessions, processes) when the limit is reached. Oracle-maintained users (SYS, SYSTEM, SYSDG), the project's own users, RMAN and Data Pump are not counted. If the session holds an open transaction, OracleLongTransaction is the alert that matters. Find it with the runbook query, then close the client, or kill the session (ALTER SYSTEM KILL SESSION) or set IDLE_TIME in the user's profile (CREATE PROFILE, 19c SQL Language Reference)."
+          description: "The longest idle time of an application session of the container (V$SESSION STATUS INACTIVE or SNIPED, LAST_CALL_ET, 19c Database Reference) is over {{ with query \"obenhub.oracledb.session_idle.limit\" }}{{ . | first | value | humanizeDuration }}{{ else }}1d 0h 0m 0s{{ end }}, for 10 minutes. An idle session holds a server process and its PGA; sessions that are never closed by their client or pool end in OracleResourceLimitSaturation (sessions, processes) when the limit is reached. Oracle-maintained users (SYS, SYSTEM, SYSDG), the project's own users, RMAN and Data Pump are not counted. If the session holds an open transaction, OracleLongTransaction is the alert that matters. Find it with the runbook query, then close the client, or kill the session (ALTER SYSTEM KILL SESSION) or set IDLE_TIME in the user's profile (CREATE PROFILE, 19c SQL Language Reference)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesessionidlelong
 
       # ADR 0010 tier 3, group 7 (failed logins from the unified audit trail). oracledb.logon.failed.count is the
@@ -2132,7 +2132,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $value | printf "%.0f" }} failed logins in the last 15 minutes in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}'
-          description: "The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than 100 unless the lab sets obenhub.oracledb.failed_logins.limit, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000 (never seen in the lab), expired ORA-28001, other); who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project."
+          description: "The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than {{ with query \"obenhub.oracledb.failed_logins.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}100{{ end }}, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000 (never seen in the lab), expired ORA-28001, other); who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclefailedloginshigh
 
       # ADR 0010 tier 3, group 9 (parameter and standards drift, version change). The gauges are read from the
@@ -2206,5 +2206,5 @@ groups:
           severity: info
         annotations:
           summary: 'Oracle instance {{ (index $labels "service.instance.id") }} violates the configuration standard {{ (index $labels "oracledb.standard.name") }} ({{ $value | humanize }})'
-          description: "A configuration standard that the 19c documentation recommends is not met for 30 minutes: redo log groups with fewer than two members (Administrator's Guide), fewer than two control files, DB_BLOCK_CHECKSUM OFF, STATISTICS_LEVEL BASIC, UNDO_MANAGEMENT not AUTO, LOG_CHECKPOINT_TIMEOUT and FAST_START_MTTR_TARGET both 0, or STANDBY_FILE_MANAGEMENT not AUTO on a Data Guard database (the label oracledb.standard.name says which; the sources are in the header of queries-slow.yaml). Unless the lab tolerates a count of single member redo groups through obenhub.oracledb.redo_single_member.limit, any count above 0 alerts. Fix the configuration (ALTER DATABASE ADD LOGFILE MEMBER, a second control file in CONTROL_FILES, ALTER SYSTEM SET ...) or leave it if the redundancy is provided below the database (ASM or storage mirroring)."
+          description: "A configuration standard that the 19c documentation recommends is not met for 30 minutes: redo log groups with fewer than two members (Administrator's Guide), fewer than two control files, DB_BLOCK_CHECKSUM OFF, STATISTICS_LEVEL BASIC, UNDO_MANAGEMENT not AUTO, LOG_CHECKPOINT_TIMEOUT and FAST_START_MTTR_TARGET both 0, or STANDBY_FILE_MANAGEMENT not AUTO on a Data Guard database (the label oracledb.standard.name says which; the sources are in the header of queries-slow.yaml). Any count above 0 alerts, except for single member redo groups, which alert above {{ with query \"obenhub.oracledb.redo_single_member.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}0{{ end }}. Fix the configuration (ALTER DATABASE ADD LOGFILE MEMBER, a second control file in CONTROL_FILES, ALTER SYSTEM SET ...) or leave it if the redundancy is provided below the database (ASM or storage mirroring)."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclestandardviolated

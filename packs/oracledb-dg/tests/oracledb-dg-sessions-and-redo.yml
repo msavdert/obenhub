@@ -459,17 +459,17 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "CDB$ROOT", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in CDB$ROOT on Oracle instance CDB19 is 1m 1s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 0s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'The oldest open transaction in PDB20 on Oracle instance CDB19 is 3m 1s old (critical)'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
   - name: "long transaction: a growing age fires warning from the third point above 60 s, critical from the third above 180 s, and resolves at once when it ends"
@@ -489,7 +489,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 15s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
       - eval_time: 3m30s
         groupname: oracledb-dg
@@ -498,7 +498,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 0s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
       - eval_time: 3m45s
         groupname: oracledb-dg
@@ -507,7 +507,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 15s old (critical)'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
       - eval_time: 5m
         groupname: oracledb-dg
@@ -516,7 +516,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 4m 30s old (critical)'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
       - eval_time: 5m15s
         groupname: oracledb-dg
@@ -546,12 +546,12 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 3m 20s old (critical)'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB20 on Oracle instance CDB19 is 1m 40s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
   - name: "long transaction: a single high point (a short transaction) never fires, in the warning band or the critical one"
@@ -598,7 +598,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 40s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
   - name: "long transaction: two instances fire separately"
@@ -616,12 +616,12 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19 is 1m 40s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19B, severity: warning}
             exp_annotations:
               summary: 'The oldest open transaction in PDB19 on Oracle instance CDB19B is 1m 40s old'
-              description: "The oldest open transaction of a container is older than 1800 seconds (critical over 3600 s) unless the lab sets obenhub.oracledb.transaction_age.limit per severity. It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
+              description: "The oldest open transaction of a container is older than 60 s (critical over 180 s). It holds its row locks and its undo, which cannot be overwritten until it commits or rolls back (unverified: the 19c documentation was not read for this); the alert does not name the session. Read it in V$TRANSACTION (START_DATE, USED_UBLK, USED_UREC) joined to V$SESSION on TADDR = ADDR (USERNAME, MACHINE, PROGRAM, STATUS, SQL_ID, PREV_SQL_ID) from the CDB root, CON_ID names the container."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongtransaction
 
   - name: "long active call: 0 and the lab warning limit (60 s) itself are quiet, in every container"
@@ -654,17 +654,17 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "CDB$ROOT", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in CDB$ROOT on Oracle instance CDB19 has been running for 1m 1s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 0s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'A call in PDB20 on Oracle instance CDB19 has been running for 3m 1s (critical)'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
   - name: "long active call: a growing age fires warning from the third point above 60 s, critical from the third above 180 s, and resolves at once when it ends"
@@ -684,7 +684,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 15s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
       - eval_time: 3m30s
         groupname: oracledb-dg
@@ -693,7 +693,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 0s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
       - eval_time: 3m45s
         groupname: oracledb-dg
@@ -702,7 +702,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 15s (critical)'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
       - eval_time: 5m
         groupname: oracledb-dg
@@ -711,7 +711,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 4m 30s (critical)'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
       - eval_time: 5m15s
         groupname: oracledb-dg
@@ -741,12 +741,12 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: critical}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 3m 20s (critical)'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB20", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB20 on Oracle instance CDB19 has been running for 1m 40s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
   - name: "long active call: a single high point (a short active call) never fires, in the warning band or the critical one"
@@ -793,7 +793,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 40s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
   - name: "long active call: two instances fire separately"
@@ -811,12 +811,12 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19 has been running for 1m 40s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: "PDB19", service.instance.id: CDB19B, severity: warning}
             exp_annotations:
               summary: 'A call in PDB19 on Oracle instance CDB19B has been running for 1m 40s'
-              description: "A user session in a container has been inside one call for more than 3600 seconds (critical over 14400 s) unless the lab sets obenhub.oracledb.active_call_age.limit per severity: STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
+              description: "A user session in a container has been inside one call for more than 60 s (critical over 180 s): STATUS ACTIVE, not waiting in the Idle class, not RMAN, Data Pump, an Oracle automated maintenance task or a project session. The alert does not name the session and the SQL_ID is not a label: read it in V$SESSION (LAST_CALL_ET, SQL_ID, EVENT, USERNAME, MACHINE, PROGRAM, MODULE) from the CDB root, CON_ID names the container, and the statement in V$SQL by SQL_ID."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelongactivecall
 
   # --- redo (ADR 0010 tier 1, group 8).
@@ -864,7 +864,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, oracledb.redo.thread: "1", service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'Thread 1 of Oracle instance CDB19 switches its redo log 200 times an hour'
-              description: "The redo log of a thread switched more than 12 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation) unless the lab sets obenhub.oracledb.log_switch_rate.limit; the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
+              description: "The redo log of a thread switched more than 120 times an hour (projected from the last 30 minutes, V$LOG_HISTORY, current incarnation); the default is a project choice (assumption). Redo logs that are too small for the redo rate switch often: every switch is a checkpoint and an archived log to ship, and a burst can outrun DBWR (Checkpoint not complete). Find the sessions that write the redo (V$SESSTAT statistic 'redo size', V$SESSION), or a job that switches by hand (ALTER SYSTEM SWITCH LOGFILE or ARCHIVE_LAG_TARGET), before resizing the groups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleredologswitchratehigh
       - eval_time: 25m
         groupname: oracledb-dg
@@ -1023,7 +1023,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'Commits on Oracle instance CDB19 wait for the redo write: 80% of the commit waits of the last 5 minutes took 32 ms or more'
-              description: "More than half (unless the lab sets obenhub.oracledb.commit_latency.limit) of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
+              description: "More than 70% of the log file sync waits of the last 5 minutes took 32 ms or more, at least 300 waits in the window (V$EVENT_HISTOGRAM, instance-wide). A commit waits for LGWR to write the redo to the online log, and on a SYNC standby for the standby's write; read the same series for log file parallel write (V$SYSTEM_EVENT: the local write; a high figure is the storage of the redo logs) and the redo transport wait events (SYNC Remote Write, LNS wait on SENDREQ: the network or the standby) to tell the two apart, and V$SYSTEM_WAIT_CLASS for the Commit class."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclecommitlatencyhigh
 
   - name: "commit latency: slow commits but fewer than 300 waits in 5 minutes (an idle database) stay quiet, and so does another event with every wait slow"
@@ -1096,7 +1096,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'Single-block reads on Oracle instance CDB19 average 20ms'
-              description: "The average db file sequential read of the last 5 minutes took more than 10 ms (unless the lab sets obenhub.oracledb.single_block_read_latency.limit), at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
+              description: "The average db file sequential read of the last 5 minutes took more than 0.01 s, at least 300 reads in the window (V$SYSTEM_EVENT, instance-wide, reads that the operating system's cache serves included). Check whether the storage is saturated (the host disk metrics of the same instance) and which statements read the blocks (V$SQLSTATS, V$SESSION_WAIT by file number); the dashboard shows the other User I/O events (db file scattered read) next to this one."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclesingleblockreadslow
 
   - name: "wait latency rules: a series that ends resolves, nothing fires without a series"
@@ -1214,7 +1214,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, oracledb.container.name: PDB19, oracledb.resource_plan.name: LAB_RM_PLAN, oracledb.scheduler.window.name: none, severity: warning}
             exp_annotations:
               summary: 'Resource Manager holds back sessions of PDB19 on Oracle instance CDB19: 1 s of CPU wait per second under plan LAB_RM_PLAN'
-              description: "Sessions of PDB19 spent more than half a second per second (unless the lab sets obenhub.oracledb.resource_manager_wait.limit) waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan LAB_RM_PLAN, enabled by the scheduler window none (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
+              description: "Sessions of PDB19 spent more than 0.5 s per second waiting on resmgr:cpu quantum over the last 5 minutes, summed over its consumer groups (V$RSRC_CONSUMER_GROUP CPU_WAIT_TIME). Active plan LAB_RM_PLAN, enabled by the scheduler window none (none: set by a user). DEFAULT_MAINTENANCE_PLAN in a *_WINDOW is the maintenance window; any other plan is the operator's own."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcemanagerthrottling
 
   - name: "resource manager: the maintenance plan of a scheduler window is named in the alert (ORA$AUTOTASK throttled in the root)"

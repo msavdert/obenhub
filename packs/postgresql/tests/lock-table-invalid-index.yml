@@ -32,7 +32,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-subscriber, severity: warning}
             exp_annotations:
               summary: 'pg-subscriber shared lock table is 80% full'
-              description: &lt_desc "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              description: &lt_desc "The shared lock table holds at least 80% of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
               runbook_url: &lt_url https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
       - eval_time: 3m   # the 90 % series has been above for 2 m 15 s
         groupname: postgresql
@@ -77,7 +77,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: slice1, service.instance.id: pg-primary, severity: warning}
             exp_annotations:
               summary: 'pg-primary shared lock table is 60% full'
-              description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              description: "The shared lock table holds at least 50% of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
 
   - name: invalid index fires after one collection plus the 5 m hold; zero does not; resolves after the next sample of 0
@@ -167,5 +167,5 @@ tests:
           - exp_labels: {obenhub.cluster.name: k8s, service.instance.id: pg-1, k8s.pod.uid: u1, severity: warning}
             exp_annotations:
               summary: 'pg-1 shared lock table is 90% full'
-              description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+              description: "The shared lock table holds at least 80% of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
