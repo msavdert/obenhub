@@ -228,14 +228,14 @@ again, because `client.key` is in it.
 ## 2. The package
 
 The Collector is the version of the gateway image (the `gateway` service in
-`deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.166.0 at
+`deploy/compose/compose.yaml`: `otel/opentelemetry-collector-contrib` 0.167.0 at
 the time of writing; the file is the authority). Download the package of that
 release, check it against the checksum the release publishes, and install it
 with `apt` (or `dnf`, below). On the database host:
 
 ```sh
 cd /tmp/obenhub-vm-test
-v=0.166.0
+v=0.167.0
 deb="otelcol-contrib_${v}_linux_$(dpkg --print-architecture).deb"
 url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v"
 curl -fsSLO "$url/$deb" && curl -fsSLO "$url/$deb.sha256"
@@ -252,7 +252,7 @@ On an RPM host (amd64; the asset name says `amd64`, not `x86_64`):
 
 ```sh
 cd /tmp/obenhub-vm-test
-v=0.166.0
+v=0.167.0
 rpm="otelcol-contrib_${v}_linux_amd64.rpm"
 url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v"
 curl -fsSLO "$url/$rpm" && curl -fsSLO "$url/$rpm.sha256"

@@ -5,7 +5,7 @@
 # lab/oracle/files/otelcol-obs.yaml), never at 15 s, as packs/postgresql/queries-slow.yaml
 # does for PostgreSQL (ADR 0009 decision 5). The sql_query receiver has one
 # collection_interval per receiver, so a slower tier is a second receiver and a second
-# file. Read at contrib v0.166.0 (OTELCOL_VERSION, lab/pgha/versions.sh):
+# file. Read at contrib v0.166.0:
 # receiver/sqlqueryreceiver/config.go has collection_interval (default 60s, through
 # scraperhelper.ControllerConfig) on the receiver only, internal/sqlquery/config.go
 # has no interval field in the Query struct (sql, metrics, logs, tracking_column,

@@ -21,7 +21,7 @@ it used (`target.chart`, `target.helm`, `images`); the current pins are in
 `deploy/helm/versions.sh` and `mise.k8s.toml`. The two November runs below used
 chart 0.180.0 with Collector 0.165.0 and Helm 4.3.2, the December run chart
 0.183.2 with Collector 0.166.0 and Helm 4.3.2; the pins have moved since (chart
-0.184.3, Helm 4.3.3) and no k8s test has run with them.
+0.185.0, Collector 0.167.0, Helm 4.3.3) and no k8s test has run with them.
 
 **StatefulSet** (2026-11-27 11:53 UTC, commit 9e48300): passed in 1269 s against `postgres:18.7-trixie` with default
 settings, no TLS and no `pg_stat_statements`, with `agent-values.yaml` only.
