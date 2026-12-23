@@ -8,7 +8,8 @@ Run it with `mise run lab:up` and `mise run lab:scenarios`; results are in
 
 Docker with Compose, and `mise install` for the tools. `mise run lab:up` starts
 the lab and generates its `.env` with random passwords; `mise run lab:down`
-stops it. Scenarios run on a clean tree, one suite at a time on the host.
+stops it. Scenarios run on a clean tree, one suite at a time
+([lab/README.md](../README.md)).
 The PostgreSQL image is built locally (`postgres/Dockerfile`: the pinned
 postgres image plus pgBackRest from PGDG), so the first `lab:up` needs network
 access to `apt.postgresql.org`.

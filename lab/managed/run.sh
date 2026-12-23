@@ -12,7 +12,7 @@
 # script changes at the provider, the evidence file.
 #
 # Steps: (a) read-only preflight, fail closed (exit 2, nothing changed): tools,
-# clean git tree outside lab/*/results/, the host-wide suite lock free, ports and
+# clean git tree outside lab/*/results/, the shared suite lock free, ports and
 # names free, the provider's API shows exactly the expected target; (b) start the
 # service when it is stopped (Aiven POWEROFF: power on; Supabase INACTIVE:
 # restore), remembering that this run did it; (c) the backend of deploy/compose
@@ -254,7 +254,7 @@ settle_packs="collector postgresql"
 settle_wait collector_alive collector_diag
 [ ${#failures[@]} -eq 0 ] || exit 1
 
-# e. the suite (run-suite.sh takes the host-wide lock and refuses a dirty tree itself)
+# e. the suite (run-suite.sh takes the shared lock and refuses a dirty tree itself)
 setsid "$repo/lab/scenarios/run-suite.sh" managed "${names[@]}" &
 child=$!
 wait "$child" || suite_rc=$?

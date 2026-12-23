@@ -139,7 +139,7 @@ log_switch() { ora_sql "$PRIMARY_SID" <<<'ALTER SYSTEM ARCHIVE LOG CURRENT;' >/d
 # lag to grow.
 # Each step runs as a child it waits for, so TERM (stop_generator) ends the
 # running ssh or sleep too instead of leaving it behind (it would otherwise
-# keep the host-wide lock of guard.sh open after the run).
+# keep the lab's lock of guard.sh open after the run).
 redo_generator() {
   # the step's own children first (timeout, then ssh through timeout's TERM)
   trap 'pkill -TERM -P "$!" 2>/dev/null; kill "$!" 2>/dev/null; exit 0' TERM

@@ -346,9 +346,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       echo "CDB19_STBY $(inst_state "$STANDBY_SID")"
       dg_up 'show configuration' ;;
     '')
-      # one lab run at a time (lab/scenarios/guard.sh): never in the middle of a scenario or
+      # one run of this lab at a time (lab/scenarios/guard.sh): never in the middle of a scenario or
       # suite. Sourced from the scenario's own revert this block does not run: the scenario
       # holds the lock itself.
+      lock_for_lab oracle
       lock_acquire restore-roles || { echo "restore-roles: another lab run holds $SUITE_LOCK_FILE; the pair is not touched" >&2; exit 3; }
       restore_and_wait ;;
     *) echo "usage: restore-roles.sh [status]" >&2; exit 2 ;;

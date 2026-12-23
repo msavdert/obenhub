@@ -16,7 +16,7 @@
 # Every record carries `suite` (SUITE_ID exported by lab/scenarios/run-suite.sh,
 # null for a single scenario run) and `detected_at` (EXPECT entry as written ->
 # time of its first firing notification, null when never seen). A scenario
-# refuses to start while another run, suite or single, holds the host-wide lock
+# refuses to start while another run, suite or single, holds its lab's lock
 # (guard.sh).
 #
 # Sink = VictoriaLogs; every Alertmanager notification is one record whose
@@ -543,8 +543,10 @@ on_exit() {
 # and extra_checks(). With an empty EXPECT nothing is waited for (control).
 run_scenario() {
   SCENARIO=$1
-  # one run at a time on the host (guard.sh): inside a suite SUITE_ID is kept,
-  # otherwise the lock is taken here and the run is a smoke run (suite null)
+  # one run at a time per lock (guard.sh, chosen by the lab's directory name):
+  # inside a suite SUITE_ID is kept, otherwise the lock is taken here and the
+  # run is a smoke run (suite null)
+  lock_for_lab "${LAB_DIR##*/}"
   scenario_lock || { echo "refusing to start $SCENARIO: another lab run holds $SUITE_LOCK_FILE" >&2; exit 3; }
   trap on_exit EXIT
   trap 'exit 130' INT TERM

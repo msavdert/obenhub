@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2015,SC2329
 # Test of lab/scenarios/guard.sh and run-suite.sh in a throwaway git repository:
-# the dirty pathspec and the suite lock. No docker, no lab; takes a few seconds.
+# the dirty pathspec and the suite locks. No docker, no lab; takes a few seconds.
 # Run it with `mise run lab:guard-test` (part of `mise run check`).
 set -u
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work=$(mktemp -d)
 FAILED=0
+HELD=()
 cleanup() {
   [ -n "${HOLDER:-}" ] && kill "$HOLDER" 2>/dev/null
   [ -n "${BGPID:-}" ] && kill "$BGPID" 2>/dev/null
+  # holders of the per-lab tests wait for a file; end them with it
+  touch "$work"/release.{oracle,slice1} 2>/dev/null
+  [ "${#HELD[@]}" -eq 0 ] || wait "${HELD[@]}" 2>/dev/null
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -151,6 +155,122 @@ printf '#!/bin/sh\nexit 1\n' >"$work/stubbin/id"
 chmod +x "$work/stubbin/id"
 p3=$(env -u SUITE_LOCK_FILE PATH="$work/stubbin:$PATH" bash -c 'set -e; . "$1/lab/scenarios/guard.sh"; echo "$SUITE_LOCK_FILE"' _ "$repo" 2>/dev/null)
 [ "$p3" = /tmp/obenhub-lab-suite.lock ] && ok "failing id under set -e resolves the /tmp path" || bad "failing id under set -e: got '$p3'"
+
+echo "--- lock per lab"
+# A second throwaway tree without the SUITE_LOCK_FILE override. Its copy of
+# guard.sh has the two lock directories moved under $work, so the lab rule runs
+# as shipped and the real lock files are never opened.
+own=$work/own
+rt=$work/run/$(id -u)
+mkdir -p "$rt" "$work/tmp" "$own/lab/scenarios" "$own/lab/oracle/scripts"
+sed -e "s#/run/user/#$work/run/#" -e "s#GUARD_LOCK_DIR=/tmp\$#GUARD_LOCK_DIR=$work/tmp#" "$src/guard.sh" >"$own/lab/scenarios/guard.sh"
+cp "$src/run-suite.sh" "$src/lib-core.sh" "$own/lab/scenarios/"
+# fake labs under real names: a scenario goes through run_scenario of
+# lib-core.sh and stops in the pre-flight, after the lock
+for lab in oracle slice1 stage3; do
+  mkdir -p "$own/lab/$lab/scenarios"
+  cat >"$own/lab/$lab/scenarios/lib.sh" <<'EOF'
+LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$LAB_DIR/../scenarios/lib-core.sh"
+precondition() {
+  trap - EXIT
+  echo "suite=$SUITE_ID lock=$SUITE_LOCK_FILE" >"$WHO_OUT"
+  if [ -n "${GATE_FILE:-}" ]; then until [ -e "$GATE_FILE" ]; do sleep 0.1; done; fi
+  exit 0
+}
+EOF
+  printf '#!/usr/bin/env bash\n. "$(dirname "$0")/lib.sh"\nrun_scenario who\n' >"$own/lab/$lab/scenarios/who.sh"
+  chmod +x "$own/lab/$lab/scenarios/who.sh"
+done
+# restore-roles.sh as shipped, without the Oracle adapter: rn is defined, so it
+# loads none, and its direct-run block reports the lock instead of the pair
+cp "$src/../oracle/scripts/restore-roles.sh" "$own/lab/oracle/scripts/"
+cat >"$own/run-restore.sh" <<'EOF'
+#!/usr/bin/env bash
+top="$(cd "$(dirname "$0")" && pwd)"
+. "$top/lab/scenarios/guard.sh"
+rn() { return 1; }
+body=$(sed -e 's/"\${BASH_SOURCE\[0\]}" = "\$0"/1 = 1/' -e 's/^      restore_and_wait ;;$/      echo "took $SUITE_LOCK_FILE" ;;/' "$top/lab/oracle/scripts/restore-roles.sh")
+grep -q 'echo "took' <<<"$body" || exit 9
+eval "$body"
+EOF
+git -C "$own" init -q
+git -C "$own" add -A
+git -C "$own" -c user.name=t -c user.email=t@t commit -qm init
+
+shared=$rt/obenhub-lab-suite.lock
+oracle=$rt/obenhub-oracle-lab-suite.lock
+# own_sh CMD: fresh bash with the second tree's guard.sh, no override
+own_sh() { env -u SUITE_LOCK_FILE bash -c '. "$1/lab/scenarios/guard.sh"; shift; eval "$*"' _ "$own" "$@"; }
+# suite LAB: run the fake suite of LAB; smoke LAB: its scenario on its own
+suite() { env -u SUITE_LOCK_FILE -u GATE_FILE WHO_OUT="$work/who.$1" "$own/lab/scenarios/run-suite.sh" "$1" who; }
+smoke() { env -u SUITE_LOCK_FILE -u SUITE_ID -u GATE_FILE WHO_OUT="$work/who.$1" "$own/lab/$1/scenarios/who.sh"; }
+# hold suite|smoke LAB: start one in the background and wait until it is inside
+hold() {
+  local script=("$own/lab/$2/scenarios/who.sh")
+  [ "$1" = smoke ] || script=("$own/lab/scenarios/run-suite.sh" "$2" who)
+  rm -f "$work/release.$2" "$work/held.$2"
+  env -u SUITE_LOCK_FILE -u SUITE_ID GATE_FILE="$work/release.$2" WHO_OUT="$work/held.$2" "${script[@]}" >"$work/hold.$2.out" 2>&1 &
+  local pid=$!
+  eval "PID_$2=$pid"
+  HELD+=("$pid")
+  until [ -s "$work/held.$2" ] || ! kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+}
+release() { # LAB: let the holder end; status is its own
+  local pid
+  eval "pid=\$PID_$1"
+  touch "$work/release.$1"
+  wait "$pid"
+}
+held() { grep -Eq "$2" "$work/held.$1"; } # LAB PATTERN
+restore() { env -u SUITE_LOCK_FILE bash "$own/run-restore.sh"; }
+restore_refused() { local rc; restore; rc=$?; [ "$rc" = 3 ]; }
+
+# the copy must resolve under $work before anything takes a lock
+# shellcheck disable=SC2016
+paths=$(own_sh 'echo "$SUITE_LOCK_FILE"; lock_for_lab oracle; echo "$SUITE_LOCK_FILE"')
+if [ "$(grep -c "^$work/" <<<"$paths")" != 2 ]; then
+  bad "the test copy of guard.sh keeps its locks in the scratch directory: $paths"
+else
+  check "oracle has its own lock file, the default is the shared one" test "$paths" = "$shared"$'\n'"$oracle"
+  for lab in slice1 stage3 pgha k8s managed adb; do
+    check "lock_for_lab $lab is the shared file, also after oracle" own_sh "lock_for_lab oracle; lock_for_lab $lab; [ \"\$SUITE_LOCK_FILE\" = '$shared' ]"
+  done
+  check "sourcing guard.sh again is not taken for an override" own_sh ". '$own/lab/scenarios/guard.sh'; lock_for_lab oracle; [ \"\$SUITE_LOCK_FILE\" = '$oracle' ]"
+  check "the chosen lock file is not exported to children" own_sh 'lock_for_lab oracle; ! env | grep -q ^SUITE_LOCK_FILE='
+  check "an empty exported SUITE_LOCK_FILE is no override and is not exported on" env SUITE_LOCK_FILE= bash -c '. "$1/lab/scenarios/guard.sh"; lock_for_lab oracle; [ "$SUITE_LOCK_FILE" = "$2" ] && ! env | grep -q ^SUITE_LOCK_FILE=' _ "$own" "$oracle"
+  check "an override from the environment wins for every lab" env SUITE_LOCK_FILE="$work/given" bash -c '. "$1/lab/scenarios/guard.sh"; lock_for_lab oracle; [ "$SUITE_LOCK_FILE" = "$2" ] && lock_for_lab slice1 && [ "$SUITE_LOCK_FILE" = "$2" ]' _ "$own" "$work/given"
+
+  # the oracle suite and a suite of another lab, at the same time
+  hold suite oracle
+  check "a scenario of an oracle suite keeps SUITE_ID and sees the oracle lock" held oracle "^suite=oracle-[0-9]{8}T.* lock=$oracle\$"
+  hold suite slice1
+  check "a slice1 suite starts beside an oracle suite" held slice1 "^suite=slice1-[0-9]{8}T.* lock=$shared\$"
+  check "both locks name their suite" bash -c 'grep -q "^oracle-" "$1" && grep -q "^slice1-" "$2"' _ "$oracle" "$shared"
+  check_not "a second oracle suite is refused" suite oracle
+  check_not "a single oracle scenario is refused during an oracle suite" smoke oracle
+  check "restore-roles.sh is refused during an oracle suite" restore_refused
+  check_not "a stage3 suite is refused during a slice1 suite" suite stage3
+  check_not "a single stage3 scenario is refused during a slice1 suite" smoke stage3
+  check "the oracle suite ends cleanly" release oracle
+  check "a single oracle scenario runs beside a slice1 suite" smoke oracle
+  check "the slice1 suite ends cleanly" release slice1
+  check "the stage3 suite starts once the slice1 suite is over" suite stage3
+  check "a single stage3 scenario starts too" smoke stage3
+
+  # a single scenario holds the lock: the other direction
+  hold smoke oracle
+  check "a single oracle scenario is a smoke run on the oracle lock" held oracle "^suite= lock=$oracle\$"
+  check_not "an oracle suite is refused during a single oracle scenario" suite oracle
+  check_not "a second single oracle scenario is refused" smoke oracle
+  check "a slice1 suite runs beside a single oracle scenario" suite slice1
+  release oracle
+  hold smoke slice1
+  check_not "a stage3 suite is refused during a single slice1 scenario" suite stage3
+  check "an oracle suite runs beside a single slice1 scenario" suite oracle
+  check "restore-roles.sh takes the oracle lock beside a slice1 run" bash -c 'grep -qx "took $1" <<<"$2"' _ "$oracle" "$(restore 2>&1)"
+  release slice1
+fi
 
 echo "--- timing overrides"
 timing=$(bash -c '. "$1/lab/scenarios/guard.sh"; echo "$SUITE_TIMING_VARS"' _ "$repo")
