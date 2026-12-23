@@ -5,7 +5,7 @@
 #
 # Time to detect counts from the start of inject(), which includes switching failsafe_mode on; extra.etcd_stopped_at is the start of the DCS loss.
 #
-# pgha, reasoned from the same source, NOT RUN there: the leader's watchdog (mode required, ttl 30, safety_margin 5, so a 25 s timeout) is fed by each successful failsafe check (ha.py _handle_dcs_error, watchdog.keepalive) instead of by the lock renewal, so no reset is expected. The first cycle without quorum has the least slack: loop_wait 10, then up to retry_timeout 10 for the DCS call to fail, then the POSTs (2 s timeout). That sum is below 25 s by a few seconds; whether it holds on the VMs is an assumption. A member that does not accept the call makes the leader demote itself.
+# pgha, from the same source: the leader's watchdog (mode required, ttl 30, safety_margin 5, so a 25 s timeout) is fed by each successful failsafe check (ha.py _handle_dcs_error, watchdog.keepalive) instead of by the lock renewal, so no reset is expected. The first cycle without quorum has the least slack: loop_wait 10, then up to retry_timeout 10 for the DCS call to fail, then the POSTs (2 s timeout). That sum is below 25 s by a few seconds; it held in the one run on the VMs so far (2026-12-23, no reset). A member that does not accept the call makes the leader demote itself.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
