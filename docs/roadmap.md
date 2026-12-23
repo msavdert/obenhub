@@ -611,9 +611,10 @@ Phase 0, two weeks, in obenhub:
 - [ ] One runner interface with Claude API, Claude Code and Antigravity CLI
       behind it, compared on the same scenarios; the loop is chosen from the
       numbers. The interface runs; the first comparison (30 runs) does not
-      rank them, because agy withheld large tool results from its model
+      rank them. agy withheld large tool results from its model; with that
+      fixed it finds the cause in `double-wal` too (2 of 2)
       ([agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#the-runners-compared)).
-      Left: agy shows its model every result, then `double-wal` again
+      Left: the choice of the loop
 - [ ] Alert descriptions state the limit in force instead of the default: four
       of six `double-wal` answers judged the slot against 8 GiB where the lab
       sets 512 MiB
