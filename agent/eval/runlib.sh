@@ -116,6 +116,10 @@ broken_executions() {
      | unique | length' "$1"
 }
 
+# the agy release on which the handling of large MCP results was measured (runners/agy_result.py): agy updates itself.
+# runlog.py reads the same file and marks a run of another release invalid.
+AGY_VERSION=$(cat "$(dirname "${BASH_SOURCE[0]}")/agy.version")
+
 # agy_bin -> the agy binary itself (under mise the found path is the shim of mise)
 agy_bin() {
   local bin
@@ -166,6 +170,13 @@ preflight_runner() {
     agy)
       local bin models
       bin=$(agy_bin) || { echo "agy not found" >&2; return 1; }
+      local version
+      version=$(agy_env "$bin" timeout 60 "$bin" --version </dev/null 2>/dev/null | head -n1)
+      if [ "$version" != "$AGY_VERSION" ]; then
+        echo "agy is ${version:-of an unknown version}, its large MCP results were measured on $AGY_VERSION: run" \
+          "agent/eval/agy-check.sh and, when it passes, write the version to agent/eval/agy.version" >&2
+        return 1
+      fi
       # assumption: `agy models` needs the login, as `agy -p` does, and lists full model names; its output, which
       # may hold a login URL, is only searched and never written anywhere
       if ! models=$(agy_env "$bin" timeout 120 "$bin" models </dev/null 2>/dev/null) ||

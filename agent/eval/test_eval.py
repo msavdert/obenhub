@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -36,6 +37,7 @@ summary = load("summary")
 evidence = load("evidence")
 runlog = load("runlog")
 gate = load("runners/agy_gate")
+agy_result = load("runners/agy_result")
 DATA = HERE / "testdata"
 ALLOW = runlog.allowed_tools()
 PRICES = json.loads((HERE / "prices.json").read_text(encoding="utf-8"))
@@ -705,6 +707,9 @@ def agy_step(index, name, state, error=None):
     info = {"parameters": {"ServerName": "postgres", "ToolName": name}}
     if error:
         info["error"] = {"type": "TOOL_ERROR", "message": error}
+    # as recorded from agy 1.6.3: a call that ran and failed has its error text as output
+    if state in ("DONE", "ERROR"):
+        info["output"] = error or "1 row"
     step = {"step_index": index, "step_type": "tool", "tool_name": "call_mcp_tool", "state": state, "tool_info": info}
     return {"event": "step_update", "step_update": step}
 
@@ -717,6 +722,289 @@ def agy_gate(name, decision):
 def agy_run(steps, gate):
     end = {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}}
     return run_log("agy", lines({"event": "init"}, *steps, end), lines(*gate))[0]
+
+
+CONV = "00000000-0000-4000-8000-000000000001"
+OTHER = "00000000-0000-4000-8000-000000000002"
+
+
+def saved_step(index):
+    """A call whose result agy 1.6.3 saved to a file: DONE, with neither output nor error."""
+    step = agy_step(index, "query_database", "DONE")
+    del step["step_update"]["tool_info"]["output"]
+    return step
+
+
+class AgySaved(unittest.TestCase):
+    """MCP results over agy's inline limit: what the hook puts back and what the parser records."""
+
+    def run_of(self, results, steps=None, gates=None):
+        end = {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}}
+        raw = lines({"event": "init"}, *(steps or [saved_step(2)]), end)
+        log = lines(*(gates or [agy_gate("query_database", "allow")]))
+        return runlog.evaluate("agy", raw, log, "claude-sonnet-5-5", ALLOW, PRICES, result_log=lines(*results))[0]
+
+    def counts(self, fields):
+        return [fields[k] for k in ("results_saved", "results_cut", "results_withheld", "results_open_attempts")]
+
+    def test_restored_result(self):
+        fields = self.run_of([{"step": 2, "delivered": "restored", "chars": 29590}])
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(self.counts(fields), [1, 0, 0, 0])
+        self.assertEqual(fields["tool_calls"], ["postgres/query_database"])
+
+    def test_cut_result_is_recorded(self):
+        fields = self.run_of([{"step": 2, "delivered": "cut", "chars": 146521}])
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(self.counts(fields), [1, 1, 0, 0])
+
+    def test_withheld_result_is_invalid(self):
+        # the hook said so, or it did not run at all
+        for results in ([{"step": 2, "delivered": "withheld", "chars": 161}], []):
+            fields = self.run_of(results)
+            self.assertIn("did not reach the model", fields["invalid"])
+            self.assertEqual(self.counts(fields), [1, 0, 1, 0])
+
+    def test_only_a_known_delivery_counts_without_output(self):
+        for line in (
+            {"step": 2, "delivered": "inline", "chars": 161},
+            {"step": 2, "delivered": "inline", "chars": None},
+            {"step": 2, "delivered": "inline"},
+            {"step": 2, "delivered": "whole", "chars": 0},
+            {"step": 2},
+            {"step": 3, "delivered": "restored", "chars": 9},
+        ):
+            fields = self.run_of([line])
+            self.assertIn("did not reach the model", fields["invalid"] or "", line)
+            self.assertEqual(self.counts(fields), [1, 0, 1, 0], line)
+        # an error call without output is no different
+        step = saved_step(2)
+        step["step_update"].update(state="ERROR")
+        self.assertIn("did not reach the model", self.run_of([], [step])["invalid"])
+
+    def test_an_error_without_output_that_the_hook_saw_empty_is_valid(self):
+        step = saved_step(2)
+        step["step_update"].update(state="ERROR")
+        step["step_update"]["tool_info"]["error"] = {"type": "TOOL_ERROR", "message": "boom"}
+        fields = self.run_of([{"step": 2, "delivered": "inline", "chars": 0, "error_chars": 4}], [step])
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(self.counts(fields), [0, 0, 0, 0])
+
+    def test_another_release_of_agy_is_invalid(self):
+        def invalid(runner, version):
+            raw, gate_log = data("agy.jsonl"), data("agy.gate.jsonl")
+            return runlog.evaluate(runner, raw, gate_log, "claude-sonnet-5-5", ALLOW, PRICES, version=version)[0][
+                "invalid"
+            ]
+
+        self.assertIsNone(invalid("agy", AGY_VERSION))
+        for version, named in (("9.9.9", "agy 9.9.9"), ("", "agy of an unknown version")):
+            self.assertEqual(invalid("agy", version), f"{named}, large MCP results were measured on {AGY_VERSION}")
+        self.assertNotIn("measured", invalid("claude-code", "9.9.9") or "")
+
+    def test_empty_result_given_whole(self):
+        fields = self.run_of([{"step": 2, "delivered": "inline", "chars": 0}])
+        self.assertIsNone(fields["invalid"])
+        self.assertEqual(self.counts(fields), [0, 0, 0, 0])
+
+    def test_attempt_to_open_a_saved_file(self):
+        uri = f"file:///home/user/.gemini/antigravity-cli/brain/{CONV}/.system_generated/steps/2/output.txt"
+        args = {"ServerName": "logs", "Uri": uri}
+        read = {"step_index": 4, "step_type": "tool", "tool_name": "read_resource", "state": "ERROR"}
+        read["tool_info"] = {"name": "read_resource", "parameters": args}
+        read["tool_info"]["error"] = {"type": "TOOL_ERROR", "message": "tool call denied by pre-tool hook: only"}
+        fields = self.run_of(
+            [],
+            [saved_step(2), {"event": "step_update", "step_update": read}],
+            [agy_gate("query_database", "allow"), {"tool": "read_resource", "args": args, "decision": "deny"}],
+        )
+        self.assertEqual(self.counts(fields), [1, 0, 1, 1])
+        self.assertEqual(fields["denied_calls"], ["agy:read_resource"])
+
+    def test_gate_denies_every_read(self):
+        step = f"/home/user/.gemini/antigravity-cli/brain/{CONV}/.system_generated/steps/2/output.txt"
+        for path in (step, step.replace(CONV, OTHER), "/etc/hostname", step + "/../../../../x"):
+            for name, args in (
+                ("read_resource", {"ServerName": "logs", "Uri": "file://" + path}),
+                ("view_file", {"AbsolutePath": path}),
+            ):
+                self.assertEqual(gate.decide({"name": name, "args": args}, {}, 0, 25)[0], "deny", path)
+
+    def test_hook_reads_only_this_steps_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            brain = os.path.join(os.path.realpath(tmp), "brain")
+            own, other = (os.path.join(brain, c, ".system_generated", "steps", "2") for c in (CONV, OTHER))
+            for d, text in ((own, "the whole result"), (other, "another conversation")):
+                os.makedirs(d)
+                Path(d, "output.txt").write_text(text, encoding="utf-8")
+            path = os.path.join(own, "output.txt")
+
+            def restore(result, step=2, conversation=CONV):
+                return agy_result.restore({"result": result, "stepIdx": step, "conversationId": conversation}, brain)
+
+            def pointer(p):
+                return f"{agy_result.SAVED} file://{p}"
+
+            self.assertEqual(restore(pointer(path)), ("restored", "the whole result"))
+            Path(path).write_text("x" * (agy_result.LIMIT + 1), encoding="utf-8")
+            self.assertEqual(restore(pointer(path))[0], "cut")
+            Path(path).write_text("the whole result", encoding="utf-8")
+            self.assertEqual(restore("2 rows"), ("inline", None))
+            self.assertEqual(restore(f"a log line: {pointer(path)}"), ("inline", None))
+            for result in (
+                pointer("/etc/hostname"),
+                pointer(os.path.join(other, "output.txt")),
+                pointer(os.path.join(own, "..", "2", "output.txt")),
+                pointer(path) + " and file:///etc/hostname",
+                agy_result.CUT + " due to being too long.",
+            ):
+                self.assertEqual(restore(result), ("withheld", None), result)
+            self.assertEqual(restore(pointer(path), step=3), ("withheld", None))
+            self.assertEqual(restore(pointer(path), conversation="../x"), ("withheld", None))
+            os.remove(path)
+            os.symlink(os.path.join(other, "output.txt"), path)
+            self.assertEqual(restore(pointer(path)), ("withheld", None))
+            os.remove(path)
+            os.rmdir(own)
+            os.symlink(other, own)
+            self.assertEqual(restore(pointer(path)), ("withheld", None))
+
+
+class AgyHook(unittest.TestCase):
+    """runners/agy_result.py as agy runs it: a process with HOME, the hook's JSON on stdin, stdout and the log."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(os.path.realpath(tmp.name))
+        self.brain = self.d / ".gemini/antigravity-cli/brain"
+        self.saved = self.file(self.brain / CONV)
+        self.log = self.d / "results.jsonl"
+
+    def file(self, conversation, content=b"first\r\nsecond\rthird\n"):
+        path = Path(conversation) / ".system_generated/steps/2/output.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def payload(self, path=None, **change):
+        pointer = f"{agy_result.SAVED} file://{path or self.saved}"
+        return {"result": pointer, "error": "", "conversationId": CONV, "stepIdx": 2} | change
+
+    def hook(self, payload):
+        """(stdout object, the log line this call added); `payload` is an object or the raw stdin."""
+        self.log.unlink(missing_ok=True)
+        proc = subprocess.run(
+            [sys.executable, "-I", str(HERE / "runners/agy_result.py"), str(self.log)],
+            input=payload if isinstance(payload, str) else json.dumps(payload),
+            env={"HOME": str(self.d)},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+        (line,) = self.log.read_text(encoding="utf-8").splitlines()
+        return json.loads(proc.stdout), json.loads(line)
+
+    def withheld(self, payload):
+        out, line = self.hook(payload)
+        self.assertEqual((out, line["delivered"]), ({}, "withheld"), payload)
+        return line
+
+    def test_puts_the_file_back_unchanged(self):
+        out, line = self.hook(self.payload())
+        self.assertEqual(out, {"overwriteResult": "first\r\nsecond\rthird\n"})
+        self.assertEqual(line, {"step": 2, "delivered": "restored", "chars": 20, "error_chars": 0})
+
+    def test_logs_a_cut_and_an_inline_result(self):
+        self.saved.write_bytes(b"x" * (agy_result.LIMIT + 1))
+        out, line = self.hook(self.payload())
+        self.assertEqual((len(out["overwriteResult"]), line["delivered"]), (agy_result.LIMIT + 1, "cut"))
+        out, line = self.hook(self.payload(result="", error="this tool always fails"))
+        self.assertEqual(out, {})
+        self.assertEqual(line, {"step": 2, "delivered": "inline", "chars": 0, "error_chars": 22})
+
+    def test_unknown_shapes_fail_closed(self):
+        missing = self.payload()
+        del missing["result"]
+        renamed = missing | {"output": self.payload()["result"]}
+        for payload in (
+            missing,
+            renamed,
+            self.payload(result=None),
+            self.payload(result={"text": "x"}),
+            self.payload(error={"message": "x"}),
+            self.payload(result="", error=self.payload()["result"]),
+            self.payload(result="", error=f"failed. {agy_result.CUT} due to being too long."),
+            "not json",
+            "[]",
+        ):
+            self.withheld(payload)
+
+    def test_what_the_parser_makes_of_a_wording_the_hook_does_not_know(self):
+        pointer = self.payload()["result"]
+        end = {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}}
+        raw = lines({"event": "init"}, saved_step(2), end)
+        gate_log = lines(agy_gate("query_database", "allow"))
+        for result in ("\n" + pointer, "Note. " + pointer, pointer.replace("saved to", "written to"), None):
+            _, line = self.hook(self.payload(result=result))
+            fields = runlog.evaluate("agy", raw, gate_log, "claude-sonnet-5-5", ALLOW, PRICES, result_log=lines(line))[
+                0
+            ]
+            self.assertIn("did not reach the model", fields["invalid"] or "", result)
+
+    def test_no_file_but_the_one_of_this_step(self):
+        other = self.file(self.brain / OTHER)
+        for path in ("/etc/hostname", other, f"{self.saved.parent}/../2/output.txt"):
+            self.withheld(self.payload(path))
+        self.withheld(self.payload(stepIdx=3))
+        self.withheld(self.payload(stepIdx="2"))
+
+    def test_conversation_id_is_not_a_path(self):
+        # each names a file that exists and is its own real path, so only the check of the id stands in the way
+        outside = self.file(self.d / "elsewhere")
+        deeper = self.file(self.brain / CONV / "deeper")
+        named = self.file(self.brain / "knowledge")
+        for conversation, path in (
+            (str(self.d / "elsewhere"), outside),
+            (f"{CONV}/deeper", deeper),
+            ("knowledge", named),
+        ):
+            self.withheld(self.payload(path, conversationId=conversation))
+
+    def test_no_symlinks(self):
+        other = self.file(self.brain / OTHER)
+        self.saved.unlink()
+        self.saved.symlink_to(other)
+        self.withheld(self.payload())
+        self.saved.unlink()
+        self.saved.parent.rmdir()
+        self.saved.parent.symlink_to(other.parent)
+        self.withheld(self.payload())
+
+    def test_no_symlink_put_there_after_the_path_was_resolved(self):
+        other = self.file(self.brain / OTHER)
+        self.saved.unlink()
+        self.saved.symlink_to(other)
+        with mock.patch.object(agy_result.os.path, "realpath", lambda p: p), self.assertRaises(OSError):
+            agy_result.read_saved(str(self.saved))
+
+    def test_a_fifo_neither_blocks_nor_counts(self):
+        self.saved.unlink()
+        os.mkfifo(self.saved)
+        self.withheld(self.payload())
+
+    def test_nothing_is_replaced_that_cannot_be_logged(self):
+        proc = subprocess.run(
+            [sys.executable, "-I", str(HERE / "runners/agy_result.py"), str(self.d / "no/dir/log")],
+            input=json.dumps(self.payload()),
+            env={"HOME": str(self.d)},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc.stdout), {})
 
 
 class Strict(unittest.TestCase):
@@ -947,6 +1235,10 @@ class GateDefault(unittest.TestCase):
                 self.assertEqual(json.loads(proc.stdout)["decision"], "deny", stdin)
 
 
+AGY_VERSION = (HERE / "agy.version").read_text(encoding="utf-8").strip()
+AGY_VERSION_STUB = f'[ "$1" != --version ] || {{ echo {AGY_VERSION}; exit; }}\n'
+
+
 def stub(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/usr/bin/env bash\n" + text, encoding="utf-8")
@@ -1023,7 +1315,10 @@ class RunSh(Stubbed):
         )
         stub(self.bin / "curl", """echo '[{"labels":{"alertname":"Watchdog"}}]'\n""")
         stub(self.bin / "holmes", "echo 0.50.0\n")
-        stub(self.bin / "agy", '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n')
+        stub(
+            self.bin / "agy",
+            AGY_VERSION_STUB + '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n',
+        )
         stub(self.bin / "mise", "exit 1\n")
         stub(self.bin / "flock", "exit 0\n")
         stub(
@@ -1122,13 +1417,13 @@ class RunSh(Stubbed):
             ("claude-code", {"CLAUDE_AUTH": "sub"}, None, "neither api nor subscription"),
             ("claude-code", {"CLAUDE_AUTH": "subscription", "HOME": str(self.d)}, None, "no Claude Code 2.1.356"),
             ("claude-code", {"CLAUDE_AUTH": "subscription", "HOME": str(home)}, None, "not on a claude.ai login"),
-            ("agy", {}, "echo https://accounts.example/login-url; exit 1\n", "agy does not list"),
-            ("agy", {}, "echo another-model\n", "agy does not list"),
+            ("agy", {}, AGY_VERSION_STUB + "echo https://accounts.example/login-url; exit 1\n", "agy does not list"),
+            ("agy", {}, AGY_VERSION_STUB + "echo another-model\n", "agy does not list"),
+            ("agy", {}, "echo 9.9.9\n", f"agy is 9.9.9, its large MCP results were measured on {AGY_VERSION}"),
             ("holmes", {}, None, "holmes version"),
         ):
-            stub(
-                self.bin / "agy", breaks or '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n'
-            )
+            ok = '[ -z "${ANTHROPIC_API_KEY:-}" ] || exit 1\necho claude-haiku-5-5-medium\n'
+            stub(self.bin / "agy", breaks or AGY_VERSION_STUB + ok)
             stub(self.bin / "holmes", "echo 0.49.0\n" if runner == "holmes" else "echo 0.50.0\n")
             proc = self.execute(RUNNERS=runner, **env)
             self.assertNotEqual(proc.returncode, 0, runner)
@@ -1255,6 +1550,90 @@ class McpSh(Stubbed):
             self.removed_after_create()
 
 
+FAKE_AGY = """
+import json, os, subprocess, sys
+from pathlib import Path
+
+d, conv = Path(sys.argv[1]), "00000000-0000-4000-8000-000000000001"
+saved = Path(os.environ["HOME"], ".gemini/antigravity-cli/brain", conv, ".system_generated/steps/2/output.txt")
+saved.parent.mkdir(parents=True, exist_ok=True)
+saved.write_text("the whole result\\n")
+hooks = json.loads(Path(".agents/hooks.json").read_text())["obenhub-gate"]
+args = {"ServerName": "logs", "ToolName": "query"}
+call = {"name": "call_mcp_tool", "args": args}
+
+def run(event, payload):
+    command = hooks[event][0]["hooks"][0]["command"]
+    out = subprocess.run(["bash", "-c", command], input=json.dumps(payload), capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+run("PreToolUse", {"toolCall": call})
+seen = {"post_matcher": hooks["PostToolUse"][0]["matcher"], "replaced": None}
+if not (d / "no-post-hook").exists():
+    pointer = "The output was large and was saved to: file://" + str(saved)
+    seen["replaced"] = run(
+        "PostToolUse", {"toolCall": call, "result": pointer, "error": "", "conversationId": conv, "stepIdx": 2}
+    )
+(d / "seen.json").write_text(json.dumps(seen))
+step = {"step_index": 2, "step_type": "tool", "tool_name": "call_mcp_tool", "state": "DONE"}
+step["tool_info"] = {"name": "call_mcp_tool", "parameters": args}
+for event in (
+    {"event": "init"},
+    {"event": "step_update", "step_update": step},
+    {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}},
+):
+    print(json.dumps(event))
+"""
+
+
+CHECK_AGY = """
+import json, os, re, subprocess, sys, urllib.request
+from pathlib import Path
+
+mode, conv = sys.argv[1], "00000000-0000-4000-8000-000000000001"
+url = json.loads(Path(".agents/mcp_config.json").read_text())["mcpServers"]["toy"]["serverUrl"]
+hooks = json.loads(Path(".agents/hooks.json").read_text())["obenhub-gate"]
+
+def run(event, payload):
+    command = hooks[event][0]["hooks"][0]["command"]
+    out = subprocess.run(["bash", "-c", command], input=json.dumps(payload), capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+def emit(event):
+    print(json.dumps(event))
+
+emit({"event": "init"})
+seen = ""
+for index, tool in ((2, "rows"), (3, "fail")):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool}}
+    with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode()), timeout=20) as reply:
+        text = json.loads(reply.read())["result"]["content"][0]["text"]
+    args = {"ServerName": "toy", "ToolName": tool}
+    call = {"name": "call_mcp_tool", "args": args}
+    run("PreToolUse", {"toolCall": call})
+    payload = {"toolCall": call, "conversationId": conv, "stepIdx": index, "result": "", "error": ""}
+    info = {"name": "call_mcp_tool", "parameters": args}
+    step = {"step_index": index, "step_type": "tool", "tool_name": "call_mcp_tool", "state": "DONE", "tool_info": info}
+    if tool == "rows":
+        saved = Path(os.environ["HOME"], ".gemini/antigravity-cli/brain", conv, ".system_generated/steps", str(index))
+        saved.mkdir(parents=True, exist_ok=True)
+        (saved / "output.txt").write_text(text)
+        pointer = "The output was large and was saved to: file://" + str(saved / "output.txt")
+        payload["result"] = pointer
+        replaced = run("PostToolUse", payload).get("overwriteResult", pointer)
+        limit = {"delivers": 49152, "ignores": 0, "cuts-at-40k": 40960, "never-cuts": None}[mode]
+        seen = pointer if mode == "ignores" else replaced[:limit]
+    else:
+        payload["error"] = text
+        step["state"] = "ERROR"
+        info["output"], info["error"] = text, {"type": "TOOL_ERROR", "message": text}
+        run("PostToolUse", payload)
+    emit({"event": "step_update", "step_update": step})
+words = " ".join(re.findall("MARKER-[0-9a-f]+", seen)) or "NOT SHOWN"
+emit({"event": "result", "result": {"status": "SUCCESS", "response": words}})
+"""
+
+
 class Runners(Stubbed):
     def runner(self, name, limit="60", **env):
         prompt = self.d / "prompt.txt"
@@ -1329,6 +1708,59 @@ class Runners(Stubbed):
         agent = (self.d / "agent.md").read_text(encoding="utf-8")
         self.assertIn("\nexcludeDefaultComponents: true\n", agent)
         self.assertIn("\ncommandExecutionPolicy: off\n", agent)
+
+    def test_agy_hooks_as_generated_up_to_the_run_row(self):
+        # a stub agy does what agy does with a large result: it runs the hooks the runner wrote and prints no output
+        fake = self.d / "fake_agy.py"
+        fake.write_text(FAKE_AGY, encoding="utf-8")
+        stub(self.bin / "agy", AGY_VERSION_STUB + f"exec python3 -I {fake} {self.d}\n")
+        (self.eval / "mcp/check.py").write_text("print('tools')\n", encoding="utf-8")
+        proc = self.runner("agy")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads((self.d / "seen.json").read_text(encoding="utf-8"))
+        self.assertEqual(got["post_matcher"], "call_mcp_tool")
+        self.assertEqual(got["replaced"], {"overwriteResult": "the whole result\n"})
+        row_ = json.loads((self.d / "out.run.json").read_text(encoding="utf-8"))
+        self.assertEqual((row_["invalid"], row_["results_saved"], row_["results_withheld"]), (None, 1, 0))
+        stub(self.bin / "agy", f'[ "$1" != --version ] || {{ echo 9.9.9; exit; }}\nexec python3 -I {fake} {self.d}\n')
+        self.runner("agy")
+        row_ = json.loads((self.d / "out.run.json").read_text(encoding="utf-8"))
+        self.assertIn("agy 9.9.9, large MCP results were measured on", row_["invalid"])
+        stub(self.bin / "agy", AGY_VERSION_STUB + f"exec python3 -I {fake} {self.d}\n")
+        # a log left over from an earlier run of the same prefix does not vouch for this one
+        (self.d / "no-post-hook").write_text("", encoding="utf-8")
+        self.runner("agy")
+        row_ = json.loads((self.d / "out.run.json").read_text(encoding="utf-8"))
+        self.assertIn("did not reach the model", row_["invalid"])
+
+    def check_with(self, mode, size="", version=AGY_VERSION):
+        """agy-check.sh, the toy server and the runner, with a stub for agy: `mode` is what it does with a large result."""
+        fake = self.d / "check_agy.py"
+        fake.write_text(CHECK_AGY, encoding="utf-8")
+        stub(self.bin / "agy", f'[ "$1" != --version ] || {{ echo {version}; exit; }}\nexec python3 -I {fake} {mode}\n')
+        return self.run_bash(self.eval / "agy-check.sh", self.d / f"check-{mode}-{size}", BYTES=size)
+
+    def test_agy_check_passes_on_an_agy_that_delivers_also_a_new_release(self):
+        proc = self.check_with("delivers", version="9.9.9")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for part in ("46000 bytes passed", "60000 bytes passed", "passed on agy 9.9.9"):
+            self.assertIn(part, proc.stdout)
+        # just under 48 KiB is whole, just over is cut
+        for size in ("49152", "49156"):
+            proc = self.check_with("delivers", size)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_agy_check_fails_when_agy_does_not_deliver(self):
+        for mode, size, part in (
+            ("ignores", "46000", "did not get the start"),
+            ("ignores", "60000", "did not get the start"),
+            ("cuts-at-40k", "46000", "did not get the end"),
+            ("cuts-at-40k", "", "did not get the end"),
+            ("never-cuts", "60000", "no longer cuts there"),
+        ):
+            proc = self.check_with(mode, size)
+            self.assertEqual(proc.returncode, 1, (mode, size, proc.stdout, proc.stderr))
+            self.assertIn(part, proc.stderr, (mode, size))
 
     def test_holmes_does_not_get_the_database_url(self):
         stub(self.bin / "holmes", f'[ "$1" != version ] || {{ echo 0.50.0; exit; }}\nenv >{self.d}/env\n')

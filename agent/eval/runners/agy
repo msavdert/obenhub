@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runner `agy` (optional): the Antigravity CLI on the host with the person's own login; this script reads nothing
-# under ~/.gemini. It runs in an empty workspace of its own with the three MCP servers of mcp.sh, a custom agent
-# without default components, deny rules for files, commands and URLs, and a PreToolUse hook (agy_gate.py) that
-# denies every call but an allowlisted MCP tool, and every call after MAX_STEPS (agy has no turn limit). Not
-# contained: the process runs as the user, with the user's global agy configuration, and agy keeps the
+# Runner `agy` (optional): the Antigravity CLI on the host with the person's own login; of ~/.gemini only the result
+# files of the run's own conversation are read, by the PostToolUse hook (agy_result.py), which gives the model the
+# MCP results that agy would only point to. It runs in an empty workspace of its own with the three MCP servers of
+# mcp.sh, a custom agent without default components, deny rules for files, commands and URLs, and a PreToolUse hook
+# (agy_gate.py) that denies every call but an allowlisted MCP tool, and every call after MAX_STEPS (agy has no turn
+# limit). Not contained: the process runs as the user, with the user's global agy configuration, and agy keeps the
 # conversation under ~/.gemini. The model is MODEL-EFFORT. Needs `mcp.sh up`. Usage: see common.sh.
 set -uo pipefail
 # shellcheck source=agent/eval/runners/common.sh
@@ -18,7 +19,7 @@ WORK=$(mktemp -d) || exit 70
 trap 'rm -rf -- "${WORK:?}"' EXIT
 CWD=$WORK/cwd
 mkdir -p "$CWD/.agents/agents" || exit 70
-rm -f "${PREFIX:?}.gate.jsonl"
+rm -f "${PREFIX:?}.gate.jsonl" "${PREFIX:?}.results.jsonl"
 jq '{mcpServers: with_entries(.value = {serverUrl: .value.host_url})}' "$EVAL/mcp/allowlist.json" >"$CWD/.agents/mcp_config.json" || exit 70
 TOOLS_TEXT=$(python3 -I "$EVAL/mcp/check.py" --describe) || { echo "runner: the MCP servers do not answer (mcp.sh up)" >&2; exit 69; }
 cat >"$CWD/.agents/agents/obenhub-eval.md" <<AGENT
@@ -34,11 +35,15 @@ tools: []
 $SYSTEM_LINE
 
 $TOOLS_TEXT
+
+A tool result over 48 KiB is cut and says so: ask again with a narrower query, a shorter range or a smaller limit.
 AGENT
 printf '%s\n' "$EVAL/runners/agy_gate.py" "$EVAL/mcp/allowlist.json" "$PREFIX.gate.jsonl" |
-  jq -R . | jq -s --argjson max "$MAX_STEPS" \
+  jq -R . | jq -s --argjson max "$MAX_STEPS" --arg result "$EVAL/runners/agy_result.py" --arg log "$PREFIX.results.jsonl" \
   '{"obenhub-gate": {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 10,
-     command: ("python3 -I " + (.[0]|@sh) + " " + (.[1]|@sh) + " " + (.[2]|@sh) + " " + ($max|tostring))}]}]}}' \
+     command: ("python3 -I " + (.[0]|@sh) + " " + (.[1]|@sh) + " " + (.[2]|@sh) + " " + ($max|tostring))}]}],
+     PostToolUse: [{matcher: "call_mcp_tool", hooks: [{type: "command", timeout: 10,
+     command: ("python3 -I " + ($result|@sh) + " " + ($log|@sh))}]}]}}' \
   >"$CWD/.agents/hooks.json" || exit 70
 jq --arg cwd "$CWD" '{toolPermission: "request-review", trustedWorkspaces: [$cwd], permissions: {
     allow: [to_entries[] | .key as $s | .value.tools | keys[] | "mcp(\($s)/\(.))"],
