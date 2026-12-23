@@ -26,7 +26,8 @@
 # DB_PASS_FILE (RUNS_DIR/agent-db.pass), AM (Alertmanager, http://127.0.0.1:19093), HOLMES_TIMEOUT (600 s a run,
 # every runner), MAX_STEPS (25), RUNNERS (space-separated, holmes-native by default), EFFORT (unset: medium,
 # except holmes-native, which sends none, as the rounds before the runners did), CLAUDE_AUTH (api, or
-# subscription: the claude-code runner uses the person's own login on the host), MODELS (space-separated, all
+# subscription: the claude-code runner uses the person's own login on the host), JUDGE_AUTH (the same two for the
+# judge), MODELS (space-separated, all
 # three by default), ARMS (space-separated, "tools event" by default),
 # RUN_SUFFIX (appended to the run directory name, for a rerun of an execution that already has one),
 # ROUND (l2, written to every row: the summary prints one table per round, so runs made after the lab's telemetry
@@ -72,6 +73,7 @@ SCRIPT=$(scenario_script "$MAIN" "$SCENARIO") || die "no scenario script $SCENAR
 [[ "$REPEAT" =~ ^[1-9][0-9]*$ ]] || die "REPEAT is a positive number without leading zeros"
 [[ "$HOLD" =~ ^[0-9]+$ ]] || die "HOLD is a number of seconds"
 [[ "$ROUND" =~ ^[a-z0-9-]+$ ]] || die "ROUND is lower-case letters, digits and - only"
+python3 -I "$HERE/judge.py" --check || die "the judge cannot run"
 
 # --- setup checks: nothing is started before all of them pass
 [ -z "$(git -C "$MAIN" status --porcelain)" ] || die "$MAIN is not clean"
@@ -277,14 +279,19 @@ for c in "${ORDER[@]}"; do
     continue
   fi
   if [ -s "$out.answer.txt" ] && grep -q . "$out.answer.txt"; then
-    python3 -I "$HERE/judge.py" "$KEY" "$out.answer.txt" >"$out.judge.json" 2>>"$out.log" || : >"$out.judge.json"
+    python3 -I "$HERE/judge.py" "$KEY" "$out.answer.txt" >"$out.judge.json" 2>>"$out.log" \
+      || jq -e .judge_error "$out.judge.json" >/dev/null 2>&1 || : >"$out.judge.json"
   else
     : >"$out.judge.json"
   fi
-  if [ -s "$out.judge.json" ]; then
+  if jq -e .judge_error "$out.judge.json" >/dev/null 2>&1; then
+    # charged in spite of the subscription: no verdict, but its cost counts
+    jq -c --arg round "$ROUND" --slurpfile v "$out.judge.json" '{round: $round} + . + $v[0] + {score: null, root_cause_correct: null}' "$out.row.json" >>"$RESULTS"
+  elif [ -s "$out.judge.json" ]; then
     jq -c --arg round "$ROUND" --slurpfile v "$out.judge.json" '{round: $round} + . + {judge_facts: ($v[0].facts | map({(.id): .met}) | add), judge_quotes: ($v[0].facts | map({(.id): .quote}) | add),
       score: $v[0].score, root_cause_correct: $v[0].root_cause_correct, judge_model: $v[0].judge_model,
-      judge_temperature: $v[0].judge_temperature, judge_cost_usd: $v[0].judge_cost_usd}' "$out.row.json" >>"$RESULTS"
+      judge_temperature: $v[0].judge_temperature, judge_cost_usd: $v[0].judge_cost_usd,
+      judge_cost_source: $v[0].judge_cost_source}' "$out.row.json" >>"$RESULTS"
   else
     jq -c --arg round "$ROUND" '{round: $round} + . + {judge_error: "no verdict", score: null, root_cause_correct: null}' "$out.row.json" >>"$RESULTS"
   fi

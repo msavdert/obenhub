@@ -610,13 +610,14 @@ Phase 0, two weeks, in obenhub:
       case where the right answer is to do nothing (Haiku 9 of 18 root causes,
       Sonnet 14 of 18; no model noticed that the import was planned:
       [agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#five-hard-scenarios))
-- [ ] One runner interface with Claude API, Claude Code and Antigravity CLI
-      behind it, compared on the same scenarios; the loop is chosen from the
-      numbers. The interface runs; the first comparison (30 runs) does not
-      rank them. agy withheld large tool results from its model; with that
+- [x] One runner interface with Claude API, Claude Code and Antigravity CLI
+      behind it, compared on the same scenarios. The first comparison (30
+      runs) does not rank them. agy withheld large tool results from its model; with that
       fixed it finds the cause in `double-wal` too (2 of 2)
       ([agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#the-runners-compared)).
-      Left: the choice of the loop
+      The loop is HolmesGPT (owner decision 2026-12-23), because it takes any
+      model provider, not because of the scores; Claude Code stays for
+      development rounds
 - [x] Alert descriptions state the limit in force: vmalert reads the override
       series when it sends the alert, the rule's default where none is recorded
 - [x] A local model answers from recorded diagnosis events in a Colab session,

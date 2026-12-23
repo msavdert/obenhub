@@ -298,7 +298,11 @@ process and its hooks run as the person, with their global agy configuration.
 release (`~/.local/share/claude/versions/2.1.356`), the same options, in an empty directory and without the machine's
 `CLAUDE.md` files or memory. The project never reads that login. A run does not start unless Claude Code reports a claude.ai login, and it is invalid,
 with its cost counted, when an API key or paid extra usage was used all the same. Such a row has no `cost_usd`; `list_cost_usd` is what
-Claude Code says the tokens would have cost. HolmesGPT and the judge always need the API key.
+Claude Code says the tokens would have cost. HolmesGPT always needs the API key.
+`JUDGE_AUTH=subscription` does the
+same for the judge: a charged call gives no verdict and its cost counts. `run.sh` still wants the API key to be set. On the 68 recorded answers of the rounds `hard` and `runners`, judged
+again this way on 2026-12-23, 224 of 228 facts and 65 of 68 root-cause verdicts equal those of the API; in the other three
+the API had said correct and the subscription said wrong. How often the API judge differs from itself was not measured.
 
 `EFFORT` is sent explicitly to every runner and defaults to `medium` (the runners were decided on `claude-sonnet-5-5`
 at `medium`; agy's model is then `claude-sonnet-5-5-medium`). `holmes-native` sends none by default and its rows record

@@ -7,7 +7,7 @@
 # Stops cleanly (the lab is reverted by the scenario's own revert) when an execution fails (run.sh exits non-zero:
 # the scenario did not pass or the main checkout is not clean), when 3 or more runs, or all, of an execution have no usable
 # runner output or judge verdict or are invalid, when a run on an API key has an unknown cost (tokens or price unknown,
-# so the spend cannot be added up; agy, and claude-code with CLAUDE_AUTH=subscription, are not charged and do not stop it), when the next execution could take total model spend above SPEND_LIMIT, when
+# so the spend cannot be added up; a judge call charged in spite of JUDGE_AUTH=subscription counts the same; agy, and claude-code with CLAUDE_AUTH=subscription, are not charged and do not stop it), when the next execution could take total model spend above SPEND_LIMIT, when
 # RUNS_DIR/STOP exists, or on TERM. Executions with rows of this ROUND in results.jsonl are skipped, so a restart resumes;
 # one whose rows lack a runner of RUNNERS stops the matrix (set a new ROUND). An execution with a run skipped because
 # the PostgreSQL MCP server did not restart does not count and is run again (RUN_SUFFIX retry1, ...); its other rows

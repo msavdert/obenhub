@@ -47,7 +47,7 @@ def allowed_tools(path=ALLOWLIST):
 def json_lines(text, problems):
     """The objects of a JSON lines file; any other line is noted in `problems` and skipped."""
     events = []
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
