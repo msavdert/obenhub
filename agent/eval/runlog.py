@@ -67,6 +67,7 @@ def blank():
         "tokens_cache_write": None,
         "cost_usd": None,
         "offered": None,
+        "charged": False,
         "problems": [],
     }
 
@@ -101,8 +102,9 @@ def result_text(content):
     return content if isinstance(content, str) else ""
 
 
-def parse_claude(text):
-    """`claude -p --output-format stream-json --verbose`."""
+def parse_claude(text, subscription=False):
+    """`claude -p --output-format stream-json --verbose`. A subscription run that used an API key or paid extra usage is
+    invalid, and its cost counts."""
     out = blank()
     calls, results, messages = {}, {}, set()
     inits, finals = [], []
@@ -114,6 +116,10 @@ def parse_claude(text):
             inits.append(e)
         elif kind == "result":
             finals.append(e)
+        elif subscription and kind == "rate_limit_event":
+            if (e.get("rate_limit_info") or {}).get("isUsingOverage") is not False:
+                out["charged"] = True
+                out["problems"].append("paid extra usage beyond the subscription")
         elif kind in CLAUDE_BLOCKS:
             message = e.get("message") or {}
             if kind == "assistant" and message.get("id"):
@@ -134,6 +140,9 @@ def parse_claude(text):
     if len(inits) > 1 or len(finals) > 1:
         out["problems"].append(f"{len(inits)} init and {len(finals)} result events, expected one of each")
     init, result = inits[0], finals[-1]
+    if subscription and init.get("apiKeySource") != "none":
+        out["charged"] = True
+        out["problems"].append(f"an API key was used: {init.get('apiKeySource')}")
     out["offered"] = [claude_name(t) for t in init.get("tools", [])]
     for server in init.get("mcp_servers", []):
         if server.get("status") != "connected":
@@ -322,9 +331,9 @@ def computed_cost(parsed, model, prices):
     return round((usd + parsed["tokens_out"] * price["output"]) / 1e6, 6)
 
 
-def cost(runner, parsed, model, prices):
-    """(cost_usd, cost_source): reported by the harness, else computed, else unknown; agy is a subscription."""
-    if runner == "agy":
+def cost(runner, parsed, model, prices, subscription=False):
+    """(cost_usd, cost_source): reported by the harness, else computed, else unknown; none on a subscription."""
+    if runner == "agy" or (subscription and not parsed["charged"]):
         return None, "subscription"
     if parsed["cost_usd"] is not None:
         return parsed["cost_usd"], "reported"
@@ -350,11 +359,11 @@ def verdict(runner, parsed, allow):
     return "; ".join(reasons) or None
 
 
-def evaluate(runner, raw, gate_log, model, allow, prices, status=0):
+def evaluate(runner, raw, gate_log, model, allow, prices, status=0, subscription=False):
     """(the run.json fields taken from the log, the answer text)."""
     try:
         if runner == "claude-code":
-            parsed = parse_claude(raw)
+            parsed = parse_claude(raw, subscription)
         elif runner == "agy":
             parsed = parse_agy(raw, gate_log)
         else:
@@ -366,9 +375,12 @@ def evaluate(runner, raw, gate_log, model, allow, prices, status=0):
         invalid = f"event log cannot be parsed completely: {detail}"
     if status:
         invalid = "; ".join(filter(None, [f"the harness exited {status}", invalid]))
-    usd, source = cost(runner, parsed, model, prices)
+    usd, source = cost(runner, parsed, model, prices, subscription)
     fields = {k: parsed[k] for k in ("steps", "tool_calls", "denied_calls", "tokens_in", "tokens_out", "tokens_cached")}
     fields.update({"cost_usd": usd, "cost_source": source, "invalid": invalid})
+    if subscription:
+        # what the harness says the same tokens cost on an API key; nothing was charged
+        fields["list_cost_usd"] = parsed["cost_usd"]
     return fields, parsed["answer"]
 
 
@@ -396,6 +408,7 @@ def main():
     ap = argparse.ArgumentParser()
     for name in ("runner", "version", "model", "effort", "exit", "raw", "prefix"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--subscription", action="store_true")
     args = ap.parse_args()
     prefix, raw = Path(args.prefix), Path(args.raw)
     scrub([p for p in prefix.parent.glob(prefix.name + ".*") if p.is_file()], secrets_of(os.environ))
@@ -403,7 +416,9 @@ def main():
     gate = Path(f"{prefix}.gate.jsonl")
     gate_log = gate.read_text(encoding="utf-8") if gate.is_file() else ""
     prices = json.loads(PRICES.read_text(encoding="utf-8"))
-    fields, answer = evaluate(args.runner, text, gate_log, args.model, allowed_tools(), prices, int(args.exit))
+    fields, answer = evaluate(
+        args.runner, text, gate_log, args.model, allowed_tools(), prices, int(args.exit), args.subscription
+    )
     Path(f"{prefix}.answer.txt").write_text(answer + ("\n" if answer else ""), encoding="utf-8")
     row = {
         "runner": args.runner,

@@ -20,10 +20,28 @@ runner_args() {
   SYSTEM_LINE="You investigate incidents in a PostgreSQL environment. Use only the tools you are given."
 }
 
-# finish RUNNER VERSION EXIT RAW_LOG -> answer.txt and run.json, secrets masked
+# claude_bin VERSION -> that release of Claude Code as its installer keeps it (the `claude` in PATH updates itself)
+claude_bin() {
+  local bin=$HOME/.local/share/claude/versions/$1
+  [ -f "$bin" ] && [ -x "$bin" ] && printf '%s\n' "$bin"
+}
+
+# claude_env CMD... -> CMD with the environment of the subscription run: no API key, no CLAUDE.md, no memory
+claude_env() {
+  env -i HOME="$HOME" USER="${USER:-agent}" PATH=/usr/bin:/bin LANG=C.UTF-8 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "$@"
+}
+
+# claude_login BIN -> succeeds when that environment is logged in with a claude.ai subscription. A key in ~/.claude.json
+# would be charged in spite of claude_env. Asks Claude Code, reads no file, prints nothing of the login.
+claude_login() {
+  [ "$(claude_env timeout 30 "$1" auth status --json 2>/dev/null | jq -r '.authMethod // ""' 2>/dev/null)" = claude.ai ]
+}
+
+# finish RUNNER VERSION EXIT RAW_LOG [--subscription] -> answer.txt and run.json, secrets masked
 finish() {
   python3 -I "$EVAL/runlog.py" --runner "$1" --version "$2" --model "$MODEL" --effort "$EFFORT" --exit "$3" \
-    --raw "$4" --prefix "$PREFIX" || exit 70
+    --raw "$4" --prefix "$PREFIX" "${@:5}" || exit 70
   exit "$3"
 }
 

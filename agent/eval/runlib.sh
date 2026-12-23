@@ -89,7 +89,7 @@ result_row() {
     {time: $t, execution: $id, scenario: $s, repeat: $r, model: $m, arm: $a, order: $o, runner: $x}
     + (if $d == null then {exit: $rc, cost_usd: null, cost_source: null, invalid: "the runner wrote no run.json", error: "no runner output"}
        else ($d | del(.runner, .model)) end)
-    + (if $d == null and $x == "agy" then {cost_source: "subscription"} else {} end)
+    + (if $d == null and ($x == "agy" or ($x == "claude-code" and env.CLAUDE_AUTH == "subscription")) then {cost_source: "subscription", list_cost_usd: null} else {} end)
     + (if ($x | startswith("holmes")) then {holmes_version: ($d.runner_version // null), holmes_exit: $rc} else {} end)
     + {wall_s: $wall, event_bytes: $evb, event_leak: $leak, hold_s: $hold, fault_held: $held, answer_sha256: $sha}'
 }
@@ -148,6 +148,19 @@ preflight_runner() {
     holmes | holmes-native)
       [ "$(holmes version 2>/dev/null | tail -1)" = 0.50.0 ] || { echo "holmes version is not 0.50.0" >&2; return 1; } ;;
     claude-code)
+      case ${CLAUDE_AUTH:-api} in
+        api) ;;
+        subscription)
+          # a subshell keeps common.sh's functions out of run.sh
+          (
+            # shellcheck source=agent/eval/runners/common.sh
+            . "$(dirname "${BASH_SOURCE[0]}")/runners/common.sh"
+            bin=$(claude_bin 2.1.356) || { echo "no Claude Code 2.1.356 on the host" >&2; exit 1; }
+            claude_login "$bin" || { echo "Claude Code is not on a claude.ai login; a key could be charged" >&2; exit 1; }
+          )
+          return ;;
+        *) echo "CLAUDE_AUTH is neither api nor subscription" >&2; return 1 ;;
+      esac
       docker image inspect obenhub-eval-claude:2.1.356 >/dev/null 2>&1 \
         || { echo "no image obenhub-eval-claude:2.1.356 (build agent/eval/claude-code)" >&2; return 1; } ;;
     agy)

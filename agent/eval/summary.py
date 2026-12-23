@@ -52,6 +52,13 @@ def summarize(rows):
     return "\n\n".join(f"round {name}\n\n{summarize_round(rs)}" for name, rs in rounds.items())
 
 
+def cost_cell(rows):
+    """The mean cost, with its own n when some of the runs were not charged (a subscription) and so have none."""
+    costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
+    text = fmt(mean(costs), 4)
+    return f"{text} (n={len(costs)})" if costs and len(costs) < len(rows) else text
+
+
 def summarize_round(rows):
     """The table and footer of one round."""
     rerun = {r.get("execution") for r in rows if r.get("skipped") == RESTART_SKIP}
@@ -72,7 +79,7 @@ def summarize_round(rows):
                 arm,
                 fmt(mean([r["score"] for r in rs]), 2),
                 f"{sum(1 for r in rs if r.get('root_cause_correct'))}/{len(rs)}",
-                fmt(mean([r.get("cost_usd") for r in rs]), 4),
+                cost_cell(rs),
                 fmt(mean([r.get("wall_s") for r in rs]), 0),
                 str(len(rs)),
             )

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Runner `claude-code`: Claude Code in a container of its own (claude-code/Dockerfile). Nothing of the host is
-# mounted but the MCP client configuration; no subscription login, the API key comes from the environment. Built-in
+# Runner `claude-code`. CLAUDE_AUTH=api (default): Claude Code in a container of its own (claude-code/Dockerfile).
+# Nothing of the host is mounted but the MCP client configuration; the API key comes from the environment.
+# CLAUDE_AUTH=subscription: the same release on the host with the person's own login, which Claude Code reads itself;
+# it runs as the user, in an empty directory, without the API key and with the same options. Built-in
 # tools are off (--tools ""), permissions fail closed (dontAsk) and no settings file is read. The container joins
 # only obenhub-eval-net: it reaches the MCP servers there and, through docker's NAT, the internet (the API cannot
 # be singled out by docker alone). Needs ANTHROPIC_API_KEY, `mcp.sh up` and the image
@@ -13,24 +15,39 @@ runner_args "$@"
 VERSION=2.1.356
 IMAGE=obenhub-eval-claude:$VERSION
 NAME=obenhub-eval-claude-$$
-docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "runner: no image $IMAGE (build agent/eval/claude-code)" >&2; exit 69; }
+CLAUDE_AUTH=${CLAUDE_AUTH:-api}
+URL=net_url
+case $CLAUDE_AUTH in
+  api) docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "runner: no image $IMAGE (build agent/eval/claude-code)" >&2; exit 69; } ;;
+  subscription)
+    URL=host_url BIN=$(claude_bin "$VERSION") || { echo "runner: no Claude Code $VERSION on the host" >&2; exit 69; }
+    claude_login "$BIN" || { echo "runner: Claude Code is not on a claude.ai login; a key could be charged" >&2; exit 69; } ;;
+  *) echo "runner: bad CLAUDE_AUTH $CLAUDE_AUTH" >&2; exit 64 ;;
+esac
 WORK=$(mktemp -d) || exit 70
-trap 'docker rm -f "$NAME" >/dev/null 2>&1; rm -rf -- "${WORK:?}"' EXIT
+trap '[ "$CLAUDE_AUTH" != api ] || docker rm -f "$NAME" >/dev/null 2>&1; rm -rf -- "${WORK:?}"' EXIT
 trap 'exit 130' INT TERM
-jq '{mcpServers: with_entries(.value = {type: "http", url: .value.net_url})}' "$EVAL/mcp/allowlist.json" >"$WORK/mcp.json" || exit 70
+jq --arg u "$URL" '{mcpServers: with_entries(.value = {type: "http", url: .value[$u]})}' "$EVAL/mcp/allowlist.json" >"$WORK/mcp.json" || exit 70
 chmod 755 "$WORK"; chmod 644 "$WORK/mcp.json"
 ALLOWED=$(jq -r '[to_entries[] | .key as $s | .value.tools | keys[] | "mcp__\($s)__\(.)"] | join(",")' "$EVAL/mcp/allowlist.json")
 EFFORT_ARGS=()
 [ "$EFFORT" = none ] || EFFORT_ARGS=(--effort "$EFFORT")
+OPTIONS=(-p --model "$MODEL" "${EFFORT_ARGS[@]}" --tools "" --strict-mcp-config
+  --allowedTools "$ALLOWED" --permission-mode dontAsk --permission-prompts none --setting-sources ""
+  --disable-slash-commands --no-chrome --no-session-persistence --system-prompt "$SYSTEM_LINE"
+  --max-turns "$MAX_STEPS" --output-format stream-json --verbose)
+if [ "$CLAUDE_AUTH" = subscription ]; then
+  mkdir "$WORK/cwd" || exit 70
+  (cd "$WORK/cwd" && claude_env timeout --foreground -k 10 "$TIMEOUT" "$BIN" "${OPTIONS[@]}" --mcp-config "$WORK/mcp.json") \
+    <"$PROMPT_FILE" >"$PREFIX.events.jsonl" 2>"$PREFIX.log"
+  finish claude-code "$VERSION" $? "$PREFIX.events.jsonl" --subscription
+fi
 ENV_ARGS=(-e ANTHROPIC_API_KEY -e HOME=/tmp/home -e CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
   -e CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1)
 [ -z "${ANTHROPIC_BASE_URL:-}" ] || ENV_ARGS+=(-e ANTHROPIC_BASE_URL)
 timeout -k 10 "$TIMEOUT" docker run --rm -i --name "$NAME" --network "${CLAUDE_NET:-obenhub-eval-net}" --read-only \
   --tmpfs /tmp:mode=1777 --workdir /tmp --cap-drop ALL --security-opt no-new-privileges --memory 2g --pids-limit 300 \
   -v "$WORK/mcp.json:/etc/obenhub-mcp.json:ro" "${ENV_ARGS[@]}" "$IMAGE" \
-  -p --model "$MODEL" "${EFFORT_ARGS[@]}" --tools "" --strict-mcp-config --mcp-config /etc/obenhub-mcp.json \
-  --allowedTools "$ALLOWED" --permission-mode dontAsk --permission-prompts none --setting-sources "" \
-  --disable-slash-commands --no-chrome --no-session-persistence --system-prompt "$SYSTEM_LINE" \
-  --max-turns "$MAX_STEPS" --output-format stream-json --verbose \
+  "${OPTIONS[@]}" --mcp-config /etc/obenhub-mcp.json \
   <"$PROMPT_FILE" >"$PREFIX.events.jsonl" 2>"$PREFIX.log"
 finish claude-code "$VERSION" $? "$PREFIX.events.jsonl"

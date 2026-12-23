@@ -25,7 +25,8 @@
 # scenario runs), RUNS_DIR (~/work/obenhub-runs/l2: raw outputs, scenario rows, DB password file),
 # DB_PASS_FILE (RUNS_DIR/agent-db.pass), AM (Alertmanager, http://127.0.0.1:19093), HOLMES_TIMEOUT (600 s a run,
 # every runner), MAX_STEPS (25), RUNNERS (space-separated, holmes-native by default), EFFORT (unset: medium,
-# except holmes-native, which sends none, as the rounds before the runners did), MODELS (space-separated, all
+# except holmes-native, which sends none, as the rounds before the runners did), CLAUDE_AUTH (api, or
+# subscription: the claude-code runner uses the person's own login on the host), MODELS (space-separated, all
 # three by default), ARMS (space-separated, "tools event" by default),
 # RUN_SUFFIX (appended to the run directory name, for a rerun of an execution that already has one),
 # ROUND (l2, written to every row: the summary prints one table per round, so runs made after the lab's telemetry
