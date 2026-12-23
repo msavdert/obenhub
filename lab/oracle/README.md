@@ -32,7 +32,7 @@ What the repository sets up, in this order, before the scenarios:
    `ORA_MON_PASSWORD` and `ORA_DG_PASSWORD` (random values from
    `lab/scripts/gen-env.sh`, not 1Password references);
 2. `mise run lab:oracle:mon:up`, the backend and the PKI;
-3. `mise run lab:oracle:collector`, otelcol-contrib 0.166.0 on the three VMs
+3. `mise run lab:oracle:collector`, otelcol-contrib 0.167.0 on the three VMs
    (`OTELCOL_VERSION` in `lab/pgha/versions.sh`);
 4. `mise run lab:oracle:rman`, the RMAN jobs the backup alerts read.
 

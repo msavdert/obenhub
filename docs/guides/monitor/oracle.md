@@ -274,7 +274,7 @@ inactive.
   A standby, a pair, RAC, ASM, a non-CDB and a PDB-only connection are not
   covered here; the lab covers the CDB19 pair (`lab/oracle/README.md`).
 - The Oracle test ran Collector 0.165.0, the gateway's image. The lab's own
-  Oracle Collectors are pinned to 0.166.0 (ADR 0008; `lab/pgha/versions.sh`).
+  Oracle Collectors are pinned to 0.167.0 (ADR 0008; `lab/pgha/versions.sh`).
 - `oracledbreceiver` metrics are alpha (ADR 0008 context); the packs are tested
   on the metrics of v0.164.0 and the test saw them on v0.165.0.
 - The monitoring passwords are in the Collector's environment file `obenhub.env` and in `docker.env`, both mode 0600, and the container runs as the user who owns them (`--user`), so nothing is made world-readable; the client key is copied with the mode `tls.sh` gave it (0600).

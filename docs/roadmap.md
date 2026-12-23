@@ -861,6 +861,15 @@ Wanted, but not a condition (owner, 2026-12-17; until then it was a
 condition): a person follows a guide of `docs/guides/monitor/` end to end against a
 database of their own, and what stopped them is fixed and merged.
 
+## Upstream deprecations
+
+- [ ] Move every pipeline off the `batch` processor. Collector 0.167.0 warns at
+      each start that it is deprecated and names exporter-level batching or
+      `queue_batch` instead. Planned upstream: exporter batching on by default in
+      v0.171.0 (February 2027), `batch` removed in v0.177.0 (May 2027)
+      ([migration](https://opentelemetry.io/blog/2026/collector-batching-migration/));
+      packs, gateways, labs and Helm values use it
+
 ## Upstream PR candidates
 
 See [ADR 0003](adr/0003-receiver-strategy.md), decision 3. Each candidate is

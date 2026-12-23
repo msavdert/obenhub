@@ -10,7 +10,7 @@ groups:
       # condition status to the value: True 1, False 0, Unknown -1, and a
       # condition the node does not list is Unknown too (nodeConditionValues
       # and nodeConditionValue in receiver/k8sclusterreceiver/internal/node/nodes.go,
-      # opentelemetry-collector-contrib tag v0.164.0, the version lab/k8s pins;
+      # opentelemetry-collector-contrib tag v0.164.0;
       # the metric is k8s.node.condition_ready, from the receiver's
       # node_conditions_to_report). A kubelet that stops reporting leaves the
       # condition Unknown once the node lifecycle controller notices (-1); a

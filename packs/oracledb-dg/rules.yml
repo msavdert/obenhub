@@ -970,7 +970,7 @@ groups:
       # (read on CDB19 19.33, 2026-12-04, for transactions, dml_locks and
       # enqueue_resources) and the receiver turns it into -1
       # (receiver/oracledbreceiver/scraper.go, systemResourceLimitsSQL, line 210 at
-      # both v0.164.0 and v0.166.0, the Collector the lab runs: CASE WHEN
+      # both v0.164.0 and v0.166.0: CASE WHEN
       # TRIM(LIMIT_VALUE) LIKE 'UNLIMITED' THEN '-1'). The limit is
       # filtered with `> 0`, so a limit of -1 or 0 removes the ratio and the
       # resource never fires. In this lab TRANSACTIONS and DML_LOCKS are

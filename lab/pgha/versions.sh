@@ -8,7 +8,7 @@
 # renovate: datasource=github-releases depName=etcd-io/etcd extractVersion=^v(?<version>.+)$
 ETCD_VERSION=3.7.4
 # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-collector-releases extractVersion=^v(?<version>.+)$
-OTELCOL_VERSION=0.166.0
+OTELCOL_VERSION=0.167.0
 
 # PGDG (apt.postgresql.org, suite trixie-pgdg), versions seen with apt-cache
 # madison on 2026-11-09 (patroni 5.0.0-1.pgdg13+1 installed from there on

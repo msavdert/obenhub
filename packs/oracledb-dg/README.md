@@ -135,7 +135,7 @@ Memory (ADR 0010 tier 2, group 8), from `queries-primary.yaml` at 15 s, V$ views
 
 The measurements behind the choices, the manual trials and the manual-only evidence are in `lab/oracle/README.md` (scenario `open-cursors-exhausted`) and in the comments of `queries-primary.yaml` and `rules.yml`.
 
-Parallel downgrades and redo allocation retries (ADR 0010 tier 2, group 9), from the `oracledb` receiver only, no custom SQL (ADR 0003): the receiver at the pinned contrib v0.166.0 has both signals, off by default (`metadata.yaml`), and the pack's `otelcol.yaml` and the lab's `otelcol-obs.yaml` enable them. They are read in the scrape that already runs for `oracledb.hard_parses` (`scraper.go`, `select * from v$sysstat` by statistic name, or `V$CON_SYSSTAT` joined to `V$CONTAINERS` on a CDB-root connection with the grants), so they add no query.
+Parallel downgrades and redo allocation retries (ADR 0010 tier 2, group 9), from the `oracledb` receiver only, no custom SQL (ADR 0003): the receiver at contrib v0.166.0 has both signals, off by default (`metadata.yaml`), and the pack's `otelcol.yaml` and the lab's `otelcol-obs.yaml` enable them. They are read in the scrape that already runs for `oracledb.hard_parses` (`scraper.go`, `select * from v$sysstat` by statistic name, or `V$CON_SYSSTAT` joined to `V$CONTAINERS` on a CDB-root connection with the grants), so they add no query.
 
 | Item | Where it is covered |
 |---|---|

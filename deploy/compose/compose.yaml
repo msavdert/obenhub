@@ -17,7 +17,7 @@ name: obenhub
 
 services:
   gateway:
-    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     restart: unless-stopped
     mem_limit: 256m
     # the keys in ./tls are 0600 owned by the user who ran tls.sh; the mounts

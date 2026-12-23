@@ -42,14 +42,14 @@ PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8f
 
 # Collector Helm chart opentelemetry-collector, release tag
 # opentelemetry-collector-<version> of open-telemetry/opentelemetry-helm-charts
-# (Chart.yaml version 0.183.2, appVersion 0.165.0, read 2026-11-30).
+# (Chart.yaml version 0.185.0, appVersion 0.167.0, read 2026-12-22).
 # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-helm-charts extractVersion=^opentelemetry-collector-(?<version>.+)$
-OTEL_CHART_VERSION=0.184.3
+OTEL_CHART_VERSION=0.185.0
 OTEL_CHART_REPO=https://open-telemetry.github.io/opentelemetry-helm-charts
 
 # Collector contrib image: the version lab/pgha/versions.sh OTELCOL_VERSION and
-# lab/pgha/mon/compose.yaml run (the chart's appVersion is older; the image is
-# set explicitly). The digest is the multi-arch index digest, read from the
-# registry with `docker buildx imagetools inspect` on 2026-11-30.
+# lab/pgha/mon/compose.yaml run (the image is set explicitly, whatever the
+# chart's appVersion). The digest is the multi-arch index digest, read from the
+# registry with `docker buildx imagetools inspect` on 2026-12-22.
 # renovate: datasource=docker
-OTELCOL_IMAGE=otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+OTELCOL_IMAGE=otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0

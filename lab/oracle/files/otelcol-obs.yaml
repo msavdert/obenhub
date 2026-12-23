@@ -1,4 +1,4 @@
-# Collector on ora-dg-obs (otelcol-contrib 0.166.0): the database receivers of
+# Collector on ora-dg-obs (otelcol-contrib 0.167.0): the database receivers of
 # the CDB19 pair, run once from the observer's vantage point (ADR 0008
 # decision 2), so they keep reporting while either database VM is down.
 # Roles. Two kinds of receiver read the pair:
@@ -134,7 +134,7 @@ receivers:
   # minute and collects when 5 minutes have passed since its last collection (scraper.go
   # scrapeLogs, collectionIntervalElapsed). No rule reads the events; the pack leaves the
   # event off. C##OBENHUB_MON needs three grants for it (TOPQUERY_VIEWS in scripts/mon-lib.sh).
-  # Read at contrib v0.166.0 (OTELCOL_VERSION): receiver/oracledbreceiver config.go,
+  # Read at contrib v0.166.0: receiver/oracledbreceiver config.go,
   # scraper.go, obfuscate.go, README.md "db.server.top_query" and templates/*.tmpl.
   oracledb/primary_topquery:
     endpoint: ora-au-lab.lab.local:1521
