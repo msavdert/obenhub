@@ -737,7 +737,7 @@ tests:
         alertname: PatroniTargetAbsent
         exp_alerts: []
 
-  # --- failsafe mode (unit tests only: the lab runs with failsafe_mode off) --
+  # --- failsafe mode (also fired by scenario failsafe-active) ---
   - name: failsafe mode active for 30 s fires per node; a single sample or 0 does not
     interval: 15s
     input_series:
@@ -764,7 +764,7 @@ tests:
             exp_annotations:
               summary: pg-1 runs in failsafe mode, the DCS is unreachable
               description: "Patroni reports failsafe mode (patroni_failsafe_mode_is_active 1): the DCS is unreachable and the leader keeps running on the failsafe topology. Check the DCS (etcd) and the network to it."
-              runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronifailsafeactive
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patronifailsafeactive
       - eval_time: 5m   # back to 0
         groupname: patroni
         alertname: PatroniFailsafeActive

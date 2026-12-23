@@ -61,8 +61,12 @@ PostgresAuthenticationFailures fires.
 - Patroni is the container's main process, so stopping it stops PostgreSQL
   too. The scrape-absent scenario blocks the Collector's scrape of one
   node's REST API instead.
-- Unit tests only, no scenario: failsafe mode active (lab runs it off),
-  REST API certificate expiry (this lab's REST API is http),
+- `failsafe-active` switches `failsafe_mode` on for its run and puts it back,
+  then takes etcd quorum away as `quorum-lost` does; it expects
+  `PatroniFailsafeActive` on all three nodes (why: the
+  scenario's header) and the same writable leader on the same timeline. Trial
+  2026-12-23, no suite yet.
+- Unit tests only, no scenario: REST API certificate expiry (this lab's REST API is http),
   transaction ID wraparound (the lab cannot reach those ages), and the two
   etcd disk-latency rules (no latency injection was attempted).
 - The shared PostgreSQL rules for snapshot age, connection saturation and

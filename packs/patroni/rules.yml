@@ -288,8 +288,9 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronicollectionintervaltoolong
 
       # Failsafe mode: the DCS is unreachable and the leader keeps running on
-      # the failsafe topology. UNIT TESTS ONLY: the lab runs with failsafe_mode
-      # off (postgres/patroni.yml), so quorum-lost demotes the leader instead.
+      # the failsafe topology. Scenario failsafe-active switches failsafe_mode
+      # on for its run (the labs otherwise keep it off, so quorum-lost demotes
+      # the leader). Trial on stage3 2026-12-23, no suite yet; not run on pgha.
       # pigsty has no "for"; 30 s (two evaluations) is a lab value.
       - alert: PatroniFailsafeActive
         expr: patroni_failsafe_mode_is_active == 1
@@ -299,7 +300,7 @@ groups:
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} runs in failsafe mode, the DCS is unreachable'
           description: "Patroni reports failsafe mode (patroni_failsafe_mode_is_active 1): the DCS is unreachable and the leader keeps running on the failsafe topology. Check the DCS (etcd) and the network to it."
-          runbook_url: https://msavdert.github.io/obenhub/reference/patroni-pack-alerts/#patronifailsafeactive
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patronifailsafeactive
 
       # The certificate the REST API listener loaded expires soon or has expired.
       # UNIT TESTS ONLY: no scenario. Only an https REST API of Patroni 5.0.0

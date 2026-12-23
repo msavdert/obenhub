@@ -1,4 +1,5 @@
 quorum-lost
+failsafe-active
 etcd-member-down
 etcd-leader-changes
 patroni-down
