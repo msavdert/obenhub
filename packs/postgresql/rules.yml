@@ -213,7 +213,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} replay backlog is {{ $value | humanize1024 }}B'
-          description: "A standby has received more WAL than the limit (256 MiB unless the lab sets obenhub.postgresql.replay_backlog.limit) that it has not replayed, for a minute. Check pg_get_wal_replay_pause_state() on the standby."
+          description: "A standby has received more WAL than the limit ({{ with query \"obenhub.postgresql.replay_backlog.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}256MiB{{ end }}) that it has not replayed, for a minute. Check pg_get_wal_replay_pause_state() on the standby."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplaybacklog
 
       - alert: PostgresSnapshotHeldTooLong
@@ -226,7 +226,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A snapshot on {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
-          description: "A snapshot on the instance is older than the limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin."
+          description: "A snapshot on the instance is older than the limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
 
       # The xmin horizon held without a client transaction to blame: a replication
@@ -257,7 +257,7 @@ groups:
           severity: warning
         annotations:
           summary: 'The xmin horizon on {{ (index $labels "service.instance.id") }} is {{ $value | humanize }} transactions old with no client snapshot over its limit: check replication slots, standby feedback and prepared transactions (assumed threshold)'
-          description: "The xmin horizon is older than the limit (50 million transactions unless the lab sets obenhub.postgresql.xmin_horizon_age.limit) for 5 minutes with no client snapshot over its limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) to explain it, so something else pins old row versions. Check pg_replication_slots (xmin, catalog_xmin), pg_stat_replication (backend_xmin) and pg_prepared_xacts."
+          description: "The xmin horizon is older than the limit ({{ with query \"obenhub.postgresql.xmin_horizon_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} transactions{{ else }}50000000 transactions{{ end }}) for 5 minutes with no client snapshot over its limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) to explain it, so something else pins old row versions. Check pg_replication_slots (xmin, catalog_xmin), pg_stat_replication (backend_xmin) and pg_prepared_xacts."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresxminhorizonheld
 
       # Two tiers share one alertname and differ in severity, with no `for` and so
@@ -305,8 +305,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: '{{ (index $labels "service.instance.id") }} client connections above the warning limit of capacity (85% by default)'
-          description: "Client connections are above 85 % of the connection limit (critical at 95 %), unless the lab sets obenhub.postgresql.connection_saturation.limit per severity, as the lowest value over the last 75 seconds. Count sessions in pg_stat_activity by state and application to find who holds them."
+          summary: '{{ (index $labels "service.instance.id") }} client connections above the warning limit of capacity'
+          description: "Client connections are above {{ with query `obenhub.postgresql.connection_saturation.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of the connection limit (critical at {{ with query `obenhub.postgresql.connection_saturation.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}), as the lowest value over the last 75 seconds. Count sessions in pg_stat_activity by state and application to find who holds them."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionsaturation
 
       - alert: PostgresConnectionSaturation
@@ -323,8 +323,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: '{{ (index $labels "service.instance.id") }} client connections at or above the critical limit of capacity (95% by default)'
-          description: "Client connections are above 85 % of the connection limit (critical at 95 %), unless the lab sets obenhub.postgresql.connection_saturation.limit per severity, as the lowest value over the last 75 seconds. Count sessions in pg_stat_activity by state and application to find who holds them."
+          summary: '{{ (index $labels "service.instance.id") }} client connections at or above the critical limit of capacity'
+          description: "Client connections are above {{ with query `obenhub.postgresql.connection_saturation.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of the connection limit (critical at {{ with query `obenhub.postgresql.connection_saturation.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}), as the lowest value over the last 75 seconds. Count sessions in pg_stat_activity by state and application to find who holds them."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionsaturation
 
       # Wraparound: age as a fraction of 2^31 (2147483648), the point where
@@ -358,7 +358,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $labels.kind }} age of {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} is {{ $value | humanizePercentage }} of the wraparound limit'
-          description: "The age of a database's datfrozenxid (kind xid) or datminmxid (kind mxid) is above 50 % of the wraparound limit 2^31 (critical above 75 %), unless the lab sets obenhub.postgresql.wraparound_ratio.limit per severity. Check pg_database for the database and whether autovacuum freezing can progress."
+          description: "The age of a database's datfrozenxid (kind xid) or datminmxid (kind mxid) is above {{ with query `obenhub.postgresql.wraparound_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}50%{{ end }} of the wraparound limit 2^31 (critical above {{ with query `obenhub.postgresql.wraparound_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}75%{{ end }}). Check pg_database for the database and whether autovacuum freezing can progress."
           runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgrestransactionidwraparound
 
       - alert: PostgresTransactionIdWraparound
@@ -378,7 +378,7 @@ groups:
           severity: critical
         annotations:
           summary: '{{ $labels.kind }} age of {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} is {{ $value | humanizePercentage }} of the wraparound limit'
-          description: "The age of a database's datfrozenxid (kind xid) or datminmxid (kind mxid) is above 50 % of the wraparound limit 2^31 (critical above 75 %), unless the lab sets obenhub.postgresql.wraparound_ratio.limit per severity. Check pg_database for the database and whether autovacuum freezing can progress."
+          description: "The age of a database's datfrozenxid (kind xid) or datminmxid (kind mxid) is above {{ with query `obenhub.postgresql.wraparound_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}50%{{ end }} of the wraparound limit 2^31 (critical above {{ with query `obenhub.postgresql.wraparound_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}75%{{ end }}). Check pg_database for the database and whether autovacuum freezing can progress."
           runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgrestransactionidwraparound
 
       # Idle in a transaction is a session that stopped talking, not a long
@@ -405,7 +405,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session on {{ (index $labels "service.instance.id") }} has been idle in a transaction for {{ $value | humanizeDuration }}'
-          description: "A session has been idle in a transaction for more than 300 seconds (critical over 1800 s) unless the lab sets obenhub.postgresql.idle_in_transaction_age.limit per severity. Find it in pg_stat_activity where state is idle in transaction, ordered by state_change."
+          description: "A session has been idle in a transaction for more than {{ with query `obenhub.postgresql.idle_in_transaction_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }} (critical over {{ with query `obenhub.postgresql.idle_in_transaction_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}). Find it in pg_stat_activity where state is idle in transaction, ordered by state_change."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresidleintransaction
 
       - alert: PostgresIdleInTransaction
@@ -420,7 +420,7 @@ groups:
           severity: critical
         annotations:
           summary: 'A session on {{ (index $labels "service.instance.id") }} has been idle in a transaction for {{ $value | humanizeDuration }}'
-          description: "A session has been idle in a transaction for more than 300 seconds (critical over 1800 s) unless the lab sets obenhub.postgresql.idle_in_transaction_age.limit per severity. Find it in pg_stat_activity where state is idle in transaction, ordered by state_change."
+          description: "A session has been idle in a transaction for more than {{ with query `obenhub.postgresql.idle_in_transaction_age.limit{severity=\"warning\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }} (critical over {{ with query `obenhub.postgresql.idle_in_transaction_age.limit{severity=\"critical\"}` }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}). Find it in pg_stat_activity where state is idle in transaction, ordered by state_change."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresidleintransaction
 
       # The oldest lock wait. 120 s by default (the labs record 30 s); one tier, because a wait is a
@@ -435,7 +435,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session on {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock'
-          description: "A session has waited more than the limit (120 s unless the lab sets obenhub.postgresql.lock_wait_age.limit) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker."
+          description: "A session has waited more than the limit ({{ with query \"obenhub.postgresql.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions
 
       # The shared lock table is 80 % full or more (postgresql.lock_table.entry.count
@@ -464,7 +464,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} shared lock table is {{ $value | humanizePercentage }} full'
-          description: "The shared lock table holds at least 80 % of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
+          description: "The shared lock table holds at least {{ with query \"obenhub.postgresql.lock_table_saturation.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}80%{{ end }} of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslocktablesaturation
 
       # postgresql.deadlocks is postgresqlreceiver's optional metric (enabled in
@@ -538,7 +538,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} had {{ $value | printf "%.0f" }} requested checkpoints in 5 minutes'
-          description: "More than 3 requested checkpoints in 5 minutes on a primary (3 unless the lab sets obenhub.postgresql.requested_checkpoints.limit). Usually WAL reached max_wal_size before checkpoint_timeout, but CHECKPOINT, CREATE DATABASE, base backups, promotion and shutdown also request one. Check pg_stat_checkpointer, max_wal_size against the WAL volume and what writes it."
+          description: "More than {{ with query \"obenhub.postgresql.requested_checkpoints.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}3{{ end }} requested checkpoints in 5 minutes on a primary. Usually WAL reached max_wal_size before checkpoint_timeout, but CHECKPOINT, CREATE DATABASE, base backups, promotion and shutdown also request one. Check pg_stat_checkpointer, max_wal_size against the WAL volume and what writes it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescheckpointsrequested
 
       # A physical slot without a consumer keeps WAL until
@@ -566,7 +566,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Physical slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} has been inactive for {{ $value | humanizeDuration }}'
-          description: "A physical replication slot on the primary has had no consumer for more than the limit (900 s unless the lab sets obenhub.postgresql.physical_slot_inactive_age.limit) and is not invalidated, so it keeps WAL. Check pg_replication_slots and whether its standby is still connected."
+          description: "A physical replication slot on the primary has had no consumer for more than the limit ({{ with query \"obenhub.postgresql.physical_slot_inactive_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}900 s{{ end }}) and is not invalidated, so it keeps WAL. Check pg_replication_slots and whether its standby is still connected."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresphysicalslotinactive
 
       # Any slot, physical or logical, on any node. Lab scenario slot-invalidated (slice1): an
@@ -640,7 +640,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} retains {{ $value | humanize1024 }}B of WAL'
-          description: "A valid slot on a primary holds back more than the limit of WAL (8 GiB unless the lab sets obenhub.postgresql.slot_retained_wal.limit) for 2 minutes, so the volume is filling. Check pg_replication_slots (retained WAL, active) and bring the consumer back or drop the slot."
+          description: "A valid slot on a primary holds back more than the limit of WAL ({{ with query \"obenhub.postgresql.slot_retained_wal.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}8GiB{{ end }}) for 2 minutes, so the volume is filling. Check pg_replication_slots (retained WAL, active) and bring the consumer back or drop the slot."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotretainingwal
 
       # The time until a slot is lost: its safe_wal_size (bytes that can still be
@@ -712,7 +712,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} is lost in about {{ $value | humanizeDuration }} at the current WAL rate'
-          description: "A slot on a primary falls behind (its safe_wal_size is shrinking) and, at the WAL rate of the last 5 minutes, runs out of safe WAL (max_slot_wal_keep_size) in less than the limit (1 h unless the lab sets obenhub.postgresql.slot_time_to_loss.limit) for 2 minutes; a lost slot needs a rebuilt standby or a re-synchronised subscriber. Check pg_replication_slots (safe_wal_size, active), bring the consumer back, or raise max_slot_wal_keep_size. A slot with max_slot_wal_keep_size -1 is never evaluated, a slot at 0 (unreserved: its WAL may be removed at the next checkpoint) keeps it firing although safe_wal_size no longer falls, and a node promoted in the last 5 minutes is not evaluated yet."
+          description: "A slot on a primary falls behind (its safe_wal_size is shrinking) and, at the WAL rate of the last 5 minutes, runs out of safe WAL (max_slot_wal_keep_size) in less than the limit ({{ with query \"obenhub.postgresql.slot_time_to_loss.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}) for 2 minutes; a lost slot needs a rebuilt standby or a re-synchronised subscriber. Check pg_replication_slots (safe_wal_size, active), bring the consumer back, or raise max_slot_wal_keep_size. A slot with max_slot_wal_keep_size -1 is never evaluated, a slot at 0 (unreserved: its WAL may be removed at the next checkpoint) keeps it firing although safe_wal_size no longer falls, and a node promoted in the last 5 minutes is not evaluated yet."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationslotnearloss
 
       # WAL archiving, two alerts that fail differently (PostgreSQL 18 docs,
@@ -751,7 +751,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $value | printf "%.0f" }} WAL files on {{ (index $labels "service.instance.id") }} are waiting for the archiver'
-          description: "More WAL segments than the limit (64 unless the lab sets obenhub.postgresql.archive_ready_files.limit) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
+          description: "More WAL segments than the limit ({{ with query \"obenhub.postgresql.archive_ready_files.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}64{{ end }}) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresarchivebacklog
 
       # The two metric lists below must equal queries.yaml (less the exclusions
@@ -868,7 +868,7 @@ groups:
           severity: critical
         annotations:
           summary: 'Subscription {{ (index $labels "postgresql.subscription.name") }} on {{ (index $labels "service.instance.id") }} has apply or sync errors'
-          description: "A logical subscription raised its apply or sync error counter by 2 or more (unless the lab sets obenhub.postgresql.apply_errors.limit) within 3 minutes: the apply worker keeps failing on a change. Check pg_stat_subscription_stats and the subscriber's PostgreSQL log for the conflicting row."
+          description: "A logical subscription raised its apply or sync error counter by {{ with query \"obenhub.postgresql.apply_errors.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}2{{ end }} or more within 3 minutes: the apply worker keeps failing on a change. Check pg_stat_subscription_stats and the subscriber's PostgreSQL log for the conflicting row."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslogicalapplyerrors
 
       # An enabled subscription that is not receiving, by either branch:
@@ -920,7 +920,7 @@ groups:
           severity: critical
         annotations:
           summary: 'Subscription {{ (index $labels "postgresql.subscription.name") }} on {{ (index $labels "service.instance.id") }} is enabled but not receiving'
-          description: "An enabled subscription has had no apply worker for most of a minute, or no message for over the limit (300 s unless the lab sets obenhub.postgresql.subscription_msg_age.limit), without errors that PostgresLogicalApplyErrors would own. Check pg_stat_subscription on the subscriber and the connection to the publisher."
+          description: "An enabled subscription has had no apply worker for most of a minute, or no message for over the limit ({{ with query \"obenhub.postgresql.subscription_msg_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}), without errors that PostgresLogicalApplyErrors would own. Check pg_stat_subscription on the subscriber and the connection to the publisher."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslogicalsubscriptionnotstreaming
 
       # On the publisher. Inactive for the limit (900 s; the labs record 3 m; a
@@ -950,7 +950,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Logical slot {{ (index $labels "postgresql.replication_slot.name") }} on {{ (index $labels "service.instance.id") }} is inactive or far behind and retains WAL'
-          description: "A logical slot on the publisher has been inactive for over the limit (900 s unless the lab sets obenhub.postgresql.logical_slot_inactive_age.limit), or has more WAL unconfirmed than its limit (4 GiB unless the lab sets obenhub.postgresql.logical_slot_unconfirmed_wal.limit), for a minute. Check pg_replication_slots and the state of the subscriber that reads it."
+          description: "A logical slot on the publisher has been inactive for over the limit ({{ with query \"obenhub.postgresql.logical_slot_inactive_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}900 s{{ end }}), or has more WAL unconfirmed than its limit ({{ with query \"obenhub.postgresql.logical_slot_unconfirmed_wal.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}4GiB{{ end }}), for a minute. Check pg_replication_slots and the state of the subscriber that reads it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreslogicalslotstalled
 
   # Slow tier (ADR 0009, decision 5; queries-slow.yaml, collected every 5 m,
@@ -1050,7 +1050,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A sequence in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} has used {{ $value | humanizePercentage }} of its range'
-          description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+          description: "A sequence of the database has used more than {{ with query \"obenhub.postgresql.sequence_utilization.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}75%{{ end }} of its range, as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
 
       # An invalid index in a database read by the slow tier

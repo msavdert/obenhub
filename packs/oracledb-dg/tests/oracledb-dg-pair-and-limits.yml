@@ -2058,7 +2058,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19_STBY, service.name: oracledb, service.namespace: obenhub-lab, oracledb.database.unique_name: CDB19_STBY, oracledb.dataguard.lag.type: apply, severity: warning}
             exp_annotations:
               summary: "apply lag on standby CDB19_STBY is 90s"
-              description: "Transport or apply lag on a standby is above the limit (300 s unless the lab sets obenhub.oracledb.standby_lag.limit) for 2 minutes. Check V$DATAGUARD_STATS and whether redo still arrives (OracleStandbyDataStale) and is applied (OracleStandbyApplyStopped)."
+              description: "Transport or apply lag on a standby is above the limit (60 s) for 2 minutes. Check V$DATAGUARD_STATS and whether redo still arrives (OracleStandbyDataStale) and is applied (OracleStandbyApplyStopped)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclestandbylag
 
   - name: "a lag of 30s is quiet"
@@ -2181,7 +2181,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19_STBY, service.name: oracledb, service.namespace: obenhub-lab, oracledb.database.unique_name: CDB19_STBY, oracledb.dataguard.lag.type: transport, severity: warning}
             exp_annotations:
               summary: "Lag data of type transport on standby CDB19_STBY is 120s old"
-              description: "The data the standby's lag is computed from is older than the limit (300 s unless the lab sets obenhub.oracledb.standby_data_age.limit) for 2 minutes: redo has stopped arriving even if the lag itself is low. Check redo transport from the primary and the archive destination status there."
+              description: "The data the standby's lag is computed from is older than the limit (60 s) for 2 minutes: redo has stopped arriving even if the lag itself is low. Check redo transport from the primary and the archive destination status there."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclestandbydatastale
 
   - name: "a standby with no transport lag row fires OracleStandbyLagUnknown"
@@ -2941,8 +2941,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 7m45s
         groupname: oracledb-dg
@@ -2950,8 +2950,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 8m
         groupname: oracledb-dg
@@ -2981,8 +2981,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
   - name: "processes: warm-up, a new series at 0.90 stays quiet until its window is full"
@@ -3011,8 +3011,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
   - name: "processes: one collection at the limit does not fire"
@@ -3075,18 +3075,18 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: b-273, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance b-273 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance b-273 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: c-303, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance c-303 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance c-303 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: d-304, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance d-304 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance d-304 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
   - name: "processes: an instance with no limit series, or no usage series, is quiet"
@@ -3117,8 +3117,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 4m15s
         groupname: oracledb-dg
@@ -3126,8 +3126,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 4m30s
         groupname: oracledb-dg
@@ -3135,8 +3135,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 4m45s
         groupname: oracledb-dg
@@ -3144,8 +3144,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 5m
         groupname: oracledb-dg
@@ -3153,8 +3153,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 5m15s
         groupname: oracledb-dg
@@ -3162,8 +3162,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 5m30s
         groupname: oracledb-dg
@@ -3171,8 +3171,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 5m45s
         groupname: oracledb-dg
@@ -3180,8 +3180,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 6m
         groupname: oracledb-dg
@@ -3189,8 +3189,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 6m15s
         groupname: oracledb-dg
@@ -3198,8 +3198,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its PROCESSES limit'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 uses more of its PROCESSES limit than the warning threshold'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 6m30s
         groupname: oracledb-dg
@@ -3207,8 +3207,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 6m45s
         groupname: oracledb-dg
@@ -3216,8 +3216,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 7m
         groupname: oracledb-dg
@@ -3225,8 +3225,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 7m15s
         groupname: oracledb-dg
@@ -3234,8 +3234,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 7m30s
         groupname: oracledb-dg
@@ -3243,8 +3243,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 7m45s
         groupname: oracledb-dg
@@ -3252,8 +3252,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
       - eval_time: 8m
         groupname: oracledb-dg
@@ -3261,8 +3261,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
   # The oracledb receiver reads the role and open mode once at start, and the
@@ -3288,8 +3288,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its PROCESSES limit: new logins fail with ORA-00020'
-              description: "Instance process slots in use are above 85 % of the PROCESSES parameter (critical at 95 %), unless the lab sets obenhub.oracledb.processes_ratio.limit per severity; at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
+              summary: 'Oracle instance CDB19 reached the critical threshold of its PROCESSES limit: new logins fail with ORA-00020'
+              description: "Instance process slots in use are above 85% of the PROCESSES parameter (critical at 95%); at the limit a new dedicated server process cannot start. Check V$RESOURCE_LIMIT and which sessions hold the processes."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprocessessaturation
 
   # OracleResourceLimitSaturation. oracledb.{sessions,transactions,enqueue_locks,
@@ -3357,23 +3357,23 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: dml_locks, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its dml_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its dml_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: sessions, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its sessions limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its sessions limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: transactions, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its transactions limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its transactions limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
   # 0.90 of each limit: warning for each resource, never critical.
@@ -3407,23 +3407,23 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: dml_locks, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its dml_locks limit'
-              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 uses more of its dml_locks limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (dml_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its enqueue_locks limit'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 uses more of its enqueue_locks limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: sessions, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its sessions limit'
-              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 uses more of its sessions limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (sessions) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: transactions, service.instance.id: CDB19, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses more than 85% of its transactions limit'
-              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 uses more of its transactions limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (transactions) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
   # UNLIMITED is a limit of -1 after the receiver; a limit of 0 is treated alike. Usage far above any real ratio must not fire.
@@ -3475,18 +3475,18 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: b-851, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance b-851 uses more than 85% of its enqueue_locks limit'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance b-851 uses more of its enqueue_locks limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: c-949, severity: warning}
             exp_annotations:
-              summary: 'Oracle instance c-949 uses more than 85% of its enqueue_locks limit'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance c-949 uses more of its enqueue_locks limit than the warning threshold'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: d-950, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance d-950 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance d-950 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
   - name: "resources: one collection at the limit does not fire"
@@ -3529,8 +3529,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
       - eval_time: 7m45s
         groupname: oracledb-dg
@@ -3538,8 +3538,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
       - eval_time: 8m
         groupname: oracledb-dg
@@ -3572,8 +3572,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
   # Two series of one instance (an extra label, as a second Collector or a changed oracle.db.role
@@ -3595,8 +3595,8 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, resource: enqueue_locks, service.instance.id: CDB19, severity: critical}
 
             exp_annotations:
-              summary: 'Oracle instance CDB19 uses 95% or more of its enqueue_locks limit: the next request for it fails'
-              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.resource_ratio.limit per severity; a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
+              summary: 'Oracle instance CDB19 reached the critical threshold of its enqueue_locks limit: the next request for it fails'
+              description: 'A V$RESOURCE_LIMIT resource (enqueue_locks) is above 85% of its limit (critical at 95%); a resource with an UNLIMITED limit never fires. At the limit the next request fails: sessions ORA-00018, transactions ORA-01574, enqueue_locks ORA-00053, dml_locks ORA-00055. Check V$RESOURCE_LIMIT, and oracledb.session.count for the machine and program that hold the most sessions.'
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleresourcelimitsaturation
 
   - name: "resources: an instance with no limit series, or no usage series, is quiet"

@@ -46,8 +46,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Less than 10 % of {{ (index $labels "mountpoint") }} is free on {{ (index $labels "host.name") }}'
-          description: "Under 10 % of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage; 10 % unless the lab sets obenhub.host.filesystem_free_ratio.limit). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} is low on free space on {{ (index $labels "host.name") }}'
+          description: "Under {{ with query \"obenhub.host.filesystem_free_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemspacelow
 
       # MemAvailable (the kernel's estimate of memory a new workload can get
@@ -66,8 +66,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Less than 10 % of memory is available on {{ (index $labels "host.name") }}'
-          description: "MemAvailable (system.linux.memory.available) is under 10 % of the host's memory for 2 minutes (10 % unless the lab sets obenhub.host.memory_available_ratio.limit). Read MemAvailable and MemTotal in /proc/meminfo, then look for the process that grew."
+          summary: 'Available memory is low on {{ (index $labels "host.name") }}'
+          description: "MemAvailable (system.linux.memory.available) is under {{ with query \"obenhub.host.memory_available_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of the host's memory for 2 minutes. Read MemAvailable and MemTotal in /proc/meminfo, then look for the process that grew."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostmemoryavailablelow
 
       # Average number of requests in flight on a whole disk (iostat's aqu-sz):
@@ -109,7 +109,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "device") }} on {{ (index $labels "host.name") }} had {{ $value | printf "%.1f" }} requests in flight on average over the last 5 minutes'
-          description: "A whole disk had more than 10 requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz; 10 unless the lab sets obenhub.host.disk_queue_depth.limit). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver."
+          description: "A whole disk had more than {{ with query \"obenhub.host.disk_queue_depth.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}10{{ end }} requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskiosaturation
 
       # The 300 s are structural (the time from boot to the first scrape) and stay

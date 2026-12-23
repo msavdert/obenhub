@@ -356,6 +356,7 @@ depends = [
   "lint:oracle-user-sql",
   "lint:lab-parameters",
   "docs:reference-check",
+  "docs:alert-limits-test",
   "docs:nav-check",
   "packs:dashboards-check",
   "lab:pack:rules-test",
@@ -515,6 +516,10 @@ run = "python3 -I targets/homelab/scripts/check-target-windows.py"
 [tasks."target:homelab:windows-test"]
 description = "test target-window.py and check-target-windows.py against a fake VictoriaMetrics/VictoriaLogs and fixture records; no docker, no cluster"
 run = "python3 -I scripts/test-target-windows.py"
+
+[tasks."docs:alert-limits-test"]
+description = "test that the reference generator refuses a limit query in an alert annotation that does not match the expression; no docker"
+run = "python3 -I scripts/test-alert-limits.py"
 
 [tasks."agent:event"]
 description = "build the diagnosis event of one alert group (agent/event/build.py, ADR 0012): --lab slice1 --alertname A --instance I --at TS, or --runs FILE --suite ID --out DIR; reads the lab's VictoriaMetrics, VictoriaLogs and vmalert over HTTP only"

@@ -617,9 +617,8 @@ Phase 0, two weeks, in obenhub:
       fixed it finds the cause in `double-wal` too (2 of 2)
       ([agent/README.md](https://github.com/msavdert/obenhub/blob/main/agent/README.md#the-runners-compared)).
       Left: the choice of the loop
-- [ ] Alert descriptions state the limit in force instead of the default: four
-      of six `double-wal` answers judged the slot against 8 GiB where the lab
-      sets 512 MiB
+- [x] Alert descriptions state the limit in force: vmalert reads the override
+      series when it sends the alert, the rule's default where none is recorded
 - [ ] A local model answers from recorded diagnosis events in a one to two hour
       Colab session, model and caller in the same runtime, no tunnel. Checks that
       it works, not how good it is

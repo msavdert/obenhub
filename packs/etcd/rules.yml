@@ -142,7 +142,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $value }} leader changes of etcd cluster {{ (index $labels "obenhub.cluster.name") }} within 5 minutes'
-          description: "Three or more leader changes of one etcd cluster within 5 minutes (3 unless the lab sets obenhub.etcd.leader_changes.limit; increase of etcd_server_leader_changes_seen_total). Run etcdctl endpoint status for the current leader, and look at the members for restarts, slow disks (EtcdHighFsyncDurations) or network trouble between them."
+          description: "At least {{ with query \"obenhub.etcd.leader_changes.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}3{{ end }} leader changes of one etcd cluster within 5 minutes (increase of etcd_server_leader_changes_seen_total). Run etcdctl endpoint status for the current leader, and look at the members for restarts, slow disks (EtcdHighFsyncDurations) or network trouble between them."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/etcd/#etcdhighleaderchanges
 
       # Mixin: histogram_quantile(0.99, rate(...[5m])) > 0.5, for 10m (warning),
@@ -166,7 +166,7 @@ groups:
           severity: warning
         annotations:
           summary: 'etcd member {{ (index $labels "service.instance.id") }} WAL fsync p99 is {{ $value | humanizeDuration }}'
-          description: "The 99th percentile of the WAL fsync duration of a member is over the limit (0.5 s unless the lab inventory sets obenhub.etcd.fsync_duration.limit) for 10 minutes. Check the disk under the etcd data directory for contention."
+          description: "The 99th percentile of the WAL fsync duration of a member is over the limit ({{ with query \"obenhub.etcd.fsync_duration.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.5 s{{ end }}) for 10 minutes. Check the disk under the etcd data directory for contention."
           runbook_url: https://msavdert.github.io/obenhub/reference/etcd-pack-alerts/#etcdhighfsyncdurations
 
       # Mixin: > 0.25, for 10m; the same default here, overridable per lab with
@@ -183,5 +183,5 @@ groups:
           severity: warning
         annotations:
           summary: 'etcd member {{ (index $labels "service.instance.id") }} backend commit p99 is {{ $value | humanizeDuration }}'
-          description: "The 99th percentile of the backend commit duration of a member is over the limit (0.25 s unless the lab inventory sets obenhub.etcd.commit_duration.limit) for 10 minutes. Check the disk under the etcd data directory for contention."
+          description: "The 99th percentile of the backend commit duration of a member is over the limit ({{ with query \"obenhub.etcd.commit_duration.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.25 s{{ end }}) for 10 minutes. Check the disk under the etcd data directory for contention."
           runbook_url: https://msavdert.github.io/obenhub/reference/etcd-pack-alerts/#etcdhighcommitdurations

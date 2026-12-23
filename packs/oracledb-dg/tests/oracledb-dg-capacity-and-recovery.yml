@@ -73,8 +73,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: OBENHUB_FILL, oracle.db.pdb: PDB19, severity: critical}
             exp_annotations:
-              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
       - eval_time: 7m45s
         groupname: oracledb-dg
@@ -82,8 +82,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: OBENHUB_FILL, oracle.db.pdb: PDB19, severity: critical}
             exp_annotations:
-              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
       - eval_time: 8m
         groupname: oracledb-dg
@@ -110,8 +110,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: USERS, oracle.db.pdb: PDB19, severity: critical}
             exp_annotations:
-              summary: 'Tablespace USERS (PDB19) of Oracle instance CDB19 is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace USERS (PDB19) of Oracle instance CDB19 reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
   # Tier boundaries on 20 MB (20971520 bytes): 0.85 is 17825792 (stays quiet,
@@ -148,18 +148,18 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: T_085_PLUS, oracle.db.pdb: PDB19, severity: warning}
             exp_annotations:
-              summary: 'Tablespace T_085_PLUS (PDB19) of Oracle instance CDB19 is more than 85% full of its maximum size'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace T_085_PLUS (PDB19) of Oracle instance CDB19 is above the warning fill level of its maximum size'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: T_095_MINUS, oracle.db.pdb: PDB19, severity: warning}
             exp_annotations:
-              summary: 'Tablespace T_095_MINUS (PDB19) of Oracle instance CDB19 is more than 85% full of its maximum size'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace T_095_MINUS (PDB19) of Oracle instance CDB19 is above the warning fill level of its maximum size'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: T_095, oracle.db.pdb: PDB19, severity: critical}
             exp_annotations:
-              summary: 'Tablespace T_095 (PDB19) of Oracle instance CDB19 is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace T_095 (PDB19) of Oracle instance CDB19 reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
   # The series starts full (a new tablespace, or a restarted Collector): the
@@ -191,8 +191,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: OBENHUB_FILL, oracle.db.pdb: PDB19, severity: critical}
             exp_annotations:
-              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 is 95% or more full of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 reached the critical fill level of its maximum size: at 100% a segment that needs a new extent fails with ORA-01653'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
   - name: "tablespace: warm-up, a new series at 0.90 stays quiet until its window is full"
@@ -221,8 +221,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, tablespace_name: OBENHUB_FILL, oracle.db.pdb: PDB19, severity: warning}
             exp_annotations:
-              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 is more than 85% full of its maximum size'
-              description: "A tablespace is above 85 % of its limit (critical at 95 %), unless the lab sets obenhub.oracledb.tablespace_ratio.limit per severity. Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
+              summary: 'Tablespace OBENHUB_FILL (PDB19) of Oracle instance CDB19 is above the warning fill level of its maximum size'
+              description: "A tablespace is above 85% of its limit (critical at 95%). Check DBA_TABLESPACE_USAGE_METRICS for the tablespace and PDB named in the alert and add space or free it."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracletablespaceusagehigh
 
   # One collection near full does not fire: the window needs three points.
@@ -304,7 +304,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 35s for a lock held by another session'
-              description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m
         groupname: oracledb-dg
@@ -313,7 +313,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 4m 20s for a lock held by another session'
-              description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m15s
         groupname: oracledb-dg
@@ -322,7 +322,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 4m 35s for a lock held by another session'
-              description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m30s
         groupname: oracledb-dg
@@ -345,7 +345,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19B, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19B has waited 31s for a lock held by another session'
-              description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
   # The series starts above the threshold (a new series, or a restarted
@@ -372,7 +372,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 1m 30s for a lock held by another session'
-              description: "A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
   # One or two collections above 30 s between zeros do not fire: the lowest

@@ -34,7 +34,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'A sequence in app on pg-primary has used 80% of its range'
-              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              description: "A sequence of the database has used more than 75% of its range, as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
       - eval_time: 36m   # the sample at 35m is 0.1: last_over_time returns it and the alert is resolved
         groupname: postgresql-slow
@@ -63,7 +63,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'A sequence in app on pg-primary has used 60% of its range'
-              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              description: "A sequence of the database has used more than 50% of its range, as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
 
   - name: a series that stops is held by last_over_time for 10 m after its last sample, not longer
@@ -84,7 +84,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'A sequence in app on pg-primary has used 90% of its range'
-              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              description: "A sequence of the database has used more than 75% of its range, as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion
       - eval_time: 30m   # the window of the last sample (15m) ended at 25m
         groupname: postgresql-slow
@@ -109,5 +109,5 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'A sequence in app on pg-primary has used 80% of its range'
-              description: "A sequence of the database has used more than 75 % of its range (unless the lab sets obenhub.postgresql.sequence_utilization.limit), as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
+              description: "A sequence of the database has used more than 75% of its range, as read at the last collection (every 5 minutes); the range ends at the sequence's max_value or at the maximum of the integer column that owns it, whichever is lower. When it is used up, nextval and the inserts that need it fail. Find the sequence with the runbook query and widen the column and the sequence to bigint, or reset the sequence if its values may be reused."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressequencenearexhaustion

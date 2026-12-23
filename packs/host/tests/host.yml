@@ -38,8 +38,8 @@ tests:
               mountpoint: /
               severity: warning
             exp_annotations:
-              summary: 'Less than 10 % of / is free on pgha-1'
-              description: "Under 10 % of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage; 10 % unless the lab sets obenhub.host.filesystem_free_ratio.limit). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
+              summary: 'Filesystem / is low on free space on pgha-1'
+              description: "Under 10% of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemspacelow
       - eval_time: 12m
         groupname: host
@@ -99,8 +99,8 @@ tests:
               service.instance.id: pgha-1
               severity: warning
             exp_annotations:
-              summary: 'Less than 10 % of memory is available on pgha-1'
-              description: "MemAvailable (system.linux.memory.available) is under 10 % of the host's memory for 2 minutes (10 % unless the lab sets obenhub.host.memory_available_ratio.limit). Read MemAvailable and MemTotal in /proc/meminfo, then look for the process that grew."
+              summary: 'Available memory is low on pgha-1'
+              description: "MemAvailable (system.linux.memory.available) is under 10% of the host's memory for 2 minutes. Read MemAvailable and MemTotal in /proc/meminfo, then look for the process that grew."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostmemoryavailablelow
       - eval_time: 12m
         groupname: host
@@ -157,7 +157,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'sda on pgha-1 had 20.0 requests in flight on average over the last 5 minutes'
-              description: "A whole disk had more than 10 requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz; 10 unless the lab sets obenhub.host.disk_queue_depth.limit). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver."
+              description: "A whole disk had more than 10 requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskiosaturation
       - eval_time: 60m
         groupname: host
@@ -251,3 +251,27 @@ tests:
         groupname: host
         alertname: HostRebooted
         exp_alerts: []
+
+  - name: a recorded limit is the one the description states (20 % free under a limit of 0.25)
+    interval: 15s
+    input_series:
+      - series: 'obenhub.host.filesystem_free_ratio.limit'
+        values: '0.25x40'
+      - series: 'system.filesystem.usage{host.name="pgha-1",service.instance.id="pgha-1",mountpoint="/",type="ext4",state="free"}'
+        values: '20x40'
+      - series: 'system.filesystem.usage{host.name="pgha-1",service.instance.id="pgha-1",mountpoint="/",type="ext4",state="used"}'
+        values: '80x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: host
+        alertname: HostFilesystemSpaceLow
+        exp_alerts:
+          - exp_labels:
+              host.name: pgha-1
+              service.instance.id: pgha-1
+              mountpoint: /
+              severity: warning
+            exp_annotations:
+              summary: 'Filesystem / is low on free space on pgha-1'
+              description: "Under 25% of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemspacelow

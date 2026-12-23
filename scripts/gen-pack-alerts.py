@@ -17,11 +17,15 @@ the rule expressions (the one form `<op> on() group_left() (obenhub.*.limit{...}
 vector(<default>))`, see packs/etcd/rules.yml), with the unit of each series from the
 `# unit <series> <unit>` lines of the rules file. An expression that mentions a limit
 series in any other form, or a series without a unit line, fails here.
+
+A description or summary states the limit in force through a `query` template (packalerts.render_annotations);
+the page shows it as `<default> (unless the lab sets <series>)`, and a query that does not match the
+expression fails here.
 """
 
 import sys
 
-from packalerts import OPS, ROOT, alert_limits, pack_alerts, units
+from packalerts import OPS, ROOT, alert_limits, pack_alerts, render_annotations, units
 
 TITLES = {
     "cnpg": "CloudNativePG pack alerts",
@@ -65,7 +69,8 @@ def render_thresholds(rows):
         "Each row is a limit a rule compares against: the default is in the rule, and a lab "
         "overrides it by recording the series (ADR 0006, lab parameters). A tiered alert "
         "reads one series with a `severity` label per tier. The selector is the label "
-        "matcher of the series the rule reads.\n",
+        "matcher of the series the rule reads. An alert description states the limit in "
+        "force with the `query` template form of `scripts/packalerts.py`.\n",
         "| Alert | Series | Selector | Default | Unit | Fires when the value is |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
@@ -97,7 +102,10 @@ def render(pack, alerts):
     for name in names:
         tiers = [a for a in alerts if a["name"] == name]
         out.append(f"## {name}\n")
-        out.append(tiers[0]["annotations"]["description"] + "\n")
+        path = ROOT / "packs" / pack / tiers[0]["file"]
+        # the page shows one description, but what each tier sends is checked, its summary too
+        shown = [render_annotations(path, tiers, t)["description"] for t in tiers]
+        out.append(shown[0] + "\n")
         if tiers[0]["file"] == "log-rules.yml":
             out.append(
                 f"A LogsQL rule (`packs/{pack}/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.\n"

@@ -154,6 +154,95 @@ def units(path):
     return found
 
 
+# The one form of a limit in a description: vmalert puts the limit in force into the text when it sends
+# the alert, and the else branch is the rule's default, in the same style.
+#   {{ with query "<series>" }}{{ . | first | value | <format> }}<unit>{{ else }}<default><unit>{{ end }}
+# The argument is in backticks when it has a selector: `<series>{severity="warning"}`.
+QUERY_FORM = re.compile(
+    r"\{\{ with query (?P<q>\\?\"|`)(?P<series>obenhub\.[a-z0-9_.]*\.limit)(?:\{(?P<sel>[^{}]*)\})?(?P=q) \}\}"
+    r"\{\{ \. \| first \| value \| (?P<format>humanize1024|humanizePercentage|humanizeDuration|printf \\?\"%\.10g\\?\") \}\}"
+    r"(?P<unit>[^{}]*)\{\{ else \}\}(?P<default>[^{}]*)\{\{ end \}\}"
+)
+QUERY_ACTION = re.compile(r"\{\{(?:(?!\}\}).)*?\bquery\b")
+BINARY = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40}
+
+
+def default_value(text, fmt, unit):
+    """The number the else branch states, or None when it is not in the style of the value branch."""
+    if fmt == "humanize1024":
+        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti)?", text.removesuffix("B"))
+        if unit != "B" or not text.endswith("B") or not m:
+            return None
+        return float(m[1]) * BINARY.get(m[2], 1)
+    if fmt == "humanizePercentage":
+        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)%", text)
+        return float(m[1]) / 100 if m and not unit else None
+    if fmt == "humanizeDuration":
+        m = re.fullmatch(r"(?:(\d+)d )?(?:(\d+)h )?(?:(\d+)m )?(\d+)s", text)
+        if not m or unit:
+            return None
+        seconds = sum(int(n or 0) * scale for n, scale in zip(m.groups(), (86400, 3600, 60, 1), strict=True))
+        return float(seconds) if seconds and duration_text(seconds) == text else None
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)" + re.escape(unit), text)
+    return float(m[1]) if m else None
+
+
+def duration_text(seconds):
+    """What vmalert's humanizeDuration prints for a whole number of seconds of at least one."""
+    minutes, s = divmod(seconds, 60)
+    hours, m = divmod(minutes, 60)
+    days, h = divmod(hours, 24)
+    if days:
+        return f"{days}d {h}h {m}m {s}s"
+    if h:
+        return f"{h}h {m}m {s}s"
+    return f"{m}m {s}s" if m else f"{s}s"
+
+
+def render_annotation(path, tiers, key, text):
+    """One annotation of an alert (all its tiers) as a reader of the reference page should see it.
+
+    Each limit query becomes `<default> (unless the lab sets <series>)`. Exits when a query names a
+    series or selector that no tier's expression reads, when its default is not the expression's
+    `vector(<default>)`, or when the text calls `query` in any other form.
+    """
+    where = f"{path}:{tiers[0]['line']}: {tiers[0]['name']}: {key}"
+    read = {}
+    for tier in tiers:
+        for lim in alert_limits(path, tier):
+            read.setdefault((lim["series"], lim["selector"]), set()).add(float(lim["default"]))
+    if QUERY_ACTION.search(QUERY_FORM.sub("", text)):
+        sys.exit(
+            f"{where}: `query` is used outside the form "
+            '`{{ with query "<series>" }}{{ . | first | value | <format> }}<unit>{{ else }}<default>{{ end }}`'
+        )
+
+    def render(m):
+        key = (m["series"], (m["sel"] or "").replace('\\"', '"'))  # the YAML escape \" is still in the value
+        if key not in read:
+            sys.exit(f"{where}: queries {key[0]}{{{key[1]}}}, which the expression does not read")
+        if default_value(m["default"], m["format"], m["unit"]) not in read[key] or len(read[key]) != 1:
+            sys.exit(
+                f"{where}: default `{m['default']}` of {key[0]}{{{key[1]}}} does not state the expression's "
+                f"vector({', '.join(f'{v:.10g}' for v in sorted(read[key]))})"
+            )
+        which = ""
+        if key[1]:
+            which = " with " + key[1].replace("=", " ").replace('"', "")
+        note = f"unless the lab sets {key[0]}{which}"
+        # a number that already stands alone in parentheses takes no second pair
+        if m.string[: m.start()].endswith("(") and m.string[m.end() :].startswith(")"):
+            return f"{m['default']} {note}"
+        return f"{m['default']} ({note})"
+
+    return QUERY_FORM.sub(render, text)
+
+
+def render_annotations(path, tiers, tier):
+    """The summary and the description of one tier, each through render_annotation."""
+    return {k: render_annotation(path, tiers, k, tier["annotations"].get(k, "")) for k in ("summary", "description")}
+
+
 RULE_FILES = ("rules.yml", "log-rules.yml")
 
 

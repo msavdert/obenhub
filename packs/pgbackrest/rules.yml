@@ -72,7 +72,7 @@ groups:
           severity: warning
         annotations:
           summary: 'No completed pgBackRest backup of stanza {{ (index $labels "stanza") }} for {{ $value | printf "%.0f" }} s'
-          description: "The last completed backup of a stanza is older than the tolerated age (obenhub.backup_age.limit, 26 h by default), for a minute. Run pgbackrest info for the stanza and check the job that takes the backups."
+          description: "The last completed backup of a stanza is older than the tolerated age ({{ with query \"obenhub.backup_age.limit\" }}{{ . | first | value | humanizeDuration }}{{ else }}1d 2h 0m 0s{{ end }}), for a minute. Run pgbackrest info for the stanza and check the job that takes the backups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
 
       # The last backup found pages whose checksum does not match (data

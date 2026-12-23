@@ -109,7 +109,7 @@ groups:
           severity: warning
         annotations:
           summary: 'PgBouncer pool {{ (index $labels "pgbouncer.database.name") }}/{{ (index $labels "user.name") }} has a client waiting {{ $value | humanizeDuration }} for a server connection'
-          description: "A client has waited over the limit (10 s unless the lab sets obenhub.pgbouncer.oldest_wait_age.limit) for a server connection for a minute, so the pool is at pool_size with clients queued. Run SHOW POOLS on the PgBouncer console for cl_waiting and maxwait of the database named in the alert."
+          description: "A client has waited over the limit ({{ with query \"obenhub.pgbouncer.oldest_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}10 s{{ end }}) for a server connection for a minute, so the pool is at pool_size with clients queued. Run SHOW POOLS on the PgBouncer console for cl_waiting and maxwait of the database named in the alert."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbouncer/#pgbouncerclientswaiting
 
       # The three rules below are not for the console (database pgbouncer),
@@ -143,7 +143,7 @@ groups:
           severity: warning
         annotations:
           summary: 'PgBouncer pool {{ (index $labels "pgbouncer.database.name") }}/{{ (index $labels "user.name") }} used {{ $value | humanizePercentage }} of its pool_size over 5m'
-          description: "The pool of a database has had 90 % or more (unless the lab sets obenhub.pgbouncer.pool_usage_ratio.limit) of its pool_size linked to clients on average over 5 minutes; no client waits yet. Run SHOW POOLS for sv_active and compare it with pool_size in SHOW DATABASES."
+          description: "The pool of a database has had {{ with query \"obenhub.pgbouncer.pool_usage_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}90%{{ end }} or more of its pool_size linked to clients on average over 5 minutes; no client waits yet. Run SHOW POOLS for sv_active and compare it with pool_size in SHOW DATABASES."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbouncer/#pgbouncerpoolsaturated
 
       # Client connections against max_client_conn, two tiers as at
@@ -183,8 +183,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: '{{ (index $labels "service.instance.id") }} client connections above 85% of max_client_conn'
-          description: "Client connections are above 85 % of max_client_conn (critical at 95 %, when further clients are refused), unless the lab sets obenhub.pgbouncer.client_connection_ratio.limit per severity. Run SHOW LISTS for used_clients and SHOW CONFIG for max_client_conn."
+          summary: '{{ (index $labels "service.instance.id") }} client connections above the warning share of max_client_conn'
+          description: "Client connections are above {{ with query `obenhub.pgbouncer.client_connection_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of max_client_conn (critical at {{ with query `obenhub.pgbouncer.client_connection_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}, when further clients are refused). Run SHOW LISTS for used_clients and SHOW CONFIG for max_client_conn."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbouncer/#pgbouncerclientsaturation
 
       - alert: PgbouncerClientSaturation
@@ -203,8 +203,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: '{{ (index $labels "service.instance.id") }} client connections at or above 95% of max_client_conn; further clients are refused'
-          description: "Client connections are above 85 % of max_client_conn (critical at 95 %, when further clients are refused), unless the lab sets obenhub.pgbouncer.client_connection_ratio.limit per severity. Run SHOW LISTS for used_clients and SHOW CONFIG for max_client_conn."
+          summary: '{{ (index $labels "service.instance.id") }} client connections at or above the critical share of max_client_conn; further clients are refused'
+          description: "Client connections are above {{ with query `obenhub.pgbouncer.client_connection_ratio.limit{severity=\"warning\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of max_client_conn (critical at {{ with query `obenhub.pgbouncer.client_connection_ratio.limit{severity=\"critical\"}` }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }}, when further clients are refused). Run SHOW LISTS for used_clients and SHOW CONFIG for max_client_conn."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbouncer/#pgbouncerclientsaturation
 
       # Average wait per server assignment over 5 m, in seconds. Complements
@@ -251,5 +251,5 @@ groups:
           severity: warning
         annotations:
           summary: 'PgBouncer database {{ (index $labels "pgbouncer.database.name") }}: clients wait {{ $value | humanizeDuration }} on average for a server connection'
-          description: "Clients wait more than 0.1 seconds on average (unless the lab sets obenhub.pgbouncer.avg_wait_time.limit) for a server assignment over 5 minutes (many short waits that stay under the oldest wait limit of PgbouncerClientsWaiting). Run SHOW STATS for the database and check the pool size against the load."
+          description: "Clients wait more than {{ with query \"obenhub.pgbouncer.avg_wait_time.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.1 s{{ end }} on average for a server assignment over 5 minutes (many short waits that stay under the oldest wait limit of PgbouncerClientsWaiting). Run SHOW STATS for the database and check the pool size against the load."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbouncer/#pgbouncerwaittime

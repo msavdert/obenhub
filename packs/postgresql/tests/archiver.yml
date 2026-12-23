@@ -64,7 +64,7 @@ tests:
               service.instance.id: pg-primary
             exp_annotations:
               summary: '12 WAL files on pg-primary are waiting for the archiver'
-              description: "More WAL segments than the limit (64 unless the lab sets obenhub.postgresql.archive_ready_files.limit) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
+              description: "More WAL segments than the limit (8) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresarchivebacklog
           - exp_labels:
               obenhub.cluster.name: slice1
@@ -72,5 +72,5 @@ tests:
               service.instance.id: pg-nine
             exp_annotations:
               summary: '9 WAL files on pg-nine are waiting for the archiver'
-              description: "More WAL segments than the limit (64 unless the lab sets obenhub.postgresql.archive_ready_files.limit) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
+              description: "More WAL segments than the limit (8) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresarchivebacklog

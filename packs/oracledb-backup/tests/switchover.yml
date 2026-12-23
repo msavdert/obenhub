@@ -76,7 +76,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 100800 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
   - name: no backup on either database for more than 26 h fires with the old primary's extrapolated age, not the new primary's 1.4 million s
@@ -109,7 +109,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 104400 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
   - name: "two standalone databases without obenhub.cluster.name are never merged: only the stale one fires, named by its instance id"
@@ -138,7 +138,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster ORA2 for 101800 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
   - name: a cluster that stopped reporting (decommissioned) with a fresh backup age stays quiet when its last reading passes the limit, 27 h later
@@ -184,7 +184,7 @@ tests:
               oracledb.backup.kind: archivelog
             exp_annotations:
               summary: 'No completed RMAN archivelog backup of Data Guard cluster cdb19 for 23400 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
       - eval_time: 27h   # database 7200 + (97200 - 3600) = 100800 s, over 93600; archived log 100800 s too
         groupname: oracledb-backup
@@ -196,7 +196,7 @@ tests:
               oracledb.backup.kind: archivelog
             exp_annotations:
               summary: 'No completed RMAN archivelog backup of Data Guard cluster cdb19 for 100800 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
           - exp_labels:
               obenhub.cluster.name: cdb19
@@ -204,7 +204,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 100800 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
       - eval_time: 30h   # the readings of 60 min are forgotten after 29 h: Stale is quiet for both kinds (database: OracleBackupMissing; archived log: no rule covers it)
         groupname: oracledb-backup
@@ -242,7 +242,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 103900 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
   - name: pair down for more than the gate window resolves the alert and it fires again after the recovery
@@ -269,7 +269,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 107200 s'
-              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (obenhub.backup_age.limit, 26 h by default). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
   - name: "OracleBackupStale: primary gone, an open read-only standby (primary 0, open 1) keeps reporting; the gate empties 15 m after the last primary sample"
     interval: 1m
