@@ -410,7 +410,7 @@ exec "$f"
 '''
 
 [tasks."lab:scenarios"]
-description = "run all lab fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
+description = "run all lab fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, shared lab lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
 run = '''
 exec lab/scenarios/run-suite.sh slice1 $(cat lab/slice1/scenarios/suite.txt)
 '''
@@ -428,7 +428,7 @@ description = "the scenarios that apply to a managed Oracle plus control against
 run = "lab/adb/run.sh"
 
 [tasks."lab:k8s:scenarios"]
-description = "run all k8s fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
+description = "run all k8s fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, shared lab lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
 run = '''
 MISE_ENV=k8s exec mise exec -- lab/scenarios/run-suite.sh k8s $(cat lab/k8s/scenarios/suite.txt)
 '''
@@ -595,7 +595,7 @@ exec "$f"
 '''
 
 [tasks."lab:oracle:scenarios"]
-description = "run all Oracle fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/oracle/scenarios/suite.txt); stops at the first failure"
+description = "run all Oracle fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, Oracle lab lock, SUITE_ID; the list is lab/oracle/scenarios/suite.txt); stops at the first failure"
 run = '''
 exec lab/scenarios/run-suite.sh oracle $(cat lab/oracle/scenarios/suite.txt)
 '''
@@ -631,7 +631,7 @@ exec "$f"
 '''
 
 [tasks."lab:pgha:scenarios"]
-description = "run all pgha fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
+description = "run all pgha fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, shared lab lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
 run = '''
 exec lab/scenarios/run-suite.sh pgha $(cat lab/pgha/scenarios/suite.txt)
 '''
@@ -651,7 +651,7 @@ exec "$f"
 '''
 
 [tasks."lab:stage3:scenarios"]
-description = "run all stage 3 fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, host-wide lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
+description = "run all stage 3 fault scenarios, control last, as one suite (lab/scenarios/run-suite.sh: clean tree, shared lab lock, SUITE_ID; the list is lab/<lab>/scenarios/suite.txt); stops at the first failure"
 run = '''
 exec lab/scenarios/run-suite.sh stage3 $(cat lab/stage3/scenarios/suite.txt)
 '''

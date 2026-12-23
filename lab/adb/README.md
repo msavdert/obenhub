@@ -78,12 +78,12 @@ Prerequisites:
 ## Lock
 
 This lab takes its own lock file (`obenhub-adb-lab-suite.lock`, in the
-directory `lab/scenarios/guard.sh` uses), not the host-wide
+directory `lab/scenarios/guard.sh` uses), not the shared
 `obenhub-lab-suite.lock`: it shares no container, database or port with the VM
 and Compose labs, so a suite of another lab does not block it and it does not
 block theirs. Two runs of this lab still exclude each other. A scenario here
 that needed host CPU or the shared backends would have to go back to the
-host-wide lock.
+shared lock.
 
 ## Scenarios
 

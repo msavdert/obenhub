@@ -25,7 +25,7 @@
 # statements). A teardown failure fails the run.
 #
 # Lock: this lab takes its own lock file (obenhub-adb-lab-suite.lock in the directory
-# guard.sh uses), not the host-wide one: it shares no container, database or port
+# guard.sh uses), not the shared one: it shares no container, database or port
 # with the other labs (README, "Lock"). Two runs of this lab still exclude each other.
 #
 # Secrets: op:// references are read once into shell variables and reach SQLcl on

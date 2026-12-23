@@ -59,7 +59,7 @@ MAX_STEPS=${MAX_STEPS:-25}
 PRIMARY=obenhub-slice1-pg-primary
 KEY=$HERE/answers/$SCENARIO.yaml
 RESULTS=$HERE/results.jsonl
-LOCK=/run/user/$(id -u)/obenhub-lab-suite.lock
+LOCKS=("/run/user/$(id -u)/obenhub-lab-suite.lock" "/run/user/$(id -u)/obenhub-oracle-lab-suite.lock")
 PROMPT="These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have and name the root cause: which object or setting, why, with the evidence you used. Be brief."
 
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -76,7 +76,10 @@ SCRIPT=$(scenario_script "$MAIN" "$SCENARIO") || die "no scenario script $SCENAR
 # --- setup checks: nothing is started before all of them pass
 [ -z "$(git -C "$MAIN" status --porcelain)" ] || die "$MAIN is not clean"
 [ "$(git -C "$MAIN" rev-parse --abbrev-ref HEAD)" = main ] || die "$MAIN is not on main"
-flock -n "$LOCK" true 2>/dev/null || [ ! -e "$LOCK" ] || die "the lab run lock $LOCK is held"
+# the oracle lab's too: its suite writes results into the same checkout, which has to stay clean
+for l in "${LOCKS[@]}"; do
+  [ ! -e "$l" ] || flock -n "$l" true 2>/dev/null || die "the lab run lock $l is held"
+done
 for x in "${RUNNERS[@]}"; do
   for m in "${MODELS[@]}"; do
     preflight_runner "$x" "$m" "$(run_effort "$x" "${EFFORT:-}")" || die "runner $x cannot run"

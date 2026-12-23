@@ -3,9 +3,10 @@
 # stopping at the first failure.
 #   lab/scenarios/run-suite.sh LAB SCENARIO...      (LAB: slice1, stage3, pgha, k8s)
 # Refuses to start when the tree has changes outside lab/*/results/ (the
-# records carry git_sha, so they must describe a commit) or when another run,
-# of any lab, holds the host-wide lock (suites in different labs would share
-# the host and their timings would not be independent). Exports SUITE_ID and
+# records carry git_sha, so they must describe a commit) or when another run
+# holds the lab's lock (guard.sh: the oracle lab has its own; all other labs
+# share one, as their suites would compete for the host and their timings
+# would not be independent). Exports SUITE_ID and
 # SUITE_SIZE (the number of scenarios it will run), which every record of the
 # suite carries, and SUITE_STATE_FILE (the end of the previous scenario, where
 # each scenario's unexpected-alert window starts). Refuses an environment that overrides a scenario timing
@@ -47,6 +48,7 @@ fi
 SUITE_ID="$lab-$(date -u +%Y%m%dT%H%M%SZ)-$(git_sha)"
 SUITE_SIZE=$#
 export SUITE_ID SUITE_SIZE
+lock_for_lab "$lab"
 lock_acquire "$SUITE_ID" || { echo "refusing to start: another lab run holds $SUITE_LOCK_FILE" >&2; exit 1; }
 echo "suite $SUITE_ID: $*"
 

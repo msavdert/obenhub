@@ -17,8 +17,8 @@ mise run lab:managed:run -- supabase idle-in-transaction control   # a targeted 
 ```
 
 It refuses (exit 2, nothing changed) when the git tree has changes outside
-`lab/*/results/`, when another lab run holds the host-wide suite lock
-(`lab/scenarios/guard.sh`; scenario runs take the lock, so labs never overlap),
+`lab/*/results/`, when another lab run holds the shared suite lock
+(`lab/scenarios/guard.sh`; every lab but oracle and adb takes it),
 when a port from 61420 (`MANAGED_LAB_PORT_BASE`) or the compose project
 `obenhub-managed-lab` is taken, or when the provider's API does not show the one
 expected target. `MANAGED_LAB_STOP_BEFORE_SCENARIOS=1` does the setup and the

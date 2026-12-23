@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run guards shared by lab/scenarios/lib-core.sh and lab/scenarios/run-suite.sh:
-# which tree state counts as dirty, and the host-wide lock that keeps two runs
-# (suites or single scenarios, in any lab) from overlapping. Source it; do not
+# which tree state counts as dirty, and the lock that keeps two runs (suites or
+# single scenarios) from overlapping. The oracle lab (its own VMs and backends)
+# has its own lock file, so one of its runs may go beside one run of another
+# lab; all other labs share one (lab/adb passes its own). Source it; do not
 # run it. Tested by lab/scenarios/test-guard.sh.
 #
 # Dirty means any change outside lab/<lab>/results/ (exactly one directory
@@ -18,24 +20,37 @@
 # they exit.
 
 GUARD_TOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# one fixed path per user for all labs: /run/user/<uid> (private to the user;
-# /tmp is world-writable, a planted symlink would be followed) when that
-# directory exists and is writable, else /tmp. XDG_RUNTIME_DIR is deliberately
-# not read: cron, sudo -u, env -i and system units run without it, and two runs
-# would then lock different files. Residual: if /run/user/<uid> appears or
-# disappears between two runs (session ends, linger off) they disagree; linger
-# is on on the box. The override exists for test-guard.sh only.
-if [ -z "${SUITE_LOCK_FILE:-}" ]; then
-  # a failing id must not abort a caller running under set -e: fall back to /tmp
-  _guard_uid=$(id -u 2>/dev/null) || _guard_uid=
-  _guard_rt="/run/user/$_guard_uid"
-  if [ -n "$_guard_uid" ] && [ -d "$_guard_rt" ] && [ -w "$_guard_rt" ]; then
-    SUITE_LOCK_FILE="$_guard_rt/obenhub-lab-suite.lock"
-  else
-    SUITE_LOCK_FILE=/tmp/obenhub-lab-suite.lock
-  fi
-  unset _guard_uid _guard_rt
+# one fixed directory per user: /run/user/<uid> (private to the user; /tmp is
+# world-writable, a planted symlink would be followed) when that directory
+# exists and is writable, else /tmp. XDG_RUNTIME_DIR is deliberately not read:
+# cron, sudo -u, env -i and system units run without it, and two runs would
+# then lock different files. Residual: if /run/user/<uid> appears or disappears
+# between two runs (session ends, linger off) they disagree; linger is on on
+# the box.
+# a failing id must not abort a caller running under set -e: fall back to /tmp
+_guard_uid=$(id -u 2>/dev/null) || _guard_uid=
+_guard_rt="/run/user/$_guard_uid"
+if [ -n "$_guard_uid" ] && [ -d "$_guard_rt" ] && [ -w "$_guard_rt" ]; then
+  GUARD_LOCK_DIR=$_guard_rt
+else
+  GUARD_LOCK_DIR=/tmp
 fi
+unset _guard_uid _guard_rt
+
+# lock_for_lab LAB: set SUITE_LOCK_FILE to the lock of that lab. A
+# SUITE_LOCK_FILE from the environment (test-guard.sh, lab/adb/run.sh) wins: it
+# is the exported one, the value set here never is, so a child works out its
+# own and sourcing this file again changes nothing.
+lock_for_lab() {
+  if [ -n "${SUITE_LOCK_FILE:-}" ] && [[ ${SUITE_LOCK_FILE@a} == *x* ]]; then return 0; fi
+  case "$1" in
+    oracle) SUITE_LOCK_FILE=$GUARD_LOCK_DIR/obenhub-oracle-lab-suite.lock ;;
+    *) SUITE_LOCK_FILE=$GUARD_LOCK_DIR/obenhub-lab-suite.lock ;;
+  esac
+  export -n SUITE_LOCK_FILE
+}
+# until a lab is named: the shared lock
+lock_for_lab ""
 
 # Timing knobs a single scenario run may take from the environment and a suite
 # run may not (run-suite.sh refuses them): the control load, the detection,

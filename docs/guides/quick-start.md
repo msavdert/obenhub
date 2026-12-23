@@ -204,7 +204,7 @@ keeps the same passwords.
 - `permission denied` on the Docker socket: the group change in step 1 has not
   reached this shell; log in again.
 - `refusing to start replay-paused: another lab run holds ...`: another
-  scenario or suite is running on this host; one run at a time.
+  scenario or suite is running on this host; wait for it to end.
 - `FAIL replay-paused: precondition: ...`: the message names what was not ready
   (Alertmanager not clean, replication not streaming, no backup yet). Wait a
   minute and run it again, or `mise run --skip-tools lab:ps` to see which
