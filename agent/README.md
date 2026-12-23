@@ -287,6 +287,13 @@ RUNS_DIR=~/work/obenhub-runs/l2 agent/eval/mcp.sh up
 RUNNERS="holmes claude-code agy" MODELS=claude-sonnet-5-5 opwith obenhub-llm agent/eval/run.sh SCENARIO 1
 ```
 
+agy saves an MCP result over about 10 KB (agy's changelog) to a file and shows the model the path. Its runner's
+PostToolUse hook (`runners/agy_result.py`) reads that one file and puts its content back; agy cuts it after 48 KiB, with
+a note (measured, not documented). `run.json` counts both (`results_saved`, `results_cut`), as far as the hook knows; a
+result it cannot vouch for makes the run invalid. The measurement holds for one agy version (`eval/agy.version`): a
+run of another is invalid, until `agy-check.sh` passes on it and the file is changed. Round `runners` below ran without the hook. Not contained: the
+process and its hooks run as the person, with their global agy configuration.
+
 `CLAUDE_AUTH=subscription` runs Claude Code on the host with the person's own login instead of the API key: the same
 release (`~/.local/share/claude/versions/2.1.356`), the same options, in an empty directory and without the machine's
 `CLAUDE.md` files or memory. The project never reads that login. A run does not start unless Claude Code reports a claude.ai login, and it is invalid,
@@ -300,7 +307,8 @@ a null effort: that is the API default, `high` for `claude-sonnet-5-5`
 ran. Their rows are therefore not directly comparable with `medium` rows.
 
 The prompt file is the same for all runners. Each harness adds its own text around it: HolmesGPT its system prompt and
-a preamble to the question; Claude Code and agy get one system line and add the environment notes of their harness.
+a preamble to the question; Claude Code and agy get one system line and add the environment notes of their harness,
+and agy also one line on the 48 KiB limit.
 agy without its default components tells the model nothing about MCP tools, so its runner puts the servers' tool
 descriptions and schemas into the agent file. The MCP servers' own instructions (replaced by one line in `mcp.sh` for metrics and logs) reach a
 model only where the harness forwards them. Scores compare harnesses with

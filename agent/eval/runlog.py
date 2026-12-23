@@ -10,6 +10,11 @@ known shapes, a log without its start or its result, a tool call outside mcp/all
 (claude-code) a tool set offered to the model that differs from the allowlist. What is not known is noted and the
 rest of the log is still read, so that calls, tokens and cost of an invalid run are kept; only a log without init or
 result is not read at all. A denied attempt is listed in `denied_calls` and does not make the run invalid.
+agy does not give the model an MCP result over its inline limit (`results_saved`); runners/agy_result.py puts it back,
+and a result that did not reach the model (`results_withheld`) makes the run invalid, as does a release of agy other
+than the one in agy.version, on which that was measured. One that agy cut after 48 KiB
+(`results_cut`) does not: the model is told and can ask for less. `results_open_attempts` counts
+the model's requests for a saved file, all of them denied.
 holmes-native keeps its own built-in toolsets (holmes.yaml), so no allowlist applies to it.
 
 The values of ANTHROPIC_API_KEY and of the database password (DB_PASS_FILE, POSTGRES_URL) are replaced by *** in
@@ -26,6 +31,7 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 ALLOWLIST = HERE / "mcp" / "allowlist.json"
 PRICES = HERE / "prices.json"
+AGY_VERSION = HERE / "agy.version"
 
 
 class Incomplete(ValueError):
@@ -192,9 +198,11 @@ RULE_DENIAL = re.compile(
 AGY_STEPS = {"user_input", "agent_response", "tool", "subagent", "error_message"}
 
 
-def parse_agy(text, gate_log=""):
-    """`agy -p --output-format stream-json`; gate_log is what runners/agy_gate.py wrote. A call is denied only when
-    the gate refused that very call or a deny rule did; every other call ran and needs its own `allow`, in order."""
+def parse_agy(text, gate_log="", result_log=""):
+    """`agy -p --output-format stream-json`; gate_log is what runners/agy_gate.py wrote, result_log what
+    runners/agy_result.py wrote. A call is denied only when the gate refused that very call or a deny rule did; every
+    other call ran and needs its own `allow`, in order. An MCP call that ran and has no output in the stream counts as
+    given to the model only when result_log says restored or cut, or an inline result of no characters."""
     out = blank()
     steps, answers, inits, finals = {}, set(), 0, []
     for e in json_lines(text, out["problems"]):
@@ -239,6 +247,8 @@ def parse_agy(text, gate_log=""):
     ]
     if steps and not gate_log.strip():
         out["problems"].append("tool steps and no gate log")
+    delivered = {r.get("step"): r for r in json_lines(result_log, out["problems"])}
+    saved = withheld = cut = attempts = 0
     for index, step in sorted(steps.items()):
         info = step.get("tool_info") or {}
         tool = step.get("tool_name") or info.get("name")
@@ -255,6 +265,30 @@ def parse_agy(text, gate_log=""):
         out["tool_calls"].append(name)
         if decision != "allow":
             out["problems"].append(f"ran without the gate's allow: {name}")
+        if tool != "call_mcp_tool":
+            continue
+        line = delivered.get(index, {})
+        how = line.get("delivered")
+        # no output in the stream: agy saved it to a file, or something else kept it from the model
+        empty = how == "inline" and line.get("chars") == 0
+        if how in ("restored", "cut"):
+            saved += 1
+            cut += how == "cut"
+        elif how not in (None, "inline") or (state in ("DONE", "ERROR") and not info.get("output") and not empty):
+            saved += 1
+            withheld += 1
+    for step in steps.values():
+        asked = step["params"]
+        target = str(asked.get("Uri") or asked.get("AbsolutePath") or "")
+        attempts += target.strip('"').endswith("/output.txt")
+    out["results"] = {
+        "results_saved": saved,
+        "results_cut": cut,
+        "results_withheld": withheld,
+        "results_open_attempts": attempts,
+    }
+    if withheld:
+        out["problems"].append(f"{withheld} MCP results did not reach the model")
     if gate:
         out["problems"].append("gate decisions without a tool step: " + ", ".join(g[0] for g in gate))
     usage = result.get("usage") or {}
@@ -359,13 +393,13 @@ def verdict(runner, parsed, allow):
     return "; ".join(reasons) or None
 
 
-def evaluate(runner, raw, gate_log, model, allow, prices, status=0, subscription=False):
+def evaluate(runner, raw, gate_log, model, allow, prices, status=0, subscription=False, result_log="", version=None):
     """(the run.json fields taken from the log, the answer text)."""
     try:
         if runner == "claude-code":
             parsed = parse_claude(raw, subscription)
         elif runner == "agy":
-            parsed = parse_agy(raw, gate_log)
+            parsed = parse_agy(raw, gate_log, result_log)
         else:
             parsed = parse_holmes(raw, native=runner == "holmes-native")
         invalid = verdict(runner, parsed, allow)
@@ -373,11 +407,17 @@ def evaluate(runner, raw, gate_log, model, allow, prices, status=0, subscription
         parsed = blank()
         detail = str(e) if isinstance(e, Incomplete) else f"{type(e).__name__}"
         invalid = f"event log cannot be parsed completely: {detail}"
+    if runner == "agy" and version is not None:
+        measured = AGY_VERSION.read_text(encoding="utf-8").strip()
+        if version != measured:
+            other = f"agy {version or 'of an unknown version'}, large MCP results were measured on {measured}"
+            invalid = "; ".join(filter(None, [other, invalid]))
     if status:
         invalid = "; ".join(filter(None, [f"the harness exited {status}", invalid]))
     usd, source = cost(runner, parsed, model, prices, subscription)
     fields = {k: parsed[k] for k in ("steps", "tool_calls", "denied_calls", "tokens_in", "tokens_out", "tokens_cached")}
     fields.update({"cost_usd": usd, "cost_source": source, "invalid": invalid})
+    fields.update(parsed.get("results", {}))
     if subscription:
         # what the harness says the same tokens cost on an API key; nothing was charged
         fields["list_cost_usd"] = parsed["cost_usd"]
@@ -415,9 +455,20 @@ def main():
     text = raw.read_text(encoding="utf-8", errors="replace") if raw.is_file() else ""
     gate = Path(f"{prefix}.gate.jsonl")
     gate_log = gate.read_text(encoding="utf-8") if gate.is_file() else ""
+    results = Path(f"{prefix}.results.jsonl")
+    result_log = results.read_text(encoding="utf-8") if results.is_file() else ""
     prices = json.loads(PRICES.read_text(encoding="utf-8"))
     fields, answer = evaluate(
-        args.runner, text, gate_log, args.model, allowed_tools(), prices, int(args.exit), args.subscription
+        args.runner,
+        text,
+        gate_log,
+        args.model,
+        allowed_tools(),
+        prices,
+        int(args.exit),
+        args.subscription,
+        result_log,
+        args.version,
     )
     Path(f"{prefix}.answer.txt").write_text(answer + ("\n" if answer else ""), encoding="utf-8")
     row = {
