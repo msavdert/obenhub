@@ -349,6 +349,11 @@ What the answers show, for all three:
   `slot`. All four call it far below 8 GiB, the default in the alert's description; the lab's limit is 512 MiB. The
   misses say more about our alert text than about the runners.
 
+Round `agy-large-results`, 2026-12-23: `double-wal` again with agy only, two repeats, after the hook that puts a saved result
+back. In both runs agy saved the log search (29696 and 19797 characters) and the hook returned it whole. Both answers name the
+pgBackRest error and its path: 2 of 2 root causes, against 0 of 2 before. Both miss `slot` again, for the reason above. Two
+runs are a hint, and agy went from 1.6.2 to 1.6.3 in between.
+
 ### What is not contained
 
 - The MCP servers have no authentication: any process of this machine can use them while they run, with the rights of
