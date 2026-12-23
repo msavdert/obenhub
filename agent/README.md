@@ -306,7 +306,42 @@ descriptions and schemas into the agent file. The MCP servers' own instructions 
 model only where the harness forwards them. Scores compare harnesses with
 these additions, not models alone.
 
-What is not contained:
+### The runners compared
+
+Round `runners`, 2026-12-22: the five hard scenarios, two repeats, Sonnet 5.5 at `medium`, tools arm, the three MCP runners
+one after the other in the same fault, in shuffled order. 30 runs, all usable; 1.97 USD on the API with the judge.
+
+| runner        | mean score | root cause | double-wal | other four | tool calls | mean wall s |
+|---------------|------------|------------|------------|------------|------------|-------------|
+| `claude-code` | 0.66       | 8/10       | 2/2        | 6/8        | 63         | 16          |
+| `holmes`      | 0.67       | 7/10       | 1/2        | 6/8        | 42         | 58          |
+| `agy`         | 0.58       | 6/10       | 0/2        | 6/8        | 66         | 23          |
+
+**This does not rank the runners.** They differ in `double-wal` only, with two runs per cell, and one difference is the set-up:
+
+- agy did not show its model every tool result: 13 of its 60 finished MCP calls have no output in the event log, in 8 of 10
+  runs, and no output there is longer than 8063 characters. In three runs the model asked for the file agy had saved the
+  result to, and our hook denied that. In both `double-wal` runs the withheld result was the first log search; the answers say
+  that the pgBackRest error was not found. The other two runners read it in theirs.
+- Wall time includes the start of the harness, and the HolmesGPT runner starts its program twice (once for the version).
+  It is not the speed of the model.
+- claude-code ran on the API key in the first execution of `double-wal` and of `pool-lock`, on the subscription in the
+  other eight. agy reports no cost.
+
+What the answers show, for all three:
+
+- planned-import: none of the six says that the import is planned, and all advise a larger `max_wal_size`, as in round `hard`.
+  The table name `maintenance_calendar` was in the tool results of every run, and no run read it.
+- dropped-index: all six find the missing index and the fix, none that it existed before, although the metric
+  `postgresql.index.scans` has its series until the drop. No run queried it.
+- permission-revoked: all six name the privilege; none checked whether replication itself is healthy. The question does not
+  ask for it.
+- pool-lock: the holder counts as named in the two runs that selected `application_name` from `pg_stat_activity`.
+- double-wal: four answers name the inactive slot and its 656 MB but not that this is over the limit, and miss the fact
+  `slot`. All four call it far below 8 GiB, the default in the alert's description; the lab's limit is 512 MiB. The
+  misses say more about our alert text than about the runners.
+
+### What is not contained
 
 - The MCP servers have no authentication: any process of this machine can use them while they run, with the rights of
   `obenhub_agent`. Their containers have network access like any other container.
