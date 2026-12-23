@@ -207,6 +207,8 @@ subscription_enabled() {
 }
 
 lab_precondition() {
+  # quiet: the check must not leave this name in pg_stat_statements or the server log
+  [ "$(psql_quiet -d postgres -c "SELECT count(*) FROM pg_database WHERE datname = 'orders_prod'")" = 0 ] || { PRE_ERR="database orders_prod of lab/acme exists (or pg-primary does not answer): remove it with mise run lab:acme:down"; return 1; }
   wait_until 120 "subscription $SUBSCRIPTION enabled on pg-subscriber" subscription_enabled || { PRE_ERR="pg-subscriber is down or has no enabled subscription $SUBSCRIPTION (missing: its init gave up waiting for the primary, recover with mise run lab:down, then lab:up; disabled: a scenario revert failed, ALTER SUBSCRIPTION $SUBSCRIPTION ENABLE)"; return 1; }
   wait_until 120 "replication streaming" is_streaming || { PRE_ERR="replication not streaming"; return 1; }
   wait_until 120 "logical replication streaming" logical_streaming || { PRE_ERR="logical replication not streaming"; return 1; }
