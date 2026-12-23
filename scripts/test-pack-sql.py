@@ -411,13 +411,20 @@ def check_locks_indexes(fleet, queries, majors):
         f, err = one_row(major, lock_sql, 4)
         return (int(f[2]), int(f[3])) if f else (None, err)
 
-    def until(fn, want, tries=15):
+    def until(fn, want, tries=60):
         for _ in range(tries):
             got = fn()
             if got == want:
                 return got
             time.sleep(1)
         return got
+
+    def scalar(major, sql):
+        return fleet.psql(major, sql, role="postgres", tuples=True).stdout.strip()
+
+    def end_sleepers(major):
+        """End the background sessions that keep a transaction open, once the checks that need it are done."""
+        scalar(major, "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")
 
     def one(major):
         out = []
@@ -450,7 +457,7 @@ def check_locks_indexes(fleet, queries, majors):
         holder = bg(
             major,
             "BEGIN; INSERT INTO lk1 VALUES (1); SELECT count(pg_advisory_xact_lock(g)) FROM generate_series(1, 100) g;"
-            "SELECT count(*) FROM lk1, lk2, lk3, lk4, lk5; SELECT pg_sleep(12); COMMIT;",
+            "SELECT count(*) FROM lk1, lk2, lk3, lk4, lk5; SELECT pg_sleep(600); COMMIT;",
         )
         got = until(lambda: lock_count(major)[0], base + 101)
         if got != base + 101:
@@ -458,12 +465,15 @@ def check_locks_indexes(fleet, queries, majors):
                 f"lock table on {major} (holder exit {holder.poll()}, {holder.stderr.read()[-200:] if holder.poll() is not None else ''}): an xid, 100 advisory locks and 5 fast-path table locks: count {got}, want {base + 101}"
             )
         waiter = bg(major, "SELECT pg_advisory_xact_lock(1); SELECT 1")
-        time.sleep(2)
+        waiting = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        if until(lambda: scalar(major, waiting), "1") != "1":
+            out.append(f"lock table on {major}: the second session does not wait for the advisory lock")
         got = lock_count(major)[0]
         if got != base + 101:
             out.append(
                 f"lock table on {major}: a waiter on a held advisory lock changed the count to {got}, want {base + 101}"
             )
+        end_sleepers(major)
         for proc in (holder, waiter):
             proc.wait(timeout=60)
         got = until(lambda: lock_count(major)[0], base)
@@ -481,8 +491,13 @@ def check_locks_indexes(fleet, queries, majors):
         f, err = one_row(major, idx_sql, 2)
         if f is None or int(f[1]) != 1:
             out.append(f"invalid indexes on {major}: after the failed build {f} {err}, want 1")
-        writer = bg(major, "BEGIN; INSERT INTO ixb VALUES (1); SELECT pg_sleep(40); COMMIT;")
-        time.sleep(2)
+        writer = bg(major, "BEGIN; INSERT INTO ixb VALUES (1); SELECT pg_sleep(600); COMMIT;")
+        # the build waits only for a transaction that already holds its lock on the table
+        writing = (
+            "SELECT count(*) FROM pg_locks WHERE relation = 'ixb'::regclass AND mode = 'RowExclusiveLock' AND granted"
+        )
+        if until(lambda: scalar(major, writing), "1") != "1":
+            out.append(f"invalid indexes on {major}: the writer holds no lock on ixb")
         builder = bg(major, "CREATE INDEX CONCURRENTLY ixb_i ON ixb (b)")
 
         def prog():
@@ -503,6 +518,7 @@ def check_locks_indexes(fleet, queries, majors):
         f, err = one_row(major, idx_sql, 2)
         if raw != "2" or f is None or int(f[1]) != 1:
             out.append(f"invalid indexes on {major}: during the build catalog {raw!r} (want 2), query {f} (want 1)")
+        end_sleepers(major)
         for proc in (writer, builder):
             proc.wait(timeout=60)
         f, err = one_row(major, idx_sql, 2)
