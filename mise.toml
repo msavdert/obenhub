@@ -1,12 +1,12 @@
 [tools]
-yq = "4.54.3"
+yq = "4.55.1"
 actionlint = "1.7.12"
 zizmor = "1.33.1"
 shellcheck = "0.12.0"
-ruff = "0.17.6"
+ruff = "0.17.8"
 typos = "1.53.0"
 lychee = "0.24.2"
-editorconfig-checker = "4.0.2"
+editorconfig-checker = "4.1.0"
 "pipx:yamllint" = "1.38.0"
 # Dev tool for the schema check of agent/event (ADR 0012); version 0.40.0 is the newest on PyPI as checked 2026-12-20.
 # Licences of the whole installed tool tree, from the installed metadata (dist-info) on 2026-12-21: check-jsonschema
@@ -14,10 +14,10 @@ editorconfig-checker = "4.0.2"
 # attrs, regress, rpds-py, urllib3 MIT; charset-normalizer, ruamel.yaml MIT; click, idna BSD-3-Clause; requests
 # Apache-2.0; certifi MPL-2.0 (not GPL or AGPL; a dev tool, not shipped; ADR 0004).
 "pipx:check-jsonschema" = "0.40.0"
-"npm:markdownlint-cli2" = "0.24.2"
-node = "26.15.0"
+"npm:markdownlint-cli2" = "0.25.0"
+node = "26.15.1"
 python = "3.13.18"
-"pipx:zensical" = "0.1.5"
+"pipx:zensical" = "0.1.7"
 
 [tasks."docs:build"]
 description = "build the documentation site into site/ (fails on warnings)"
