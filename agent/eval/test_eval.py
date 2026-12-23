@@ -5,6 +5,7 @@ evidence.py, the answer keys, the functions of runlib.sh (needs bash, sed, grep,
 event-log parsers, allowlist verdict, cost paths and secret masking of runlog.py on testdata/, and the agy hook. No
 network, no lab, no API call. Run: python3 -I agent/eval/test_eval.py"""
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -555,11 +556,13 @@ class Cost(unittest.TestCase):
             base | {"cost_source": "subscription"},
             base | {"cost_source": None, "skipped": "hold over"},
             base | {"cost_usd": 0.1, "cost_source": "reported"},
+            base | {"cost_usd": 0.1, "judge_cost_source": "charged", "judge_cost_usd": None},
+            base | {"cost_usd": 0.1, "judge_cost_source": "charged", "judge_cost_usd": 0.1},
         ]
         with tempfile.NamedTemporaryFile("w") as f:
             f.write("".join(json.dumps(r) + "\n" for r in rows))
             f.flush()
-            self.assertEqual(bash('unknown_cost "$1" r s 1', f.name), "1")
+            self.assertEqual(bash('unknown_cost "$1" r s 1', f.name), "2")
 
 
 class Rows(unittest.TestCase):
@@ -1332,9 +1335,13 @@ class RunSh(Stubbed):
             "judge_model": "stub",
             "judge_temperature": None,
             "judge_cost_usd": 0,
+            "judge_cost_source": "stub",
         }
         (self.eval / "judge.py").write_text(
-            f"open({str(self.log)!r}, 'a').write('judge\\n')\nprint({json.dumps(json.dumps(verdict))})\n",
+            "import os, sys\nif '--check' in sys.argv: sys.exit(int(os.environ.get('NO_JUDGE', 0)))\n"
+            f"open({str(self.log)!r}, 'a').write('judge\\n')\n"
+            "if 'CHARGED' in os.environ: print(os.environ['CHARGED']); sys.exit(2)\n"
+            f"print({json.dumps(json.dumps(verdict))})\n",
             encoding="utf-8",
         )
         for name, invalid in (("holmes-native", None), ("agy", "executed outside the allowlist: x")):
@@ -1349,6 +1356,17 @@ class RunSh(Stubbed):
     def execute(self, **env):
         env = {"MAIN": str(self.main), "MODELS": "claude-haiku-5-5", "ARMS": "tools"} | env
         return self.run_bash(self.eval / "run.sh", "stub", "1", **env)
+
+    def test_judge_is_checked_first_and_a_charged_one_leaves_its_cost(self):
+        proc = self.execute(RUNNERS="agy", NO_JUDGE="2")
+        self.assertIn("the judge cannot run", proc.stderr)
+        self.assertNotIn("execution l2-", proc.stderr)
+        self.execute(RUNNERS="holmes-native", RUN_SUFFIX="a")
+        self.assertEqual(self.rows()[-1]["judge_cost_source"], "stub")
+        charged = '{"judge_error": "x", "judge_cost_usd": null, "judge_cost_source": "charged"}'
+        self.execute(RUNNERS="holmes-native", RUN_SUFFIX="b", CHARGED=charged)
+        row_ = self.rows()[-1]
+        self.assertEqual((row_["judge_error"], row_["judge_cost_source"], row_["score"]), ("x", "charged", None))
 
     def test_invalid_rows_are_not_judged_and_mcp_runs_start_fresh(self):
         proc = self.execute(RUNNERS="holmes-native agy")
@@ -1649,6 +1667,96 @@ class Runners(Stubbed):
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
+
+    def judge(self, events, *args, auth="claude.ai", code=0, **env):
+        stub(
+            self.d / "home/.local/share/claude/versions/2.1.356",
+            f'case "$1" in auth) echo \'{{"authMethod":"{auth}"}}\'; exit ;; esac\n'
+            f'printf "%s\\n" "$@" >{self.d}/argv\nenv >{self.d}/env\ncat >{self.d}/prompt\ncat {self.d}/events\nexit {code}\n',
+        )
+        (self.d / "events").write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
+        key, answer = self.d / "key.yaml", self.d / "answer"
+        key.write_text(
+            'root_cause: "R"\nfacts:\n  - id: a\n    text: "A"\n  - id: b\n    text: "B"\n', encoding="utf-8"
+        )
+        answer.write_text("the answer", encoding="utf-8")
+        environ = {"HOME": str(self.d / "home"), "PATH": os.environ["PATH"], "ANTHROPIC_API_KEY": "stub"}
+        return subprocess.run(
+            [sys.executable, "-I", str(HERE / "judge.py"), *(args or (str(key), str(answer)))],
+            env=environ | {"JUDGE_AUTH": "subscription"} | env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_judge_on_the_subscription(self):
+        init = {"type": "system", "subtype": "init", "apiKeySource": "none", "tools": []}
+        usage = {"claude-opus-5-5": {"inputTokens": 5, "outputTokens": 7}}
+        result = {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": reply(GOOD),
+            "total_cost_usd": 0.02,
+        }
+        result["modelUsage"] = usage
+        proc = self.judge([init, result])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertEqual((got["score"], got["judge_cost_usd"], got["judge_cost_source"]), (0.5, None, "subscription"))
+        self.assertEqual((got["judge_input_tokens"], got["judge_output_tokens"]), (5, 7))
+        self.assertIn("the answer", (self.d / "prompt").read_text(encoding="utf-8"))
+        self.assertNotIn("ANTHROPIC", (self.d / "env").read_text(encoding="utf-8"))
+        # charged all the same, also in a run that broke off: no verdict, and the cost is reported
+        overage = {"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": True}}
+        broken = result | {"result": "no json", "is_error": True}
+        key = init | {"apiKeySource": "x"}
+        for events, usd in (([key, result], 0.02), ([init, overage, broken], 0.02), ([init, overage], None)):
+            proc = self.judge(events)
+            got = json.loads(proc.stdout)
+            self.assertEqual((proc.returncode, got["judge_cost_usd"], got["judge_cost_source"]), (2, usd, "charged"))
+            self.assertNotIn("facts", got)
+        got = json.loads(self.judge([init, overage, broken], code=1).stdout)
+        self.assertEqual((got["judge_cost_usd"], got["judge_cost_source"]), (0.02, "charged"))
+        # no verdict from a run that failed, whatever it wrote
+        self.assertEqual(self.judge([init, result], code=1).returncode, 2)
+        both = result | {"modelUsage": usage | {"claude-sonnet-5-5": {}}}
+        self.assertEqual(self.judge([init, both]).returncode, 2)
+        # no verdict: another model, an error result, no result event, another login
+        other = result | {"modelUsage": {"claude-sonnet-5-5": {}}}
+        self.assertEqual(self.judge([init, other]).returncode, 2)
+        self.assertEqual(self.judge([init, result | {"is_error": True}]).returncode, 2)
+        self.assertEqual(self.judge([init]).returncode, 2)
+        (self.d / "argv").unlink()
+        self.assertEqual(self.judge([init, result], auth="console").returncode, 2)
+        self.assertFalse((self.d / "argv").exists())
+
+    def test_judge_check(self):
+        self.assertEqual(self.judge([], "--check").returncode, 0)
+        self.assertFalse((self.d / "argv").exists())
+        self.assertEqual(self.judge([], "--check", auth="console").returncode, 2)
+        self.assertEqual(self.judge([], "--check", JUDGE_AUTH="sub").returncode, 2)
+        self.assertEqual(self.judge([], "--check", JUDGE_AUTH="api").returncode, 0)
+        self.assertEqual(self.judge([], "--check", JUDGE_AUTH="api", ANTHROPIC_API_KEY="").returncode, 2)
+        # empty means api
+        self.assertEqual(self.judge([], "--check", JUDGE_AUTH="").returncode, 0)
+        self.assertEqual(self.judge([], "--check", JUDGE_AUTH="", ANTHROPIC_API_KEY="").returncode, 2)
+
+    def test_judge_on_the_api_reports_a_computed_cost(self):
+        self.judge([], "--check")  # writes the key and the answer
+        resp = {
+            "content": [{"type": "text", "text": reply(GOOD)}],
+            "usage": {"input_tokens": 1000, "output_tokens": 100},
+        }
+        out = io.StringIO()
+        with (
+            mock.patch.object(judge, "call", return_value=resp),
+            mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "stub", "JUDGE_AUTH": ""}),
+            mock.patch.object(sys, "argv", ["judge.py", str(self.d / "key.yaml"), str(self.d / "answer")]),
+            contextlib.redirect_stdout(out),
+        ):
+            judge.main()
+        got = json.loads(out.getvalue())
+        self.assertEqual((got["judge_cost_usd"], got["judge_cost_source"]), (0.006, "computed"))
 
     def test_claude_on_the_subscription(self):
         bin_ = self.d / "home/.local/share/claude/versions/2.1.356"

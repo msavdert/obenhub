@@ -94,9 +94,11 @@ result_row() {
     + {wall_s: $wall, event_bytes: $evb, event_leak: $leak, hold_s: $hold, fault_held: $held, answer_sha256: $sha}'
 }
 
-# unknown_cost RESULTS ROUND SCENARIO REPEAT -> how many of its done_rows spent an API key and have no cost
+# unknown_cost RESULTS ROUND SCENARIO REPEAT -> how many of its done_rows spent an API key, or a charged judge
+# call, and have no cost
 unknown_cost() {
-  done_rows "$@" | jq '[.[] | select(.skipped == null and .cost_usd == null and .cost_source != "subscription")] | length'
+  done_rows "$@" | jq '[.[] | select((.skipped == null and .cost_usd == null and .cost_source != "subscription")
+    or (.judge_cost_source == "charged" and .judge_cost_usd == null))] | length'
 }
 
 # the skip reason of a run whose PostgreSQL MCP server was not fresh; an execution with such a row is not done
