@@ -624,6 +624,11 @@ class SummaryRunners(unittest.TestCase):
         self.assertEqual(len(table), 3)
         self.assertTrue(any("holmes-native" in x and "| -" in x for x in table))
 
+    def test_the_mean_cost_names_its_own_n(self):
+        rows = [row(cost_usd=0.02, runner="claude-code"), row(cost_usd=None, runner="claude-code")]
+        self.assertIn("0.0200 (n=1)", summary.summarize(rows))
+        self.assertNotIn("(n=", summary.summarize([row(cost_usd=0.02)]))
+
     def test_an_execution_that_is_run_again_is_not_counted(self):
         broken = [
             row(execution="e1", score=0.0),
@@ -877,6 +882,32 @@ class Rare(unittest.TestCase):
         for runner, raw in (("claude-code", claude), ("agy", agy), ("holmes", holmes), ("holmes-native", holmes)):
             self.assertEqual(run_log(runner, raw, data("agy.gate.jsonl"))[0]["invalid"], "no answer", runner)
 
+    def test_a_subscription_run_that_was_charged_is_invalid_and_its_cost_counts(self):
+        def run(change):
+            raw = edited("claude.jsonl", change)
+            return runlog.evaluate("claude-code", raw, "", "claude-sonnet-5-5", ALLOW, PRICES, 0, True)[0]
+
+        limit = {"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": False}}
+
+        def free(d):
+            d[0]["apiKeySource"] = "none"
+            d.insert(1, limit)
+
+        self.assertEqual([run(free)[k] for k in ("invalid", "cost_usd", "cost_source")], [None, None, "subscription"])
+
+        def key(d):
+            free(d)
+            d[0]["apiKeySource"] = "/login managed key"
+
+        def extra(d):
+            free(d)
+            d[1] = {"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": True}}
+
+        for change, part in ((key, "an API key was used"), (extra, "paid extra usage")):
+            fields = run(change)
+            self.assertIn(part, fields["invalid"])
+            self.assertEqual((fields["cost_usd"], fields["cost_source"]), (0.0123, "reported"))
+
     def test_an_answer_that_is_not_text_keeps_the_cost(self):
         fields, answer = run_log("claude-code", edited("claude.jsonl", lambda d: d[-1].update(result=1)))
         self.assertIn("the answer is not text", fields["invalid"])
@@ -1084,8 +1115,13 @@ class RunSh(Stubbed):
         self.assertEqual(self.rows()[0]["skipped"], "hold over before the run started")
 
     def test_runners_are_checked_before_the_scenario(self):
+        home = self.d / "console"
+        stub(home / ".local/share/claude/versions/2.1.356", """echo '{"authMethod": "console"}'\n""")
         for runner, env, breaks, part in (
             ("claude-code", {"NO_IMAGE": "1"}, None, "no image"),
+            ("claude-code", {"CLAUDE_AUTH": "sub"}, None, "neither api nor subscription"),
+            ("claude-code", {"CLAUDE_AUTH": "subscription", "HOME": str(self.d)}, None, "no Claude Code 2.1.356"),
+            ("claude-code", {"CLAUDE_AUTH": "subscription", "HOME": str(home)}, None, "not on a claude.ai login"),
             ("agy", {}, "echo https://accounts.example/login-url; exit 1\n", "agy does not list"),
             ("agy", {}, "echo another-model\n", "agy does not list"),
             ("holmes", {}, None, "holmes version"),
@@ -1220,11 +1256,11 @@ class McpSh(Stubbed):
 
 
 class Runners(Stubbed):
-    def runner(self, name, **env):
+    def runner(self, name, limit="60", **env):
         prompt = self.d / "prompt.txt"
         prompt.write_text("why\n", encoding="utf-8")
         return self.run_bash(
-            self.eval / "runners" / name, "claude-sonnet-5-5", "medium", prompt, self.d / "out", "60", "5", **env
+            self.eval / "runners" / name, "claude-sonnet-5-5", "medium", prompt, self.d / "out", limit, "5", **env
         )
 
     def test_claude_has_no_built_in_tools_and_asks_nobody(self):
@@ -1234,6 +1270,49 @@ class Runners(Stubbed):
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
+
+    def test_claude_on_the_subscription(self):
+        bin_ = self.d / "home/.local/share/claude/versions/2.1.356"
+        stub(
+            bin_,
+            'case "$1" in auth) echo "{\\"authMethod\\":\\"${AUTH:-claude.ai}\\"}"; exit ;; esac\n'
+            f'printf "%s\\n" "$@" >{self.d}/argv\nenv >{self.d}/env\npwd >{self.d}/cwd\n'
+            f'while [ "$1" != --mcp-config ]; do shift; done; cp "$2" {self.d}/mcp.json\ncat {HERE}/testdata/claude.jsonl\n',
+        )
+        stub(self.bin / "docker", f"echo docker >>{self.log}\n")
+        env = {"HOME": str(self.d / "home"), "CLAUDE_AUTH": "subscription", "ANTHROPIC_BASE_URL": "http://x.invalid"}
+        env["OP_SERVICE_ACCOUNT_TOKEN"] = "stub"
+        self.runner("claude-code", **env)
+        self.assertEqual(self.calls(), [])
+        environment = (self.d / "env").read_text(encoding="utf-8")
+        self.assertNotIn("ANTHROPIC", environment)
+        self.assertNotIn("OP_SERVICE", environment)
+        for name in ("CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"):
+            self.assertIn(name, environment)
+        self.assertTrue((self.d / "cwd").read_text(encoding="utf-8").strip().endswith("/cwd"))
+        servers = json.loads((self.d / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+        self.assertTrue(all(s["url"].startswith("http://127.0.0.1:") for s in servers.values()), servers)
+        row_ = json.loads((self.d / "out.run.json").read_text(encoding="utf-8"))
+        got = (row_["cost_usd"], row_["cost_source"], row_["list_cost_usd"], row_["invalid"])
+        self.assertEqual(got, (None, "subscription", 0.0123, None))
+        subscription = (self.d / "argv").read_text(encoding="utf-8").splitlines()
+        # the same options as in the container
+        stub(self.bin / "docker", f'[ "$1" != run ] || printf "%s\\n" "$@" >{self.log}\n')
+        self.runner("claude-code")
+        api = self.calls()
+        at = api.index("-p")
+        self.assertEqual(api[at:-1], subscription[:-1])
+        # another kind of login: no run (the stub reads AUTH from its own file, env -i keeps nothing)
+        text = bin_.read_text(encoding="utf-8")
+        bin_.write_text(text.replace("${AUTH:-claude.ai}", "console"), encoding="utf-8")
+        (self.d / "argv").unlink()
+        self.assertEqual(self.runner("claude-code", **env).returncode, 69)
+        self.assertFalse((self.d / "argv").exists())
+        # a run that hangs is ended at the limit
+        bin_.write_text(text.split("printf", 1)[0] + "exec sleep 30\n", encoding="utf-8")
+        self.assertEqual(self.runner("claude-code", limit="1", **env).returncode, 124)
+        bin_.unlink()
+        self.assertEqual(self.runner("claude-code", **env).returncode, 69)
 
     def test_agy_denies_commands_and_has_no_default_components(self):
         stub(

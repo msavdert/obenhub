@@ -287,6 +287,12 @@ RUNS_DIR=~/work/obenhub-runs/l2 agent/eval/mcp.sh up
 RUNNERS="holmes claude-code agy" MODELS=claude-sonnet-5-5 opwith obenhub-llm agent/eval/run.sh SCENARIO 1
 ```
 
+`CLAUDE_AUTH=subscription` runs Claude Code on the host with the person's own login instead of the API key: the same
+release (`~/.local/share/claude/versions/2.1.356`), the same options, in an empty directory and without the machine's
+`CLAUDE.md` files or memory. The project never reads that login. A run does not start unless Claude Code reports a claude.ai login, and it is invalid,
+with its cost counted, when an API key or paid extra usage was used all the same. Such a row has no `cost_usd`; `list_cost_usd` is what
+Claude Code says the tokens would have cost. HolmesGPT and the judge always need the API key.
+
 `EFFORT` is sent explicitly to every runner and defaults to `medium` (the runners were decided on `claude-sonnet-5-5`
 at `medium`; agy's model is then `claude-sonnet-5-5-medium`). `holmes-native` sends none by default and its rows record
 a null effort: that is the API default, `high` for `claude-sonnet-5-5`
@@ -308,6 +314,8 @@ What is not contained:
   `statement_timeout = 0` or change `search_path`, and the pooled session keeps it (lab run, pgEdge 1.2.0 against
   PostgreSQL 19, 2026-12-22; the next run does not). A read-only transaction also still allows advisory locks,
   `pg_notify` and `pg_logical_emit_message`, which writes WAL. The limit is what `obenhub_agent` is granted.
+- `claude-code` with `CLAUDE_AUTH=subscription`: a process of the user on the host, like agy; its built-in tools being
+  off keeps the model from files, commands and the network. The person's e-mail address is in the text Claude Code adds.
 - `claude-code`: the container reaches the MCP servers and, through docker's NAT, the internet and services of the host
   that listen on all addresses; only its built-in tools being off keeps the model from them. The API key is in the
   container's environment while it runs.
