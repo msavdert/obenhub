@@ -458,7 +458,9 @@ done when a targeted suite on `main` records it.
 - [ ] PostgreSQL: `PostgresXminHorizonHeld` fired by a scenario (unit tests
       only today)
 - [ ] Patroni: `PatroniFailsafeActive` fired by a scenario, together with the
-      upgrade to Patroni 5
+      upgrade to Patroni 5. Scenario `failsafe-active`: trial on stage3
+      2026-12-23 (leader and timeline kept, all three nodes in failsafe), no
+      suite yet, not run on pgha
 - [ ] Oracle: `primary-corrupt-block` reviewed and run (designed, parked in
       `lab/oracle/scenarios/long.txt`)
 - [ ] Oracle: a pluggable database closed while the instance is open. No query

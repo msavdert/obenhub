@@ -16,4 +16,5 @@ synchronous-standby-cut
 leader-killed
 switchover
 oom-kill
+failsafe-active
 control

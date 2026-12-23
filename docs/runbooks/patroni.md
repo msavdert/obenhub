@@ -65,6 +65,25 @@ Seen in the lab:
 - pgha: `filesystem-full`, when Patroni hands over (trial 2026-12-17, no suite yet)
 - stage3: `leader-killed`, `switchover` (suite `stage3-20261118T214721Z-e47dc14`)
 
+## PatroniFailsafeActive
+
+A member reports failsafe mode: the DCS is unreachable and, with `failsafe_mode` on, the leader keeps the primary because every member of the failsafe topology accepts its call. The leader and the members that accepted report it. One member that does not accept makes the leader demote itself (Patroni 5.0.0, `patroni/ha.py`, `check_failsafe_topology` and `_handle_dcs_error`, read from the installed package), so do not stop or isolate members while it fires. Reference: [PatroniFailsafeActive](../reference/patroni-pack-alerts.md#patronifailsafeactive).
+
+Look first: The DCS, with `etcdctl endpoint status` (see the [etcd pack runbook](etcd.md)); `patronictl list` reads the DCS and is no help here.
+
+Look first: The members the leader must reach, on any node.
+
+```bash
+curl -s --cacert /etc/patroni/tls/ca.crt https://<node>:8008/failsafe
+```
+
+From `do_GET_failsafe` in `patroni/api.py` (Patroni 5.0.0) and the `restapi` block of `lab/pgha/files/patroni.yml.tmpl`; the stage3 lab's REST API is plain http. Not run in a lab.
+
+Seen in the lab:
+
+- pgha: `failsafe-active` (written 2026-12-23, not run yet)
+- stage3: `failsafe-active` (trial 2026-12-23, no suite yet)
+
 ## PatroniReplicaNotEligible
 
 A replica's WAL position is more than 16 MiB behind the leader's, so Patroni will not promote it. Reference: [PatroniReplicaNotEligible](../reference/patroni-pack-alerts.md#patronireplicanoteligible).

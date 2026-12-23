@@ -113,6 +113,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | Scenario | Fault |
 | --- | --- |
 | `quorum-lost` | `systemctl stop etcd` on pgha-2 and pgha-3 |
+| `failsafe-active` | `failsafe_mode` on for the run, then `systemctl stop etcd` on pgha-2 and pgha-3; the leader stays writable (not run here) |
 | `etcd-member-down` | `systemctl stop etcd` on one non-leader member |
 | `etcd-leader-changes` | `etcdctl move-leader` four times, 15 s apart |
 | `patroni-down` | nftables drops the Collector's scrape of Patroni `:8008` on one replica |
@@ -131,6 +132,11 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `leader-killed` | `kill -STOP` on the leader's Patroni main process (PostgreSQL keeps running); the hardware watchdog resets the VM |
 | `switchover` | `patronictl switchover` |
 | `control` | no fault, 10 minutes of load |
+
+`failsafe-active` has not run on these VMs. Reasoned from the Patroni 5.0.0
+source (assumption): the leader's watchdog is then fed by the failsafe check, so
+no reset is expected, with a few seconds of slack in the first cycle without
+quorum (the scenario's header).
 
 The nftables scenarios add one table, `inet obenhub_fault`, on the victim
 and delete it on revert; a left-over table fails the next run's precondition.

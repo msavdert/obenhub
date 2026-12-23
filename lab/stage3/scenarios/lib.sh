@@ -90,7 +90,10 @@ component_versions() {
 }
 
 lab_precondition() {
+  local cfg
   wait_until 120 "etcd healthy (three members, one leader)" etcd_healthy || { PRE_ERR="etcd not healthy"; return 1; }
+  cfg=$(ptl show-config) || { PRE_ERR="patronictl show-config failed"; return 1; }
+  ! grep -q '^failsafe_mode:[[:space:]]*true' <<<"$cfg" || { PRE_ERR="failsafe_mode is on in the Patroni dynamic configuration (left over from failsafe-active?)"; return 1; }
   wait_until 180 "cluster healthy (one leader, two streaming replicas)" cluster_healthy || { PRE_ERR="cluster not healthy"; return 1; }
   not_paused || { PRE_ERR="cluster is paused"; return 1; }
   load_running || { PRE_ERR="load container not running"; return 1; }

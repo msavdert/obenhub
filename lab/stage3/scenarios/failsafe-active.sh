@@ -1,0 +1,1 @@
+../../scenarios/patroni/failsafe-active.sh
