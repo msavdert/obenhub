@@ -248,7 +248,7 @@ The totals run since the last reset, so read them twice a minute apart: the stat
 
 Seen in the lab:
 
-- slice1: `dropped-index` (trial run of 2026-12-24 from the branch: alert 518 s after the index was dropped)
+- slice1: `dropped-index` (suite `slice1-20261224T091535Z-4fa7779`: both alerts of the scenario delivered within 503 s of the index drop)
 
 ## PostgresRollbackRatioHigh
 
@@ -264,7 +264,7 @@ One message that repeats is the cause: `canceling statement due to statement tim
 
 Seen in the lab:
 
-- slice1: `dropped-index` (trial run of 2026-12-24 from the branch: alert 488 s after the index was dropped): the selects in database `app` had a `statement_timeout` of 20 ms
+- slice1: `dropped-index` (suite `slice1-20261224T091535Z-4fa7779`: both alerts of the scenario delivered within 503 s of the index drop): the selects in database `app` had a `statement_timeout` of 20 ms
 
 ## PostgresStatementsEvicted
 

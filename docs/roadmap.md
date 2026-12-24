@@ -40,13 +40,9 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-Today a fault caused by a statement raises no alert (`dropped-index` on slice1
-before 2026-12-24), and in a lock queue (`lock-blocked`) nothing names the blocker.
+Today a lock queue (`lock-blocked`) raises an alert, but nothing names the
+blocker.
 
-- [ ] Statement latency and errors. `postgresql.rollbacks`, the statement
-      totals and PgBouncer's `stats.query_time` are stored and on the
-      dashboard; no rule reads them. Rules for the error ratio and for a
-      latency regression, fired by `dropped-index` as a suite scenario.
 - [ ] The blocking session as a bounded log record, not a metric
       ([ADR 0009](adr/0009-query-and-relation-cardinality.md) keeps identity
       out of metric series): process, role, application and statement of the
