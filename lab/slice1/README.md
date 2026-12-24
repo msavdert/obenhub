@@ -59,9 +59,11 @@ access to `apt.postgresql.org`.
 
 ## Scenarios
 
-Each metric alert rule has `vmalert-tool unittest` tests (the log rule has
-none: vmalert-tool takes no log input; `mise run lint:log-rules` checks its
-syntax) and is fired by one scenario in `scenarios/`; `control` is the
+Each metric alert rule has `vmalert-tool unittest` tests (the log rules have
+none: vmalert-tool takes no log input; `mise run lint:log-rules` checks their
+syntax) and is fired by one scenario in `scenarios/` (of the log rules,
+`PostgresServerPanic` and `PostgresFatalErrors` have no slice 1 scenario, and
+a PANIC cannot be induced safely); `control` is the
 no-fault run (only the Watchdog fires, zero monitoring-role errors in the
 server log). Notable details:
 
@@ -117,6 +119,11 @@ server log). Notable details:
 - `index-invalid` runs `CREATE UNIQUE INDEX CONCURRENTLY` on a table with a
   duplicate value in database `app`; the build fails and leaves an invalid
   index, and `PostgresInvalidIndex` fires.
+- `data-corrupted` overwrites 16 bytes in one block of its own scratch table,
+  evicts the clean copy from shared buffers and reads it: "invalid page",
+  `pg_stat_database.checksum_failures` rises and `PostgresDataCorruption`
+  fires from both its metric and its log rule. The periodic backups are paused
+  while the file is damaged.
 - `archiver-failing` removes all access to the repository directory that
   holds the archived WAL (`chmod 000`) and switches WAL segments; both
   archiving alerts fire. Only the primary archives, with pgBackRest

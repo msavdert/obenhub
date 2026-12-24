@@ -31,6 +31,8 @@ WTABLE=obenhub_fault.filesystem_full_writes
 # Allowed, not expected, because they follow from how long each server survives:
 # - PostgresTargetAbsent:<victim> (full-1, full-4, full-5): PostgreSQL accepts no connection while it crashes and recovers.
 # - PostgresStandbyNotStreaming:<each other node> (full-1, full-5): the replicas have no WAL sender then.
+# - PostgresServerPanic:<victim>: the crash can be a PANIC with 53100 (6 PANIC lines in VictoriaLogs from the runs of
+#   2026-12-17, read 2026-12-24), when the line reaches the log.
 # - with another leader (as in network-partition.sh): PostgresPhysicalSlotInactive:<new leader> (full-4, full-5), the slot it keeps for the victim, and PostgresStandbyNotStreaming and PatroniReplicaNotEligible (full-2 to full-5) for the victim until it has rejoined.
 # - leader-kept, leader-kept-flapping (the victim was seen down, never for KEPT_SECONDS in a row) and leader-kept-up
 #   (never seen down): PatroniFailoverHappened and the same consequences with any other node as the new leader, since a handover can still happen before the revert removes the file.
@@ -121,7 +123,7 @@ inject() {
   DECIDED_S=$(awk -v a="$FAULT_EPOCH" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b - a}')
   client_error_seen || { FAILS+=("no client write failed during the fault: it did not reach PostgreSQL"); return 1; }
   EXPECT=("HostFilesystemSpaceLow:$VICTIM" "EtcdMemberAbsent:$VICTIM")
-  ALLOW=("PostgresTargetAbsent:$VICTIM")
+  ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM")
   for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresStandbyNotStreaming:$n"); done
   local kept=0
   awk -v l="$KEPT_MAX" -v k="$KEPT_SECONDS" 'BEGIN{exit !(l >= k)}' && kept=1

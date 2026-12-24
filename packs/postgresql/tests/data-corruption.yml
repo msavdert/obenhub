@@ -1,0 +1,40 @@
+# PostgresDataCorruption, the metric rule (the log rule of the same name has no
+# unit test, log-rules.yml). A rise of the counter fires; a counter that stays,
+# that appears already high, or that a statistics reset lowers does not.
+rule_files:
+  - ../rules.yml
+  - lab-values/postgresql.yaml
+evaluation_interval: 15s
+
+tests:
+  - name: a rise fires for its database only, and resolves after the window
+    interval: 15s
+    input_series:
+      - series: 'postgresql.checksum.failure{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="postgres"}'
+        values: '0x8 1x60'
+      - series: 'postgresql.checksum.failure{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="app"}'
+        values: '3x70'
+      - series: 'postgresql.checksum.failure{obenhub.cluster.name="slice1",service.instance.id="pg-primary",postgresql.database.name="(shared objects)"}'
+        values: '5x8 0x60'
+    alert_rule_test:
+      - eval_time: 2m
+        groupname: postgresql
+        alertname: PostgresDataCorruption
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresDataCorruption
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              obenhub.cluster.name: slice1
+              service.instance.id: pg-primary
+              postgresql.database.name: postgres
+            exp_annotations:
+              summary: 1 new checksum failures in database postgres on pg-primary
+              description: "PostgreSQL found damaged data: a page that failed verification (server log, or a rise of pg_stat_database.checksum_failures) or a data or index corruption error (SQLSTATE XX001, XX002). Find the relation in the server log, do not VACUUM FULL or dump it blindly, and check the disk and the last good backup."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresdatacorruption
+      - eval_time: 13m
+        groupname: postgresql
+        alertname: PostgresDataCorruption
+        exp_alerts: []

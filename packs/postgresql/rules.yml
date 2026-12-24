@@ -909,9 +909,9 @@ groups:
       # alerts for up to an hour; that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
             unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector
@@ -923,6 +923,25 @@ groups:
           summary: '{{ $labels.metric }} vanished on {{ (index $labels "service.instance.id") }}'
           description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished
+
+      # The metric half of PostgresDataCorruption; the other half is the rule of
+      # the same name in log-rules.yml (why one name: there). The rise is last
+      # minus first sample in the window, not increase(), as in
+      # PostgresLogicalApplyErrors: a counter that appears already high
+      # (Collector restart) is not a new failure; the counter is cumulative
+      # until a statistics reset, which lowers it and does not fire. One
+      # failure is enough and there is no hold time. No series when data
+      # checksums are off. Lab scenario:
+      # lab/slice1/scenarios/data-corrupted.sh.
+      - alert: PostgresDataCorruption
+        expr: |
+          last_over_time(postgresql.checksum.failure[10m]) - first_over_time(postgresql.checksum.failure[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} new checksum failures in database {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }}'
+          description: "PostgreSQL found damaged data: a page that failed verification (server log, or a rise of pg_stat_database.checksum_failures) or a data or index corruption error (SQLSTATE XX001, XX002). Find the relation in the server log, do not VACUUM FULL or dump it blindly, and check the disk and the last good backup."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresdatacorruption
 
       # Two or more instances of one cluster are writable at the same time
       # (postgresql.recovery.active == 0): two primaries, split brain. This

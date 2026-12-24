@@ -106,9 +106,15 @@ def render(pack, alerts):
         # the page shows one description, but what each tier sends is checked, its summary too
         shown = [render_annotations(path, tiers, t)["description"] for t in tiers]
         out.append(shown[0] + "\n")
-        if tiers[0]["file"] == "log-rules.yml":
+        files = {t["file"] for t in tiers}
+        if files == {"log-rules.yml"}:
             out.append(
                 f"A LogsQL rule (`packs/{pack}/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.\n"
+            )
+        elif "log-rules.yml" in files:
+            out.append(
+                f"Two rules: a metric rule (`packs/{pack}/rules.yml`) and a LogsQL rule (`packs/{pack}/log-rules.yml`), "
+                "which vmalert-logs evaluates against VictoriaLogs.\n"
             )
         for t in tiers:
             hold = f"for {t['for']}" if t["for"] else "no hold time"

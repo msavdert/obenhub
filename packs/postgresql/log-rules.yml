@@ -18,7 +18,14 @@
 # metric series only (https://docs.victoriametrics.com/victoriametrics/vmalert-tool/,
 # read 2026-11-28: input_series are time series), so these rules have no unit
 # test; mise run lint:log-rules validates them with vmalert -dryRun, and the
-# slice1 scenario auth-failures fires them.
+# slice1 scenarios auth-failures and data-corrupted fire two of them.
+#
+# No alert on ERROR lines: an ERROR ends one statement and is the
+# application's to handle; a rate over all of them has no single cause or
+# action. Stored lines of the 7 days to 2026-12-24, VictoriaLogs of the four
+# PostgreSQL labs, are mostly what the scenarios provoke: 57014 statement
+# timeouts (8128 in slice1), 42501, 55000, 42P01. The dashboard shows them by
+# SQLSTATE; the conditions that matter have their own alerts.
 groups:
   - name: postgresql-logs
     type: vlogs
@@ -51,3 +58,65 @@ groups:
           summary: '{{ $value | printf "%.0f" }} failed logins on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
           description: "More than 10 FATAL log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry) on one instance in 5 minutes: a client holds a wrong credential, or someone is guessing one. The server log names the user, database and client address of each attempt."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresauthenticationfailures
+
+      # A PANIC ends every session and restarts the server (PostgreSQL 19 docs,
+      # runtime-config-logging, "Message Severity Levels"). Any line, no rate.
+      # Seen in pgha: 6 lines on 2026-12-17, SQLSTATE 53100 (disk full).
+      - alert: PostgresServerPanic
+        expr: '_time:5m service.name:=postgresql error_severity:=PANIC | stats by (obenhub.cluster.name, service.instance.id) count() panics | filter panics:>0'
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} PANIC lines on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
+          description: "PostgreSQL logged a PANIC: it ends all sessions and restarts, or does not come back. Read the PANIC line and the lines before it in the server log; a full filesystem (SQLSTATE 53100) and I/O or corruption errors are the causes to check first."
+          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresserverpanic
+
+      # The log half of PostgresDataCorruption; the other half is the rule of
+      # the same name in rules.yml on pg_stat_database.checksum_failures. One
+      # condition (ADR 0006, decision 5), so one alert name: Alertmanager
+      # groups by alertname, cluster and instance (lab/mon/alertmanager.yml),
+      # so a damaged page is one notification although both rules see it. The
+      # log covers what the counter cannot: a damaged page on a cluster
+      # without data checksums, a bad page header, damaged indexes and TOAST
+      # values. The counter covers a checksum failure without a shipped log.
+      # XX001 data_corrupted, XX002 index_corrupted: src/backend/utils/errcodes.txt
+      # at REL_19_0. By SQLSTATE only, not by message: a message phrase also
+      # matches application text that reaches the log (a logged slow statement,
+      # RAISE, the value quoted by an invalid input error). A failed page
+      # verification carries XX001. The "checksum verification failed" WARNING
+      # of a base backup has state_code 01000 and is followed by an ERROR with
+      # XX001 (pg_basebackup on a damaged table, PostgreSQL 19, run on a
+      # throwaway server 2026-12-24). Stored XX001 or XX002 lines of the 7 days
+      # to 2026-12-24: none.
+      - alert: PostgresDataCorruption
+        expr: '_time:10m service.name:=postgresql (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0'
+        labels:
+          severity: critical
+        annotations:
+          summary: 'PostgreSQL on {{ (index $labels "service.instance.id") }} reports corrupted data'
+          description: "PostgreSQL found damaged data: a page that failed verification (server log, or a rise of pg_stat_database.checksum_failures) or a data or index corruption error (SQLSTATE XX001, XX002). Find the relation in the server log, do not VACUUM FULL or dump it blindly, and check the disk and the last good backup."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresdatacorruption
+
+      # FATAL ends one session or process. Left out by SQLSTATE, what is normal
+      # or has its own alert: 28P01 and 28000 (PostgresAuthenticationFailures),
+      # 53300 (PostgresConnectionSaturation), 57P01 (administrator command), 57P03
+      # (starting up, shutting down, in recovery), 57P05, 25P03 and 25P04
+      # (configured session and transaction timeouts), 08006 (connection lost,
+      # which includes a walreceiver that cannot reach the primary:
+      # PostgresStandbyNotStreaming), XX001 and XX002 (PostgresDataCorruption).
+      # Code names: src/backend/utils/errcodes.txt at REL_19_0.
+      # Stored FATAL lines of the 7 days to 2026-12-24 that are left after the
+      # filter, per instance and 5-minute bucket: at most 1 (slice1 2 lines of
+      # 08P01, k8s 2 of 08P01, pgha 4 of 53100, stage3 0). Before the filter:
+      # slice1 13,675, stage3 390, pgha 620, k8s 1,353. More than 5 in 5 minutes
+      # is a choice, five times that maximum, not taken from a source: a
+      # repeating internal, I/O, memory or missing-database failure passes it
+      # within minutes.
+      - alert: PostgresFatalErrors
+        expr: '_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5'
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} unexplained FATAL lines on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
+          description: "More than 5 FATAL log lines on one instance in 5 minutes with a SQLSTATE that no other alert explains and that is not a normal shutdown, start-up, timeout or lost connection: sessions or processes keep being ended. Group the lines by SQLSTATE and message."
+          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresfatalerrors

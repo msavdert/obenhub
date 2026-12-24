@@ -46,6 +46,7 @@ STATE = {
     "instance": "pg-primary",
     "changes": 0,
     "locks": [],
+    "generators": [],  # group ids of the vmalerts whose rule delivered an alert
 }
 
 
@@ -78,6 +79,14 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
 
 def notifications():
     i = STATE["instance"]
+    if STATE["generators"]:  # one firing alert per rule, as delivered: the generatorURL names the vmalert group
+        alerts = []
+        for n, group in enumerate(STATE["generators"]):
+            a = alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", i)
+            a["fingerprint"] += str(n)
+            a["generatorURL"] = f"http://vmalert:8880/vmalert/alert?group_id={group}&alert_id={n}"
+            alerts.append(a)
+        return [{"_time": FIRED, "alerts": json.dumps(alerts)}]
     rows = [{"_time": FIRED, "alerts": json.dumps([alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", i)])}]
     if STATE["resolved"]:
         rows.append(
@@ -93,10 +102,28 @@ RULE = {
     "labels": {"severity": "warning"},
 }
 LOG_RULE = {"name": "PostgresAuthenticationFailures", "query": "_time:5m error_severity:=FATAL", "duration": 0}
+# one name in both vmalerts, as PostgresDataCorruption is
+BOTH = "PostgresDataCorruption"
+METRIC_TWIN = {"name": BOTH, "query": "last_over_time(postgresql.checksum.failure[10m]) > 0", "duration": 0}
+LOG_TWIN = {"name": BOTH, "query": "_time:10m state_code:in(XX001, XX002)", "duration": 0}
 GROUPS = {
-    "/a": [{"name": "postgresql", "file": "/etc/vmalert/pack/rules.yml", "type": "prometheus", "rules": [RULE]}],
+    "/a": [
+        {
+            "id": "111",
+            "name": "postgresql",
+            "file": "/etc/vmalert/pack/rules.yml",
+            "type": "prometheus",
+            "rules": [RULE, METRIC_TWIN],
+        }
+    ],
     "/b": [
-        {"name": "postgresql-logs", "file": "/etc/vmalert/pack/log-rules.yml", "type": "vlogs", "rules": [LOG_RULE]}
+        {
+            "id": "222",
+            "name": "postgresql-logs",
+            "file": "/etc/vmalert/pack/log-rules.yml",
+            "type": "vlogs",
+            "rules": [LOG_RULE, LOG_TWIN],
+        }
     ],
 }
 
@@ -273,6 +300,7 @@ class BuildTest(unittest.TestCase):
             lines=3,
             resolved=True,
             alertname="PostgresBlockedSessions",
+            generators=[],
         )
 
     def event(self, **kw):
@@ -518,6 +546,21 @@ class BuildTest(unittest.TestCase):
         e = self.event()
         self.assertEqual((e["series"], e["rule"]["group"]), ([], "postgresql-logs"))
         self.assertTrue(any("LogsQL" in n for n in e["notes"]))
+
+    def picked_group(self, *generators):
+        STATE.update(alertname=BOTH, generators=list(generators))
+        return self.event()["rule"]["group"]
+
+    def test_the_rule_that_fired_is_picked(self):
+        self.assertEqual(self.picked_group("222"), "postgresql-logs")
+        self.assertEqual(self.picked_group("111"), "postgresql")
+
+    def test_both_rules_fired_keeps_the_metric_rule(self):
+        self.assertEqual(self.picked_group("222", "111"), "postgresql")
+
+    def test_no_or_unknown_generator_keeps_the_first_rule(self):
+        self.assertEqual(self.picked_group(), "postgresql")
+        self.assertEqual(self.picked_group("999"), "postgresql")
 
     def test_unknown_rule_is_null(self):
         STATE["alertname"] = "NoSuchRule"

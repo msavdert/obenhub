@@ -516,11 +516,29 @@ A metric of the pack that was present in the last hour has disappeared on an ins
 **warning**, for 1m
 
 ```text
-label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
   unless on(metric, obenhub.cluster.name, service.instance.id)
-label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
   and on(obenhub.cluster.name, service.instance.id)
 present_over_time(postgresql.collection.heartbeat[2m])
+```
+
+## PostgresDataCorruption
+
+PostgreSQL found damaged data: a page that failed verification (server log, or a rise of pg_stat_database.checksum_failures) or a data or index corruption error (SQLSTATE XX001, XX002). Find the relation in the server log, do not VACUUM FULL or dump it blindly, and check the disk and the last good backup.
+
+Two rules: a metric rule (`packs/postgresql/rules.yml`) and a LogsQL rule (`packs/postgresql/log-rules.yml`), which vmalert-logs evaluates against VictoriaLogs.
+
+**critical**, no hold time
+
+```text
+last_over_time(postgresql.checksum.failure[10m]) - first_over_time(postgresql.checksum.failure[10m]) > 0
+```
+
+**critical**, no hold time
+
+```text
+_time:10m service.name:=postgresql (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0
 ```
 
 ## PostgresMultiplePrimaries
@@ -689,4 +707,28 @@ A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it agai
 
 ```text
 _time:5m service.name:=postgresql error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10
+```
+
+## PostgresServerPanic
+
+PostgreSQL logged a PANIC: it ends all sessions and restarts, or does not come back. Read the PANIC line and the lines before it in the server log; a full filesystem (SQLSTATE 53100) and I/O or corruption errors are the causes to check first.
+
+A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**critical**, no hold time
+
+```text
+_time:5m service.name:=postgresql error_severity:=PANIC | stats by (obenhub.cluster.name, service.instance.id) count() panics | filter panics:>0
+```
+
+## PostgresFatalErrors
+
+More than 5 FATAL log lines on one instance in 5 minutes with a SQLSTATE that no other alert explains and that is not a normal shutdown, start-up, timeout or lost connection: sessions or processes keep being ended. Group the lines by SQLSTATE and message.
+
+A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**warning**, no hold time
+
+```text
+_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5
 ```

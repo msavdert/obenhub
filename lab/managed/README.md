@@ -87,6 +87,7 @@ measured reason; `run.sh` skips and prints it.
 | autovacuum-off | table part only: the admin has no `ALTER SYSTEM` privilege | table part only, same |
 | top-query | not applicable: the pack has no top-query receiver | same |
 | auth-failures | not applicable: needs server log and vmalert-logs | same |
+| data-corrupted | not applicable: needs a shell on the server | same |
 | control | pgbench scale 4 (about 60 MB) for 10 minutes, 2 clients | same |
 
 Seconds from inject to the delivered alert and from revert to its resolution,
