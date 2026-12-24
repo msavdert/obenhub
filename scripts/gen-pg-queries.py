@@ -9,8 +9,8 @@ A query with `# pg-min: N` fails with an SQL error on majors below N (README of 
 every scrape. For each supported major M (packs/postgresql/tests/images.sh) below the highest pg-min of
 queries.yaml, the generated file is queries.yaml without the entries whose pg-min is above M, the entry and
 the comment block directly above it; the rest is byte-identical. Majors from the highest pg-min up use
-queries.yaml itself. queries-slow.yaml and queries-locks.yaml have no variant: the generator fails when one of
-their entries needs a major above the lowest supported one.
+queries.yaml itself. queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml have no variant: the generator fails
+when one of their entries needs a major above the lowest supported one.
 """
 
 import difflib
@@ -53,7 +53,7 @@ def plan():
         )
     majors = sorted(packsql.read_images())
     lowest = majors[0]
-    for path in (packsql.QUERIES_SLOW, packsql.QUERIES_LOCKS):  # neither has a per-major file
+    for path in packsql.QUERY_FILES[1:]:  # none of these has a per-major file
         for e in packsql.read_queries_file(path):
             if e["pg_min"] is None or e["pg_min"] > lowest:
                 raise SystemExit(

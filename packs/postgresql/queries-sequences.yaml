@@ -1,0 +1,65 @@
+# PostgreSQL pack, sequence records: the names behind
+# postgresql.sequence.highest_utilization (queries-slow.yaml), as log records,
+# never as metrics (ADR 0009, decision 1: a name is not a metric attribute).
+# Read every 5 minutes, as the slow tier, by its own receiver
+# (packs/postgresql/otelcol.yaml, sql_query/obenhub-postgresql-sequences) on
+# the same database, in a logs pipeline of its own.
+# The share is computed exactly as in queries-slow.yaml (the header of that
+# query says why; scripts/test-pack-sql.py compares the two on every major).
+# Bounded: at most 10 sequences, highest share first, and only those above 0.5.
+# 0.5 is a choice: below the 0.75 default of PostgresSequenceNearExhaustion, so
+# a name is there before the alert and with a limit lowered to as little as
+# 0.5; with a lower limit no name is recorded. postgresql.sequence.truncated is
+# "true" when more than 10 are above 0.5. No row on a standby, and none for a
+# sequence the monitoring role cannot read.
+# Names (ADR 0006, decision 3): db.namespace; postgresql.sequence.* are this
+# pack's (column is "table.column" of the owning column, empty without one).
+# pg-min: 15
+- sql: |
+    WITH s AS (
+      SELECT
+        q.schemaname, q.sequencename,
+        CASE WHEN d.refobjid IS NOT NULL THEN d.refobjid::regclass::text || '.' || a.attname END AS owner,
+        q.last_value::numeric AS v,
+        q.min_value::numeric AS mn,
+        q.max_value::numeric AS mx,
+        q.increment_by > 0 AS up,
+        has_sequence_privilege(c.oid, 'SELECT,USAGE') AS readable,
+        CASE coalesce(nullif(t.typbasetype, 0), t.oid)
+          WHEN 'int2'::regtype THEN 32767 WHEN 'int4'::regtype THEN 2147483647
+          WHEN 'int8'::regtype THEN 9223372036854775807 END::numeric AS col_max,
+        CASE coalesce(nullif(t.typbasetype, 0), t.oid)
+          WHEN 'int2'::regtype THEN -32768 WHEN 'int4'::regtype THEN -2147483648
+          WHEN 'int8'::regtype THEN -9223372036854775808 END::numeric AS col_min
+      FROM pg_sequences q
+      JOIN pg_namespace n ON n.nspname = q.schemaname
+      JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = q.sequencename
+      LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = c.oid
+        AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0 AND d.deptype IN ('a', 'i')
+      LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+      LEFT JOIN pg_type t ON t.oid = a.atttypid
+    )
+    , r AS (
+      SELECT schemaname, sequencename, owner, readable, v, mn, mx, up,
+        CASE WHEN up THEN least(mx, col_max) - mn ELSE mx - greatest(mn, col_min) END AS span
+      FROM s
+    ), u AS (
+      SELECT schemaname, sequencename, owner,
+        CASE WHEN span <= 0 THEN 1 WHEN up THEN (v - mn) / span ELSE (mx - v) / span END AS share
+      FROM r WHERE readable AND NOT pg_is_in_recovery()
+    )
+    SELECT
+      concat('sequence ', schemaname, '.', sequencename, ' of database ', current_database(),
+        ' (column ' || owner || ')', ' has used ', round(share * 100, 1), ' % of its usable range') AS body,
+      current_database() AS "db.namespace",
+      schemaname AS "postgresql.sequence.schema",
+      sequencename AS "postgresql.sequence.name",
+      coalesce(owner, '') AS "postgresql.sequence.column",
+      share::float8::text AS "postgresql.sequence.utilization",
+      (count(*) OVER () > 10)::text AS "postgresql.sequence.truncated"
+    FROM u
+    WHERE share > 0.5
+    ORDER BY share DESC, schemaname, sequencename
+    LIMIT 10
+  logs:
+    - {body_column: body, attribute_columns: ["db.namespace", "postgresql.sequence.schema", "postgresql.sequence.name", "postgresql.sequence.column", "postgresql.sequence.utilization", "postgresql.sequence.truncated"]}

@@ -346,7 +346,7 @@ Seen in the lab:
 
 ## PostgresSequenceNearExhaustion
 
-A sequence of a database has used more than 75 % of its range (`obenhub.postgresql.sequence_utilization.limit`); the range ends at the sequence's `max_value` or at the maximum of the integer column that owns it, whichever is lower. Past the end `nextval` fails, and so does every insert that needs it. Reference: [PostgresSequenceNearExhaustion](../reference/postgresql-pack-alerts.md#postgressequencenearexhaustion).
+A sequence of a database has used more than 75 % of its range (`obenhub.postgresql.sequence_utilization.limit`); the range ends at the sequence's `max_value` or at the maximum of the integer column that owns it, whichever is lower. Past the end `nextval` fails, and so does every insert that needs it. The names are in the sequence records of `packs/postgresql/queries-sequences.yaml` where the Collector reads them, and in the diagnosis event under `sequences`. Reference: [PostgresSequenceNearExhaustion](../reference/postgresql-pack-alerts.md#postgressequencenearexhaustion).
 
 Look first: The panel "Sequences the monitoring role cannot read": sequences counted there are not in the alert (no grant, no value), so a 0 there means the alert saw every sequence.
 

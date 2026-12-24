@@ -3,7 +3,7 @@
 
 usage: pack-catalog-diff.py <old-major> <new-major>   (old lower than new)
 
-Taken from the SQL of packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml, outside string literals:
+Taken from the SQL of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml, outside string literals:
 identifiers are matched against pg_catalog relations (tables, views) of either
 major and, for a relation present on both, only the columns whose name appears
 in the SQL are compared (name, type), including names that appear only as

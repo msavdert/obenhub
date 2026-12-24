@@ -37,6 +37,23 @@ MAX_SESSIONS = 20  # of the event; one run of packs/postgresql/queries-locks.yam
 # the lock records are searched from this long before the first firing to this long after it
 BLOCK_BEFORE, BLOCK_AFTER = 5 * 60, 60
 BLOCK_SPREAD = 60  # a run of another instance this much older than the newest one is left out
+# changes of both sources: logged or applied up to this long before the first firing
+CHANGE_BEFORE = 24 * 3600
+APPLIED = "obenhub.change.applied_at"  # every change record has it: ISO 8601 with an offset or Z
+HEARTBEAT = "obenhub.change.heartbeat"  # a record that says the change source was read; it is not a change
+HEARTBEAT_BEFORE = 2 * 60  # a heartbeat this long before the first firing or later: the source was working
+LOGGED_BEFORE = 60 * 60  # a PostgreSQL log line this long before the first firing or later: configuration is logged
+MAX_CHANGE_ROWS = 1000  # distinct change records fetched, older than the period included
+CHANGE_FIELDS = ("component", "version", "author", "link")
+CONFIGURATION, DEPLOYMENT = "postgresql_configuration", "deployment_records"
+SEQUENCE_ALERT = "PostgresSequenceNearExhaustion"
+SEQUENCE_BEFORE = 15 * 60  # three 5-minute readings of queries-sequences.yaml
+MAX_SEQUENCES = 10  # one reading of queries-sequences.yaml has at most as many
+COVERAGE = (
+    "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else "
+    "is visible: not schema changes (DDL), data loads, host, network or manual changes that no source records. "
+    "An empty list does not mean that nothing changed."
+)
 STATEMENT_CUT = 200  # characters: left(query, 200) of queries-locks.yaml
 MIN_PAD, EXTRA_PAD, END_PAD = 30 * 60, 15 * 60, 10 * 60
 LOOKBACK = 7 * 24 * 3600  # VictoriaLogs keeps about 7 days
@@ -253,6 +270,10 @@ UNREDACTED = frozenset(
         "logs.lines.time",
         "blocking_sessions.sessions.time",
         "recent_changes.time",
+        "recent_changes_coverage.sources.searched_from",
+        "recent_changes_coverage.sources.searched_to",
+        "sequences.time",
+        "sequences.readings.time",
         "related_alerts.first_seen",
     }
 )
@@ -495,18 +516,278 @@ def build_logs(ep, target, start, end, cuts):
     return logs, None
 
 
-def build_changes(ep, target, start, end, cuts):
+def build_changes(ep, target, first_firing, end, cuts):
     tf = target_filter(target)
     if not tf:
         return [], False
+    start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
     query = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} _msg:~{q(CHANGE.pattern)} | sort by (_time desc)"
     rows = ep.vl_rows(query + " | fields _time, _msg", limit=MAX_CHANGES + 1)
     changes = [
-        {"time": fmt_precise(parse_time(r["_time"])), "message": cut_text(r["_msg"], cuts)}
+        {
+            "time": fmt_precise(parse_time(r["_time"])),
+            "source": CONFIGURATION,
+            "message": cut_text(r["_msg"], cuts),
+            **dict.fromkeys(CHANGE_FIELDS),
+        }
         for r in rows
         if CHANGE.match(r.get("_msg", ""))
     ]
     return changes[:MAX_CHANGES], len(changes) > MAX_CHANGES
+
+
+def cluster_filter(target):
+    """The whole cluster (an alert on PgBouncer or a standby must see it too); the instance when there is none."""
+    if target["obenhub.cluster.name"]:
+        return f"obenhub.cluster.name:={q(target['obenhub.cluster.name'])}"
+    if target["service.instance.id"]:
+        return f"service.instance.id:={q(target['service.instance.id'])}"
+    return ""
+
+
+def last_received(ep, filters, end):
+    """The time of the newest record `filters` selects in the 7 days of logs before the window's end, or None."""
+    lo = end - dt.timedelta(seconds=LOOKBACK)
+    rows = ep.vl_rows(f"_time:[{fmt_time(lo)}, {fmt_time(end)}] {filters} | stats max(_time) v")
+    value = rows[0].get("v") if rows else None
+    return parse_time(value) if value else None
+
+
+def applied_time(text):
+    """ISO 8601 with an offset or Z (also a space for T, fractions, +hh); None when it is not that."""
+    try:
+        t = dt.datetime.fromisoformat(text.strip())
+    except ValueError:
+        return None
+    return t.astimezone(dt.UTC) if t.tzinfo else None
+
+
+def build_deployments(ep, target, first_firing, end, cuts, notes, now):
+    """(entries, truncated): the change records (agent/README.md) applied from CHANGE_BEFORE before the first firing
+    to the window's end, newest first. A record's _time is the time it was collected, at or after applied_at and
+    possibly long after it (a source sends a period again at every poll); the same change sent again is one entry."""
+    tf = cluster_filter(target)
+    if not tf:
+        return [], False
+    lo, hi = first_firing - dt.timedelta(seconds=CHANGE_BEFORE), end
+    fields = ["_msg", "deployment.id", APPLIED, *(f"obenhub.change.{f}" for f in CHANGE_FIELDS)]
+    # collected after applied (5 minutes of clock difference allowed); applied_at is compared here, not in LogsQL,
+    # because its text can differ in offset and form
+    query = (
+        f"_time:[{fmt_time(lo - dt.timedelta(minutes=5))}, {fmt_time(ceil_second(now))}] {tf} {APPLIED}:* "
+        f"| stats by ({', '.join(fields)}) count() n | sort by ({APPLIED} desc) | limit {MAX_CHANGE_ROWS}"
+    )
+    rows = ep.vl_rows(query)
+    limited = len(rows) >= MAX_CHANGE_ROWS
+    if limited:
+        notes.append(f"only {MAX_CHANGE_ROWS} change records were read: changes may be missing")
+    found, unreadable = {}, set()
+    for r in rows:
+        key = tuple(r.get(f, "") for f in fields)
+        applied = applied_time(r.get(APPLIED, ""))
+        if applied is None:
+            unreadable.add(key)
+            continue
+        if lo <= applied <= hi:
+            found[(applied, *key[:2], *key[3:])] = (applied, r)  # the key without the text of applied_at
+    if unreadable:
+        notes.append(f"{len(unreadable)} change record(s) without a readable {APPLIED} are left out")
+    entries = [
+        {
+            "time": fmt_precise(applied),
+            "source": DEPLOYMENT,
+            "message": cut_text(r.get("_msg", ""), cuts),
+            **{
+                f: cut_text(r[f"obenhub.change.{f}"], cuts) if r.get(f"obenhub.change.{f}") else None
+                for f in CHANGE_FIELDS
+            },
+        }
+        for applied, r in sorted(found.values(), key=lambda v: v[0], reverse=True)
+    ]
+    return entries[:MAX_CHANGES], limited or len(entries) > MAX_CHANGES
+
+
+def merge_changes(configuration, deployments):
+    """One list, newest first, of at most MAX_CHANGES: a burst of one source leaves the other at least half."""
+    keep = deployments[: max(MAX_CHANGES // 2, MAX_CHANGES - len(configuration))]
+    merged = sorted(configuration[: MAX_CHANGES - len(keep)] + keep, key=lambda c: c["time"], reverse=True)
+    return merged, len(configuration) + len(deployments) > MAX_CHANGES
+
+
+def incompleteness(ep, cf, beat, searched_from):
+    """What is missing from the change records by the newest heartbeat; "" when nothing. The records of its own read
+    share its _time, so its count is compared with those: a record of another read cannot stand in for a lost one."""
+    start = applied_time(beat.get("obenhub.change.period_start", ""))
+    count = beat.get("obenhub.change.period_count", "")
+    if start is None or not count.isdigit():
+        return " The heartbeat does not say how many changes its period has: the list may be incomplete."
+    if beat.get("obenhub.change.period_truncated") == "true":
+        return (
+            f" The source had {count} changes since {fmt_time(start)} and its row limit cut them: the list is "
+            "NOT complete."
+        )
+    rows = ep.vl_rows(f"_time:[{beat['_time']}, {beat['_time']}] {cf} {APPLIED}:* | stats count() n")
+    stored = int(rows[0]["n"]) if rows else 0
+    if int(count) > stored:
+        return (
+            f" The source saw {count} changes since {fmt_time(start)} and only {stored} of them were stored with that "
+            "heartbeat: the list is NOT complete."
+        )
+    if start > searched_from:
+        return (
+            f" That read went back to {fmt_time(start)} only: whether every change before that was collected was not "
+            "checked, and the list may be incomplete."
+        )
+    return ""
+
+
+def deployment_coverage(ep, cf, first_firing, end):
+    """(reports, statement, incomplete) of the change records, judged by what was stored up to the window's end. Only
+    a heartbeat near the alert shows that the source was working: records alone do not. `incomplete` sets
+    recent_changes_truncated, so that a reader of the flags alone is not misled."""
+    empty = "An empty list does not mean nothing changed."
+    since = first_firing - dt.timedelta(seconds=HEARTBEAT_BEFORE)
+    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {cf} {HEARTBEAT}:* | sort by (_time desc)"
+    beats = ep.vl_rows(query, limit=1)
+    if beats:
+        missing = incompleteness(ep, cf, beats[0], first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+        statement = (
+            "Application deployments that the team's change log recorded for this cluster. The change log was last "
+            f"read at {fmt_time(parse_time(beats[0]['_time']))} (heartbeat): changes recorded after that may be "
+            "missing, and a deployment the change log does not record is not visible."
+            f"{missing}"
+        )
+        return True, statement, bool(missing)
+    beat = last_received(ep, f"{cf} {HEARTBEAT}:*", end)
+    record = last_received(ep, f"{cf} {APPLIED}:*", end)
+    if beat:
+        last = f"; the last change record at {fmt_time(record)}" if record else ""
+        return (
+            False,
+            (
+                f"The change log of this cluster was last read at {fmt_time(beat)} (heartbeat){last}. Deployments since "
+                f"then are NOT visible here. {empty}"
+            ),
+            False,
+        )
+    if record:
+        return (
+            False,
+            (
+                f"Change records of this cluster exist, the last received at {fmt_time(record)}, but no heartbeat: it is "
+                f"not known whether the source was working. Deployments since then may not be visible. {empty}"
+            ),
+            False,
+        )
+    return (
+        False,
+        (
+            "No change record or heartbeat of this cluster was ever received in the 7 days of logs before the window's "
+            f"end: application deployments are NOT visible here. {empty}"
+        ),
+        False,
+    )
+
+
+def configuration_coverage(ep, tf, first_firing, end):
+    """(reports, statement) of the configuration changes: they are seen only while the target's log arrives."""
+    since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
+    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} error_severity:* | stats max(_time) v"
+    rows = ep.vl_rows(query)
+    last = rows[0].get("v") if rows else None
+    if last:
+        return True, (
+            "PostgreSQL configuration reloads and parameter changes that this target logged. Its last log line here "
+            f"was at {fmt_time(parse_time(last))}: a change logged after that may be missing."
+        )
+    return False, (
+        f"No PostgreSQL log line of this target is stored from {fmt_time(since)} to {fmt_time(end)}: it is not known "
+        "that configuration changes would be seen, so they may NOT be visible here (an idle server also reads so). "
+        "An empty list does not mean nothing changed."
+    )
+
+
+def build_coverage(ep, target, first_firing, end):
+    """(recent_changes_coverage, whether deployment records are known to be, or may be, missing from the list)"""
+    tf, cf = target_filter(target), cluster_filter(target)
+    nothing = (False, "The alert names no cluster and no instance: nothing was searched. An empty list says nothing.")
+    logged = configuration_coverage(ep, tf, first_firing, end) if tf else nothing
+    *deployed, incomplete = deployment_coverage(ep, cf, first_firing, end) if cf else (*nothing, False)
+    searched_from = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+    return {
+        "statement": COVERAGE,
+        "sources": [
+            {
+                "source": source,
+                "searched_from": searched_from,
+                "searched_to": fmt_time(end),
+                "reports": reports,
+                "statement": statement,
+            }
+            for source, (reports, statement) in ((CONFIGURATION, logged), (DEPLOYMENT, deployed))
+        ],
+    }, incomplete
+
+
+# ---- sequences ------------------------------------------------------------------------------------------------
+
+
+def build_sequences(ep, target, databases, first_firing, end, cuts):
+    """The newest reading of queries-sequences.yaml up to the first firing, of the alert's instance and of each
+    database the alerts name (one receiver, and so one reading time, per database)."""
+    tf = target_filter(target)
+    if not tf:
+        statement = "The alert names no instance or cluster: no sequence record was searched."
+        return {"query": None, "statement": statement, "time": None, "readings": [], "truncated": False}
+    lo = first_firing - dt.timedelta(seconds=SEQUENCE_BEFORE)
+    hi = min(ceil_second(first_firing + dt.timedelta(seconds=BLOCK_AFTER)), end)
+    query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} postgresql.sequence.name:* "
+    if databases:
+        query += f"db.namespace:in({', '.join(q(d) for d in databases)}) "
+    query += "| sort by (_time desc)"
+    newest = {}  # database -> rows of its newest reading
+    for r in ep.vl_rows(query):
+        run = newest.setdefault(r.get("db.namespace", ""), [r])
+        if run[0] is not r and run[0]["_time"] == r["_time"]:
+            run.append(r)
+    rows = [r for run in newest.values() for r in run]
+    try:
+        readings = [
+            {
+                "time": fmt_precise(parse_time(r["_time"])),
+                "database": cut_text(r.get("db.namespace", ""), cuts),
+                "schema": cut_text(r.get("postgresql.sequence.schema", ""), cuts),
+                "sequence": cut_text(r["postgresql.sequence.name"], cuts),
+                "column": cut_text(r["postgresql.sequence.column"], cuts)
+                if r.get("postgresql.sequence.column")
+                else None,
+                "utilization": float(r["postgresql.sequence.utilization"]),
+            }
+            for r in rows
+        ]
+    except (KeyError, ValueError) as e:
+        raise BuildError(f"sequence record: {e!r}") from e
+    readings.sort(key=lambda r: (-r["utilization"], r["database"], r["schema"], r["sequence"]))
+    period = f"between {fmt_time(lo)} and {fmt_time(hi)}"
+    missing = [d for d in databases if d not in newest]
+    if not readings:
+        of = f" of database {', '.join(databases)}" if databases else ""
+        statement = (
+            f"No sequence record{of} was received {period}: which sequence the alert means cannot be told from "
+            "this event. It does not mean that no sequence is above half of its range."
+        )
+    else:
+        statement = f"The newest reading of each database {period}: its sequences above half of their usable range."
+        if missing:
+            statement += f" No sequence record of database {', '.join(missing)}: its sequences are not known here."
+    return {
+        "query": query,
+        "statement": statement,
+        "time": max((r["time"] for r in readings), default=None),
+        "readings": readings[:MAX_SEQUENCES],
+        "truncated": len(readings) > MAX_SEQUENCES
+        or any(r.get("postgresql.sequence.truncated") == "true" for r in rows),
+    }
 
 
 def build_related(ep, own, start, end):
@@ -720,7 +1001,14 @@ def build_event(ep, lab, alertname, instance, at, now):
     logs, note = build_logs(ep, target, start, end, cuts)
     if note:
         notes.append(note)
-    changes, changes_truncated = build_changes(ep, target, start, end, cuts)
+    configuration, configuration_cut = build_changes(ep, target, first_firing, end, cuts)
+    deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
+    changes, changes_cut = merge_changes(configuration, deployments)
+    coverage, incomplete = build_coverage(ep, target, first_firing, end)
+    sequences = None
+    if alertname == SEQUENCE_ALERT:
+        databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
+        sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
     blocking = build_blocking(ep, target, first_firing, end, cuts)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
     if cuts:
@@ -743,7 +1031,8 @@ def build_event(ep, lab, alertname, instance, at, now):
         "series_truncated": series_truncated,
         "logs": logs,
         "recent_changes": changes,
-        "recent_changes_truncated": changes_truncated,
+        "recent_changes_truncated": configuration_cut or deployments_cut or changes_cut or incomplete,
+        "recent_changes_coverage": coverage,
         "blocking_sessions": blocking,
         "related_alerts": related,
         "runbook": runbook,
@@ -751,6 +1040,8 @@ def build_event(ep, lab, alertname, instance, at, now):
         "redactions": 0,
         "notes": notes,
     }
+    if sequences is not None:
+        event["sequences"] = sequences
     # redaction, once, over the whole finished tree (every string and key; times and the schema version excepted)
     redactor = Redactor()
     event = redactor.tree(event)

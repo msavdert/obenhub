@@ -439,11 +439,12 @@ The drop-in adds to the unit, it does not replace it (a second
 
 ### A second slow-tier database
 
-A receiver and a pipeline of its own, copied from
-`sql_query/obenhub-postgresql-slow` in `packs/postgresql/otelcol.yaml`. Write it
+Two receivers with a pipeline each, copied from `sql_query/obenhub-postgresql-slow`
+and `sql_query/obenhub-postgresql-sequences` (the names behind the sequence share)
+in `packs/postgresql/otelcol.yaml`. Write it
 with a quoted heredoc: an unquoted one expands `${env:...}` to nothing and the
 Collector refuses to start (`'host' or 'datasource' must be specified`). Replace
-`crm` (twice) with your database:
+`crm` with your database:
 
 ```sh
 cat >/etc/otelcol-contrib/obenhub-slow-crm.yaml <<'YAML'
@@ -462,11 +463,29 @@ receivers:
     collection_interval: 5m
     timeout: 60s
     queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-slow.yaml}
+  sql_query/obenhub-postgresql-sequences-crm:
+    driver: postgres
+    host: ${env:OBENHUB_PG_HOST}
+    port: ${env:OBENHUB_PG_PORT}
+    database: crm
+    username: ${env:OBENHUB_PG_USER}
+    password: ${env:OBENHUB_PG_PASSWORD}
+    additional_params:
+      sslmode: ${env:OBENHUB_PG_SSLMODE}
+      sslrootcert: ${env:OBENHUB_PG_CA_FILE}
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-sequences.yaml}
 
 service:
   pipelines:
     metrics/obenhub-postgresql-slow-crm:
       receivers: [sql_query/obenhub-postgresql-slow-crm]
+      processors: [memory_limiter/obenhub, resource/obenhub-postgresql, batch/obenhub]
+      exporters: [otlp_http/obenhub]
+    logs/obenhub-postgresql-sequences-crm:
+      receivers: [sql_query/obenhub-postgresql-sequences-crm]
       processors: [memory_limiter/obenhub, resource/obenhub-postgresql, batch/obenhub]
       exporters: [otlp_http/obenhub]
 YAML

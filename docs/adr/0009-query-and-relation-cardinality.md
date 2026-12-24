@@ -114,6 +114,13 @@ two queries (F4).
    waiter records per run from at most 20 `pg_blocking_pids()` calls, with
    `postgresql.lock.truncated` when something was left out
    (`packs/postgresql/queries-locks.yaml`). They carry raw statement text.
+8. (2026-12-24) The names of the sequences behind decision 5's one value are
+   log records: every 5 m, only above half of a sequence's range, at most 10
+   (`packs/postgresql/queries-sequences.yaml`).
+9. (2026-12-24) Deployed changes are log records, resent whole: a source sends
+   a period again at every poll, with a heartbeat from the same read
+   (the contract is in `agent/README.md`). Volume is bounded by the source's
+   row limit and interval.
 
 ## Consequences
 

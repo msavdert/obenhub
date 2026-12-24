@@ -304,7 +304,7 @@ description = "static check of the pack dashboards: value mappings of state-time
 run = "scripts/check-dashboards.sh"
 
 [tasks."packs:sql-test"]
-description = "run every packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml query on a throwaway container of each supported major and compare with its '# pg-min' comment; needs docker (pulls one image per major on first use)"
+description = "run every packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml query on a throwaway container of each supported major and compare with its '# pg-min' comment; needs docker (pulls one image per major on first use)"
 run = "python3 scripts/test-pack-sql.py"
 
 [tasks."packs:catalog-diff"]
@@ -394,7 +394,11 @@ lab/scripts/compose-up.sh obenhub-slice1 lab/slice1/compose.yaml
 
 [tasks."lab:down"]
 description = "stop the slice 1 lab and delete its volumes"
-run = "docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml down -v"
+# the change Collector of lab/acme is on the lab's network and not in its Compose project
+run = [
+  "docker rm -f obenhub-acme-otelcol",
+  "docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml down -v",
+]
 
 [tasks."lab:acme:up"]
 description = "Acme Corp (fictional): create database orders_prod on the running slice 1 lab, seed it and start the load (lab/acme)"

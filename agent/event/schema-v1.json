@@ -140,17 +140,78 @@
       }
     },
     "recent_changes": {
-      "description": "Configuration-change log lines of the same target in the window, newest first. Nothing else is a change here.",
+      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
       "type": "array",
       "maxItems": 50,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["time", "message"],
-        "properties": {"time": {"$ref": "#/$defs/time"}, "message": {"type": "string"}}
+        "properties": {
+          "time": {"description": "When the change was logged or applied.", "$ref": "#/$defs/time"},
+          "message": {"type": "string"},
+          "source": {"enum": ["postgresql_configuration", "deployment_records"]},
+          "component": {"type": ["string", "null"]},
+          "version": {"type": ["string", "null"]},
+          "author": {"type": ["string", "null"]},
+          "link": {"type": ["string", "null"]}
+        }
       }
     },
-    "recent_changes_truncated": {"type": "boolean"},
+    "recent_changes_truncated": {"description": "A cap cut the list, or the newest heartbeat of the change records shows that some are or may be missing (recent_changes_coverage says which).", "type": "boolean"},
+    "recent_changes_coverage": {
+      "description": "What recent_changes covers: an empty list does not mean nothing changed. Absent in events built before 2026-12-24.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "sources"],
+      "properties": {
+        "statement": {"type": "string"},
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "searched_from", "searched_to", "reports", "statement"],
+            "properties": {
+              "source": {"enum": ["postgresql_configuration", "deployment_records"]},
+              "searched_from": {"$ref": "#/$defs/time"},
+              "searched_to": {"$ref": "#/$defs/time"},
+              "reports": {"description": "Whether the source is known to have reported for this target around the alert: for deployment records a heartbeat from 2 minutes before the first firing to the window's end, for the configuration a PostgreSQL log line from 1 hour before the first firing to the window's end. It does not say that the list is complete: recent_changes_truncated and the statement do.", "type": "boolean"},
+              "statement": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "sequences": {
+      "description": "Only in events of PostgresSequenceNearExhaustion: the newest reading, up to the first firing, of the sequences above half of their usable range.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "statement", "time", "readings", "truncated"],
+      "properties": {
+        "query": {"type": ["string", "null"]},
+        "statement": {"description": "What the readings cover; says so when there is no record.", "type": "string"},
+        "time": {"description": "Time of the newest reading; null when none was found.", "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+        "readings": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["time", "database", "schema", "sequence", "column", "utilization"],
+            "properties": {
+              "time": {"$ref": "#/$defs/time"},
+              "database": {"type": "string"},
+              "schema": {"type": "string"},
+              "sequence": {"type": "string"},
+              "column": {"type": ["string", "null"]},
+              "utilization": {"type": "number"}
+            }
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
     "blocking_sessions": {
       "description": "Who blocks whom, from the lock records of the cluster around the first firing: the newest run of each instance, blockers first. Absent in events built before 2026-12-24.",
       "type": "object",

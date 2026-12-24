@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario sequence-near-exhaustion: create a table in database app on the primary with an integer identity column and set its sequence to 80 % of the integer range (setval 1717986918 of 2147483647); expect PostgresSequenceNearExhaustion for pg-primary (default limit 0.75). The monitoring role must be able to read the sequence: the lab grants pg_read_all_data (option a of packs/postgresql/monitoring-role.sql, in lab/slice1/postgres/10-init-primary.sh), and inject() fails the run when otel_monitor cannot read it, since the query would then return no row and the alert never fire. Timing, derived from the rule and the 5 minute slow tier (not yet measured): the first sample with the new value arrives within 5 minutes of the injection and the rule holds 5 minutes, so detection takes 5 to 10 minutes plus one evaluation (1 minute): DETECT_TIMEOUT is 900 s. Resolution: revert drops the table (and its sequence); the next sample reads 0 (database app has no other sequence) within 5 minutes and last_over_time over 10 minutes returns it, so the alert resolves within about 6 minutes: RESOLVE_TIMEOUT 900 s. after_detect checks the per-database value for app on pg-primary against the injected share, that no sequence of app is unreadable, and that the standby, in recovery, reports no sequence series. The table is created and dropped on the primary only (the publication names customers and orders, so logical replication is not touched).
+# Scenario sequence-near-exhaustion: create a table in database app on the primary with an integer identity column and set its sequence to 80 % of the integer range (setval 1717986918 of 2147483647); expect PostgresSequenceNearExhaustion for pg-primary (default limit 0.75). The monitoring role must be able to read the sequence: the lab grants pg_read_all_data (option a of packs/postgresql/monitoring-role.sql, in lab/slice1/postgres/10-init-primary.sh), and inject() fails the run when otel_monitor cannot read it, since the query would then return no row and the alert never fire. Timing, derived from the rule and the 5 minute slow tier (not yet measured): the first sample with the new value arrives within 5 minutes of the injection and the rule holds 5 minutes, so detection takes 5 to 10 minutes plus one evaluation (1 minute): DETECT_TIMEOUT is 900 s. Resolution: revert drops the table (and its sequence); the next sample reads 0 (database app has no other sequence) within 5 minutes and last_over_time over 10 minutes returns it, so the alert resolves within about 6 minutes: RESOLVE_TIMEOUT 900 s. after_detect checks the per-database value for app on pg-primary against the injected share, that no sequence of app is unreadable, that the standby, in recovery, reports no sequence series, and that the diagnosis event names the sequence (needs python3 on the host). The table is created and dropped on the primary only (the publication names customers and orders, so logical replication is not touched).
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -18,8 +18,18 @@ inject() {
   [ "$readable" = t ] || { FAILS+=("otel_monitor cannot read the sequence of $TABLE: the lab's monitoring role lacks pg_read_all_data (rebuild the lab, or run monitoring-role.sql with -v read_all_data=on)"); return 1; }
   extra_set sequence_last_value "$(psql_pa -c "SELECT last_value FROM pg_sequences WHERE sequencename = '${TABLE}_id_seq'")"
 }
+# the diagnosis event of the alert, built now, names the sequence
+event_names_sequence() {
+  local at; at=$(jq -r '.["PostgresSequenceNearExhaustion:pg-primary"] // empty' <<<"$DETECTED_AT")
+  [ -n "$at" ] || return 1
+  VM=$VM VL=$VL VMALERT=$VMALERT VMALERT_LOGS=$VMALERT_LOGS python3 -I "$LAB_DIR/../../agent/event/build.py" \
+    --lab slice1 --alertname PostgresSequenceNearExhaustion --instance pg-primary --at "$at" \
+    | jq -e --arg s "${TABLE}_id_seq" 'any(.sequences.readings[]; .sequence == $s)' >/dev/null
+}
 after_detect() {
   local v u
+  if event_names_sequence; then extra_set event_names_sequence true
+  else FAILS+=("the diagnosis event of PostgresSequenceNearExhaustion does not name ${TABLE}_id_seq"); fi
   v=$(sel postgresql.sequence.highest_utilization)
   # the insert after setval moves the sequence one past VALUE; 0.79 to 0.81 holds either
   awk -v v="${v:-0}" 'BEGIN { exit !(v >= 0.79 && v <= 0.81) }' \

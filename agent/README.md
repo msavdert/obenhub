@@ -9,10 +9,13 @@ diagnosis event.
 expression and its series over the window, PostgreSQL log lines of the same target (WARNING and above, plus the LOG lines about lock waits and
 deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired`, `failed to acquire`,
 `avoided deadlock for`, `detected deadlock while waiting for`), the
-configuration-change log lines of the target, the blocking and waiting sessions (`blocking_sessions`: the newest run
+changes (`recent_changes`: configuration-change log lines of the target and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
 of each instance of the lock records of `packs/postgresql/queries-locks.yaml` in the whole cluster, from 5 minutes
 before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
-sessions, blockers first; `truncated` when the records or this cap left something out), the other alerts of the window, the runbook section of the alert
+sessions, blockers first; `truncated` when the records or this cap left something out), for
+`PostgresSequenceNearExhaustion` only the names of the sequences (`sequences`: the newest reading of
+`packs/postgresql/queries-sequences.yaml` of the instance, per database of the alerts, from 15 minutes before the
+first firing to 60 s after it, with its time; `statement` says so when there is no record), the other alerts of the window, the runbook section of the alert
 and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
@@ -47,11 +50,48 @@ and ends 10 minutes after the resolution (the build time while the alert still f
 Tests: `mise run agent:event-test` (a fake VictoriaMetrics, VictoriaLogs and vmalert; no docker). Events are
 checked against the schema with `check-jsonschema`, which `mise.toml` pins.
 
+## Change records
+
+A contract for what the team deploys, in any tool: one log record per change, in the same VictoriaLogs.
+
+- Body: a sentence with component, version, author and summary.
+- `obenhub.cluster.name` (and `service.instance.id`) of the database the change concerns.
+- `obenhub.change.applied_at`, ISO 8601 with an offset or `Z`: when it was applied. The record's own time may be later
+  (the time it was collected) and is not read as the time of the change.
+- `obenhub.change.component`, `.version`, `.author`, `.link`; `deployment.id`, the change's id in the team's tool.
+
+The source **sends a whole period again at every poll**, and **from the same read** one heartbeat record, also when the
+period has no change: `obenhub.change.heartbeat`, the same cluster, `obenhub.change.period_start` (the start of the
+period, in the form of `applied_at`), `.period_count` (how many changes the period has) and `.period_truncated`
+(`true` when a row limit left some out). The heartbeat has no `applied_at` and is not a change. Resending is what makes
+a lost batch or a late commit come back; one read is what makes a failing query stop the heartbeat. A heartbeat still
+does not prove that every record was stored, so the event compares `period_count` with the change records stored with
+the heartbeat: the records of one read have the same record time. One source per cluster: the event cannot tell two
+apart. A planned change is not sent before it is applied.
+
+`deployment.id` is from the semantic conventions (`model/deployment/registry.yaml` at v1.46.0, development). That
+release has no deployment or change event (the `events.yaml` files of `model/`), and `service.name` and
+`service.version` describe the emitting service, so the rest are this project's names (ADR 0006).
+
+The one source that runs is Acme's change table: one statement of the Collector's `sql_query` receiver every 30 s,
+the last 48 hours, at most 100 changes ([lab/acme/orders/otelcol.yaml](../lab/acme/orders/otelcol.yaml)). The same
+record sent twice is one entry.
+
+The event takes changes from 24 hours before the first firing to the window's end: the change records of the whole
+cluster by `applied_at` (the newest 1000 distinct records are read; `recent_changes_truncated` when that or the cap
+cut something), configuration changes of the alert's instance. Both are newest first, at most 50 together (a burst of
+one source leaves the other at least 25). `recent_changes_coverage` gives for each source the period searched and
+`reports`, judged by the logs up to the window's end: for the configuration, a PostgreSQL log line of the target from
+1 hour before the first firing on (an idle server can read as not visible); for deployments, a heartbeat from 2 minutes
+before the first firing on. The statement gives the time of that line or heartbeat, and says when the newest heartbeat
+reports a cut period or more changes than were stored with it, or a period that starts after the one searched (an alert
+that has fired for over a day); `recent_changes_truncated` is then true as well. An alert with no cluster and no instance searches nothing.
+
 ## Redaction
 
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
-interpolates alert labels), `recent_changes`, `blocking_sessions` (its statements are raw text),
+interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `blocking_sessions` (its statements are raw text),
 `related_alerts` and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
@@ -418,6 +458,6 @@ generating its slot answer after about 9800 tokens. The 30B model planned first 
 
 ## Not in v1
 
-Deploy, version and DDL changes (only configuration-change log lines are in `recent_changes`) and the live
+DDL changes, deployments that no change record holds (`recent_changes_coverage` says so in the event) and the live
 webhook mode: the event is built on demand, not when Alertmanager notifies. Section 7 of
-[the roadmap](../docs/roadmap.md) has an item for each: what `recent_changes` covers, and the standing loop.
+[the roadmap](../docs/roadmap.md) has the items for the repeat of the incident that lacked the change log, and for the standing loop.

@@ -75,6 +75,9 @@ GRANT INSERT, UPDATE ON orders TO app;
 GRANT INSERT ON order_lines TO app;
 GRANT UPDATE ON stock_levels TO app;
 GRANT SELECT, UPDATE ON stock_levels TO inventory_sync;
+-- the change records (otelcol.yaml): the monitoring role reads the change table
+GRANT USAGE ON SCHEMA ops TO otel_monitor;
+GRANT SELECT ON ops.change_log TO otel_monitor;
 
 INSERT INTO ops.change_log (applied_at, component, version, summary, author, link)
 SELECT now() - interval '41 days', 'inventory-sync', '1.4',

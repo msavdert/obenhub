@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared helpers of test-pack-sql.py and pack-catalog-diff.py.
 
-Reads packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml (the entries and their
+Reads packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml (the entries and their
 `# pg-min: <N>` comment) and packs/postgresql/tests/images.sh with the standard library, and
 runs one throwaway PostgreSQL container per major. Passwords travel in the
 environment (`docker exec -e NAME`, no value on the command line), never argv.
@@ -22,7 +22,8 @@ REPO = Path(__file__).resolve().parent.parent
 QUERIES = REPO / "packs/postgresql/queries.yaml"
 QUERIES_SLOW = REPO / "packs/postgresql/queries-slow.yaml"  # the 5 m tier (ADR 0009, decision 5)
 QUERIES_LOCKS = REPO / "packs/postgresql/queries-locks.yaml"  # log records (ADR 0009, decision 7)
-QUERY_FILES = (QUERIES, QUERIES_SLOW, QUERIES_LOCKS)
+QUERIES_SEQUENCES = REPO / "packs/postgresql/queries-sequences.yaml"  # log records
+QUERY_FILES = (QUERIES, QUERIES_SLOW, QUERIES_LOCKS, QUERIES_SEQUENCES)
 IMAGES = REPO / "packs/postgresql/tests/images.sh"
 ROLE_SQL = REPO / "packs/postgresql/monitoring-role.sql"
 LABEL = "obenhub.packsql"

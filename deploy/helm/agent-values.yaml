@@ -33,7 +33,7 @@
 # Kubernetes objects it expects in the release namespace (the guide creates them):
 #   secret obenhub-gateway-tls  ca.crt, tls.crt, tls.key: the gateway CA and a client certificate
 #   secret pg-otel-monitor      key password: the monitoring role's password
-#   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml, queries-pg15.yaml, queries-pg16.yaml, queries-slow.yaml and queries-locks.yaml
+#   configmap obenhub-pack-postgresql   packs/postgresql/queries.yaml, queries-pg15.yaml, queries-pg16.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml
 #   configmap obenhub-pg-ca             ca.crt: the CA that signed the PostgreSQL server certificates
 #                                       (optional: not needed with OBENHUB_PG_SSLMODE=disable)
 # Preset behaviour: chart templates/_config.tpl read at chart 0.178.3 (0.185.0 is pinned; since chart 0.183.0 the preset renders the kubelet receiver as kubelet_stats and rewrites a values key kubeletstats to it, chart 0.184.3 UPGRADING.md and a render on 0.182.0, 2026-12-19; the key is named kubelet_stats here, which needs chart >= 0.183.0 and a Collector image from contrib v0.152.0). Component
@@ -229,6 +229,27 @@ config:
             collection_interval: 30s
             timeout: 10s
             queries: ${file:/etc/obenhub/packs/postgresql/queries-locks.yaml}
+    # Sequence records (packs/postgresql/queries-sequences.yaml): the names behind the slow tier's
+    # sequence share, on the same database and interval, in a logs pipeline of its own.
+    receiver_creator/postgresql-sequences:
+      watch_observers: [k8s_observer]
+      receivers:
+        sql_query/sequences:
+          rule: 'type == "pod" && (${OBENHUB_PG_POD_RULE})'
+          config:
+            driver: postgres
+            host: '`endpoint`'
+            port: 5432
+            database: ${OBENHUB_PG_SLOW_DATABASE}
+            username: otel_monitor
+            password: ${env:OTEL_MONITOR_PASSWORD}
+            additional_params:
+              sslmode: ${OBENHUB_PG_SSLMODE}
+              sslrootcert: /etc/obenhub/pg-ca/ca.crt
+            max_open_conn: 1
+            collection_interval: 5m
+            timeout: 60s
+            queries: ${file:/etc/obenhub/packs/postgresql/queries-sequences.yaml}
   processors:
     # Same attribute names as lab/pgha/files/otelcol.yaml.tmpl; the instance is
     # the pod (k8s.pod.name is set by receiver_creator), never a role.
@@ -277,6 +298,10 @@ config:
         exporters: [otlp_http/gateway]
       logs/postgresql-locks:
         receivers: [receiver_creator/postgresql-locks]
+        processors: [memory_limiter, k8s_attributes, resource/postgresql, batch]
+        exporters: [otlp_http/gateway]
+      logs/postgresql-sequences:
+        receivers: [receiver_creator/postgresql-sequences]
         processors: [memory_limiter, k8s_attributes, resource/postgresql, batch]
         exporters: [otlp_http/gateway]
       # receivers: file_log is added by the preset
