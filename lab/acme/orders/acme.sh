@@ -15,6 +15,9 @@ DB=orders_prod
 SYNC_ROLE=inventory_sync
 HOLDER_SLEEP=604803 # a week: keeps the input of inventory-sync 2.0 open; also how incident-stop finds that process
 DIR=/tmp/acme       # in pg-primary: the scripts and logs of the load and of the stock sync
+# the Collector that sends ops.change_log as log records (otelcol.yaml), on the network of slice 1
+CHANGES_C=obenhub-acme-otelcol
+CHANGES_NET=${PROJECT}_mon
 
 die() { echo "acme: $*" >&2; exit 1; }
 sql() { psql_quiet -d "$DB" "$@"; }
@@ -177,6 +180,42 @@ interrupted() {
   exit 130
 }
 
+# Status, not Running: a container that keeps restarting counts as running there
+changes_running() { [ "$(docker inspect -f '{{.State.Status}}' "$CHANGES_C" 2>/dev/null)" = running ]; }
+# a heartbeat that VictoriaLogs received since SINCE (a change record is sent only for a change of the last 48 hours)
+changes_arrived() { [ "$(vl_count "_time:>$1 obenhub.cluster.name:=slice1 obenhub.change.heartbeat:*")" -ge 1 ]; }
+changes_interrupted() {
+  trap '' INT TERM HUP
+  changes_remove
+  log "interrupted: the change Collector is removed; run up again"
+  exit 130
+}
+# (re)created on every up, so that it runs this checkout's configuration; the image is slice 1's Collector's
+changes_start() {
+  local image since
+  image=$(dc config --format json | jq -r '.services.otelcol.image // empty') || return 1
+  [ -n "$image" ] || { log "no otelcol image in compose.yaml"; return 1; }
+  changes_remove || return 1
+  since=$(now_ts)
+  trap changes_interrupted INT TERM HUP
+  # -e takes the name only: the password is not on the command line
+  OTEL_MONITOR_PASSWORD="$OTEL_MONITOR_PASSWORD" docker run -d --name "$CHANGES_C" --network "$CHANGES_NET" \
+    --restart unless-stopped --memory 128m -e OTEL_MONITOR_PASSWORD \
+    -v "$ACME_DIR/otelcol.yaml:/etc/otelcol/config.yaml:ro" "$image" --config=/etc/otelcol/config.yaml >/dev/null \
+    && wait_until 90 "a heartbeat of $CHANGES_C in VictoriaLogs" changes_arrived "$since"
+  local rc=$?
+  if [ "$rc" != 0 ]; then
+    docker logs --tail 20 "$CHANGES_C" >&2
+    changes_remove # a Collector that does not deliver is not left behind
+  fi
+  trap - INT TERM HUP
+  return "$rc"
+}
+changes_remove() {
+  docker inspect "$CHANGES_C" >/dev/null 2>&1 || return 0
+  docker rm -f -v "$CHANGES_C" >/dev/null
+}
+
 up() {
   need_lab
   need_passwords
@@ -202,11 +241,13 @@ up() {
     trap - INT TERM HUP
   fi
   load_start || return 1
-  log "up: database $DB, load running"
+  changes_start || { log "the change records are not collected"; return 1; }
+  log "up: database $DB, load running, change records collected"
 }
 
 down() {
   local rc=0 oid
+  changes_remove || rc=1 # first: it needs neither the lab nor the database
   need_lab
   load_stop || rc=1
   oid=$(sql_admin -c "SELECT oid FROM pg_database WHERE datname = '$DB'") || rc=1
@@ -220,6 +261,7 @@ down() {
 }
 
 status() {
+  if changes_running; then echo "change records: $CHANGES_C running"; else echo "change records: stopped"; fi
   need_lab
   if ! db_exists; then echo "down: no database $DB"; return 0; fi
   echo "database $DB: $(sql -c "SELECT pg_size_pretty(pg_database_size(current_database()))")"

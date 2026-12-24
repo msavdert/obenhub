@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml on every supported major.
+"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml on every supported major.
 
 One throwaway container per major (packs/postgresql/tests/images.sh), the
 monitoring role applied as postgres, each query run as otel_monitor. A query
@@ -910,11 +910,18 @@ def check_sequences(fleet, queries, majors):
     unreadable count; pg_read_all_data (option a) reads all; SELECT on one
     sequence reads that one; monitoring-role-sequences.sql (option b) reads the
     existing ones and, by default privileges, one created afterwards by the same
-    role. A database without sequences reports 0. Returns the list of mismatch lines.
+    role. A database without sequences reports 0. At every step the sequence
+    records (queries-sequences.yaml) must agree: their highest share is the
+    slow tier's value when that is above 0.5, and there is none otherwise. Then
+    12 more sequences above 0.5: exactly 10 are named and the reading says it is
+    truncated. Last, a standby of the server (pg_basebackup, in the same
+    container): no record there.
+    Returns the list of mismatch lines.
     """
     by_metric = {q["metric"]: q for q in queries}
     util_sql = by_metric["postgresql.sequence.highest_utilization"]["sql"]
     unread_sql = by_metric["postgresql.sequence.unreadable.count"]["sql"]
+    names_sql = next(q["sql"] for q in queries if q["file"] == packsql.QUERIES_SEQUENCES.name)
     option_b = ROLE_SEQUENCES_SQL.read_text(encoding="utf-8")
     db = ["-d", "seqtest"]
     serial = 1 + 2 * (INT4_MAX - 1) // 10
@@ -1038,12 +1045,58 @@ def check_sequences(fleet, queries, majors):
                     out.append(f"sequences on {major}: {name}: utilization {rows}, want no row")
             elif len(rows) != 1 or rows[0][0] != "seqtest" or abs(float(rows[0][1]) - want_util) > 1e-9:
                 out.append(f"sequences on {major}: {name}: utilization {rows}, want seqtest {want_util!r}")
+            p = fleet.psql(major, names_sql, extra=db, header=True)
+            lines = [ln.split("\t") for ln in p.stdout.split("\n") if ln and not ln.startswith("(")]
+            named = [dict(zip(lines[0], ln, strict=False)) for ln in lines[1:]] if lines else []
+            shares = [float(r["postgresql.sequence.utilization"]) for r in named]
+            want_top = want_util if want_util is not None and want_util > 0.5 else None
+            if p.returncode != 0:
+                out.append(f"sequences on {major}: {name}: names query: {p.stderr.strip()[-160:]}")
+            elif (want_top is None) != (not shares) or (shares and abs(shares[0] - want_top) > 1e-9):
+                out.append(f"sequences on {major}: {name}: names {shares}, the highest must be {want_top!r}")
+            elif shares != sorted(shares, reverse=True) or len(shares) > 10 or any(x <= 0.5 for x in shares):
+                out.append(f"sequences on {major}: {name}: names not bounded or not ordered: {shares}")
             p = fleet.psql(major, unread_sql, extra=db, tuples=True)
             got = p.stdout.strip()
             if p.returncode != 0 or got != f"seqtest\t{want_unread}":
                 out.append(
                     f"sequences on {major}: {name}: unreadable {got!r}, want {want_unread} {p.stderr.strip()[-120:]}"
                 )
+        many = "".join(
+            f"CREATE SEQUENCE sq_many{i} MINVALUE 1 MAXVALUE 1001; SELECT setval('sq_many{i}', {600 + i});"
+            for i in range(12)
+        )
+        p = fleet.psql(major, many + "GRANT pg_read_all_data TO otel_monitor", role="postgres", extra=db)
+        if p.returncode != 0:
+            out.append(f"sequences on {major}: many: setup: {p.stderr.strip()[-160:]}")
+        p = fleet.psql(major, names_sql, extra=db, header=True)
+        lines = [ln.split("\t") for ln in p.stdout.split("\n") if ln and not ln.startswith("(")]
+        flags = [dict(zip(lines[0], ln, strict=False))["postgresql.sequence.truncated"] for ln in lines[1:]]
+        if p.returncode != 0 or flags != ["true"] * 10:
+            out.append(f"sequences on {major}: many: want 10 truncated records, got {flags} {p.stderr.strip()[-120:]}")
+        standby = (
+            "pg_basebackup -U postgres -D /tmp/standby -R -X stream "
+            "&& pg_ctl -D /tmp/standby -w -l /tmp/standby.log -o '-p 5433' start"
+        )
+        p = packsql.run(["docker", "exec", "-u", "postgres", fleet.name(major), "sh", "-c", standby], check=False)
+        if p.returncode != 0:
+            out.append(f"sequences on {major}: standby: {p.stderr.strip()[-200:]}")
+        else:
+            on_standby = [*db, "-p", "5433"]
+            p = fleet.psql(major, "SELECT pg_is_in_recovery()", extra=on_standby, tuples=True)
+            if p.stdout.strip() != "t":
+                out.append(f"sequences on {major}: standby: not in recovery: {p.stdout!r} {p.stderr.strip()[-120:]}")
+            p = fleet.psql(major, names_sql, extra=on_standby, tuples=True)
+            if p.returncode != 0 or p.stdout.strip():
+                out.append(f"sequences on {major}: standby: names {p.stdout!r} {p.stderr.strip()[-120:]}, want none")
+            packsql.run(
+                ["docker", "exec", "-u", "postgres", fleet.name(major), "pg_ctl", "-D", "/tmp/standby", "stop"],
+                check=False,
+            )
+        # the role is server-wide and later checks expect it without this grant
+        p = fleet.psql(major, "REVOKE pg_read_all_data FROM otel_monitor", role="postgres")
+        if p.returncode != 0:
+            out.append(f"sequences on {major}: REVOKE: {p.stderr.strip()[-160:]}")
         # the grants and default privileges of seqtest name otel_monitor: drop them with the database, or
         # check_role_scripts cannot drop the role
         p = fleet.psql(major, "DROP DATABASE seqtest", role="postgres")

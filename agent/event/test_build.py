@@ -10,6 +10,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,13 @@ STATE = {
     "changes": 0,
     "locks": [],
     "generators": [],  # group ids of the vmalerts whose rule delivered an alert
+    "deployments": [],
+    "sequences": [],
+    "logged": True,  # or the time of the target's one PostgreSQL log line
+    "unlabelled": False,
+    "beats": [],
+    "database": None,
+    "alerts_of_databases": [],
 }
 
 
@@ -70,6 +78,10 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
         "endsAt": ends,
         "fingerprint": f"fp-{name}",
     }
+    if STATE["unlabelled"]:
+        del a["labels"]["obenhub_cluster_name"], a["labels"]["service_instance_id"]
+    if STATE.get("database"):
+        a["labels"]["postgresql_database_name"] = STATE["database"]
     if STATE["secret"]:  # a secret in a label, an annotation and the runbook_url
         a["labels"]["evil"] = f"password={STATE['secret']}"
         a["annotations"]["summary"] += f" postgresql://u:{STATE['secret']}@h/d"
@@ -87,6 +99,14 @@ def notifications():
             a["generatorURL"] = f"http://vmalert:8880/vmalert/alert?group_id={group}&alert_id={n}"
             alerts.append(a)
         return [{"_time": FIRED, "alerts": json.dumps(alerts)}]
+    if STATE["alerts_of_databases"]:  # one group, an alert per database
+        rows = []
+        for n, database in enumerate(STATE["alerts_of_databases"]):
+            STATE["database"] = database
+            a = alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", i)
+            rows.append({"_time": FIRED, "alerts": json.dumps([{**a, "fingerprint": f"fp-{n}"}])})
+        STATE["database"] = None
+        return rows
     rows = [{"_time": FIRED, "alerts": json.dumps([alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", i)])}]
     if STATE["resolved"]:
         rows.append(
@@ -128,6 +148,24 @@ GROUPS = {
 }
 
 
+def selected(rows, query):
+    """The rows the LogsQL filters of `query` select: the _time range, the cluster, the instance, the database and
+    the fields that must be there."""
+    lo, hi = (build.parse_time(t) for t in re.search(r"_time:\[([^,]+), ([^\]]+)\]", query).groups())
+    out = []
+    for r in rows:
+        keep = lo <= build.parse_time(r["_time"]) <= hi
+        keep = keep and all(r.get(f) for f in re.findall(r"(?<![\w.])([a-z_][a-z0-9_.]*):\*", query))
+        for field in ("obenhub.cluster.name", "service.instance.id"):
+            wanted = re.search(re.escape(field) + r':="([^"]*)"', query)
+            keep = keep and (not wanted or field not in r or r[field] == wanted.group(1))
+        databases = re.search(r"db\.namespace:in\(([^)]*)\)", query)
+        keep = keep and (not databases or r.get("db.namespace") in json.loads(f"[{databases.group(1)}]"))
+        if keep:
+            out.append(r)
+    return out
+
+
 class Fake(BaseHTTPRequestHandler):
     def log_message(self, *args):  # noqa: ARG002
         pass
@@ -166,6 +204,27 @@ class Fake(BaseHTTPRequestHandler):
             return self.send_error(404)
         if "| fields _time, alerts" in query:
             rows = notifications()
+        elif "stats max(_time) v" in query:
+            logged = "2026-12-11T11:00:00Z" if STATE["logged"] is True else STATE["logged"]
+            line = {"_time": logged, "error_severity": "LOG", "obenhub.cluster.name": "slice1"} if logged else None
+            stored = [*STATE["beats"], *STATE["deployments"], *([line] if line else [])]
+            rows = [{"v": max((r["_time"] for r in selected(stored, query)), default="")}]
+        elif "obenhub.change.heartbeat:*" in query:
+            rows = sorted(selected(STATE["beats"], query), key=lambda r: r["_time"], reverse=True)
+            rows = rows[: int(form.get("limit", "100000"))]
+        elif "obenhub.change.applied_at:*" in query:
+            # applied_at is compared by the builder: the fake filters, sorts and limits only as the query says
+            rows = selected(STATE["deployments"], query)
+            if "| stats count() n" in query:
+                rows = [{"n": str(len(rows))}]
+            if "sort by (obenhub.change.applied_at desc)" in query:
+                rows = sorted(rows, key=lambda r: r["obenhub.change.applied_at"], reverse=True)
+            limit = re.search(r"\| limit (\d+)", query)
+            rows = rows[: int(limit.group(1))] if limit else rows
+        elif "postgresql.sequence.name:*" in query:
+            rows = selected(STATE["sequences"], query)
+            if "sort by (_time desc)" in query:
+                rows = sorted(rows, key=lambda r: r["_time"], reverse=True)
         elif "postgresql.lock.role:*" in query:
             rows = STATE["locks"]
         elif "stats by (commonLabels.alertname" in query:
@@ -265,6 +324,53 @@ def lock_row(time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", x
     }
 
 
+def beat(time_, cluster="slice1", count=0, truncated="false", start="2026-12-09T11:31:00Z"):
+    return {
+        "_time": time_,
+        "obenhub.cluster.name": cluster,
+        "obenhub.change.heartbeat": "true",
+        "obenhub.change.period_start": start,
+        "obenhub.change.period_count": str(count),
+        "obenhub.change.period_truncated": truncated,
+    }
+
+
+def change_row(
+    applied,
+    version="2.0",
+    summary="one transaction",
+    cluster="slice1",
+    author="mira.kaya",
+    collected="2026-12-11T11:31:00Z",
+):
+    """A change record as VictoriaLogs returns it (agent/README.md, "Change records")."""
+    return {
+        "_time": collected,
+        "_msg": f"inventory-sync changed to version {version} ({author}): {summary}",
+        "deployment.id": version,
+        "obenhub.cluster.name": cluster,
+        "obenhub.change.applied_at": applied,
+        "obenhub.change.component": "inventory-sync",
+        "obenhub.change.version": version,
+        "obenhub.change.author": author,
+        "obenhub.change.link": f"changes/inventory-sync-{version}.sql",
+    }
+
+
+def sequence_row(time_, name, share, database="app"):
+    return {
+        "_time": time_,
+        "obenhub.cluster.name": "slice1",
+        "service.instance.id": "pg-primary",
+        "db.namespace": database,
+        "postgresql.sequence.schema": "public",
+        "postgresql.sequence.name": name,
+        "postgresql.sequence.column": "t.id",
+        "postgresql.sequence.utilization": str(share),
+        "postgresql.sequence.truncated": "false",
+    }
+
+
 def validate(path):
     tool = shutil.which("check-jsonschema")
     if not tool:
@@ -294,6 +400,13 @@ class BuildTest(unittest.TestCase):
             instance="pg-primary",
             changes=0,
             locks=[],
+            deployments=[],
+            sequences=[],
+            logged=True,
+            unlabelled=False,
+            beats=[],
+            database=None,
+            alerts_of_databases=[],
             extra_rows=[],
             series=1,
             points=5,
@@ -305,7 +418,9 @@ class BuildTest(unittest.TestCase):
 
     def event(self, **kw):
         ep = build.Endpoints(self.env)
-        event = build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", kw.get("at", AT), kw.get("now", NOW))
+        event = build.build_event(
+            ep, "slice1", STATE["alertname"], kw.get("instance", "pg-primary"), kw.get("at", AT), kw.get("now", NOW)
+        )
         path = Path(self.tmp.name) / f"event-{len(QUERIES)}.json"
         path.write_text(json.dumps(event), encoding="utf-8")
         ok, out = validate(path)
@@ -540,6 +655,280 @@ class BuildTest(unittest.TestCase):
                 'configuration file "/x/postgresql.conf" contains errors; no changes were applied',
             ],
         )
+
+    def deployments(self, event):
+        return [c for c in event["recent_changes"] if c["source"] == "deployment_records"]
+
+    def coverage(self, event, source):
+        return next(s for s in event["recent_changes_coverage"]["sources"] if s["source"] == source)
+
+    def test_change_records_newest_first_structured_without_duplicates_or_old_ones(self):
+        new, old = change_row("2026-12-11T11:20:00Z"), change_row("2026-12-10T12:00:00Z", "1.4")
+        STATE["beats"] = [beat("2026-12-11T11:30:30Z")]
+        STATE["deployments"] = [
+            old,
+            new,
+            dict(new),  # sent again by a restarted Collector
+            change_row("2026-12-10T11:00:00Z", "1.3"),  # over 24 h before the first firing
+            change_row("2026-12-11T11:55:00Z", "2.1"),  # after the window
+            change_row("2026-12-11T11:25:00Z", "9.9", cluster="pgha"),  # another cluster
+        ]
+        e = self.event()
+        got = self.deployments(e)
+        self.assertEqual([c["version"] for c in got], ["2.0", "1.4"])
+        self.assertEqual(
+            got[0],
+            {
+                "time": "2026-12-11T11:20:00.000Z",
+                "source": "deployment_records",
+                "message": "inventory-sync changed to version 2.0 (mira.kaya): one transaction",
+                "component": "inventory-sync",
+                "version": "2.0",
+                "author": "mira.kaya",
+                "link": "changes/inventory-sync-2.0.sql",
+            },
+        )
+        times = [c["time"] for c in e["recent_changes"]]
+        self.assertEqual(times, sorted(times, reverse=True))
+        self.assertIn("postgresql_configuration", [c["source"] for c in e["recent_changes"]])
+        cover = self.coverage(e, "deployment_records")
+        self.assertTrue(cover["reports"])
+        self.assertIn("last read at 2026-12-11T11:30:30Z", cover["statement"])
+        self.assertEqual(cover["searched_from"], "2026-12-10T11:31:15Z")
+        self.assertEqual(cover["searched_to"], e["window"]["end"])
+        self.assertFalse(e["recent_changes_truncated"])
+
+    def test_no_change_records_says_deployments_are_not_visible(self):
+        e = self.event()
+        self.assertEqual(self.deployments(e), [])
+        cover = self.coverage(e, "deployment_records")
+        self.assertFalse(cover["reports"])
+        self.assertIn("NOT visible", cover["statement"])
+        self.assertIn("does not mean nothing changed", cover["statement"])
+        self.assertIn("does not mean that nothing changed", e["recent_changes_coverage"]["statement"])
+        self.assertTrue(self.coverage(e, "postgresql_configuration")["reports"])
+        STATE["logged"] = False
+        self.assertFalse(self.coverage(self.event(), "postgresql_configuration")["reports"])
+
+    def test_change_records_of_the_cluster_on_an_instance_scoped_alert(self):
+        STATE["instance"] = "pgbouncer"
+        STATE["deployments"] = [change_row("2026-12-11T11:20:00Z")]
+        e = self.event(instance="pgbouncer")
+        self.assertEqual([c["version"] for c in self.deployments(e)], ["2.0"])
+        query = next(
+            f["query"]
+            for _, f in QUERIES
+            if "obenhub.change.applied_at:*" in f.get("query", "") and "stats by" in f["query"]
+        )
+        self.assertNotIn("service.instance.id:=", query)
+
+    def test_change_record_secret_cut_and_cap(self):
+        STATE["deployments"] = [change_row("2026-12-11T11:20:00Z", summary="rotate password=hunter2 now")]
+        e = self.event()
+        self.assertNotIn("hunter2", json.dumps(e))
+        got = self.deployments(e)[0]
+        self.assertEqual((got["version"], got["author"]), ("2.0", "mira.kaya"))
+        self.assertGreater(e["redactions"], 0)
+        STATE["deployments"] = [change_row("2026-12-11T11:20:00Z", summary="x" * 5000)]
+        e = self.event()
+        self.assertTrue(self.deployments(e)[0]["message"].endswith("…[cut]"))
+        STATE["deployments"] = [change_row(f"2026-12-11T10:{i:02d}:00Z", f"v{i}") for i in range(51)]
+        e = self.event()
+        self.assertEqual(len(e["recent_changes"]), 50)
+        self.assertTrue(e["recent_changes_truncated"])
+        self.assertIn("postgresql_configuration", [c["source"] for c in e["recent_changes"]])
+
+    def test_applied_at_forms_resends_and_unreadable_ones(self):
+        STATE["deployments"] = [
+            change_row("2026-12-11 14:20:00+03", "a"),
+            change_row("2026-12-11T06:10:00.25-05:00", "b"),
+            change_row("2026-12-11T11:00:00+0000", "c", collected="2026-12-11T23:00:00Z"),  # sent again, late
+            change_row("2026-12-11 11:00:00Z", "c"),
+            change_row("2026-12-11T10:00:00", "no-offset"),
+            change_row("yesterday", "no-time"),
+        ]
+        e = self.event()
+        got = self.deployments(e)
+        self.assertEqual([c["version"] for c in got], ["a", "b", "c"])
+        self.assertEqual(got[0]["time"], "2026-12-11T11:20:00.000Z")
+        self.assertIn("2 change record(s) without a readable obenhub.change.applied_at are left out", e["notes"])
+
+    def test_fetch_limit_is_truncation(self):
+        STATE["deployments"] = [change_row("2026-12-01T00:00:00Z", f"v{i}") for i in range(build.MAX_CHANGE_ROWS)]
+        self.assertTrue(self.event()["recent_changes_truncated"])
+
+    def test_configuration_changes_go_back_24_hours(self):
+        e = self.event()
+        query = next(f["query"] for _, f in QUERIES if "received SIGHUP" in f.get("query", ""))
+        self.assertIn("_time:[2026-12-10T11:31:15Z,", query)
+        self.assertEqual(self.coverage(e, "postgresql_configuration")["searched_from"], "2026-12-10T11:31:15Z")
+
+    def test_heartbeat_decides_whether_deployments_were_visible(self):
+        record = change_row("2026-12-11T11:20:00Z", collected="2026-12-11T11:20:05Z")
+
+        def cover(beats, deployments):
+            STATE.update(beats=beats, deployments=deployments)
+            e = self.event()
+            self.assertEqual(len(self.deployments(e)), len(deployments))  # a heartbeat is not a change
+            return self.coverage(e, "deployment_records")
+
+        # first firing 11:31:15, window end 11:50:00
+        self.assertTrue(cover([beat("2026-12-11T11:29:15Z")], [record])["reports"])
+        self.assertTrue(cover([beat("2026-12-11T11:49:00Z")], [])["reports"])
+        gone = cover([beat("2026-12-11T11:29:14Z"), beat("2026-12-11T12:00:00Z")], [record])  # 12:00: after it
+        self.assertFalse(gone["reports"])
+        self.assertIn("last read at 2026-12-11T11:29:14Z", gone["statement"])
+        self.assertIn("last change record at 2026-12-11T11:20:05Z", gone["statement"])
+        self.assertIn("does not mean nothing changed", gone["statement"])
+        silent = cover([], [record])
+        self.assertFalse(silent["reports"])
+        self.assertIn("last received at 2026-12-11T11:20:05Z, but no heartbeat", silent["statement"])
+        self.assertIn("not known whether the source was working", silent["statement"])
+        never = cover([beat("2026-12-11T11:30:00Z", cluster="pgha")], [])
+        self.assertFalse(never["reports"])
+        self.assertIn("ever received", never["statement"])
+
+    def deployed(self, beats, deployments):
+        STATE.update(beats=beats, deployments=deployments)
+        return self.event()
+
+    def test_completeness_is_not_claimed_when_the_heartbeat_says_otherwise(self):
+        read = "2026-12-11T11:30:00.123456789Z"
+        record = change_row("2026-12-11T11:20:00Z", collected=read)
+        # in the period of the heartbeat, but of another read: it does not stand in for a lost record
+        other = change_row("2026-12-11T11:21:00Z", "1.0", collected="2026-12-11T11:29:30Z")
+
+        def statement(**kw):
+            e = self.deployed([beat(read, **kw)], [record, other])
+            # the flag says it too, for a reader of the flags alone
+            self.assertEqual(e["recent_changes_truncated"], kw != {"count": 1})
+            cover = self.coverage(e, "deployment_records")
+            self.assertTrue(cover["reports"])
+            return cover["statement"]
+
+        self.assertNotIn("complete", statement(count=1))
+        missing = statement(count=2)
+        self.assertIn("saw 2 changes since 2026-12-09T11:31:00Z and only 1 of them were stored", missing)
+        self.assertIn("NOT complete", missing)
+        self.assertIn("row limit cut them", statement(count=1, truncated="true"))
+        self.assertIn("may be incomplete", statement(count=""))
+        # the searched period starts 2026-12-10T11:31:15Z
+        late = statement(count=1, start="2026-12-10T11:31:16Z")
+        self.assertIn("went back to 2026-12-10T11:31:16Z only", late)
+
+    def test_the_newest_heartbeat_is_the_one_read(self):
+        beats = [beat("2026-12-11T11:30:00Z", count=5), beat("2026-12-11T11:40:00Z", count=0)]
+        got = self.coverage(self.deployed(beats, []), "deployment_records")["statement"]
+        self.assertIn("last read at 2026-12-11T11:40:00Z", got)
+        whole = beat("2026-12-11T11:30:00Z", start="2026-12-10T11:31:15Z")
+        self.assertFalse(self.deployed([whole], [])["recent_changes_truncated"])
+        self.assertNotIn("complete", got)
+
+    def test_record_collected_after_the_window_is_found(self):
+        e = self.deployed([], [change_row("2026-12-11T11:20:00Z", collected="2026-12-11T13:00:00Z")])
+        self.assertEqual(len(self.deployments(e)), 1)
+
+    def test_record_collected_before_its_applied_at_by_clock_difference(self):
+        # the period starts 2026-12-10T11:31:15Z
+        e = self.deployed([], [change_row("2026-12-10T11:31:16Z", collected="2026-12-10T11:28:00Z")])
+        self.assertEqual(len(self.deployments(e)), 1)
+
+    def test_newest_applied_changes_are_the_ones_read(self):
+        old = [change_row("2026-12-01T00:00:00Z", f"v{i}") for i in range(build.MAX_CHANGE_ROWS)]
+        e = self.deployed([], [*old, change_row("2026-12-11T11:20:00Z", "new")])
+        self.assertEqual([c["version"] for c in self.deployments(e)], ["new"])
+        self.assertTrue(e["recent_changes_truncated"])
+
+    def test_configuration_is_visible_only_with_a_log_line_near_the_alert(self):
+        def cover(logged, beats=()):
+            STATE.update(logged=logged, beats=list(beats))
+            return self.coverage(self.event(), "postgresql_configuration")
+
+        near = cover("2026-12-11T10:31:15Z")  # first firing 11:31:15
+        self.assertTrue(near["reports"])
+        self.assertIn("last log line here was at 2026-12-11T10:31:15Z", near["statement"])
+        for logged in ("2026-12-11T10:31:14Z", "2026-12-11T11:50:01Z", False):
+            got = cover(logged, [beat("2026-12-11T11:30:00Z")])  # a record, but no PostgreSQL log line
+            self.assertFalse(got["reports"], logged)
+            self.assertIn("may NOT be visible", got["statement"])
+
+    def test_alert_with_no_cluster_and_no_instance_searches_nothing(self):
+        STATE["unlabelled"] = True
+        e = self.event(instance="")
+        self.assertEqual(e["recent_changes"], [])
+        for source in ("postgresql_configuration", "deployment_records"):
+            cover = self.coverage(e, source)
+            self.assertFalse(cover["reports"])
+            self.assertIn("nothing was searched", cover["statement"])
+
+    def test_sequence_readings_up_to_a_minute_after_the_first_firing(self):
+        STATE["sequences"] = [
+            sequence_row("2026-12-11T11:32:15Z", "a_id_seq", 0.8),
+            sequence_row("2026-12-11T11:32:16Z", "later_id_seq", 0.9),
+        ]
+        self.assertEqual([r["sequence"] for r in self.sequences()["readings"]], ["a_id_seq"])
+
+    def test_sequence_readings_of_the_target_only(self):
+        row = sequence_row("2026-12-11T11:30:00Z", "a_id_seq", 0.8)
+        STATE["sequences"] = [
+            row,
+            {**row, "service.instance.id": "pg-standby", "postgresql.sequence.name": "other_instance"},
+            {**row, "obenhub.cluster.name": "pgha", "postgresql.sequence.name": "other_cluster"},
+        ]
+        self.assertEqual([r["sequence"] for r in self.sequences()["readings"]], ["a_id_seq"])
+
+    def test_event_without_the_new_parts_still_validates(self):
+        e = self.event()
+        del e["recent_changes_coverage"]
+        e["recent_changes"] = [{"time": c["time"], "message": c["message"]} for c in e["recent_changes"]]
+        path = Path(self.tmp.name) / "old.json"
+        path.write_text(json.dumps(e))
+        self.assertTrue(*validate(path))
+
+    def sequences(self):
+        STATE["alertname"] = "PostgresSequenceNearExhaustion"
+        return self.event()["sequences"]
+
+    def test_sequence_names_only_for_that_alert(self):
+        STATE["sequences"] = [
+            sequence_row("2026-12-11T11:30:00Z", "b_id_seq", 0.6),
+            sequence_row("2026-12-11T11:30:00Z", "a_id_seq", 0.8),
+            sequence_row("2026-12-11T11:25:00Z", "gone_id_seq", 0.99),
+        ]
+        self.assertNotIn("sequences", self.event())
+        got = self.sequences()
+        self.assertEqual([r["sequence"] for r in got["readings"]], ["a_id_seq", "b_id_seq"])
+        self.assertEqual(got["time"], "2026-12-11T11:30:00.000Z")
+        self.assertEqual(got["readings"][0]["utilization"], 0.8)
+        self.assertFalse(got["truncated"])
+
+    def test_sequence_readings_of_the_databases_of_every_alert(self):
+        STATE["alerts_of_databases"] = ["app", "crm", "empty"]
+        STATE["sequences"] = [
+            sequence_row("2026-12-11T11:30:00Z", "a_id_seq", 0.8),
+            sequence_row("2026-12-11T11:28:00Z", "c_id_seq", 0.9, "crm"),
+            sequence_row("2026-12-11T11:30:00Z", "other_id_seq", 0.99, "not_in_an_alert"),
+        ]
+        got = self.sequences()
+        self.assertEqual([r["sequence"] for r in got["readings"]], ["c_id_seq", "a_id_seq"])
+        self.assertIn("No sequence record of database empty", got["statement"])
+
+    def test_sequence_readings_up_to_15_minutes_before(self):
+        STATE["sequences"] = [sequence_row("2026-12-11T11:16:14Z", "old_id_seq", 0.8)]  # first firing 11:31:15
+        got = self.sequences()
+        self.assertEqual((got["readings"], got["time"]), ([], None))
+        self.assertIn("No sequence record", got["statement"])
+        self.assertIn("does not mean that no sequence is above half", got["statement"])
+        STATE["sequences"] = [sequence_row("2026-12-11T11:16:15Z", "old_id_seq", 0.8)]
+        self.assertEqual(len(self.sequences()["readings"]), 1)
+
+    def test_sequence_truncated_by_the_record_or_the_cap(self):
+        row = sequence_row("2026-12-11T11:30:00Z", "a_id_seq", 0.8)
+        STATE["sequences"] = [{**row, "postgresql.sequence.truncated": "true"}]
+        self.assertTrue(self.sequences()["truncated"])
+        STATE["sequences"] = [sequence_row("2026-12-11T11:30:00Z", f"s{i}", 0.8) for i in range(11)]
+        got = self.sequences()
+        self.assertEqual((len(got["readings"]), got["truncated"]), (10, True))
 
     def test_logsql_rule_has_no_series(self):
         STATE["alertname"] = "PostgresAuthenticationFailures"

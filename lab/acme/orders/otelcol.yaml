@@ -1,0 +1,91 @@
+# Acme's change records: its change table (ops.change_log) as log records, the
+# contract of agent/README.md ("Change records"). A Collector of its own, started
+# and removed by acme.sh, because orders_prod exists only while Acme is up.
+# Every 30 s one statement, and so one snapshot, returns the changes applied in
+# the last 48 hours (newest first, at most 100) and one heartbeat row, also when
+# there is no change. Every poll sends everything again: a batch that was lost
+# comes back with the next one, a row committed late is not skipped, and a
+# failing query stops the heartbeat too. The event builder removes the
+# duplicates. A column that does not belong to a row is empty (NULL is an error
+# to the receiver; VictoriaLogs does not store an empty field), so the heartbeat
+# has no applied_at and is never read as a change.
+# The record's own time is the poll time; obenhub.change.applied_at says when the
+# change was applied (the diagnosis event reads that).
+# Names (ADR 0006): deployment.id is the semantic-conventions attribute
+# (model/deployment/registry.yaml at v1.46.0, development); obenhub.change.* are
+# this project's.
+receivers:
+  sql_query/acme-changes:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: orders_prod
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 30s
+    timeout: 10s
+    queries:
+      - sql: |
+          WITH period AS MATERIALIZED (
+            SELECT id, applied_at, component, version, summary, author, link
+            FROM ops.change_log
+            WHERE applied_at > now() - interval '48 hours' AND applied_at <= now()
+          ), newest AS (
+            SELECT * FROM period ORDER BY applied_at DESC, id DESC LIMIT 100
+          )
+          SELECT
+            concat(component, ' changed to version ', version, ' (', author, '): ', summary) AS body,
+            id::text AS "deployment.id",
+            component AS "obenhub.change.component",
+            version AS "obenhub.change.version",
+            author AS "obenhub.change.author",
+            link AS "obenhub.change.link",
+            to_char(applied_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "obenhub.change.applied_at",
+            '' AS "obenhub.change.heartbeat",
+            '' AS "obenhub.change.period_start",
+            '' AS "obenhub.change.period_count",
+            '' AS "obenhub.change.period_truncated"
+          FROM newest
+          UNION ALL
+          SELECT
+            concat('change table read: ', count(*), ' change(s) applied in the last 48 hours'),
+            '', '', '', '', '', '',
+            'true',
+            to_char((now() - interval '48 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+            count(*)::text,
+            (count(*) > 100)::text
+          FROM period
+        logs:
+          - body_column: body
+            attribute_columns: ["deployment.id", "obenhub.change.component", "obenhub.change.version", "obenhub.change.author", "obenhub.change.link", "obenhub.change.applied_at", "obenhub.change.heartbeat", "obenhub.change.period_start", "obenhub.change.period_count", "obenhub.change.period_truncated"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 100
+  batch: {}
+  # the attributes the event builder filters on, as slice1's Collector sets them
+  resource:
+    attributes:
+      - {key: service.namespace, value: obenhub-lab, action: upsert}
+      - {key: service.instance.id, value: pg-primary, action: upsert}
+      - {key: obenhub.cluster.name, value: slice1, action: upsert}
+
+exporters:
+  otlp_http/vl:
+    endpoint: http://victorialogs:9428/insert/opentelemetry
+    headers:
+      VL-Stream-Fields: service.namespace,service.instance.id
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    logs:
+      receivers: [sql_query/acme-changes]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp_http/vl]

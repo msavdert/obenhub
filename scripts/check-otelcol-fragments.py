@@ -79,6 +79,7 @@ LABS = [
 # generated config.yaml above.
 EXCLUDED = {
     "lab/obi/otelcol.yaml": "OBI measurement: no pack component",
+    "lab/acme/orders/otelcol.yaml": "Acme's change records from its own table: no pack component (agent/README.md, Change records)",
     "lab/mon/otelcol-gateway-mtls.yaml": "the gateway: receives OTLP, no pack component",
     "lab/k8s/mon/otelcol-gateway.yaml": "the gateway: receives OTLP, no pack component",
     "lab/adb/otelcol/adb.yaml": "a fragment for a managed database (datasource URLs with ssl=true: no endpoint and service, ADR 0008); merged after the base and the collector pack and validated by scripts/lint-otelcol.sh",
@@ -373,6 +374,7 @@ SQL_QUERY = {
     ("postgresql", "queries.yaml"): ("postgresql", "sql_query/obenhub-postgresql"),
     ("postgresql", "queries-slow.yaml"): ("postgresql", "sql_query/obenhub-postgresql-slow"),
     ("postgresql", "queries-locks.yaml"): ("postgresql", "sql_query/obenhub-postgresql-locks"),
+    ("postgresql", "queries-sequences.yaml"): ("postgresql", "sql_query/obenhub-postgresql-sequences"),
     ("pgbouncer", "queries.yaml"): ("pgbouncer", "sql_query/obenhub-pgbouncer"),
     ("oracledb-dg", "queries.yaml"): ("oracledb-dg", "sql_query/obenhub-oracledb-dg"),
     ("oracledb-dg", "queries-primary.yaml"): (

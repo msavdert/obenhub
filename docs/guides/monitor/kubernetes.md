@@ -218,7 +218,8 @@ kubectl -n obenhub-otel create secret generic pg-otel-monitor \
 kubectl -n obenhub-otel create configmap obenhub-pack-postgresql \
   --from-file=packs/postgresql/queries.yaml --from-file=packs/postgresql/queries-pg15.yaml \
   --from-file=packs/postgresql/queries-pg16.yaml --from-file=packs/postgresql/queries-slow.yaml \
-  --from-file=packs/postgresql/queries-locks.yaml --dry-run=client -o yaml | kubectl apply -f -
+  --from-file=packs/postgresql/queries-locks.yaml \
+  --from-file=packs/postgresql/queries-sequences.yaml --dry-run=client -o yaml | kubectl apply -f -
 # only with TLS to PostgreSQL (CloudNativePG below); the CA that signed the server certificates
 kubectl -n obenhub-otel create configmap obenhub-pg-ca --from-file=ca.crt=<path to that CA certificate>
 ```
