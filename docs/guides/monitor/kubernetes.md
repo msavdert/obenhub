@@ -217,7 +217,8 @@ kubectl -n obenhub-otel create secret generic pg-otel-monitor \
   --from-file=password=<(printf '%s' "$OTEL_MONITOR_PASSWORD")
 kubectl -n obenhub-otel create configmap obenhub-pack-postgresql \
   --from-file=packs/postgresql/queries.yaml --from-file=packs/postgresql/queries-pg15.yaml \
-  --from-file=packs/postgresql/queries-pg16.yaml --from-file=packs/postgresql/queries-slow.yaml
+  --from-file=packs/postgresql/queries-pg16.yaml --from-file=packs/postgresql/queries-slow.yaml \
+  --from-file=packs/postgresql/queries-locks.yaml --dry-run=client -o yaml | kubectl apply -f -
 # only with TLS to PostgreSQL (CloudNativePG below); the CA that signed the server certificates
 kubectl -n obenhub-otel create configmap obenhub-pg-ca --from-file=ca.crt=<path to that CA certificate>
 ```
@@ -225,6 +226,16 @@ kubectl -n obenhub-otel create configmap obenhub-pg-ca --from-file=ca.crt=<path 
 The Secrets and ConfigMaps do not restart pods when they change; after a new
 password, query file or CA, run `kubectl -n obenhub-otel rollout restart
 daemonset/otelcol-agent-agent`. Keep `ca.key` out of the cluster.
+
+On an upgrade, run the `obenhub-pack-postgresql` command again before `helm
+upgrade`: new values can name a query file that the old ConfigMap lacks, and the
+agent does not start without it.
+
+While a session waits more than 10 seconds for a lock, the agent sends log
+records of the blocking and waiting sessions with the first 200 characters of
+their statements, literals included. The comment above
+`receiver_creator/postgresql-locks` in `deploy/helm/agent-values.yaml` says how
+to leave them out.
 
 ## 4. The values and their variables
 

@@ -9,9 +9,12 @@ diagnosis event.
 expression and its series over the window, PostgreSQL log lines of the same target (WARNING and above, plus the LOG lines about lock waits and
 deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired`, `failed to acquire`,
 `avoided deadlock for`, `detected deadlock while waiting for`), the
-configuration-change log lines of the target, the other alerts of the window, the runbook section of the alert
+configuration-change log lines of the target, the blocking and waiting sessions (`blocking_sessions`: the newest run
+of each instance of the lock records of `packs/postgresql/queries-locks.yaml` in the whole cluster, from 5 minutes
+before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
+sessions, blockers first; `truncated` when the records or this cap left something out), the other alerts of the window, the runbook section of the alert
 and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
-lines, 50 changes) are in the schema and every cut sets a `truncated` flag.
+lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
 `event/build.py` only reads: VictoriaMetrics, VictoriaLogs and the vmalert rules API over HTTP, plus the
 repository files (runbooks, `lab/<lab>/targets.json`). The alerts come from the Alertmanager notifications the
@@ -48,7 +51,8 @@ checked against the schema with `check-jsonschema`, which `mise.toml` pins.
 
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
-interpolates alert labels), `recent_changes`, `related_alerts` and `notes`. Not scanned, because the text is the
+interpolates alert labels), `recent_changes`, `blocking_sessions` (its statements are raw text),
+`related_alerts` and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
 scanned. Three rules:
@@ -67,11 +71,15 @@ scanned. Three rules:
 - URL: in `scheme://user:password@host` the password, up to the last `@` before the first `/`, `?`, `#` or
   whitespace, is replaced by `***`.
 
+A statement of `blocking_sessions` that was cut (200 characters long) and ends inside the user-info of a URL, before
+the `@`, is masked from the password to the end.
+
 Spans are counted in `redactions`. The rules are fail-safe, not complete. Not covered: forms without a trigger
 (`password("S")`), keyword prefixes (`secret_key=`, `password_hash=`), other names (`pw=`, `pass=`, `passwd=`,
 `apikey=`), an identifier-quoted keyword followed by a value (`"password"="S"`), percent-encoded values, a
 user-info without a scheme (`user:pw@host`) or with whitespace in it, zero-width characters and NUL between the
-keyword and the value, JSON-escaped quotes (`\"password\":`), an unterminated comment before the value, and secrets
+keyword and the value, a value that follows its column name elsewhere (`INSERT INTO users(name,password) VALUES
+('a','secret')`), JSON-escaped quotes (`\"password\":`), an unterminated comment before the value, and secrets
 with no keyword at all. Accepted over-masking, because the trigger matches ordinary text: `Token "abc" is invalid`,
 `SET SESSION AUTHORIZATION 'app'`, `WHERE token = 'abc'`, `the password: is rotated ...`, `Token: x`.
 

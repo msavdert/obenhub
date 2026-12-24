@@ -1,0 +1,137 @@
+# PostgreSQL pack, lock records: who blocks whom, as log records, never as
+# metrics (ADR 0009, decision 7). Read by its own receiver every 30 s
+# (packs/postgresql/otelcol.yaml, sql_query/obenhub-postgresql-locks) in a
+# logs pipeline of its own.
+# Selection: the ungranted rows of one pg_locks scan, of any age, each pid
+# mapped to its parallel leader (pg_stat_activity.leader_pid). No row unless
+# one wait is over 10 s. pg_blocking_pids() is asked in three explicit levels:
+# for the 10 longest waits over 10 s; then for up to 5 blockers found so far
+# that wait themselves (any age) and were not asked, those that block most
+# first; then the same once more. So at most 20 calls per run, and a blocker
+# further up than that is not reported. blocked_session.count counts the
+# sessions asked about that the row blocks directly.
+# Bounded: at most 10 blocker rows (they wait for nobody; most blocked
+# sessions first, then oldest transaction) and at most 10 waiter rows (most
+# blocked sessions first, then longest wait), so neither kind pushes the other
+# out; the statement is cut at 200 characters, a list of blockers at 10 pids.
+# postgresql.lock.truncated is "true" on every row of a run when any of this
+# left something out: a wait that was not asked about (a short one too), a row
+# or a pid of a list. blocking.pids is empty, not "{}", on a waiter that was
+# not asked about. A wait whose pg_locks.waitstart is NULL never starts a run
+# (waitstart is not guaranteed to be set; PostgreSQL 18 docs, view pg_locks).
+# Cost: one scan of pg_locks and one of pg_stat_activity per run; "Frequent
+# calls to this function could have some impact on database performance,
+# because it needs exclusive access to the lock manager's shared state for a
+# short time" (PostgreSQL 18 docs, functions-info, pg_blocking_pids). Asked
+# about a parallel leader it also answers for the waits of its workers
+# (packs:sql-test checks this). A blocker that is a prepared transaction is
+# pid 0 (same page). No column is NULL: the receiver logs an error for a NULL
+# attribute.
+# Personal data: db.query.text is the raw statement of pg_stat_activity,
+# literals included, which may hold personal data or secrets. To leave the
+# records out, delete the receiver sql_query/obenhub-postgresql-locks and the
+# pipeline logs/obenhub-postgresql-locks from the installed otelcol.yaml.
+# Names (ADR 0006, decision 3): db.namespace, user.name, db.query.text,
+# postgresql.pid, .application_name, .state, .blocking.pids (a PostgreSQL array
+# literal) and .blocking.wait_duration (whole seconds; empty here when not
+# counted) are attributes of the db.server.query_sample event of
+# postgresqlreceiver (metadata.yaml and templates/querySampleTemplate.tmpl,
+# contrib v0.166.0); postgresql.lock.* are this pack's. All values are strings
+# and, with no tracking column, every poll emits every row; logs stability of
+# sqlqueryreceiver is Development at that tag.
+# Without pg_monitor other users' state and statement are not shown, and
+# their parallel workers are not mapped to the leader.
+# pg-min: 15
+- sql: |
+    WITH ungranted AS MATERIALIZED (
+      SELECT pid, waitstart FROM pg_locks WHERE NOT granted
+    ), activity AS MATERIALIZED (
+      SELECT pid, leader_pid, xact_start, usename, application_name, datname, state, query FROM pg_stat_activity
+    ), waiter AS MATERIALIZED (
+      SELECT coalesce(a.leader_pid, u.pid) AS pid, min(u.waitstart) AS waitstart
+      FROM ungranted u LEFT JOIN activity a ON a.pid = u.pid
+      GROUP BY 1
+    ), ask1 AS MATERIALIZED (
+      SELECT pid FROM waiter WHERE waitstart < clock_timestamp() - interval '10 seconds'
+      ORDER BY waitstart, pid LIMIT 10
+    ), edge1 AS MATERIALIZED (
+      SELECT DISTINCT q.pid, b.pid AS blocker FROM ask1 q, LATERAL unnest(pg_blocking_pids(q.pid)) AS b(pid)
+      WHERE b.pid <> q.pid
+    ), ask2 AS MATERIALIZED (
+      SELECT e.blocker AS pid FROM edge1 e
+      WHERE e.blocker IN (SELECT pid FROM waiter) AND e.blocker NOT IN (SELECT pid FROM ask1)
+      GROUP BY e.blocker ORDER BY count(DISTINCT e.pid) DESC, e.blocker LIMIT 5
+    ), edge2 AS MATERIALIZED (
+      SELECT DISTINCT q.pid, b.pid AS blocker FROM ask2 q, LATERAL unnest(pg_blocking_pids(q.pid)) AS b(pid)
+      WHERE b.pid <> q.pid
+    ), ask3 AS MATERIALIZED (
+      SELECT e.blocker AS pid FROM (SELECT pid, blocker FROM edge1 UNION ALL SELECT pid, blocker FROM edge2) e
+      WHERE e.blocker IN (SELECT pid FROM waiter) AND e.blocker NOT IN (SELECT pid FROM ask1 UNION ALL SELECT pid FROM ask2)
+      GROUP BY e.blocker ORDER BY count(DISTINCT e.pid) DESC, e.blocker LIMIT 5
+    ), edge3 AS MATERIALIZED (
+      SELECT DISTINCT q.pid, b.pid AS blocker FROM ask3 q, LATERAL unnest(pg_blocking_pids(q.pid)) AS b(pid)
+      WHERE b.pid <> q.pid
+    ), asked AS MATERIALIZED (
+      SELECT pid FROM ask1 UNION ALL SELECT pid FROM ask2 UNION ALL SELECT pid FROM ask3
+    ), edge AS MATERIALIZED (
+      SELECT pid, blocker FROM edge1 UNION ALL SELECT pid, blocker FROM edge2 UNION ALL SELECT pid, blocker FROM edge3
+    ), session AS (
+      SELECT n.pid, w.pid IS NOT NULL AS waits, w.waitstart, n.pid IN (SELECT pid FROM asked) AS asked,
+        (SELECT count(*) FROM edge WHERE edge.blocker = n.pid) AS blocks,
+        a.xact_start, a.usename, a.application_name, a.datname, a.state, a.query
+      FROM (SELECT pid FROM waiter UNION SELECT blocker FROM edge) n
+      LEFT JOIN waiter w ON w.pid = n.pid
+      LEFT JOIN activity a ON a.pid = n.pid
+      WHERE EXISTS (SELECT 1 FROM ask1)
+    ), ranked AS MATERIALIZED (
+      SELECT *, row_number() OVER (PARTITION BY waits ORDER BY blocks DESC, CASE WHEN waits THEN waitstart ELSE xact_start END, pid) AS place
+      FROM session
+    ), cut AS (
+      SELECT EXISTS (SELECT 1 FROM waiter WHERE pid NOT IN (SELECT pid FROM asked))
+        OR EXISTS (SELECT 1 FROM ranked WHERE place > 10)
+        OR EXISTS (SELECT 1 FROM edge GROUP BY pid HAVING count(*) > 10) AS truncated
+    ), detail AS (
+      SELECT
+        CASE WHEN r.waits THEN 'waiter' ELSE 'blocker' END AS role,
+        r.pid, r.blocks, r.waits, r.place, c.truncated,
+        CASE
+          WHEN NOT r.waits THEN '{}'
+          WHEN NOT r.asked THEN ''
+          ELSE '{' || coalesce((SELECT string_agg(e.blocker::text, ',' ORDER BY e.blocker) FROM (SELECT blocker FROM edge WHERE edge.pid = r.pid ORDER BY blocker LIMIT 10) e), '') || '}'
+        END AS blocked_by,
+        coalesce(round(extract(epoch FROM clock_timestamp() - r.waitstart))::text, '') AS wait_s,
+        coalesce(round(extract(epoch FROM clock_timestamp() - r.xact_start))::text, '') AS xact_s,
+        coalesce(r.usename, '') AS usename,
+        coalesce(r.application_name, '') AS app,
+        coalesce(r.datname, '') AS datname,
+        coalesce(r.state, CASE WHEN r.pid = 0 THEN 'prepared transaction' ELSE '' END) AS state,
+        coalesce(left(r.query, 200), '') AS query
+      FROM ranked r CROSS JOIN cut c
+      WHERE r.place <= 10
+    )
+    SELECT
+      concat(role, ' pid ', pid,
+        ' (' || nullif(concat_ws(', ', 'application ' || nullif(app, ''), 'user ' || nullif(usename, ''),
+          'database ' || nullif(datname, ''), nullif(state, ''), 'transaction open ' || nullif(xact_s, '') || ' s'), '') || ')',
+        ' has waited ' || nullif(wait_s, '') || ' s',
+        CASE WHEN waits AND wait_s = '' THEN ' waits for a lock' END,
+        CASE WHEN blocked_by = '' THEN ', blockers not looked up' ELSE ', blocked by ' || nullif(btrim(blocked_by, '{}'), '') END,
+        CASE WHEN blocks > 0 THEN CASE WHEN waits THEN ', blocks ' ELSE ' blocks ' END
+          || CASE WHEN truncated THEN 'at least ' ELSE '' END || blocks || ' session(s)' END
+      ) AS body,
+      role AS "postgresql.lock.role",
+      pid::text AS "postgresql.pid",
+      blocks::text AS "postgresql.lock.blocked_session.count",
+      blocked_by AS "postgresql.blocking.pids",
+      wait_s AS "postgresql.blocking.wait_duration",
+      xact_s AS "postgresql.lock.transaction_age",
+      truncated::text AS "postgresql.lock.truncated",
+      usename AS "user.name",
+      app AS "postgresql.application_name",
+      datname AS "db.namespace",
+      state AS "postgresql.state",
+      query AS "db.query.text"
+    FROM detail
+    ORDER BY waits, place
+  logs:
+    - {body_column: body, attribute_columns: ["postgresql.lock.role", "postgresql.pid", "postgresql.lock.blocked_session.count", "postgresql.blocking.pids", "postgresql.blocking.wait_duration", "postgresql.lock.transaction_age", "postgresql.lock.truncated", "user.name", "postgresql.application_name", "db.namespace", "postgresql.state", "db.query.text"]}

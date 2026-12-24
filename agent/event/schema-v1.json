@@ -151,6 +151,40 @@
       }
     },
     "recent_changes_truncated": {"type": "boolean"},
+    "blocking_sessions": {
+      "description": "Who blocks whom, from the lock records of the cluster around the first firing: the newest run of each instance, blockers first. Absent in events built before 2026-12-24.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "sessions", "truncated"],
+      "properties": {
+        "query": {"type": ["string", "null"]},
+        "sessions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["time", "instance", "role", "pid", "blocks", "blocked_by", "wait_age", "transaction_age", "database", "user", "application", "state", "statement"],
+            "properties": {
+              "time": {"$ref": "#/$defs/time"},
+              "instance": {"type": ["string", "null"]},
+              "role": {"type": "string"},
+              "pid": {"type": ["integer", "null"]},
+              "blocks": {"type": ["integer", "null"]},
+              "blocked_by": {"description": "null: not looked up", "type": ["array", "null"], "items": {"type": "integer"}},
+              "wait_age": {"type": ["integer", "null"]},
+              "transaction_age": {"type": ["integer", "null"]},
+              "database": {"type": ["string", "null"]},
+              "user": {"type": ["string", "null"]},
+              "application": {"type": ["string", "null"]},
+              "state": {"type": ["string", "null"]},
+              "statement": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
     "related_alerts": {
       "type": "array",
       "items": {

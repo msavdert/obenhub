@@ -88,6 +88,13 @@ new major or minor is pinned; a new query takes its `pg-min` from the test.
 - Invalid indexes (`postgresql.index.invalid.count`, `PostgresInvalidIndex`) and unvalidated constraints (`postgresql.constraint.unvalidated.count`, a dashboard panel with no alert: `NOT VALID` is a deliberate migration step, not a fault) are one value per database too. Partitioned parent indexes (`CREATE INDEX ... ON ONLY` leaves them invalid until the partitions' indexes are attached) and indexes a `CREATE INDEX` or `REINDEX` is building are left out through `pg_stat_progress_create_index`, which shows other users' rows to `pg_read_all_stats` (part of `pg_monitor`), so no grant beyond the role script is needed; the lock-table series (`postgresql.lock_table.entry.count`, `.limit`) are in the 15 s tier, from the same `pg_locks` scan as the lock waits, and need no new grant (the lock-wait query already reads `pg_locks` as the monitoring role).
 - The cost grows with the number of tables of the database (one `pg_options_to_table` call per table); at 5 minutes that is 12 scans an hour. Not measured on a database with many tables.
 
+## Lock records
+
+`queries-locks.yaml` is read by `sql_query/obenhub-postgresql-locks` every 30 s in a logs pipeline of its own: while a
+session has waited more than 10 s, one log record per blocking and waiting session (at most 10 of each), with the attributes
+`postgresql.lock.role` and `postgresql.lock.truncated`. The file's header has the bounds, the cost, the attribute names and how to leave it out;
+`db.query.text` is raw statement text, which may hold personal data.
+
 ## Series per table
 
 The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule or panel of the pack reads them. On a database with many relations, switch them off in the receiver block of the Collector configuration:

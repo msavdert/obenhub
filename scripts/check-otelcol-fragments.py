@@ -372,6 +372,7 @@ UNMAPPED_OK = [
 SQL_QUERY = {
     ("postgresql", "queries.yaml"): ("postgresql", "sql_query/obenhub-postgresql"),
     ("postgresql", "queries-slow.yaml"): ("postgresql", "sql_query/obenhub-postgresql-slow"),
+    ("postgresql", "queries-locks.yaml"): ("postgresql", "sql_query/obenhub-postgresql-locks"),
     ("pgbouncer", "queries.yaml"): ("pgbouncer", "sql_query/obenhub-pgbouncer"),
     ("oracledb-dg", "queries.yaml"): ("oracledb-dg", "sql_query/obenhub-oracledb-dg"),
     ("oracledb-dg", "queries-primary.yaml"): (

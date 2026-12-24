@@ -33,6 +33,11 @@ import packalerts  # noqa: E402  (scripts/packalerts.py: the runbook_url and anc
 
 SCHEMA_VERSION = "obenhub.diagnosis/v1"
 MAX_SERIES, MAX_POINTS, MAX_LINES, MAX_CHANGES = 20, 240, 50, 50
+MAX_SESSIONS = 20  # of the event; one run of packs/postgresql/queries-locks.yaml has at most as many
+# the lock records are searched from this long before the first firing to this long after it
+BLOCK_BEFORE, BLOCK_AFTER = 5 * 60, 60
+BLOCK_SPREAD = 60  # a run of another instance this much older than the newest one is left out
+STATEMENT_CUT = 200  # characters: left(query, 200) of queries-locks.yaml
 MIN_PAD, EXTRA_PAD, END_PAD = 30 * 60, 15 * 60, 10 * 60
 LOOKBACK = 7 * 24 * 3600  # VictoriaLogs keeps about 7 days
 SEVERITIES = ("WARNING", "ERROR", "FATAL", "PANIC")
@@ -146,6 +151,8 @@ class Redactor:
     # whitespace, `/`, `?` or `#` (RFC 3986, 3.2.1)
     URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://[^\s/?#@:]*:)([^\s/?#]*)@")
     MASKED = re.compile(r"'?\*\*\*'?\s*")
+    # the end of a cut statement: a URL whose user-info lost its `@` to the cut
+    CUT_URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#]+\Z")
 
     def __init__(self):
         self.count = 0
@@ -210,6 +217,9 @@ class Redactor:
         if ".".join(path) in UNREDACTED:
             return value
         if isinstance(value, str):
+            if ".".join(path) == "blocking_sessions.sessions.statement" and len(value) == STATEMENT_CUT:
+                value, n = self.CUT_URL.subn(r"\1***", value)
+                self.count += n
             return self.text(value)
         if isinstance(value, list):
             return [self.tree(v, path) for v in value]
@@ -241,6 +251,7 @@ UNREDACTED = frozenset(
         "alerts.starts_at",
         "alerts.ends_at",
         "logs.lines.time",
+        "blocking_sessions.sessions.time",
         "recent_changes.time",
         "related_alerts.first_seen",
     }
@@ -510,6 +521,91 @@ def build_related(ep, own, start, end):
     ]
 
 
+# ---- blocking sessions ----------------------------------------------------------------------------------------
+
+
+def number(text):
+    """The number a lock record holds as a string; None when empty."""
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError as e:
+        raise BuildError(f"lock record: not a number: {text!r}") from e
+
+
+def session_of(row, cuts):
+    def text(key):
+        value = row.get(key)
+        return cut_text(value, cuts) if value else None
+
+    pids = row.get("postgresql.blocking.pids")
+    return {
+        "time": fmt_precise(parse_time(row["_time"])),
+        "instance": text("service.instance.id"),
+        "role": row.get("postgresql.lock.role"),
+        "pid": number(row.get("postgresql.pid")),
+        "blocks": number(row.get("postgresql.lock.blocked_session.count")),
+        # empty: the blockers of this waiter were not looked up, which is not the same as none
+        "blocked_by": [number(p) for p in pids.strip("{}").split(",") if p] if pids else None,
+        "wait_age": number(row.get("postgresql.blocking.wait_duration")),
+        "transaction_age": number(row.get("postgresql.lock.transaction_age")),
+        "database": text("db.namespace"),
+        "user": text("user.name"),
+        "application": text("postgresql.application_name"),
+        "state": text("postgresql.state"),
+        "statement": text("db.query.text"),
+    }
+
+
+def build_blocking(ep, target, first_firing, end, cuts):
+    """The sessions of the newest lock-record run of every instance (queries-locks.yaml): of the whole cluster,
+    because an alert on PgBouncer can have its blocker in PostgreSQL; of the instance when the alert has no cluster.
+    A run more than BLOCK_SPREAD seconds older than the newest of them is over and left out, but never the run of the
+    alert's own instance, whose sessions also come first, so the cap cuts those of other instances."""
+    cluster, instance = target["obenhub.cluster.name"], target["service.instance.id"]
+    if cluster:
+        tf = f"obenhub.cluster.name:={q(cluster)}"
+    elif instance:
+        tf = f"service.instance.id:={q(instance)}"
+    else:
+        return {"query": None, "sessions": [], "truncated": False}
+    lo = first_firing - dt.timedelta(seconds=BLOCK_BEFORE)
+    hi = min(ceil_second(first_firing + dt.timedelta(seconds=BLOCK_AFTER)), end)
+    query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} postgresql.lock.role:* | sort by (_time desc)"
+    newest = {}  # instance -> rows of its newest run; all rows of one run share _time
+    for r in ep.vl_rows(query):
+        run = newest.setdefault(r.get("service.instance.id", ""), [r])
+        if run[0] is not r and run[0]["_time"] == r["_time"]:
+            run.append(r)
+    runs = list(newest.values())
+    if runs:
+        oldest = max(parse_time(run[0]["_time"]) for run in runs) - dt.timedelta(seconds=BLOCK_SPREAD)
+        runs = [
+            run
+            for run in runs
+            if parse_time(run[0]["_time"]) >= oldest or (instance and run[0].get("service.instance.id") == instance)
+        ]
+    truncated = any(r.get("postgresql.lock.truncated") == "true" for run in runs for r in run)
+    sessions = [session_of(r, cuts) for run in runs for r in run]
+    sessions.sort(
+        key=lambda s: (
+            bool(instance) and s["instance"] != instance,
+            s["role"] != "blocker",
+            -(s["blocks"] or 0),
+            -(s["wait_age"] or 0),
+            -(s["transaction_age"] or 0),
+            s["instance"] or "",
+            s["pid"] or 0,
+        )
+    )
+    return {
+        "query": query,
+        "sessions": sessions[:MAX_SESSIONS],
+        "truncated": truncated or len(sessions) > MAX_SESSIONS,
+    }
+
+
 # ---- runbook and inventory ------------------------------------------------------------------------------------
 
 
@@ -603,7 +699,8 @@ def build_event(ep, lab, alertname, instance, at, now):
         notes.append(f"no vmalert knows a rule named {alertname}: no rule, no series")
 
     resolved = max(i["ends"] for i in items) if all(i["ends"] for i in items) else None
-    start, end = window_of(min(i["starts"] for i in items), resolved, rule_for, now)
+    first_firing = min(i["starts"] for i in items)
+    start, end = window_of(first_firing, resolved, rule_for, now)
 
     series, series_truncated = [], False
     if rule and rule_type == "vlogs":
@@ -615,9 +712,10 @@ def build_event(ep, lab, alertname, instance, at, now):
     if note:
         notes.append(note)
     changes, changes_truncated = build_changes(ep, target, start, end, cuts)
+    blocking = build_blocking(ep, target, first_firing, end, cuts)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
     if cuts:
-        notes.append(f"{len(cuts)} log message(s) or change line(s) were cut at {MAX_TEXT} characters")
+        notes.append(f"{len(cuts)} log message(s), change line(s) or statement(s) were cut at {MAX_TEXT} characters")
     url = first.get("annotations", {}).get("runbook_url")
     runbook = build_runbook(url)
     if url and not runbook:
@@ -637,6 +735,7 @@ def build_event(ep, lab, alertname, instance, at, now):
         "logs": logs,
         "recent_changes": changes,
         "recent_changes_truncated": changes_truncated,
+        "blocking_sessions": blocking,
         "related_alerts": related,
         "runbook": runbook,
         "inventory": inventory,

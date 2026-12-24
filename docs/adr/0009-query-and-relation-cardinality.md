@@ -1,6 +1,6 @@
 # ADR 0009: Query-level and relation-scaled signals - cardinality
 
-- Status: Accepted (owner, 2026-11-24)
+- Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24)
 - Date: 2026-11-24
 
 ## Context
@@ -108,6 +108,12 @@ two queries (F4).
    to disable them on a database with many relations. No pack rule reads
    them; the dead-tuple signal of the pack is the per-database backlog of
    decision 5.
+
+7. (2026-12-24) Which session blocks which is log records, never a metric:
+   every 30 s, only while a lock wait exceeds 10 s, at most 10 blocker and 10
+   waiter records per run from at most 20 `pg_blocking_pids()` calls, with
+   `postgresql.lock.truncated` when something was left out
+   (`packs/postgresql/queries-locks.yaml`). They carry raw statement text.
 
 ## Consequences
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions).
+# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions). after_detect also requires the lock records of the blocker and the waiter in VictoriaLogs and a diagnosis event that names the blocker.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -30,7 +30,28 @@ lock_wait_series_seen() {
   local v; v=$(vm_query 'sum(last_over_time({__name__="postgresql.client_session.count", "service.instance.id"="pg-primary", "postgresql.wait_event.type"="Lock"}[1m]))')
   [ -n "$v" ] && awk -v v="$v" 'BEGIN { exit !(v > 0) }'
 }
+# lock records (queries-locks.yaml) of pg-primary since the injection: ROLE APPLICATION
+lock_records() {
+  vl_count "_time:>$T_INJECT service.instance.id:=pg-primary postgresql.lock.role:=$1 postgresql.application_name:=$2"
+}
+lock_records_seen() {
+  [ "$(lock_records blocker "$BLOCKER")" -ge 1 ] && [ "$(lock_records waiter "$WAITER")" -ge 1 ]
+}
+# the diagnosis event of PostgresBlockedSessions, built now, names the blocker
+event_names_blocker() {
+  local at; at=$(jq -r '.["PostgresBlockedSessions:pg-primary"] // empty' <<<"$DETECTED_AT")
+  [ -n "$at" ] || return 1
+  VM=$VM VL=$VL VMALERT=$VMALERT VMALERT_LOGS=$VMALERT_LOGS python3 -I "$LAB_DIR/../../agent/event/build.py" \
+    --lab slice1 --alertname PostgresBlockedSessions --instance pg-primary --at "$at" \
+    | jq -e --arg a "$BLOCKER" 'any(.blocking_sessions.sessions[]; .role == "blocker" and .application == $a)' >/dev/null
+}
 after_detect() {
+  wait_until 90 "lock records of the blocker and the waiter in VictoriaLogs" lock_records_seen \
+    || { FAILS+=("VictoriaLogs has no blocker record of $BLOCKER and waiter record of $WAITER for pg-primary"); return 1; }
+  extra_set lock_blocker_records "$(lock_records blocker "$BLOCKER")"
+  extra_set lock_waiter_records "$(lock_records waiter "$WAITER")"
+  event_names_blocker || { FAILS+=("the diagnosis event of PostgresBlockedSessions does not name $BLOCKER as blocker"); return 1; }
+  extra_set event_names_blocker true
   wait_until 90 "sessions with wait event type Lock in postgresql.client_session.count" lock_wait_series_seen \
     || { FAILS+=("postgresql.client_session.count shows no session with wait event type Lock during the block"); return 1; }
   extra_set lock_wait_sessions "$(vm_query 'sum(last_over_time({__name__="postgresql.client_session.count", "service.instance.id"="pg-primary", "postgresql.wait_event.type"="Lock"}[1m]))')"

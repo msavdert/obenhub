@@ -190,7 +190,13 @@ Seen in the lab:
 
 A session has waited more than its limit (120 s unless the lab sets `obenhub.postgresql.lock_wait_age.limit`) for a lock. Reference: [PostgresBlockedSessions](../reference/postgresql-pack-alerts.md#postgresblockedsessions).
 
-Look first: On the instance named in the alert.
+Look first: the lock records in VictoriaLogs (LogsQL), where the Collector reads them. The alert may come from another target than the blocker's (PgBouncer), so filter by cluster:
+
+```text
+_time:15m obenhub.cluster.name:="<cluster>" postgresql.lock.role:* | sort by (_time desc) | fields _time, service.instance.id, _msg, db.query.text
+```
+
+One run of the query writes its rows with one `_time`, every 30 s and only while a wait is older than 10 s (`packs/postgresql/queries-locks.yaml`); `blocker` rows wait for nobody, at most 10 of them and 10 `waiter` rows. `postgresql.lock.truncated:="true"` means the run left sessions out: the counts are lower bounds, and a waiter whose blockers were not looked up says so. Then on the instance:
 
 ```sql
 SELECT pid, locktype, mode, clock_timestamp() - waitstart AS waiting
@@ -208,7 +214,7 @@ WHERE a.pid NOT IN (SELECT pid FROM w)
 GROUP BY a.pid, a.usename, a.application_name, a.state, a.xact_start, a.query;
 ```
 
-The last statement names the session to look at when sessions wait in a chain; often it is `idle in transaction`. A prepared transaction shows as blocker pid 0 and is missing there: look in `pg_prepared_xacts`. When the head is a long read and an `ALTER TABLE` waits behind it, every later query on the table queues behind the `ALTER TABLE`: cancel that one (its pid is in the second statement), not the read, and run it again with `lock_timeout` set. The statement that finds the head needs `pg_monitor`: without it other users' sessions are missing and it returns no row, without an error. Cancelling needs the role of that session, or `pg_signal_backend` (not enough for a superuser's session). The first statement is the lock-wait query of `packs/postgresql/queries.yaml` per row; that file's comment names `pg_blocking_pids()` as left out of the collection on purpose, which is why the second statement is for a person to run once.
+The last statement names the session to look at when sessions wait in a chain; often it is `idle in transaction`. A prepared transaction shows as blocker pid 0 and is missing there: look in `pg_prepared_xacts`. When the head is a long read and an `ALTER TABLE` waits behind it, every later query on the table queues behind the `ALTER TABLE`: cancel that one (its pid is in the second statement), not the read, and run it again with `lock_timeout` set. The statement that finds the head needs `pg_monitor`: without it other users' sessions are missing and it returns no row, without an error. Cancelling needs the role of that session, or `pg_signal_backend` (not enough for a superuser's session). The first statement is the lock-wait query of `packs/postgresql/queries.yaml` per row; the lock records call `pg_blocking_pids()` at most 20 times per run, the second statement here for every one, so a person runs it once.
 
 Seen in the lab:
 

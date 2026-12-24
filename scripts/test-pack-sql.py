@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run every query of packs/postgresql/queries.yaml and queries-slow.yaml on every supported major.
+"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml on every supported major.
 
 One throwaway container per major (packs/postgresql/tests/images.sh), the
 monitoring role applied as postgres, each query run as otel_monitor. A query
@@ -347,6 +347,317 @@ def check_slot_safe_wal(fleet, queries, majors):
         for res in ex.map(one, majors):
             errors += res
     print(f"slot safe_wal_size and WAL counter: {len(majors)} majors, NULL for -1, finite, lost and no-reserve slots")
+    return errors
+
+
+LOCK_SETUP = """
+CREATE TABLE lr (i int); CREATE TABLE lc_a (i int); CREATE TABLE lc_b (i int); CREATE TABLE la (i int);
+CREATE TABLE lb_u (i int); CREATE TABLE lb_w (i int); CREATE TABLE lp (i int);
+CREATE TABLE lp_big AS SELECT generate_series(1, 100000) AS i;
+ALTER TABLE lp_big SET (parallel_workers = 3);
+CREATE FUNCTION lp_read(i int) RETURNS bigint LANGUAGE plpgsql STABLE PARALLEL SAFE COST 10000
+    AS 'BEGIN IF i % 100 = 0 THEN RETURN (SELECT count(*) FROM lp); END IF; RETURN 0; END';
+"""
+PARALLEL = (
+    "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; "
+    "SET max_parallel_workers_per_gather = 3; SET parallel_leader_participation = off; "
+    "SELECT sum(lp_read(i)) FROM lp_big;"
+)
+
+
+def check_lock_sessions(fleet, queries, majors):
+    """The lock records query (queries-locks.yaml), on every major.
+
+    Cases, one after another on a server, because one run has one set of
+    limits and pg_locks is server-wide; the majors run side by side.
+
+    plain: a session holds ACCESS EXCLUSIVE, a second one reads the table. No
+    row before the wait is 10 s old, then the blocker and the waiter. A role
+    with no grants gets two rows too, without an SQL error.
+    chain: HEAD blocks B, B blocks C: one blocker, two waiters.
+    readers: 25 readers, an ALTER TABLE behind them, 3 readers behind it: 10
+    blocker rows do not push out the ALTER TABLE and the sessions behind it,
+    and the run says it is truncated.
+    deep: HEAD blocks MIDDLE, on which 12 sessions have queued for longer:
+    HEAD is found although MIDDLE is not among the 10 longest waits.
+    parallel: the workers of a parallel query wait, their leader does not: one
+    waiter, the leader, and pg_blocking_pids(leader) covers the workers.
+
+    Returns the list of mismatch lines.
+    """
+    sql = next(q["sql"] for q in queries if q["file"] == packsql.QUERIES_LOCKS.name)
+
+    def rows(major, role="otel_monitor"):
+        p = fleet.psql(major, sql, role=role, header=True)
+        if p.returncode != 0:
+            return None, p.stderr.strip()[-200:]
+        lines = [ln.split("\t") for ln in p.stdout.split("\n") if ln]
+        return [dict(zip(lines[0], ln, strict=True)) for ln in lines[1:]], ""
+
+    def scalar(major, query):
+        return fleet.psql(major, query, role="postgres", tuples=True).stdout.strip()
+
+    def until(major, condition, seconds=90):
+        """Poll an SQL condition; fixed sleeps raced on a loaded host."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if scalar(major, f"SELECT {condition}") == "t":
+                return True
+            time.sleep(0.5)
+        return False
+
+    def waiting(n):
+        """At least n processes wait for a lock, each with its waitstart set."""
+        return f"(SELECT count(waitstart) FROM pg_locks WHERE NOT granted) >= {n}"
+
+    old_enough = (
+        "(SELECT bool_and(waitstart < clock_timestamp() - interval '11 seconds') FROM pg_locks WHERE NOT granted)"
+    )
+
+    def bg(major, app, statement, copies=1):
+        """Sessions of their own: one that keeps its stdin open for more statements, or `copies` of one."""
+        args = ["docker", "exec", "-i", "-e", "PGPASSWORD", "-e", f"PGAPPNAME={app}", fleet.name(major)]
+        psql = "psql -h 127.0.0.1 -U postgres -d postgres -X -q"
+        if copies > 1:
+            args += ["sh", "-c", f'for i in $(seq {copies}); do {psql} -c "$0" & done; wait', statement]
+        else:
+            args += psql.split()
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**fleet.env, "PGPASSWORD": fleet.password},
+            text=True,
+        )
+        if copies == 1:
+            send(proc, statement)
+        return proc
+
+    def send(proc, statement):
+        proc.stdin.write(statement + "\n")
+        proc.stdin.flush()
+
+    def lock(table):
+        return f"BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE;"
+
+    def held(table):
+        return f"EXISTS (SELECT 1 FROM pg_locks WHERE relation = '{table}'::regclass AND granted AND mode = 'AccessExclusiveLock')"
+
+    def by_app(got, app):
+        return [r for r in got if r["postgresql.application_name"] == app]
+
+    def shape(got):
+        """(blocker applications, waiter applications, the values of the truncated column)"""
+        return (
+            [r["postgresql.application_name"] for r in got if r["postgresql.lock.role"] == "blocker"],
+            [r["postgresql.application_name"] for r in got if r["postgresql.lock.role"] == "waiter"],
+            {r.get("postgresql.lock.truncated") for r in got},
+        )
+
+    def edge(waiter, blocker):
+        return waiter["postgresql.blocking.pids"] == "{" + blocker["postgresql.pid"] + "}"
+
+    def one(major):
+        out = []
+        p = fleet.psql(
+            major,
+            LOCK_SETUP + "CREATE ROLE lr_bare LOGIN PASSWORD :'pw';",
+            role="postgres",
+            extra=["-v", f"pw={fleet.password}"],
+        )
+        if p.returncode != 0:
+            return [f"lock records setup on {major}: {p.stderr.strip()[-200:]}"]
+        procs = []
+
+        def need(name, condition):
+            if not until(major, condition):
+                out.append(f"lock records, {name} on {major}: not reached: {condition}")
+
+        def judge(name, check):
+            need(name, old_enough)
+            got, err = rows(major)
+            try:
+                ok = got is not None and check(got)
+            except (KeyError, IndexError, ValueError):
+                ok = False
+            if not ok:
+                out.append(f"lock records, {name} on {major}: {got} {err}")
+
+        def end():
+            sessions = "FROM pg_stat_activity WHERE application_name LIKE 'lr\\_%'"
+            scalar(major, f"SELECT count(pg_terminate_backend(pid)) {sessions}")
+            need("end", f"NOT EXISTS (SELECT 1 {sessions})")
+            for proc in procs:
+                proc.stdin.close()
+                proc.wait(timeout=60)
+            procs.clear()
+
+        # plain
+        procs.append(bg(major, "lr_head", lock("lr") + " SELECT pg_sleep(300);"))
+        need("plain", held("lr"))
+        procs.append(bg(major, "lr_waiter", "SELECT count(*) FROM lr;"))
+        need("plain", waiting(1))
+        got, err = rows(major)
+        # the wait is read after the query: when it is still short, the query saw a shorter one
+        short = (
+            "(SELECT bool_and(waitstart > clock_timestamp() - interval '9 seconds') FROM pg_locks WHERE NOT granted)"
+        )
+        if scalar(major, f"SELECT {short}") == "t" and got != []:
+            out.append(f"lock records, plain on {major} before 10 s: want no row, got {got} {err}")
+
+        def plain(got):
+            b, w = got
+            return (
+                shape(got) == (["lr_head"], ["lr_waiter"], {"false"})
+                and b["postgresql.lock.blocked_session.count"] == "1"
+                and "pg_sleep" in b["db.query.text"]
+                and edge(w, b)
+                and int(w["postgresql.blocking.wait_duration"]) >= 10
+                and f"blocked by {b['postgresql.pid']}" in w["body"]
+            )
+
+        judge("plain", plain)
+        got, err = rows(major, "lr_bare")
+        if got is None or len(got) != 2:
+            out.append(f"lock records on {major} without grants: want two rows and no error, got {got} {err}")
+        end()
+
+        # chain
+        procs.append(bg(major, "lr_head", lock("lc_a") + " SELECT pg_sleep(300);"))
+        need("chain", held("lc_a"))
+        procs.append(bg(major, "lr_b", lock("lc_b") + " SELECT count(*) FROM lc_a;"))
+        need("chain", waiting(1))
+        procs.append(bg(major, "lr_c", "SELECT count(*) FROM lc_b;"))
+        need("chain", waiting(2))
+
+        def chain(got):
+            (head,), (b,), (c,) = (by_app(got, a) for a in ("lr_head", "lr_b", "lr_c"))
+            return (
+                shape(got) == (["lr_head"], ["lr_b", "lr_c"], {"false"})
+                and edge(b, head)
+                and edge(c, b)
+                and b["postgresql.lock.blocked_session.count"] == "1"
+                and head["postgresql.lock.blocked_session.count"] == "1"
+            )
+
+        judge("chain", chain)
+        end()
+
+        # readers
+        procs.append(bg(major, "lr_reader", "BEGIN; SELECT count(*) FROM la; SELECT pg_sleep(300);", copies=25))
+        need(
+            "readers",
+            "(SELECT count(*) FROM pg_locks WHERE relation = 'la'::regclass AND granted) = 25",
+        )
+        procs.append(bg(major, "lr_alter", "ALTER TABLE la ADD COLUMN x int;"))
+        need("readers", waiting(1))
+        procs.append(bg(major, "lr_queued", "SELECT count(*) FROM la;", copies=3))
+        need("readers", waiting(4))
+
+        def readers(got):
+            alter = by_app(got, "lr_alter")[0]
+            return (
+                shape(got) == (["lr_reader"] * 10, ["lr_alter"] + ["lr_queued"] * 3, {"true"})
+                and alter["postgresql.lock.blocked_session.count"] == "3"
+                and len(alter["postgresql.blocking.pids"].split(",")) == 10
+                and "blocks at least 3 session(s)" in alter["body"]
+                and all(edge(r, alter) for r in by_app(got, "lr_queued"))
+            )
+
+        judge("readers", readers)
+        end()
+
+        # deep
+        procs.append(bg(major, "lr_head", lock("lb_w") + " SELECT pg_sleep(300);"))
+        need("deep", held("lb_w"))
+        middle = bg(major, "lr_middle", lock("lb_u"))
+        procs.append(middle)
+        need("deep", held("lb_u"))
+        procs.append(bg(major, "lr_queued", "SELECT count(*) FROM lb_u;", copies=12))
+        need("deep", waiting(12))
+        send(middle, "SELECT count(*) FROM lb_w;")
+        need("deep", waiting(13))
+
+        def deep(got):
+            head = by_app(got, "lr_head")[0]
+            mid = by_app(got, "lr_middle")[0]
+            behind = by_app(got, "lr_queued")
+            unknown = [r for r in behind if r["postgresql.blocking.pids"] == ""]
+            return (
+                shape(got) == (["lr_head"], ["lr_middle"] + ["lr_queued"] * 9, {"true"})
+                and edge(mid, head)
+                and mid["postgresql.lock.blocked_session.count"] == "10"
+                and all("blockers not looked up" in r["body"] for r in unknown)
+                and all(edge(r, mid) for r in behind if r not in unknown)
+            )
+
+        judge("deep", deep)
+        end()
+
+        # third level: the ten longest waits are behind second, second behind first, first behind the head
+        procs.append(bg(major, "lr_head", lock("lb_w") + " SELECT pg_sleep(300);"))
+        need("third level", held("lb_w"))
+        first = bg(major, "lr_first", lock("lc_a"))
+        second = bg(major, "lr_second", lock("lb_u"))
+        procs.extend([first, second])
+        need("third level", held("lc_a"))
+        need("third level", held("lb_u"))
+        procs.append(bg(major, "lr_queued", "SELECT count(*) FROM lb_u;", copies=12))
+        need("third level", waiting(12))
+        send(second, "SELECT count(*) FROM lc_a;")
+        need("third level", waiting(13))
+        send(first, "SELECT count(*) FROM lb_w;")
+        need("third level", waiting(14))
+
+        def third(got):
+            (head,), (one,), (two,) = (by_app(got, a) for a in ("lr_head", "lr_first", "lr_second"))
+            return (
+                shape(got) == (["lr_head"], ["lr_second", "lr_first"] + ["lr_queued"] * 8, {"true"})
+                and edge(one, head)
+                and edge(two, one)
+                and two["postgresql.lock.blocked_session.count"] == "10"
+            )
+
+        judge("third level", third)
+        end()
+
+        # parallel
+        procs.append(bg(major, "lr_head", lock("lp") + " SELECT pg_sleep(300);"))
+        need("parallel", held("lp"))
+        procs.append(bg(major, "lr_parallel", PARALLEL))
+        need("parallel", waiting(2))
+        leader = "(SELECT pid FROM pg_stat_activity WHERE application_name = 'lr_parallel' AND leader_pid IS NULL)"
+        need("parallel", f"NOT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pid = {leader})")
+
+        def parallel(got):
+            head, waiter = got
+            covered = scalar(major, f"SELECT DISTINCT unnest(pg_blocking_pids({leader}))")
+            return (
+                shape(got) == (["lr_head"], ["lr_parallel"], {"false"})
+                and covered == head["postgresql.pid"]
+                and waiter["postgresql.pid"] == scalar(major, f"SELECT {leader}")
+                and edge(waiter, head)
+                and head["postgresql.lock.blocked_session.count"] == "1"
+            )
+
+        judge("parallel", parallel)
+        end()
+        fleet.psql(
+            major,
+            "DROP TABLE lr, lc_a, lc_b, la, lb_u, lb_w, lp, lp_big; DROP FUNCTION lp_read(int); DROP ROLE lr_bare",
+            role="postgres",
+        )
+        return out
+
+    errors = []
+    with ThreadPoolExecutor(len(majors)) as ex:
+        for res in ex.map(one, majors):
+            errors += res
+    print(
+        f"lock records: {len(majors)} majors, no row below 10 s, plain, chain, readers, deep, third level, "
+        "parallel, no grants"
+    )
     return errors
 
 
@@ -1010,6 +1321,7 @@ def main():
             + check_slot_safe_wal(fleet, queries, majors)
             + check_sequences(fleet, queries, majors)
             + check_locks_indexes(fleet, queries, majors)
+            + check_lock_sessions(fleet, queries, majors)
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
             + check_generated_files(fleet, majors)

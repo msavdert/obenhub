@@ -9,8 +9,8 @@ A query with `# pg-min: N` fails with an SQL error on majors below N (README of 
 every scrape. For each supported major M (packs/postgresql/tests/images.sh) below the highest pg-min of
 queries.yaml, the generated file is queries.yaml without the entries whose pg-min is above M, the entry and
 the comment block directly above it; the rest is byte-identical. Majors from the highest pg-min up use
-queries.yaml itself. queries-slow.yaml has no variant: the generator fails when one of its entries needs
-a major above the lowest supported one.
+queries.yaml itself. queries-slow.yaml and queries-locks.yaml have no variant: the generator fails when one of
+their entries needs a major above the lowest supported one.
 """
 
 import difflib
@@ -53,12 +53,13 @@ def plan():
         )
     majors = sorted(packsql.read_images())
     lowest = majors[0]
-    for e in packsql.read_queries_file(packsql.QUERIES_SLOW):
-        if e["pg_min"] is None or e["pg_min"] > lowest:
-            raise SystemExit(
-                f"queries-slow.yaml: {e['metric']} has pg-min {e['pg_min']}, above the lowest supported major {lowest}; "
-                "the slow tier has no per-major file yet, extend this generator"
-            )
+    for path in (packsql.QUERIES_SLOW, packsql.QUERIES_LOCKS):  # neither has a per-major file
+        for e in packsql.read_queries_file(path):
+            if e["pg_min"] is None or e["pg_min"] > lowest:
+                raise SystemExit(
+                    f"{path.name}: {e['metric']} has pg-min {e['pg_min']}, above the lowest supported major "
+                    f"{lowest}; it has no per-major file yet, extend this generator"
+                )
     top = max(e["pg_min"] for e in entries)
     ranges = packsql.entry_ranges(packsql.QUERIES)
     lines = packsql.QUERIES.read_text(encoding="utf-8").split("\n")

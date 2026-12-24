@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared helpers of test-pack-sql.py and pack-catalog-diff.py.
 
-Reads packs/postgresql/queries.yaml and queries-slow.yaml (the entries and their `# pg-min: <N>`
-comment) and packs/postgresql/tests/images.sh with the standard library, and
+Reads packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml (the entries and their
+`# pg-min: <N>` comment) and packs/postgresql/tests/images.sh with the standard library, and
 runs one throwaway PostgreSQL container per major. Passwords travel in the
 environment (`docker exec -e NAME`, no value on the command line), never argv.
 """
@@ -21,11 +21,14 @@ import packmetrics
 REPO = Path(__file__).resolve().parent.parent
 QUERIES = REPO / "packs/postgresql/queries.yaml"
 QUERIES_SLOW = REPO / "packs/postgresql/queries-slow.yaml"  # the 5 m tier (ADR 0009, decision 5)
-QUERY_FILES = (QUERIES, QUERIES_SLOW)
+QUERIES_LOCKS = REPO / "packs/postgresql/queries-locks.yaml"  # log records (ADR 0009, decision 7)
+QUERY_FILES = (QUERIES, QUERIES_SLOW, QUERIES_LOCKS)
 IMAGES = REPO / "packs/postgresql/tests/images.sh"
 ROLE_SQL = REPO / "packs/postgresql/monitoring-role.sql"
 LABEL = "obenhub.packsql"
 OWNER = "obenhub.packsql.owner"  # host:pid of the run that created the container
+# a log entry of a query file, one flow mapping per line
+LOG_LINE = re.compile(r"^\s*-\s*\{body_column: (\w+), attribute_columns: \[(.*)\]\}\s*$")
 
 
 def read_images():
@@ -37,7 +40,7 @@ def read_images():
 
 
 def read_queries(path=None, tag="pg-min"):
-    """read_queries_file() of the PostgreSQL pack's query files (both tiers, numbered on) or of one path."""
+    """read_queries_file() of the PostgreSQL pack's query files (all three, numbered on) or of one path."""
     if path is not None:
         return read_queries_file(path, tag)
     entries = []
@@ -53,9 +56,9 @@ def read_queries_file(path, tag="pg-min"):
     min is the value of the `# <tag>: V` line (V a major for pg-min, digits and dots otherwise; any other value raises ValueError) in the comment
     block directly above the entry, as a string, or None; pg_min is its integer
     for the default tag `pg-min` (the Oracle half passes `ora-min`). The SQL is the inline value or the
-    `|` block (4-space indent) up to the `  metrics:` line. metric is the
-    first metric_name, for the matrix; columns are the value_column and
-    attribute_columns names of the entry's metrics. Raises ValueError when a
+    `|` block (4-space indent) up to the `  metrics:` or `  logs:` line. metric is the
+    first metric_name (`logs` for a log entry), for the matrix; columns are the value_column and
+    attribute_columns names of the entry's metrics, or the body_column and attribute_columns of its logs. Raises ValueError when a
     top-level `- ` line is not `- sql:`, so no entry is skipped silently.
     """
     lines = path.read_text(encoding="utf-8").split("\n")
@@ -82,7 +85,7 @@ def read_queries_file(path, tag="pg-min"):
         k = i + 1
         if rest == "|":
             body = []
-            while k < end and not lines[k].startswith("  metrics:"):
+            while k < end and not lines[k].startswith(("  metrics:", "  logs:")):
                 body.append(lines[k][4:])
                 k += 1
             sql = "\n".join(body)
@@ -93,13 +96,17 @@ def read_queries_file(path, tag="pg-min"):
         for mt in metrics:
             columns.append(mt.get("value_column", ""))
             columns += mt.get("attribute_columns", [])
+        logs = [m for ln in lines[k:end] if (m := LOG_LINE.match(ln))]
+        for m in logs:
+            columns.append(m.group(1))
+            columns += re.findall(r'"([^"]+)"', m.group(2))
         entries.append(
             {
                 "n": len(entries) + 1,
                 "sql": sql,
                 "min": found,
                 "pg_min": int(found) if found and tag == "pg-min" else None,
-                "metric": metrics[0]["metric_name"] if metrics else "?",
+                "metric": metrics[0]["metric_name"] if metrics else "logs" if logs else "?",
                 "columns": columns,
             }
         )
@@ -193,7 +200,7 @@ class Fleet:
                 [
                     "docker", "run", "-d", "--name", self.name(major), "--label", self.label, "--label", f"{OWNER}={socket.gethostname()}:{os.getpid()}",
                     "--tmpfs", "/var/lib/postgresql", "-e", "POSTGRES_PASSWORD",
-                    image, "-c", "fsync=off", "-c", "max_connections=20",
+                    image, "-c", "fsync=off", "-c", "max_connections=60",
                     *(["-c", "shared_preload_libraries=pg_stat_statements"] if self.preload else []),
                 ],
                 env=self.env,

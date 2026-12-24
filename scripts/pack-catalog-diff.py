@@ -3,7 +3,7 @@
 
 usage: pack-catalog-diff.py <old-major> <new-major>   (old lower than new)
 
-Taken from the SQL of packs/postgresql/queries.yaml, outside string literals:
+Taken from the SQL of packs/postgresql/queries.yaml, queries-slow.yaml and queries-locks.yaml, outside string literals:
 identifiers are matched against pg_catalog relations (tables, views) of either
 major and, for a relation present on both, only the columns whose name appears
 in the SQL are compared (name, type), including names that appear only as
@@ -129,7 +129,7 @@ def main(argv):
 
     print(f"# Catalog objects the PostgreSQL pack reads: {old} -> {new}\n")
     print(
-        f"Images: `{images[old]}`, `{images[new]}`. Looked up {len(look[0])} identifiers, {len(look[1])} function names and {len(look[2])} setting-shaped literals from queries.yaml.\n"
+        f"Images: `{images[old]}`, `{images[new]}`. Looked up {len(look[0])} identifiers, {len(look[1])} function names and {len(look[2])} setting-shaped literals from the query files.\n"
     )
     print("\n".join(out) if out else "No difference in the relations, columns and functions the pack reads.")
     return 0

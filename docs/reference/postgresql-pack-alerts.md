@@ -277,7 +277,7 @@ WITH (
 
 ## PostgresBlockedSessions
 
-A session has waited more than the limit (120 s unless the lab sets obenhub.postgresql.lock_wait_age.limit) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker.
+A session has waited more than the limit (120 s unless the lab sets obenhub.postgresql.lock_wait_age.limit) for a lock. The blocker is in the lock records, where the Collector reads them (log records with postgresql.lock.role, packs/postgresql/queries-locks.yaml); else join pg_locks with pg_stat_activity or call pg_blocking_pids().
 
 **warning**, for 30s
 

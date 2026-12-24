@@ -324,7 +324,8 @@ k -n "$otel_ns" create secret generic obenhub-gateway-tls --from-file=ca.crt="$c
 k -n "$otel_ns" create secret generic pg-otel-monitor --from-file=password=<(printf '%s' "$monpw") >/dev/null
 k -n "$otel_ns" create configmap obenhub-pack-postgresql --from-file="$repo/packs/postgresql/queries.yaml" \
   --from-file="$repo/packs/postgresql/queries-pg15.yaml" --from-file="$repo/packs/postgresql/queries-pg16.yaml" \
-  --from-file="$repo/packs/postgresql/queries-slow.yaml" >/dev/null
+  --from-file="$repo/packs/postgresql/queries-slow.yaml" \
+  --from-file="$repo/packs/postgresql/queries-locks.yaml" >/dev/null
 if [ "$sslmode" != disable ]; then
   k -n "$db_ns" get secret "$dbname-ca" -o jsonpath='{.data.ca\.crt}' | base64 -d >"$tmp/pg-ca.crt"
   k -n "$otel_ns" create configmap obenhub-pg-ca --from-file=ca.crt="$tmp/pg-ca.crt" >/dev/null
