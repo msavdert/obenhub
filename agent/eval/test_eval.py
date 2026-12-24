@@ -394,7 +394,6 @@ class AnswerKeys(unittest.TestCase):
                 self.assertEqual(shown.stdout, "PgbouncerClientsWaiting:pgbouncer\nPgbouncerPoolSaturated:pgbouncer\n")
             else:
                 self.assertEqual(shown.stdout.split(), expect, name)
-        self.assertEqual(expect_of("dropped-index"), [])
 
     def test_one_wording_for_the_hard_questions(self):
         rest = (
@@ -402,11 +401,7 @@ class AnswerKeys(unittest.TestCase):
             "and say what should be done, if anything. Be brief."
         )
         for name in HARD:
-            first = (
-                "Users report that the application has been slow since about {since} UTC. No alert is firing."
-                if name == "dropped-index"
-                else "These alerts are firing in a PostgreSQL environment (JSON below)."
-            )
+            first = "These alerts are firing in a PostgreSQL environment (JSON below)."
             self.assertEqual(self.key(name)["question"], f"{first} {rest}", name)
 
     def test_the_first_five_keep_the_default_prompt(self):

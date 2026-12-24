@@ -1,0 +1,234 @@
+# Tests for PostgresStatementLatencyRegression and PostgresRollbackRatioHigh (shared PostgreSQL pack).
+# A sample is 15 s, so 480 are two hours and a 5 minute window holds 19 or 20 steps. The pack defaults apply except in
+# the last two tests.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: latency - the case changes after two hours of 100 calls of 2 ms per sample
+    interval: 15s
+    input_series:
+      # slow: 20 times slower
+      - series: 'postgresql.statement.call{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+100x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+0.2x480 100+4x159'
+      # below: 4.5 times slower, under the limit of 5
+      - series: 'postgresql.statement.call{service.instance.id="pg-below",postgresql.database.name="app"}'
+        values: '0+100x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-below",postgresql.database.name="app"}'
+        values: '0+1x480 484.5+4.5x159'
+      # few: 20 times slower at 40 calls per sample, 800 in 5 minutes: no load
+      - series: 'postgresql.statement.call{service.instance.id="pg-few",postgresql.database.name="app"}'
+        values: '0+40x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-few",postgresql.database.name="app"}'
+        values: '0+0.2x480 100+4x159'
+      # lull: the load falls to 800 calls in 5 minutes, 20 times slower
+      - series: 'postgresql.statement.call{service.instance.id="pg-lull",postgresql.database.name="app"}'
+        values: '0+100x480 48040+40x159'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-lull",postgresql.database.name="app"}'
+        values: '0+0.2x480 100+4x159'
+      # idle: 10 times slower, but 20 s of execution time in 5 minutes
+      - series: 'postgresql.statement.call{service.instance.id="pg-idle",postgresql.database.name="app"}'
+        values: '0+100x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-idle",postgresql.database.name="app"}'
+        values: '0+0.1x480 49+1x159'
+      # busy: ten times the calls, each as fast as before
+      - series: 'postgresql.statement.call{service.instance.id="pg-busy",postgresql.database.name="app"}'
+        values: '0+100x480 49000+1000x159'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-busy",postgresql.database.name="app"}'
+        values: '0+0.2x480 98+2x159'
+      # reset: pg_stat_statements_reset(), the same load goes on
+      - series: 'postgresql.statement.call{service.instance.id="pg-reset",postgresql.database.name="app"}'
+        values: '0+100x480 0+100x159'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-reset",postgresql.database.name="app"}'
+        values: '0+2x480 0+2x159'
+      # new: 40 minutes of load before it gets 20 times slower, less than the hour
+      - series: 'postgresql.statement.call{service.instance.id="pg-new",postgresql.database.name="app"}'
+        values: '_x320 0+100x320'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-new",postgresql.database.name="app"}'
+        values: '_x320 0+0.2x160 36+4x158'
+      # burst: 200 s of execution time in one sample
+      - series: 'postgresql.statement.call{service.instance.id="pg-burst",postgresql.database.name="app"}'
+        values: '0+100x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-burst",postgresql.database.name="app"}'
+        values: '0+0.2x480 296.2+0.2x159'
+    alert_rule_test:
+      - eval_time: 119m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 125m   # slow for 5 minutes: pending
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 127m   # the burst has left the window
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 132m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-slow
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-slow take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+      - eval_time: 138m   # the median has not followed
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-slow
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-slow take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+
+  - name: rollbacks - the case changes after two hours
+    interval: 15s
+    input_series:
+      # errors: no rollbacks, then 20 of 60 transactions
+      - series: 'postgresql.commits{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0+60x480 28840+40x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0x480 20+20x159'
+      # below: 4 of 100, under the limit of 5 points
+      - series: 'postgresql.commits{service.instance.id="pg-below",postgresql.database.name="app"}'
+        values: '0+100x480 48096+96x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-below",postgresql.database.name="app"}'
+        values: '0x480 4+4x159'
+      # parallel: 20 of 60 fail and parallel workers add 200 commits
+      - series: 'postgresql.commits{service.instance.id="pg-parallel",postgresql.database.name="app"}'
+        values: '0+60x480 29040+240x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-parallel",postgresql.database.name="app"}'
+        values: '0x480 20+20x159'
+      # driver: half of the transactions always end in ROLLBACK
+      - series: 'postgresql.commits{service.instance.id="pg-driver",postgresql.database.name="app"}'
+        values: '0+30x640'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-driver",postgresql.database.name="app"}'
+        values: '0+30x640'
+      # quiet: ten of 40 fail, 800 transactions in 5 minutes: no load
+      - series: 'postgresql.commits{service.instance.id="pg-quiet",postgresql.database.name="app"}'
+        values: '0+40x480 19230+30x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-quiet",postgresql.database.name="app"}'
+        values: '0x480 10+10x159'
+      # lull: the load falls to 800 transactions in 5 minutes, ten of 40 fail
+      - series: 'postgresql.commits{service.instance.id="pg-lull",postgresql.database.name="app"}'
+        values: '0+60x480 28830+30x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-lull",postgresql.database.name="app"}'
+        values: '0x480 10+10x159'
+      # reset: pg_stat_reset(), the share stays at 5 %
+      - series: 'postgresql.commits{service.instance.id="pg-reset",postgresql.database.name="app"}'
+        values: '0+57x480 0+57x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-reset",postgresql.database.name="app"}'
+        values: '0+3x480 0+3x159'
+      # new: 40 minutes of load before the errors
+      - series: 'postgresql.commits{service.instance.id="pg-new",postgresql.database.name="app"}'
+        values: '_x320 0+60x160 9640+40x158'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-new",postgresql.database.name="app"}'
+        values: '_x320 0x160 20+20x158'
+    alert_rule_test:
+      - eval_time: 119m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []
+      - eval_time: 125m   # pending
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []
+      - eval_time: 134m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-errors
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Transactions in app on pg-errors roll back 33.33% more often than usual'
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-parallel
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Transactions in app on pg-parallel roll back 7.692% more often than usual'
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
+
+  - name: recorded limits above the values keep both rules quiet; labels on the limit do not matter
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.statement_slowdown.limit{lab="x"}'
+        values: '25x640'
+      - series: 'obenhub.postgresql.rollback_ratio_rise.limit{lab="x"}'
+        values: '0.4x640'
+      - series: 'postgresql.statement.call{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+100x640'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+0.2x480 100+4x159'
+      - series: 'postgresql.commits{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0+60x480 28840+40x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0x480 20+20x159'
+    alert_rule_test:
+      - eval_time: 134m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 134m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []
+
+  - name: recorded limits below the values and a history of 5 minutes let both fire after 15 minutes of load
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.statement_slowdown.limit{lab="x"}'
+        values: '10x140'
+      - series: 'obenhub.postgresql.rollback_ratio_rise.limit{lab="x"}'
+        values: '0.2x140'
+      - series: 'obenhub.postgresql.load_history.limit{lab="x"}'
+        values: '300x140'
+      - series: 'postgresql.statement.call{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+100x140'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-slow",postgresql.database.name="app"}'
+        values: '0+0.2x60 16+4x79'
+      - series: 'postgresql.commits{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0+60x60 3640+40x79'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-errors",postgresql.database.name="app"}'
+        values: '0x60 20+20x79'
+    alert_rule_test:
+      - eval_time: 24m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-slow
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-slow take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 10 times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+      - eval_time: 24m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-errors
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Transactions in app on pg-errors roll back 33.33% more often than usual'
+              description: "The share of transactions that rolled back over 5 minutes has been more than 20% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh

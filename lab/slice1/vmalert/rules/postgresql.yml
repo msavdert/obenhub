@@ -49,6 +49,13 @@ groups:
         expr: vector(180)
       - record: obenhub.postgresql.logical_slot_unconfirmed_wal.limit
         expr: vector(134217728)
+  # A group of its own: postgresql-parameters is the same in every lab. The load
+  # of dropped-index is minutes old when its fault starts.
+  - name: postgresql-load-parameters
+    interval: 15s
+    rules:
+      - record: obenhub.postgresql.load_history.limit
+        expr: vector(300)
   # PgBouncer thresholds: lab values, chosen so the scenario fires within its limit;
   # the production default is in the pack rule (packs/pgbouncer/rules.yml).
   - name: pgbouncer-parameters

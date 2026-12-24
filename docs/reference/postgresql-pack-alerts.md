@@ -20,6 +20,10 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="critical"` | 1800 | `s` | above the limit |
 | PostgresBlockedSessions | `obenhub.postgresql.lock_wait_age.limit` |  | 120 | `s` | above the limit |
 | PostgresLockTableSaturation | `obenhub.postgresql.lock_table_saturation.limit` |  | 0.8 | `1` | at or above the limit |
+| PostgresStatementLatencyRegression | `obenhub.postgresql.statement_slowdown.limit` |  | 5 | `1` | above the limit |
+| PostgresStatementLatencyRegression | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
+| PostgresRollbackRatioHigh | `obenhub.postgresql.rollback_ratio_rise.limit` |  | 0.05 | `1` | above the limit |
+| PostgresRollbackRatioHigh | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
 | PostgresCheckpointsRequested | `obenhub.postgresql.requested_checkpoints.limit` |  | 3 | `{checkpoint}` | above the limit |
 | PostgresPhysicalSlotInactive | `obenhub.postgresql.physical_slot_inactive_age.limit` |  | 900 | `s` | above the limit |
 | PostgresReplicationSlotRetainingWAL | `obenhub.postgresql.slot_retained_wal.limit` |  | 8589934592 | `By` | above the limit |
@@ -313,6 +317,58 @@ More distinct statements arrived than pg_stat_statements.max holds, so the least
 
 ```text
 last_over_time(postgresql.statement.deallocation[5m]) - first_over_time(postgresql.statement.deallocation[5m]) > 0
+```
+
+## PostgresStatementLatencyRegression
+
+The mean execution time of the statements of a database over 5 minutes has been more than 5 (unless the lab sets obenhub.postgresql.statement_slowdown.limit) times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load.
+
+**warning**, for 6m
+
+```text
+(
+  (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+    / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+    / quantile_over_time(0.5, (
+        (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+          / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+      )[1d:1m])
+      > on() group_left()
+    (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
+)
+  and (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) > 30
+  and (
+    60 * count_over_time(((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)[1d:1m])
+      >= on() group_left()
+    (obenhub.postgresql.load_history.limit or on() vector(3600))
+  )
+```
+
+## PostgresRollbackRatioHigh
+
+The share of transactions that rolled back over 5 minutes has been more than 5% (unless the lab sets obenhub.postgresql.rollback_ratio_rise.limit) (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege).
+
+**warning**, for 6m
+
+```text
+(
+  (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+    / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+      + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+    - quantile_over_time(0.5, (
+        (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+          / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+            + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+      )[1d:1m])
+      > on() group_left()
+    (obenhub.postgresql.rollback_ratio_rise.limit or on() vector(0.05))
+)
+  and (
+    60 * count_over_time((((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+      + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
+      >= on() group_left()
+    (obenhub.postgresql.load_history.limit or on() vector(3600))
+  )
 ```
 
 ## PostgresCheckpointsRequested

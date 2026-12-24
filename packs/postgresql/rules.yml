@@ -29,6 +29,9 @@
 # unit obenhub.postgresql.wraparound_ratio.limit 1
 # unit obenhub.postgresql.idle_in_transaction_age.limit s
 # unit obenhub.postgresql.lock_wait_age.limit s
+# unit obenhub.postgresql.statement_slowdown.limit 1
+# unit obenhub.postgresql.rollback_ratio_rise.limit 1
+# unit obenhub.postgresql.load_history.limit s
 # unit obenhub.postgresql.requested_checkpoints.limit {checkpoint}
 # unit obenhub.postgresql.physical_slot_inactive_age.limit s
 # unit obenhub.postgresql.slot_retained_wal.limit By
@@ -510,6 +513,110 @@ groups:
           summary: 'pg_stat_statements on {{ (index $labels "service.instance.id") }} evicted statements {{ $value | printf "%.0f" }} time(s) in the last 5 minutes'
           description: "More distinct statements arrived than pg_stat_statements.max holds, so the least used entries were evicted and the statement totals of the pack (execution time, calls, temp blocks written per database) undercount. Raise pg_stat_statements.max (needs a restart) or find the source of the distinct statements (unparameterised literals, generated SQL)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementsevicted
+
+      # Statements of a database take several times their usual time: the mean
+      # execution time of the last 5 minutes (postgresql.statement.execution_time
+      # over postgresql.statement.call) against the median of the same value
+      # over the last day. The database is its own baseline because no fixed
+      # number of milliseconds fits every workload.
+      # Only windows under load count, on both sides: more than 1000 calls in 5
+      # minutes. Without that the median of a database that is idle at night is
+      # the time of the few statements left then, and the alert fires every
+      # working day (found in the audit of 2026-12-24 with a simulated day); the
+      # Collector's own statements were about 470 calls in 5 minutes in the
+      # slice1 database it connects to, so they alone are no load. The load must
+      # have an hour of such windows in the last day
+      # (obenhub.postgresql.load_history.limit, one window a minute): a new
+      # database or a promoted standby is quiet until then. More than 30 s of
+      # execution time in the window (a tenth of a session) keeps a slowdown
+      # that nobody notices out.
+      # The mean moves with the mix of statements: a database whose loaded hours
+      # differ this much from each other (a night job of many slower statements)
+      # fires without a fault. When faults fill more than half of the loaded
+      # minutes of the last day, one long fault or a second one after it, the
+      # median is that of the fault: the alert resolves, or does not come.
+      # A slowdown that also takes the calls below the load condition is silent
+      # (ten connections with statements of 5 s make 600 calls in 5 minutes):
+      # few slow statements after a busy day look the same as a nightly report.
+      # PostgresBlockedSessions, PostgresConnectionSaturation and the PgBouncer
+      # rules see it only when locks, connections or a pool are part of it.
+      # Limit 5 and the conditions are choices. "for" is longer than the window,
+      # so one short burst does not fire.
+      # A statement counts when it ends, and one cancelled by an error or by
+      # statement_timeout not at all (pg_stat_statements records at the end of
+      # execution): those are PostgresRollbackRatioHigh. No series without the
+      # extension. Last minus first sample for the reason given at
+      # PostgresDeadlocks; a reset makes the calls negative, which is no load.
+      - alert: PostgresStatementLatencyRegression
+        expr: |
+          (
+            (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+              / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+              / quantile_over_time(0.5, (
+                  (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                    / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+                )[1d:1m])
+                > on() group_left()
+              (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
+          )
+            and (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) > 30
+            and (
+              60 * count_over_time(((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)[1d:1m])
+                >= on() group_left()
+              (obenhub.postgresql.load_history.limit or on() vector(3600))
+            )
+        for: 6m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Statements in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} take {{ $value | printf "%.0f" }} times their usual time'
+          description: "The mean execution time of the statements of a database over 5 minutes has been more than {{ with query \"obenhub.postgresql.statement_slowdown.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+
+      # The share of transactions that roll back, against its own median of the
+      # last day: a failed statement outside a transaction block and a failed or
+      # abandoned transaction both count in pg_stat_database.xact_rollback
+      # (postgresql.rollbacks; commits: xact_commit), and so does a ROLLBACK the
+      # application sends on purpose. Some drivers and pools end every read with
+      # one, so a fixed share would fire there for ever; the rule asks for a
+      # rise of 5 points above the usual share. Windows under load only, as in
+      # PostgresStatementLatencyRegression, here more than 1000 transactions in
+      # 5 minutes (the Collector alone made about 580 in the slice1 database it
+      # connects to), with the same history condition, "for" and blind spots.
+      # The limit is that low because parallel workers dilute the share: each
+      # one adds 2 to xact_commit, also when the statement is cancelled
+      # (measured on 17 and 19, 2026-12-24: 50 selects with 2 workers each
+      # counted 252 and 255 commits), so where every statement has 2 workers and
+      # all of them fail the share is 20 %, not 100. The limit and the
+      # conditions are choices, not taken from a source. Rejected connections
+      # are not transactions and do not count (PostgresConnectionSaturation).
+      - alert: PostgresRollbackRatioHigh
+        expr: |
+          (
+            (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+              / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+                + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+              - quantile_over_time(0.5, (
+                  (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+                    / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+                      + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+                )[1d:1m])
+                > on() group_left()
+              (obenhub.postgresql.rollback_ratio_rise.limit or on() vector(0.05))
+          )
+            and (
+              60 * count_over_time((((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+                + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
+                >= on() group_left()
+              (obenhub.postgresql.load_history.limit or on() vector(3600))
+            )
+        for: 6m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Transactions in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} roll back {{ $value | humanizePercentage }} more often than usual'
+          description: "The share of transactions that rolled back over 5 minutes has been more than {{ with query \"obenhub.postgresql.rollback_ratio_rise.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
 
       # Requested checkpoints (pg_stat_checkpointer.num_requested on
       # PostgreSQL 17+, read by postgresqlreceiver as

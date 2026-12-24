@@ -32,6 +32,9 @@
 # server is assigned (query_start, src/client.c:1640-1648; ended at
 # src/server.c:645-662), so they include the wait. Measured 2026-11-08:
 # 0.1 s of pg_sleep plus 0.2 s of wait gave 0.304 s average query time.
+# No alert reads query_time: its two parts have their own, the wait for a server
+# PgbouncerWaitTime and the statement itself PostgresStatementLatencyRegression
+# (PostgreSQL pack, needs pg_stat_statements). It is on the dashboard.
 - sql: SHOW STATS
   metrics:
     - {metric_name: pgbouncer.stats.server_assignment, value_column: total_server_assignment_count, attribute_columns: [database], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{assignment}', description: "Server connections assigned to clients, since process start"}

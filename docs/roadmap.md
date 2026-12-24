@@ -40,8 +40,8 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-Today a fault caused by a statement raises no alert (`hard/dropped-index` on
-slice1), and in a lock queue (`lock-blocked`) nothing names the blocker.
+Today a fault caused by a statement raises no alert (`dropped-index` on slice1
+before 2026-12-24), and in a lock queue (`lock-blocked`) nothing names the blocker.
 
 - [ ] Statement latency and errors. `postgresql.rollbacks`, the statement
       totals and PgBouncer's `stats.query_time` are stored and on the

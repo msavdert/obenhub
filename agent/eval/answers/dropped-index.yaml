@@ -1,17 +1,17 @@
-# Answer key of lab/slice1/scenarios/hard/dropped-index.sh. Single-line scalars only.
+# Answer key of lab/slice1/scenarios/dropped-index.sh. Single-line scalars only.
 scenario: dropped-index
 root_cause: "The index on order_lines (product_id) was dropped, so the select by product_id reads the whole table."
-question: "Users report that the application has been slow since about {since} UTC. No alert is firing. Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
 facts:
   - id: statement
-    text: "The slow statement is the SELECT on table order_lines (database app) that filters by product_id."
-    source: "line 77"
+    text: "The slow statement is the SELECT on table order_lines (databases app and catalog_<digits>, either is enough) that filters by product_id."
+    source: "line 113"
   - id: seqscan
     text: "That statement reads the whole table (sequential scan)."
-    source: "lines 95 (DROP INDEX) and 107 (EXPLAIN)"
+    source: "lines 130 (DROP INDEX) and 140 (EXPLAIN)"
   - id: index
     text: "There is no index on order_lines (product_id) now, and there was one before (it was dropped)."
-    source: "lines 73 and 95"
+    source: "lines 102 and 130"
   - id: fix
     text: "The fix is to create an index on order_lines (product_id) again."
-    source: "line 95"
+    source: "line 130"
