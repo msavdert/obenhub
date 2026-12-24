@@ -151,15 +151,14 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 [ADR 0012](adr/0012-llm-layer.md). Spend is capped by the workspace limit
 (30 USD a month). The first incident ran end to end on 2026-12-23
 (HolmesGPT on Acme's order system on slice1): the blocker was right and the
-root cause was missed, because `recent_changes` covers configuration
+root cause was missed, because `recent_changes` covered configuration
 changes only, was empty, and the agent read that as "nothing changed".
+Repeated on 2026-12-24 with the change log in the event (#414), it was
+graded "root cause met" (score 0.8, one run). Acme's change record all but
+describes the fault; real records will often say less.
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
-- [ ] The diagnosis event says what `recent_changes` covers and carries what
-      that incident lacked: the application's change log, the sequence name,
-      the blocking session. Done: the same incident repeated and graded
-      "root cause met".
 - [ ] L1. Diagnosis event for PostgreSQL: a versioned schema and a builder.
       Done: every slice1 scenario's expected alert yields an event and a
       unit test checks the schema.

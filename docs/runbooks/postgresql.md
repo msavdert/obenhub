@@ -219,7 +219,7 @@ The last statement names the session to look at when sessions wait in a chain; o
 Seen in the lab:
 
 - managed: `lock-blocked` (suite `managed-20261201T061111Z-facb4f4`)
-- slice1: `lock-blocked` (suite `slice1-20261224T194139Z-5b8c212`: the diagnosis event named the blocker)
+- slice1: `lock-blocked` (suite `slice1-20261224T221959Z-02e09ed`: the diagnosis event named the blocker)
 
 ## PostgresDeadlocks
 
@@ -377,7 +377,7 @@ The ascending case of the sequence query of `packs/postgresql/queries-slow.yaml`
 Seen in the lab:
 
 - managed: `sequence-near-exhaustion` (suite `managed-20261201T061111Z-facb4f4`)
-- slice1: `sequence-near-exhaustion` (suite `slice1-20261128T180430Z-bcbd739`)
+- slice1: `sequence-near-exhaustion` (suite `slice1-20261224T221959Z-02e09ed`: the diagnosis event named the sequence and its column)
 
 ## PostgresLockTableSaturation
 
