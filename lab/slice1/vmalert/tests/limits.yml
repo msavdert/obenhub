@@ -126,6 +126,11 @@ tests:
         exp_samples:
           - labels: 'obenhub.postgresql.logical_slot_unconfirmed_wal.limit'
             value: 134217728
+      - expr: obenhub.postgresql.load_history.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.postgresql.load_history.limit'
+            value: 300
       - expr: obenhub.backup_age.limit
         eval_time: 1m
         exp_samples:

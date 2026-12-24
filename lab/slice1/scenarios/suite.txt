@@ -35,5 +35,6 @@ sequence-near-exhaustion
 lock-table-saturated
 index-invalid
 top-query
+dropped-index
 auth-failures
 control

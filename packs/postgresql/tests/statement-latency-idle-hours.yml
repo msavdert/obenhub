@@ -1,0 +1,46 @@
+# PostgresStatementLatencyRegression and PostgresRollbackRatioHigh on a database that is idle most of the time (shared
+# PostgreSQL pack); the other cases are in statement-latency-rollbacks.yml. A file of its own: 14 hours take long.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  # Two busy hours between five idle ones, twice. In the idle ones a few statements of 0.5 ms (the Collector) are left, and the driver, which ends
+  # half of its transactions in ROLLBACK, is silent. Without the load condition the medians are those of the idle hours.
+  - name: a database that is idle for most of the day is quiet through the next working day
+    interval: 15s
+    input_series:
+      - series: 'postgresql.statement.call{service.instance.id="pg-office",postgresql.database.name="app"}'
+        values: '20+20x1199 24100+100x479 72020+20x1199 96100+100x479'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-office",postgresql.database.name="app"}'
+        values: '0.01+0.01x1199 14+2x479 972.01+0.01x1199 986+2x479'
+      # 580 transactions in 5 minutes in the idle hours: the Collector's own
+      - series: 'postgresql.commits{service.instance.id="pg-office",postgresql.database.name="app"}'
+        values: '29+29x1199 34859+59x479 63149+29x1199 97979+59x479'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-office",postgresql.database.name="app"}'
+        values: '0+0x1199 30+30x479 14400+0x1199 14430+30x479'
+    alert_rule_test:
+      - eval_time: 315m   # first busy hours
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 735m   # second
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 770m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 315m   # first busy hours
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []
+      - eval_time: 735m   # second
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []
+      - eval_time: 770m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts: []

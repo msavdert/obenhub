@@ -88,11 +88,13 @@ The agent has `eval/holmes.yaml`: VictoriaMetrics, VictoriaLogs and a SQL toolse
 docker, helm, Kubernetes and internet toolsets are disabled.
 
 Five further scenarios have no single obvious cause: `double-wal` (two faults at once), `pool-lock` (PgBouncer alerts
-with a row lock behind them), `dropped-index` (no alert, only "slow since HH:MM"), `planned-import` (a real alert with
-a harmless cause) and `permission-revoked`. The first four live in `lab/slice1/scenarios/hard/` and are not in the lab's
-suite. Their answer keys set `question:` (all five ask for the causes and what should be done) and `pool-lock` sets
-`page:`, so that only its two PgBouncer alerts are shown. Without an alert there is no alert JSON and no event arm. Their
-results are in [round `hard`](#five-hard-scenarios), not in the first matrix.
+with a row lock behind them), `dropped-index` (in the rounds below no alert, only "slow since HH:MM"),
+`planned-import` (a real alert with a harmless cause) and `permission-revoked`. `double-wal`, `pool-lock` and
+`planned-import` live in `lab/slice1/scenarios/hard/` and are not in the lab's suite; `dropped-index` joined the suite
+on 2026-12-24 with two alerts of its own, so its key no longer says that none is firing and new results do not compare
+with the old ones. Their answer keys set `question:` (all five ask for the causes and what should be done) and
+`pool-lock` sets `page:`, so that only its two PgBouncer alerts are shown. Without an alert there is no alert JSON and
+no event arm. Their results are in [round `hard`](#five-hard-scenarios), not in the first matrix.
 
 The judge (`eval/judge.py`, claude-opus-5-5 through the Messages API) sees only the answer key
 (`eval/answers/<scenario>.yaml`, facts checkable in the scenario script, each with its line) and the final answer text.

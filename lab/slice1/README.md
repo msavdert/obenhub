@@ -159,6 +159,12 @@ server log). Notable details:
   `postgres` (created by `postgres/10-init-primary.sh`). `lock-blocked` also
   checks that `postgresql.client_session.count` shows sessions with wait
   event type `Lock`.
+- `dropped-index` runs two steady read loads for at least 15 minutes, then
+  drops the index their select needs. In a database of its own the select gets
+  slow (`PostgresStatementLatencyRegression`); in `app`, where it has a
+  `statement_timeout` of 20 ms, it is cancelled (`PostgresRollbackRatioHigh`).
+  Neither alert may be pending before the drop. The lab asks for 5 minutes of
+  load in the last day where the pack asks for an hour.
 - `top-query` runs a marker statement ten times in database `app` and waits
   up to 12 minutes for its `db.server.top_query` record; it checks the calls,
   the database, that no plan is attached and that the monitoring user ran no

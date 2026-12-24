@@ -6,6 +6,9 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PgbouncerPoolSaturated:pgbouncer" "PgbouncerWaitTime:pgbouncer")
+# selects of 0.1 s in database app: after a run of dropped-index on the same day, whose selects there take 0.2 ms, they
+# are a new kind of load of slower statements, for which the rule fires by design
+ALLOW=("PostgresStatementLatencyRegression:pg-primary")
 CLIENTS=${CLIENTS:-15}
 CLIENT_PID=""
 PGB_LOG=""

@@ -5,6 +5,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PostgresSeriesVanished:pg-primary" "PostgresSeriesVanished:pg-standby")
+# the denied queries of the Collector roll back: when that lasts 5 minutes it is a true PostgresRollbackRatioHigh
+ALLOW=("PostgresRollbackRatioHigh:pg-primary" "PostgresRollbackRatioHigh:pg-standby")
 BROKEN_METRICS='["postgresql.recovery.active","postgresql.replay.backlog","postgresql.replay.paused","postgresql.wal_receiver.streaming"]'
 # The slot query also calls pg_last_wal_receive_lsn (in its CASE; the privilege check does not depend on the branch), so on the primary, the only node with slots, the four metrics of that query vanish too (inactive_age and invalidated have a query of their own). The standby has no slot series, so nothing of them vanishes there.
 BROKEN_PRIMARY=$(jq -c '. + ["postgresql.replication_slot.active","postgresql.replication_slot.retained_wal","postgresql.replication_slot.unconfirmed_wal","postgresql.replication_slot.wal_status"] | sort' <<<"$BROKEN_METRICS")

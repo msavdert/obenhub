@@ -232,6 +232,40 @@ Seen in the lab:
 - managed: `deadlock` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `deadlock` (suite `slice1-20261118T134118Z-37e22f2`)
 
+## PostgresStatementLatencyRegression
+
+The statements of one database have taken several times their usual mean execution time for 6 minutes; usual is the median of the last day, over the minutes in which the database had load. Reference: [PostgresStatementLatencyRegression](../reference/postgresql-pack-alerts.md#postgresstatementlatencyregression).
+
+Look first: On the instance named in the alert, in the database that has the extension.
+
+```sql
+SELECT queryid, calls, round(mean_exec_time) AS mean_ms, round(max_exec_time) AS max_ms, round(total_exec_time) AS total_ms, left(query, 120) AS query
+FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = '<database>')
+ORDER BY total_exec_time DESC LIMIT 10;
+```
+
+The totals run since the last reset, so read them twice a minute apart: the statement whose `total_ms` grows most is the load now. Where the Collector has `db.server.top_query` on (slice1), the log records of that event show the same per interval. Then `EXPLAIN` the statement: a sequential scan on a large table where an index was expected means a dropped or invalid index, a badly wrong row estimate means old statistics (`ANALYZE`). When the plan is the usual one, look for lock waits ([PostgresBlockedSessions](#postgresblockedsessions)): waiting counts as execution time. A new or nightly job with many slower statements fires it too, and is no fault. The alert is silent below 1000 statements in 5 minutes, also when the slowdown itself is why there are so few, and it resolves by itself when the slow minutes outnumber the normal ones of the last day: resolved does not prove repaired, and a second fault on the same day may not raise it at all.
+
+Seen in the lab:
+
+- slice1: `dropped-index` (trial run of 2026-12-24 from the branch: alert 518 s after the index was dropped)
+
+## PostgresRollbackRatioHigh
+
+The share of transactions that roll back in one database has been well above its median under load of the last day for 6 minutes. Reference: [PostgresRollbackRatioHigh](../reference/postgresql-pack-alerts.md#postgresrollbackratiohigh).
+
+Look first: in the PostgreSQL log, the ERROR lines of that database; each names the statement and the reason. In VictoriaLogs:
+
+```text
+_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=ERROR dbname:=<database> | stats by (state_code, _msg) count() errors | sort by (errors desc) | limit 10
+```
+
+One message that repeats is the cause: `canceling statement due to statement timeout` means the statement got slow (see [PostgresStatementLatencyRegression](#postgresstatementlatencyregression); a cancelled statement is not in `pg_stat_statements`), a missing relation, column or privilege means a deployment or a migration, a constraint means the data the application sends. No ERROR lines means the application sends ROLLBACK itself. The share understates the failures when statements run in parallel: each parallel worker counts as two commits. The alert is silent below 1000 transactions in 5 minutes and resolves by itself like the one above.
+
+Seen in the lab:
+
+- slice1: `dropped-index` (trial run of 2026-12-24 from the branch: alert 488 s after the index was dropped): the selects in database `app` had a `statement_timeout` of 20 ms
+
 ## PostgresStatementsEvicted
 
 More distinct statements arrived than `pg_stat_statements.max` holds within 5 minutes, so the least used entries were evicted and the statement totals of the pack (`postgresql.statement.*`) undercount. Reference: [PostgresStatementsEvicted](../reference/postgresql-pack-alerts.md#postgresstatementsevicted).
