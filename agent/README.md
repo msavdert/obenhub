@@ -460,4 +460,4 @@ generating its slot answer after about 9800 tokens. The 30B model planned first 
 
 DDL changes, deployments that no change record holds (`recent_changes_coverage` says so in the event) and the live
 webhook mode: the event is built on demand, not when Alertmanager notifies. Section 7 of
-[the roadmap](../docs/roadmap.md) has the items for the repeat of the incident that lacked the change log, and for the standing loop.
+[the roadmap](../docs/roadmap.md) has the item for the standing loop.
