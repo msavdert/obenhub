@@ -391,8 +391,16 @@ def alert_record(item):
 # ---- rule -----------------------------------------------------------------------------------------------------
 
 
-def find_rule(ep, alertname, severity):
-    """(rule dict for the event, vmalert group type, `for` in seconds) or (None, None, 0). A name with two tiers: the severity decides."""
+def fired_groups(items):
+    """The vmalert group ids in the generatorURL of the delivered alerts (.../vmalert/alert?group_id=G&alert_id=A)."""
+    urls = (i["a"].get("generatorURL", "") for i in items)
+    return {g for u in urls for g in urllib.parse.parse_qs(urllib.parse.urlsplit(u).query).get("group_id", [])}
+
+
+def find_rule(ep, alertname, severity, groups=frozenset()):
+    """(rule dict for the event, vmalert group type, `for` in seconds) or (None, None, 0). One name can have several
+    rules: those of a group that really fired (`groups`, see fired_groups) are preferred, then the severity decides
+    (two tiers). Either filter is skipped when no rule passes it; the metric vmalert comes first."""
     candidates = []
     for base in (ep.vmalert, ep.vmalert_logs):
         for group in ep.rules(base):
@@ -401,6 +409,7 @@ def find_rule(ep, alertname, severity):
                     candidates.append((group, rule))
     if not candidates:
         return None, None, 0
+    candidates = [c for c in candidates if c[0].get("id") in groups] or candidates
     pick = [c for c in candidates if c[1].get("labels", {}).get("severity") == severity] or candidates
     group, rule = pick[0]
     event_rule = {
@@ -694,7 +703,7 @@ def build_event(ep, lab, alertname, instance, at, now):
     target = {k: raw.get(k) for k in TARGET_KEYS}
     notes = []
 
-    rule, rule_type, rule_for = find_rule(ep, alertname, first.get("labels", {}).get("severity"))
+    rule, rule_type, rule_for = find_rule(ep, alertname, first.get("labels", {}).get("severity"), fired_groups(items))
     if not rule:
         notes.append(f"no vmalert knows a rule named {alertname}: no rule, no series")
 

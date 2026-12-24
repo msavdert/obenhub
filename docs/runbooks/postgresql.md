@@ -604,6 +604,22 @@ Seen in the lab:
 
 - slice1: `subscription-disabled` (suite `slice1-20261118T134118Z-37e22f2`)
 
+## PostgresDataCorruption
+
+PostgreSQL found damaged data. Two rules share the name: a rise of `pg_stat_database.checksum_failures` and server log lines with SQLSTATE XX001 or XX002 (a failed page verification is logged with XX001). Reference: [PostgresDataCorruption](../reference/postgresql-pack-alerts.md#postgresdatacorruption).
+
+Look first: Which relation and database.
+
+```logsql
+_time:1h service.name:=postgresql service.instance.id:=<instance> (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | fields _time, _msg, database_name, dbname
+```
+
+Then stop writing to the relation and find the cause (disk, controller, memory) before repairing. An index can be rebuilt (REINDEX). A damaged heap page is restored from a backup or a standby that has it intact; `pg_amcheck` finds further damage. `zero_damaged_pages` and `ignore_checksum_failure` lose data and are a last resort after a copy of the files (PostgreSQL 18 docs, runtime-config-developer). Run a pgBackRest backup only when the damage is understood: it reads the files and flags the backup.
+
+Seen in the lab:
+
+- slice1: `data-corrupted` (no recorded suite yet)
+
 ## PostgresAuthenticationFailures
 
 More than 10 failed logins on one instance in 5 minutes: FATAL server log lines with SQLSTATE 28P01 (wrong password, or a role that does not exist) or 28000 (no `pg_hba.conf` entry, a rejected role). A client holds a wrong credential, or someone is guessing one. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [PostgresAuthenticationFailures](../reference/postgresql-pack-alerts.md#postgresauthenticationfailures).

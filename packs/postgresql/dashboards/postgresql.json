@@ -949,7 +949,7 @@
       "gridPos": {
         "x": 0,
         "y": 36,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -1008,6 +1008,39 @@
         }
       },
       "description": "pg_stat_archiver and the .ready files in pg_wal/archive_status. Alerts: PostgresArchivingFailing (failing = 1 for 1 minute) and PostgresArchiveBacklog (more than 8 files waiting for 2 minutes)."
+    },
+    {
+      "id": 226,
+      "title": "Data page checksum failures (counter)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "{__name__=\"postgresql.checksum.failure\",\"obenhub.cluster.name\"=\"$cluster\",\"service.instance.id\"=\"$instance\"}",
+          "legendFormat": "{{postgresql.database.name}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "description": "pg_stat_database.checksum_failures per database (cumulative until a statistics reset); PostgresDataCorruption fires when it rises. No series when data checksums are off."
     },
     {
       "id": 111,
@@ -3505,7 +3538,7 @@
       "gridPos": {
         "x": 0,
         "y": 89,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -3543,6 +3576,43 @@
         }
       },
       "description": "FATAL server log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry), counted per instance of the selected cluster in 5-minute buckets: the filter of PostgresAuthenticationFailures (packs/postgresql/log-rules.yml), which fires above 10 in a sliding 5 minutes. The PostgreSQL jsonlog names the code state_code, CloudNativePG sql_state_code."
+    },
+    {
+      "id": 227,
+      "title": "ERROR lines per 5 minutes by SQLSTATE (server log)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 89,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" error_severity:=ERROR | stats by (_time:5m, state_code, sql_state_code) count() errors",
+          "refId": "A",
+          "queryType": "statsRange"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "description": "ERROR lines of the selected instance by SQLSTATE (state_code, CloudNativePG sql_state_code). They are application errors: no alert (packs/postgresql/log-rules.yml)."
     },
     {
       "id": 9,

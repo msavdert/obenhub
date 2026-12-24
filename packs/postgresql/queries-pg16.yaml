@@ -262,6 +262,19 @@
     WHERE safe_wal_size IS NOT NULL AND restart_lsn IS NOT NULL AND wal_status IS DISTINCT FROM 'lost'
   metrics:
     - {metric_name: postgresql.replication_slot.safe_wal_size, value_column: safe_wal_size, attribute_columns: ["postgresql.replication_slot.name", "postgresql.replication_slot.type"], value_type: double, data_type: gauge, unit: By, description: "WAL that can still be written before the slot is lost (pg_replication_slots.safe_wal_size, 0 when unreserved); no series while max_slot_wal_keep_size is -1 or the slot is lost"}
+# Data page checksum failures (PostgreSQL 18 docs, monitoring-stats,
+# pg_stat_database.checksum_failures: NULL when data checksums are disabled;
+# the row with datid 0 and datname NULL holds the shared objects). NULL rows
+# are filtered: a cluster without checksums has no series, and the sqlquery
+# receiver never sees a NULL column. The upstream receiver has no such metric
+# (contrib v0.167.0, receiver/postgresqlreceiver/metadata.yaml).
+# pg-min: 15
+- sql: |
+    SELECT coalesce(datname, '(shared objects)') AS "postgresql.database.name", checksum_failures::bigint AS checksum_failures
+    FROM pg_stat_database
+    WHERE checksum_failures IS NOT NULL
+  metrics:
+    - {metric_name: postgresql.checksum.failure, value_column: checksum_failures, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{failure}', description: "pg_stat_database.checksum_failures: data page checksum failures per database; no series when data checksums are disabled"}
 # WAL written since the cluster was created: the current write LSN as a byte
 # offset (an LSN is a byte position in the WAL stream and only grows; PostgreSQL
 # docs, pg_current_wal_lsn and pg_wal_lsn_diff). The source of the WAL rate

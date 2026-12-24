@@ -35,6 +35,7 @@ autovacuum-off
 sequence-near-exhaustion
 lock-table-saturated
 index-invalid
+data-corrupted
 top-query
 dropped-index
 auth-failures

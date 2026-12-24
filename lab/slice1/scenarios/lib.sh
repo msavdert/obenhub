@@ -206,6 +206,19 @@ subscription_enabled() {
   [ "$(psql_sa -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUBSCRIPTION' AND subenabled")" = 1 ]
 }
 
+# Runs before anything else of the pre-flight: a killed run of data-corrupted leaves the backups stopped, so
+# PgBackRestBackupStale fires and the wait for a clean Alertmanager would hide this message. Starting the backups
+# first would make one read the damaged page.
+no_damaged_table() {
+  local damaged
+  damaged=$(psql_quiet -d postgres -c "SELECT to_regclass('public.data_corrupted') IS NOT NULL") || { PRE_ERR="cannot check for the table public.data_corrupted on pg-primary"; return 1; }
+  [ "$damaged" = f ] || { PRE_ERR="table public.data_corrupted is left over from a killed run of data-corrupted and may hold a damaged page: drop it first (docker exec $PRIMARY psql -U postgres -c 'DROP TABLE public.data_corrupted'), then start the backups (docker compose -p $PROJECT start $BACKUP_SVC)"; return 1; }
+}
+eval "$(declare -f precondition | sed '1s/^precondition/core_precondition/')"
+precondition() {
+  no_damaged_table || return 1
+  core_precondition
+}
 lab_precondition() {
   # quiet: the check must not leave this name in pg_stat_statements or the server log
   [ "$(psql_quiet -d postgres -c "SELECT count(*) FROM pg_database WHERE datname = 'orders_prod'")" = 0 ] || { PRE_ERR="database orders_prod of lab/acme exists (or pg-primary does not answer): remove it with mise run lab:acme:down"; return 1; }

@@ -88,7 +88,7 @@ recreated container, showed both.
 
 ## 3. PostgreSQL logs: three options
 
-The two server-log panels and `PostgresAuthenticationFailures` need the server
+The server-log panels and the log rules (`packs/postgresql/log-rules.yml`) need the server
 log as jsonlog files (`packs/postgresql/otelcol.yaml`, `file_log/obenhub-postgresql`).
 Everything else works without them.
 
