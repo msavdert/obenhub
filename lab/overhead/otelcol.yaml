@@ -25,6 +25,10 @@ receivers:
     metrics:
       postgresql.deadlocks:
         enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
+        enabled: true
     tls:
       insecure: true
 

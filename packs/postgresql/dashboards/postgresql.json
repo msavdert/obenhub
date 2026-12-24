@@ -1854,13 +1854,96 @@
       "description": "Rollbacks over commits plus rollbacks of the last 5 minutes, per database, only where there were more than 1000 transactions (gaps: less load), and the limit of PostgresRollbackRatioHigh: 5 points above the median of the last day (obenhub.postgresql.rollback_ratio_rise.limit). The alert also needs an hour of load in the last day. A ROLLBACK the application sends on purpose counts too, and each parallel worker counts as 2 commits, which lowers the share."
     },
     {
+      "id": 223,
+      "title": "Temporary file bytes per second (5 minute average)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 76,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(last_over_time(postgresql.temp.io{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.temp.io{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) / 300",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.database.name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.postgresql.temp_file_rate.limit or on() vector(1048576)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "alert threshold"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "binBps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "alert threshold"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    8
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Temporary file bytes per database, the expression of PostgresTempFileSpill: above the dashed line (obenhub.postgresql.temp_file_rate.limit, 1 MiB/s when the lab records none) for 6 minutes fires. A file counts when it is deleted and shows after its transaction ends, so the line moves in steps. Only the databases the Collector receiver lists are counted."
+    },
+    {
       "id": 207,
       "type": "row",
       "title": "pg_stat_statements (labs with the extension: slice1)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 76,
+        "y": 84,
         "w": 24,
         "h": 1
       },
@@ -2130,7 +2213,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 77,
+        "y": 85,
         "w": 24,
         "h": 1
       },
@@ -2498,7 +2581,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 78,
+        "y": 86,
         "w": 24,
         "h": 1
       },
@@ -2763,7 +2846,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 87,
         "w": 24,
         "h": 1
       },
@@ -3099,7 +3182,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 80,
+        "y": 88,
         "w": 24,
         "h": 1
       },
@@ -3421,7 +3504,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 81,
+        "y": 89,
         "w": 24,
         "h": 8
       },
@@ -3471,7 +3554,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 97,
         "w": 24,
         "h": 9
       },
@@ -3508,7 +3591,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 98,
+        "y": 106,
         "w": 24,
         "h": 9
       },

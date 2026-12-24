@@ -162,6 +162,10 @@ config:
             metrics:
               postgresql.deadlocks:
                 enabled: true
+              postgresql.temp.io:
+                enabled: true
+              postgresql.temp_files:
+                enabled: true
             tls:
               insecure: ${OBENHUB_PG_TLS_INSECURE}
               # The pod address is usually not in the server certificate, so it

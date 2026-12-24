@@ -1,0 +1,82 @@
+# Tests for PostgresTempFileSpill (shared PostgreSQL pack). A sample is 15 s; the counter moves in jumps of 100 MiB
+# (104857600 bytes), as a file is counted when it is deleted. 300 MiB in 5 minutes is the default limit.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: temporary files - repeated spills fire, one spill, a low rate and a reset stay quiet
+    interval: 15s
+    input_series:
+      # one 100 MiB spill a minute: 500 MiB in 5 minutes, about 1.7 MiB/s
+      - series: 'postgresql.temp.io{service.instance.id="fires",postgresql.database.name="app"}'
+        values: '0x3 104857600x3 209715200x3 314572800x3 419430400x3 524288000x3 629145600x3 734003200x3 838860800x3 943718400x3 1048576000x3 1153433600x3 1258291200x3 1363148800x3 1468006400x3 1572864000x3 1677721600x3 1782579200x3 1887436800x3 1992294400x3'
+      # one spill of 10 GiB: above the limit for the 5 minutes it is in the window, less than "for"
+      - series: 'postgresql.temp.io{service.instance.id="once",postgresql.database.name="app"}'
+        values: '0x20 10737418240x60'
+      # a steady 0.5 MiB/s, half the default limit
+      - series: 'postgresql.temp.io{service.instance.id="below",postgresql.database.name="app"}'
+        values: '0+7864320x80'
+      # the counter only falls, 6.7 MiB/s: a fall (pg_stat_reset(), a crash) is never read as a spill
+      - series: 'postgresql.temp.io{service.instance.id="falling",postgresql.database.name="app"}'
+        values: '10737418240-104857600x80'
+      # pg_stat_reset() or a crash: the counter falls once
+      - series: 'postgresql.temp.io{service.instance.id="reset",postgresql.database.name="app"}'
+        values: '10737418240x20 0x60'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresTempFileSpill
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: fires
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Database app on fires writes 1.667MiB/s of temporary files'
+              description: "Temporary file bytes per second of a database, averaged over 5 minutes, have been above 1MiB for 6 minutes: sorts, hashes or materialised results do not fit work_mem. Find the statement by temp_blks_written in pg_stat_statements or with log_temp_files."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestempfilespill
+    metricsql_expr_test:
+      # the single spill was above the limit, and never fired
+      - expr: count_over_time(ALERTS{alertname="PostgresTempFileSpill", service.instance.id="once", alertstate="pending"}[20m]) > bool 0
+        eval_time: 20m
+        exp_samples:
+          - labels: '{alertname="PostgresTempFileSpill", alertgroup="postgresql", alertstate="pending", service.instance.id="once", postgresql.database.name="app", severity="warning"}'
+            value: 1
+      - expr: count(count_over_time(ALERTS{alertname="PostgresTempFileSpill", service.instance.id=~"once|below|falling|reset", alertstate="firing"}[20m]))
+        eval_time: 20m
+        exp_samples: []
+
+  - name: temporary files - the lab raises the limit
+    interval: 15s
+    input_series:
+      - series: 'postgresql.temp.io{service.instance.id="quiet",postgresql.database.name="app"}'
+        values: '0+26214400x80'
+      - series: 'obenhub.postgresql.temp_file_rate.limit{lab="x"}'
+        values: '4194304x80'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresTempFileSpill
+        exp_alerts: []
+  - name: temporary files - the lab lowers the limit
+    interval: 15s
+    input_series:
+      # 0.25 MiB per sample: about 17 KiB/s
+      - series: 'postgresql.temp.io{service.instance.id="low",postgresql.database.name="app"}'
+        values: '0+262144x80'
+      - series: 'obenhub.postgresql.temp_file_rate.limit{lab="x"}'
+        values: '10240x80'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresTempFileSpill
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: low
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Database app on low writes 16.21kiB/s of temporary files'
+              description: "Temporary file bytes per second of a database, averaged over 5 minutes, have been above 10kiB for 6 minutes: sorts, hashes or materialised results do not fit work_mem. Find the statement by temp_blks_written in pg_stat_statements or with log_temp_files."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestempfilespill

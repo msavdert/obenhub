@@ -413,6 +413,24 @@ Seen in the lab:
 - managed: `index-invalid` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `index-invalid` (suite `slice1-20261129T225815Z-a08712a`)
 
+## PostgresTempFileSpill
+
+A database has written more temporary file bytes per second than the threshold (default 1 MiB/s, averaged over 5 minutes) for 6 minutes. Reference: [PostgresTempFileSpill](../reference/postgresql-pack-alerts.md#postgrestempfilespill).
+
+Look first: on the instance named in the alert, the statements with the most temporary blocks (needs `pg_stat_statements`).
+
+```sql
+SELECT d.datname, s.queryid, s.calls, s.temp_blks_written, left(s.query, 200) AS query
+FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
+WHERE s.temp_blks_written > 0 ORDER BY s.temp_blks_written DESC LIMIT 10;
+```
+
+The view records a statement when it ends successfully, so one that still runs, or was cancelled, is missing. Without the extension, or for those, set `log_temp_files` (for example `ALTER SYSTEM SET log_temp_files = '10MB'; SELECT pg_reload_conf();`): the server then logs each temporary file of at least that size, when it is deleted, with its statement. Then decide between a plan or index that avoids the sort, and a larger `work_mem` for that role or session; `work_mem` applies per sort or hash, not per session, so do not raise it for the whole server without that sum.
+
+Seen in the lab:
+
+- slice1: `temp-spill` (no recorded suite yet)
+
 ## PostgresCheckpointsRequested
 
 More than 3 requested checkpoints in 5 minutes on a primary. Usually WAL reached `max_wal_size` before `checkpoint_timeout`, but `CHECKPOINT`, `CREATE DATABASE`, base backups, promotion and shutdown also request one (the scenario pauses pgBackRest backups for that reason). Reference: [PostgresCheckpointsRequested](../reference/postgresql-pack-alerts.md#postgrescheckpointsrequested).

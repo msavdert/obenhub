@@ -21,9 +21,13 @@ receivers:
     # objects. The receiver connects to each listed database.
     databases: [postgres, app]
     collection_interval: 15s
-    # Optional upstream metric, off by default (receiver metadata, v0.164.0).
+    # Optional upstream metrics, off by default (receiver metadata, v0.164.0).
     metrics:
       postgresql.deadlocks:
+        enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
         enabled: true
     tls:
       insecure: true
@@ -37,9 +41,13 @@ receivers:
     # objects. The receiver connects to each listed database.
     databases: [postgres, app]
     collection_interval: 15s
-    # Optional upstream metric, off by default (receiver metadata, v0.164.0).
+    # Optional upstream metrics, off by default (receiver metadata, v0.164.0).
     metrics:
       postgresql.deadlocks:
+        enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
         enabled: true
     tls:
       insecure: true
@@ -53,9 +61,13 @@ receivers:
     # objects. The receiver connects to each listed database.
     databases: [postgres, app]
     collection_interval: 15s
-    # Optional upstream metric, off by default (receiver metadata, v0.164.0).
+    # Optional upstream metrics, off by default (receiver metadata, v0.164.0).
     metrics:
       postgresql.deadlocks:
+        enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
         enabled: true
     tls:
       insecure: true

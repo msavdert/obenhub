@@ -15,9 +15,13 @@ receivers:
     # databases as well as postgres.
     databases: ${env:OBENHUB_PG_DATABASES}
     collection_interval: 15s
-    # Optional upstream metric, off by default (receiver metadata).
+    # Optional upstream metrics, off by default (receiver metadata).
     metrics:
       postgresql.deadlocks:
+        enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
         enabled: true
     # insecure_skip_verify defaults to true in this receiver, so it is set
     # false explicitly. OBENHUB_PG_TLS_INSECURE=true disables TLS.
