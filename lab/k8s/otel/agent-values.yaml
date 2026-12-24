@@ -105,6 +105,10 @@ config:
             metrics:
               postgresql.deadlocks:
                 enabled: true
+              postgresql.temp.io:
+                enabled: true
+              postgresql.temp_files:
+                enabled: true
             tls:
               insecure: false
               # lab shortcut: CloudNativePG's server certificate names only the

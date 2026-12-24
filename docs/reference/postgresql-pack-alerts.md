@@ -24,6 +24,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresStatementLatencyRegression | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
 | PostgresRollbackRatioHigh | `obenhub.postgresql.rollback_ratio_rise.limit` |  | 0.05 | `1` | above the limit |
 | PostgresRollbackRatioHigh | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
+| PostgresTempFileSpill | `obenhub.postgresql.temp_file_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | PostgresCheckpointsRequested | `obenhub.postgresql.requested_checkpoints.limit` |  | 3 | `{checkpoint}` | above the limit |
 | PostgresPhysicalSlotInactive | `obenhub.postgresql.physical_slot_inactive_age.limit` |  | 900 | `s` | above the limit |
 | PostgresReplicationSlotRetainingWAL | `obenhub.postgresql.slot_retained_wal.limit` |  | 8589934592 | `By` | above the limit |
@@ -369,6 +370,18 @@ The share of transactions that rolled back over 5 minutes has been more than 5% 
       >= on() group_left()
     (obenhub.postgresql.load_history.limit or on() vector(3600))
   )
+```
+
+## PostgresTempFileSpill
+
+Temporary file bytes per second of a database, averaged over 5 minutes, have been above 1MiB (unless the lab sets obenhub.postgresql.temp_file_rate.limit) for 6 minutes: sorts, hashes or materialised results do not fit work_mem. Find the statement by temp_blks_written in pg_stat_statements or with log_temp_files.
+
+**warning**, for 6m
+
+```text
+(last_over_time(postgresql.temp.io[5m]) - first_over_time(postgresql.temp.io[5m])) / 300
+  > on() group_left()
+(obenhub.postgresql.temp_file_rate.limit or on() vector(1048576))
 ```
 
 ## PostgresCheckpointsRequested

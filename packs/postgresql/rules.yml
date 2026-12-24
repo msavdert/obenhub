@@ -33,6 +33,7 @@
 # unit obenhub.postgresql.rollback_ratio_rise.limit 1
 # unit obenhub.postgresql.load_history.limit s
 # unit obenhub.postgresql.requested_checkpoints.limit {checkpoint}
+# unit obenhub.postgresql.temp_file_rate.limit By/s
 # unit obenhub.postgresql.physical_slot_inactive_age.limit s
 # unit obenhub.postgresql.slot_retained_wal.limit By
 # unit obenhub.postgresql.slot_time_to_loss.limit s
@@ -617,6 +618,37 @@ groups:
           summary: 'Transactions in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} roll back {{ $value | humanizePercentage }} more often than usual'
           description: "The share of transactions that rolled back over 5 minutes has been more than {{ with query \"obenhub.postgresql.rollback_ratio_rise.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
+
+      # Sorts, hashes and materialised results that do not fit work_mem write
+      # temporary files. pg_stat_database.temp_bytes and temp_files
+      # (postgresqlreceiver: postgresql.temp.io, postgresql.temp_files) need no
+      # extension and also count what pg_stat_statements has not recorded.
+      # The counters move in jumps: a file is counted with its size when it is
+      # deleted (PostgreSQL REL_19_0, src/backend/storage/file/fd.c,
+      # ReportTemporaryFileUsage), and a backend publishes its counts only
+      # between transactions (pgstat.c, pgstat_report_stat), so one long sort
+      # shows at its end. So the rule averages over 5 minutes and "for" is
+      # longer than the window: one spill of any size leaves the window before
+      # the alert can fire. Spills that all end more than 5 minutes apart stay
+      # silent. Only the databases the receiver lists are read.
+      # 1 MiB/s (300 MiB in 5 minutes) is a policy choice, not a measurement of
+      # harm: the largest 5 minute total pg_stat_statements recorded in slice1
+      # (2026-12-21 to 24, scratch databases of scenarios) was 20 MB, and the
+      # databases the receiver lists there recorded none.
+      # Last minus first sample, for the reason given at PostgresDeadlocks; a
+      # statistics reset reads as negative and does not fire.
+      - alert: PostgresTempFileSpill
+        expr: |
+          (last_over_time(postgresql.temp.io[5m]) - first_over_time(postgresql.temp.io[5m])) / 300
+            > on() group_left()
+          (obenhub.postgresql.temp_file_rate.limit or on() vector(1048576))
+        for: 6m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Database {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} writes {{ $value | humanize1024 }}B/s of temporary files'
+          description: "Temporary file bytes per second of a database, averaged over 5 minutes, have been above {{ with query \"obenhub.postgresql.temp_file_rate.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}1MiB{{ end }} for 6 minutes: sorts, hashes or materialised results do not fit work_mem. Find the statement by temp_blks_written in pg_stat_statements or with log_temp_files."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestempfilespill
 
       # Requested checkpoints (pg_stat_checkpointer.num_requested on
       # PostgreSQL 17+, read by postgresqlreceiver as

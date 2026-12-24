@@ -159,6 +159,9 @@ server log). Notable details:
   `postgres` (created by `postgres/10-init-primary.sh`). `lock-blocked` also
   checks that `postgresql.client_session.count` shows sessions with wait
   event type `Lock`.
+- `temp-spill` sorts in database `app` with a `work_mem` of 1 MB, about
+  23 MB of temporary files every 5 seconds from one session, so
+  `PostgresTempFileSpill` fires.
 - `dropped-index` runs two steady read loads for at least 15 minutes, then
   drops the index their select needs. In a database of its own the select gets
   slow (`PostgresStatementLatencyRegression`); in `app`, where it has a
