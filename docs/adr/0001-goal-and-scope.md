@@ -26,6 +26,11 @@ scored result.
 1. Primary goal: learning OpenTelemetry-based database and OS observability.
    Every component choice favours standard, upstream building blocks over
    custom code, unless the standard piece demonstrably cannot do the job.
+   Amended 2026-12-24 (owner, 2026-12-23): progress is measured by how
+   completely and deeply the database layer of PostgreSQL and Oracle is
+   covered, and by an agent that works on that data (ADR 0012). Adoption by
+   teams outside is not a goal for now; work that only serves it is postponed
+   (roadmap, "Postponed").
 2. Engine order: PostgreSQL first, Oracle second, others later. A second
    engine starts only after PostgreSQL works end to end on at least the
    single-instance and streaming-replica topologies.

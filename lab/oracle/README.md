@@ -210,7 +210,7 @@ service, whose pipeline drops it), and their `oracledb.backup.*` series are drop
 the service delivers them. The `oracledb` receiver is the part that does not
 follow: it reads role and open mode once at start and builds its identity from
 its data source, which has no database name in its rows (an upstream change is
-pending, roadmap Adoption item 5). To remove the service, the header of
+pending, roadmap section 6). To remove the service, the header of
 `primary-service.sql` has the statements.
 
 Only the `CDB19` pair's alert logs are read; `CDB26`, `CDB19B` and

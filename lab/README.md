@@ -30,8 +30,9 @@ Grafana change prints a `panels` line to run `mise run lab:<lab>:panels`), and
 `mise run lab:affected <lab>` lists them
 (`mise run lab:scenarios:affected` and `lab:<lab>:scenarios:affected` run
 them). `scripts/check-evidence.sh --full` counts only a full suite with no change
-that affects the lab since, as a release and the end of a dependency update
-batch require. In both modes a scenario that failed in a suite after the
+that affects the lab since, as a release requires; `AGENTS.md` says how often
+the full chain runs and what closes a roadmap item between two chains. In
+both modes a scenario that failed in a suite after the
 counted one keeps the lab stale until it passes again, and `lab:affected` lists
 it.
 

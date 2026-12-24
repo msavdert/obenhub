@@ -29,21 +29,50 @@ scenarios and alerting; `lab/README.md` lists them.
   direct pushes to `main` (the ruleset enforces it). An agent may merge an
   ordinary PR once `check` and `semantic-title` are green and the audit
   (the tier chosen by the `audit` skill: light, standard or risky) passed.
-- A release is a closed milestone (a stage's closing criterion met), not a
-  session. release-please keeps its PR open and accumulates the changelog;
-  only the owner merges it. An agent never merges a release PR; it says when
-  one is ready, and only after `scripts/check-evidence.sh --strict --full`
-  passes for every lab.
-- A stage or roadmap item is done only when `scripts/check-evidence.sh
-  --strict <lab>` passes (a full suite plus targeted suites of the scenarios
-  the later changes affect, all on `main`, results committed), the control run
-  used the same rules, its dashboard shows the scenarios, and its README states
-  the prerequisites. After an ordinary PR only the affected scenarios run:
-  `mise run lab:affected <lab>` lists them, `mise run lab:scenarios:affected`
-  (slice1) and `lab:<lab>:scenarios:affected` run them. A release, and the end
-  of a dependency update batch, need `--strict --full` on every lab (a full
-  suite with no change that affects the lab since); CI checks it on
-  release-please PRs.
+- A release is a closed milestone (a roadmap section with every item
+  closed), not a session, and it follows a full chain (below), so there is at
+  most one a month. release-please keeps its PR open and accumulates the
+  changelog; only the owner merges it. An agent never merges a release PR; it
+  says when one is ready, and only after `scripts/check-evidence.sh --strict
+  --full` passes for every lab; CI checks it on release-please PRs.
+- A roadmap item is done when the scenarios that fire the signals it adds or
+  changes passed together with the lab's `control` as one suite on `main`
+  (`lab/scenarios/run-suite.sh <lab> <scenario>... control`; the lab's
+  `scenarios` task in `mise.toml` shows the environment it needs) with the
+  results committed, its dashboard shows the signal, and its README states
+  the prerequisites; an item without a lab signal closes on the criterion the
+  roadmap gives it. Any other change that reaches a lab runs, after its merge
+  and on `main`, what `scripts/affected-scenarios.sh <lab> <commit>~1
+  <commit>` names for its squashed commit, and `control`; where that answers
+  `ALL`, the scenarios whose behaviour the change was meant to alter and
+  `control`. `mise run lab:affected <lab>` and the `scenarios:affected` tasks
+  count from the lab's last accepted evidence (the full suite and the
+  targeted suites `scripts/check-evidence.sh` accepts after it), so after a
+  change that maps to `ALL` they name the whole suite; that run is then left
+  to the chain.
+- The full chain (every lab's full suite) runs at most once a month,
+  detached, and no roadmap item waits for it (owner, 2026-12-23). Dependency
+  updates that reach a lab (Collector, database, backend and operator
+  versions) are held and merged together just before it. When a suite fails
+  in the chain, the fix is merged and every lab that
+  `scripts/check-evidence.sh --full` then calls stale runs again; that is
+  still the same chain. A release needs the chain to be the last thing that
+  reached a lab: any other change that reaches a lab, merged after the chain
+  has started and before the owner has merged the release PR, moves the
+  release to the next chain. So when a release is due, prefer work that does
+  not reach a lab between the chain's start and the owner's merge; when none
+  is left, or the owner says the release can wait, go on with lab work and
+  tell the owner that the release has moved. Between two chains `scripts/check-evidence.sh --strict` may call a lab
+  stale; the accepted price is that a regression in an alert nobody touched
+  is found at the next chain, not at the next pull request.
+- A review round runs once a week, or when a numbered roadmap section closes
+  if that comes first (owner, 2026-12-24): the strongest model the owner has reads
+  what changed since the last round (merged pull requests, evidence records,
+  agent reports) against the roadmap, read-only, and returns findings and
+  advice. Its must-fix findings are fixed before new roadmap work starts, a
+  change it proposes to the roadmap goes through a pull request, and a
+  finding that would reverse an owner decision is put to the owner as a
+  question. How a round is started on this machine is in `CLAUDE.local.md`.
 - Documents describe what runs. Plans go only in `docs/roadmap.md`.
 - Depth before breadth (ADR 0001): finish the first PostgreSQL slice before a
   second engine or topology. Check breadth requests against the ADR.

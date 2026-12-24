@@ -52,8 +52,9 @@ What was read before this decision (2026-12-20; secondary sources marked):
      diagnosis event (decision 4), which is deterministic code.
    - A public agent repository, `obenhub-sre` (Apache-2.0), owns everything that calls a
      model: the runners, prompts, generic skills, the judge and the
-     evaluation results. It opens when phase 0 of the roadmap ends; until
-     then that code stays in `agent/eval/`.
+     evaluation results. It opens when phase 0 of the roadmap ends (since
+     2026-12-24 the item "The agent repository" in the roadmap's section 7);
+     until then that code stays in `agent/eval/`.
    - Each installation keeps its own memory repository for what is specific
      to it: systems, incidents, learned runbooks, decisions. Site data never
      enters the two public repositories.

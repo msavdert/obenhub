@@ -409,5 +409,5 @@ generating its slot answer after about 9800 tokens. The 30B model planned first 
 ## Not in v1
 
 Deploy, version and DDL changes (only configuration-change log lines are in `recent_changes`) and the live
-webhook mode: the event is built on demand, not when Alertmanager notifies. Phase 1 in
-[the roadmap](../docs/roadmap.md) (shadow mode) will need it; it has no item of its own there.
+webhook mode: the event is built on demand, not when Alertmanager notifies. Section 7 of
+[the roadmap](../docs/roadmap.md) has an item for each: what `recent_changes` covers, and the standing loop.

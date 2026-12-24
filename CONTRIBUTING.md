@@ -31,7 +31,8 @@ needs network.
 - Releases are cut by release-please from the commit history (SemVer, 0.x
   until the first installable artefact, tags `vX.Y.Z`). A release marks a
   closed milestone: the release PR stays open and collects the changelog
-  until a stage's closing criterion is met, and only the owner merges it.
+  until a roadmap section is closed and the full chain has passed
+  (`AGENTS.md`), and only the owner merges it.
   Release PRs only touch `CHANGELOG.md`, `version.txt` and the manifest; their
   CI runs start after a maintainer approves them in the Actions tab, and each
   update of the PR needs a new approval. Renovate PRs are ordinary PRs.
