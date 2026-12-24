@@ -45,6 +45,7 @@ STATE = {
     "secret": None,
     "instance": "pg-primary",
     "changes": 0,
+    "locks": [],
 }
 
 
@@ -138,6 +139,8 @@ class Fake(BaseHTTPRequestHandler):
             return self.send_error(404)
         if "| fields _time, alerts" in query:
             rows = notifications()
+        elif "postgresql.lock.role:*" in query:
+            rows = STATE["locks"]
         elif "stats by (commonLabels.alertname" in query:
             rows = [
                 {
@@ -215,6 +218,26 @@ class Fake(BaseHTTPRequestHandler):
         self.reply("\n".join(json.dumps(r) for r in rows) + "\n")
 
 
+def lock_row(time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", xact="", statement="", cut="false"):
+    """A lock record as VictoriaLogs returns it (packs/postgresql/queries-locks.yaml): every value a string."""
+    return {
+        "_time": time_,
+        "service.instance.id": instance,
+        "postgresql.lock.role": role,
+        "postgresql.pid": str(pid),
+        "postgresql.lock.blocked_session.count": blocks,
+        "postgresql.blocking.pids": blocked_by,
+        "postgresql.blocking.wait_duration": wait,
+        "postgresql.lock.transaction_age": xact,
+        "postgresql.lock.truncated": cut,
+        "postgresql.application_name": "head",
+        "user.name": "postgres",
+        "db.namespace": "postgres",
+        "postgresql.state": "idle in transaction",
+        "db.query.text": statement,
+    }
+
+
 def validate(path):
     tool = shutil.which("check-jsonschema")
     if not tool:
@@ -243,6 +266,7 @@ class BuildTest(unittest.TestCase):
             secret=None,
             instance="pg-primary",
             changes=0,
+            locks=[],
             extra_rows=[],
             series=1,
             points=5,
@@ -337,6 +361,95 @@ class BuildTest(unittest.TestCase):
                 "1",
             ],
         )
+
+    def test_blocking_sessions_newest_run_of_every_instance(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 122, blocked_by="{113,0}", wait="17"),
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 113, blocks="3", xact="18"),
+            lock_row("2026-12-11T11:30:50Z", "pg-primary", "blocker", 99, blocks="1"),  # an older run
+            lock_row("2026-12-11T11:30:55.5Z", "pg-standby", "blocker", 7, blocks="1"),
+        ]
+        e = self.event()
+        b = e["blocking_sessions"]
+        self.assertFalse(b["truncated"])
+        self.assertEqual(
+            [(s["role"], s["instance"], s["pid"]) for s in b["sessions"]],
+            [("blocker", "pg-primary", 113), ("waiter", "pg-primary", 122), ("blocker", "pg-standby", 7)],
+        )
+        blocker, waiter = b["sessions"][:2]
+        self.assertEqual(
+            (blocker["blocks"], blocker["transaction_age"], blocker["wait_age"], blocker["blocked_by"]),
+            (3, 18, None, []),
+        )
+        self.assertEqual((waiter["blocked_by"], waiter["wait_age"], waiter["statement"]), ([113, 0], 17, None))
+        self.assertEqual(blocker["application"], "head")
+        # the whole cluster, 5 minutes before the first firing to 60 s after it
+        self.assertEqual(
+            b["query"],
+            '_time:[2026-12-11T11:26:15Z, 2026-12-11T11:32:15Z] obenhub.cluster.name:="slice1" '
+            "postgresql.lock.role:* | sort by (_time desc)",
+        )
+
+    def test_blocking_sessions_drop_an_old_run_of_another_instance(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, blocks="1"),
+            lock_row("2026-12-11T11:30:19Z", "pg-standby", "blocker", 2, blocks="9", cut="true"),  # 61 s older
+            lock_row("2026-12-11T11:30:20Z", "pg-subscriber", "blocker", 3, blocks="1"),  # 60 s older
+        ]
+        b = self.event()["blocking_sessions"]
+        self.assertEqual(([s["pid"] for s in b["sessions"]], b["truncated"]), ([1, 3], False))
+
+    def test_blocking_sessions_keep_the_old_run_of_the_alert_instance(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:32:05Z", "pg-standby", "blocker", 2, blocks="9"),
+            lock_row("2026-12-11T11:30:50Z", "pg-primary", "blocker", 1, blocks="1"),  # 75 s older, the alert's own
+        ]
+        self.assertEqual([s["pid"] for s in self.event()["blocking_sessions"]["sessions"]], [1, 2])
+
+    def test_blocking_sessions_blocker_before_a_waiter_that_blocks_more(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 2, blocks="9", blocked_by="{1}", wait="20"),
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, blocks="1"),
+        ]
+        self.assertEqual([s["pid"] for s in self.event()["blocking_sessions"]["sessions"]], [1, 2])
+
+    def test_blocking_sessions_truncated_by_the_records_and_not_looked_up(self):
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 5, blocked_by="", cut="true")]
+        b = self.event()["blocking_sessions"]
+        self.assertEqual((b["truncated"], b["sessions"][0]["blocked_by"]), (True, None))
+
+    def test_blocking_sessions_cut_url_is_masked(self):
+        head = "SELECT dblink('postgresql://app:"
+        statement = (head + "SeCr3tVal" * 40)[: build.STATEMENT_CUT]
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement=statement)]
+        e = self.event()
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], head + "***")
+        self.assertEqual(e["redactions"], 1)
+        # a statement that was not cut keeps a URL without a password at its end
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement="x http://h:5432")]
+        e = self.event()
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "x http://h:5432")
+
+    def test_blocking_sessions_cap_and_none(self):
+        self.assertEqual(self.event()["blocking_sessions"]["sessions"], [])
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", n) for n in range(12)] + [
+            lock_row("2026-12-11T11:31:21Z", "pg-standby", "blocker", n, blocks="1") for n in range(12)
+        ]
+        b = self.event()["blocking_sessions"]
+        self.assertEqual((len(b["sessions"]), b["truncated"]), (20, True))
+        STATE["locks"] = STATE["locks"][:20]  # exactly the cap and no flag: nothing was cut
+        self.assertFalse(self.event()["blocking_sessions"]["truncated"])
+        # the cap cuts the other instance, not the alert's own
+        self.assertEqual([s["instance"] for s in b["sessions"]], ["pg-primary"] * 12 + ["pg-standby"] * 8)
+
+    def test_blocking_sessions_statement_is_redacted(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement="ALTER ROLE x PASSWORD 'SeCr3tVal'")
+        ]
+        e = self.event()
+        self.assertNotIn("SeCr3tVal", json.dumps(e))
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "ALTER ROLE x PASSWORD ***")
+        self.assertEqual(e["redactions"], 1)
 
     def test_log_cap(self):
         STATE["lines"] = 80

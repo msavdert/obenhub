@@ -202,6 +202,20 @@ receivers:
     collection_interval: 5m
     timeout: 60s
     queries: ${file:/etc/otelcol/packs/postgresql/queries-slow.yaml}
+  # Lock records (queries-locks.yaml): pg-primary only, where the lab's blocks happen.
+  sql_query/primary-locks:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 30s
+    timeout: 10s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-locks.yaml}
   sql_query/standby:
     driver: postgres
     host: pg-standby
@@ -437,6 +451,10 @@ service:
       exporters: [otlp_http/vm]
     logs/primary:
       receivers: [file_log/primary, file_log/primary-stderr]
+      processors: [memory_limiter, resource/primary, batch]
+      exporters: [otlp_http/vl]
+    logs/primary-locks:
+      receivers: [sql_query/primary-locks]
       processors: [memory_limiter, resource/primary, batch]
       exporters: [otlp_http/vl]
     logs/primary-topquery:

@@ -3582,6 +3582,43 @@
       "description": "jsonlog records read by filelog, for the selected instance."
     },
     {
+      "id": 225,
+      "title": "Blocking and waiting sessions (lock records)",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 106,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" postgresql.lock.role:*",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "description": "Log records of packs/postgresql/queries-locks.yaml, every 30 s while a session waits more than 10 s for a lock: who blocks whom, at most 10 blockers and 10 waiters. Open a line for the statement. Empty when nothing waits, and where the Collector does not run the lock query."
+    },
+    {
       "id": 10,
       "title": "Delivered alert notifications",
       "type": "logs",
@@ -3591,7 +3628,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 106,
+        "y": 115,
         "w": 24,
         "h": 9
       },

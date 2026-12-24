@@ -132,7 +132,7 @@ tests:
               service.instance.id: pg-primary
             exp_annotations:
               summary: 'A session on pg-primary has waited 40s for a lock'
-              description: "A session has waited more than the limit (30 s) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker."
+              description: "A session has waited more than the limit (30 s) for a lock. The blocker is in the lock records, where the Collector reads them (log records with postgresql.lock.role, packs/postgresql/queries-locks.yaml); else join pg_locks with pg_stat_activity or call pg_blocking_pids()."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions
 
   - name: a deadlock fires at once and resolves once it has left the five minute window; a flat counter never fires

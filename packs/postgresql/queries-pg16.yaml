@@ -140,10 +140,11 @@
 # fill of the shared lock table, from one pg_locks scan.
 # pg_locks.waitstart (PostgreSQL 14+) is when the wait began; it is not
 # guaranteed to be set for every waiting row, so a NULL counts as 0
-# (PostgreSQL 18 docs, view pg_locks). pg_blocking_pids() is left out on
-# purpose: that would be one call per waiting backend, each taking the lock
-# manager partition locks, where this is one pg_locks scan (which also takes
-# them, once) per collection.
+# (PostgreSQL 18 docs, view pg_locks). pg_blocking_pids() is not called here:
+# that would be one call per waiting backend, each taking the lock manager
+# partition locks, where this is one pg_locks scan (which also takes them,
+# once) per collection. Who blocks whom is log records, with at most 20 such
+# calls per run (queries-locks.yaml).
 # Lock table (roadmap F5): "The shared lock table has space for
 # max_locks_per_transaction objects (e.g., tables) per server process or
 # prepared transaction; hence, no more than this many distinct objects can be

@@ -428,7 +428,7 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresidleintransaction
 
       # The oldest lock wait. 120 s by default (the labs record 30 s); one tier, because a wait is a
-      # symptom whose cause (the blocker) the pack does not name.
+      # symptom: the cause (the blocker) is in the lock records (queries-locks.yaml), not in a series.
       - alert: PostgresBlockedSessions
         expr: |
           postgresql.lock.oldest_wait_age
@@ -439,7 +439,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session on {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock'
-          description: "A session has waited more than the limit ({{ with query \"obenhub.postgresql.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock. Join pg_locks with pg_stat_activity or call pg_blocking_pids() to find the blocker."
+          description: "A session has waited more than the limit ({{ with query \"obenhub.postgresql.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock. The blocker is in the lock records, where the Collector reads them (log records with postgresql.lock.role, packs/postgresql/queries-locks.yaml); else join pg_locks with pg_stat_activity or call pg_blocking_pids()."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions
 
       # The shared lock table is 80 % full or more (postgresql.lock_table.entry.count
