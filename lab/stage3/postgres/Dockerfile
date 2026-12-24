@@ -1,6 +1,6 @@
 # Stage 3 node image: the stage 2 base image plus the PGDG patroni package.
 # Patroni is MIT licensed (ADR 0004). The package version is pinned.
-FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+FROM postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 
 # renovate: datasource=deb depName=patroni
 ARG PATRONI_VERSION=5.0.0-1.pgdg13+1

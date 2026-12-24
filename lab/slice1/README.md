@@ -23,7 +23,7 @@ access to `apt.postgresql.org`.
 - A logical subscriber `pg-subscriber` (database `app`, subscription
   `app_sub`) on its own `logical` network, so cutting logical replication
   leaves the physical standby and monitoring alone.
-- PgBouncer 1.26.1 (CloudNativePG image) in front of database `app`,
+- PgBouncer 1.26.2 (CloudNativePG image) in front of database `app`,
   transaction pooling, `default_pool_size` 5. It has no metrics endpoint
   (pgbouncer#1354), so `sqlqueryreceiver` queries the admin console
   (`SHOW POOLS`, `SHOW DATABASES`, `SHOW LISTS`, `SHOW STATS`).
@@ -40,7 +40,7 @@ access to `apt.postgresql.org`.
   among the 200 most called, `EXPLAIN` off (`max_explain_each_interval: 0`).
   The query text is normalised by the receiver. No rule reads them; in
   VictoriaLogs: `event_name:="db.server.top_query"`.
-- pgBackRest 2.60.1 (ADR 0007; the exporter image bundles 2.60.0): the primary archives WAL with `archive-push`
+- pgBackRest 2.60.2 (ADR 0007; the exporter image bundles 2.60.0): the primary archives WAL with `archive-push`
   into a repository volume; the `pgbackrest-backup` service creates the stanza
   and keeps one backup per 600 s, scheduled from the repository (a full one when
   none exists or the last is older than ten intervals, else incremental);
