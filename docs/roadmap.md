@@ -40,26 +40,11 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-Today a lock queue (`lock-blocked`) raises an alert, but nothing names the
-blocker.
-
-- [ ] The blocking session as a bounded log record, not a metric
-      ([ADR 0009](adr/0009-query-and-relation-cardinality.md) keeps identity
-      out of metric series): process, role, application and statement of the
-      blocker and of the waiters when a lock alert fires. Today the blocker
-      is only in the server log, and only with `log_lock_waits`, which the
-      lab sets and the guides do not ask for. Done: in `lock-blocked` the
-      diagnosis event names the blocking session.
 - [ ] Top statements, activity samples and wait events in every PostgreSQL
       lab through the receiver's own events (`db.server.top_query` is
       enabled in slice1 only, `db.server.query_sample` nowhere; activity
       samples need an amendment of ADR 0009), with two dashboards: load by
       wait event, and the blocking chain.
-- [ ] Temporary file spills: stored in part, no rule.
-- [ ] Errors in the server log. The PostgreSQL pack's only log rule is
-      `PostgresAuthenticationFailures`, while slice1 stored 437 ERROR and 41
-      FATAL lines in one day. Rules for FATAL and PANIC lines and for
-      corruption messages; `pg_stat_database.checksum_failures` collected.
 - [ ] I/O latency from `pg_stat_io` and the cache hit ratio (neither is
       collected).
 
@@ -240,6 +225,9 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   limits (`lab/k8s/otel`, `lab/k8s/cnpg/cluster.yaml`)
 - Split-brain alerts (`PatroniMultiplePrimaries`,
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
+- `PostgresServerPanic` and `PostgresFatalErrors` have no scenario, and
+  vmalert-tool cannot unit-test log rules: only their syntax is checked
+  (`packs/postgresql/log-rules.yml`)
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
 - Dropping the last replication slot or subscription on purpose fires

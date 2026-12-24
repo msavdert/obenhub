@@ -219,7 +219,7 @@ The last statement names the session to look at when sessions wait in a chain; o
 Seen in the lab:
 
 - managed: `lock-blocked` (suite `managed-20261201T061111Z-facb4f4`)
-- slice1: `lock-blocked` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `lock-blocked` (suite `slice1-20261224T194139Z-5b8c212`: the diagnosis event named the blocker)
 
 ## PostgresDeadlocks
 
@@ -435,7 +435,7 @@ The view records a statement when it ends successfully, so one that still runs, 
 
 Seen in the lab:
 
-- slice1: `temp-spill` (no recorded suite yet)
+- slice1: `temp-spill` (suite `slice1-20261224T194139Z-5b8c212`: delivered 510 s after the load started)
 
 ## PostgresCheckpointsRequested
 
@@ -618,7 +618,7 @@ Then stop writing to the relation and find the cause (disk, controller, memory) 
 
 Seen in the lab:
 
-- slice1: `data-corrupted` (no recorded suite yet)
+- slice1: `data-corrupted` (suite `slice1-20261224T194139Z-5b8c212`: delivered 104 s after the start; both rules fired)
 
 ## PostgresAuthenticationFailures
 
