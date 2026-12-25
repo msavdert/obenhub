@@ -38,6 +38,7 @@ below are not produced by it: they are read from `packs:catalog-diff` outputs
 
 | Query (first metric) | pg-min | Reason |
 | --- | --- | --- |
+| `postgresql.io.operation` (with `operation_time`) | 16 | the view `pg_stat_io` (PostgreSQL 16 docs, monitoring-stats; the test fails it on 15) |
 | `postgresql.replication_slot.invalidated` (with `inactive_age`) | 17 | `inactive_since`, `invalidation_reason` of `pg_replication_slots` |
 | `postgresql.subscription.apply_worker_running` (with `last_msg_age`) | 17 | `pg_stat_subscription.worker_type` |
 | `postgresql.subscription.conflict` | 15 | no rows below 18: the `confl_*` columns of `pg_stat_subscription_stats` (18, `confl_update_deleted` 19) are read as keys of `to_jsonb(t)` (roadmap E3) |
@@ -75,6 +76,13 @@ new major or minor is pinned; a new query takes its `pg-min` from the test.
 - `PostgresTempFileSpill` reads `pg_stat_database` through the receiver (`postgresql.temp.io`, `postgresql.temp_files`), so it needs no extension and sees only the listed databases. A file is counted when it is deleted and published after its transaction ends.
 - Per-statement data is not a metric of the pack: the receiver's `db.server.top_query` log event is off in the pack and on in slice1 (ADR 0009 decision 3; configuration and scenario in [lab/slice1](../../lab/slice1/README.md)).
 - `postgresql.client_session.count` has the attributes `postgresql.session.state`, `postgresql.wait_event.type` and `postgresql.wait_event.name`; a missing value is the string `none`.
+
+## I/O latency and cache hit ratio
+
+`postgresql.io.operation` and `postgresql.io.operation_time` are `pg_stat_io` (PostgreSQL 16 and later; no series on 15) by backend group, object and operation, at most 48 series of each per instance; the folding and its reasons are next to the query in `queries.yaml`. The dashboard computes the latency as time per operation. No alert: a useful limit depends on the storage.
+
+- `track_io_timing` is off by default, and then `postgresql.io.operation_time` has no series for relation data and the latency panels are empty; the operations are still counted. Turn it on for the whole server in `postgresql.conf`, not per database or role: the query reads the setting of its own session, and untimed sessions would lower the latency (a reload is enough; check its cost on your platform with `pg_test_timing`, PostgreSQL 18 docs, runtime-config-statistics). WAL (`object` `wal`, 18 and later) needs `track_wal_io_timing`, off by default too. slice1, stage3, pgha and k8s set `track_io_timing` on, and none of them sets `track_wal_io_timing`.
+- The cache hit ratio is the receiver's `postgresql.blks_hit` and `postgresql.blks_read` (`pg_stat_database`, per listed database, catalogs included), off by default in the receiver and enabled in the pack's and the labs' receiver blocks. The receiver's `postgresql.blocks_read` is not used for it: at contrib v0.167.0 it reads `pg_statio_user_tables` only (user tables with their indexes and TOAST, no catalog), one series per table ("Series per table").
 
 ## Slow tier
 

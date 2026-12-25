@@ -2,6 +2,7 @@
 # Left out, because the query needs a newer major than this file is for (pg-min):
 #   postgresql.replication_slot.invalidated (pg-min 17)
 #   postgresql.subscription.apply_worker_running (pg-min 17)
+#   postgresql.io.operation (pg-min 16)
 # Set OBENHUB_PG_QUERY_FILE=queries-pg15.yaml on PostgreSQL 15; packs/postgresql/README.md, "PostgreSQL version".
 # PostgreSQL pack: the sql_query list shared by every PostgreSQL target of
 # lab/slice1 and lab/stage3 (embedded with ${file:...} in each otelcol config).

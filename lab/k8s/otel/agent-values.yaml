@@ -109,6 +109,10 @@ config:
                 enabled: true
               postgresql.temp_files:
                 enabled: true
+              postgresql.blks_hit:
+                enabled: true
+              postgresql.blks_read:
+                enabled: true
             tls:
               insecure: false
               # lab shortcut: CloudNativePG's server certificate names only the

@@ -34,6 +34,9 @@ spec:
   postgresql:
     parameters:
       max_slot_wal_keep_size: 1GB
+      # off by default; the I/O latency panels of the PostgreSQL pack need it
+      # (packs/postgresql/README.md, "I/O latency and cache hit ratio")
+      track_io_timing: "on"
   # CloudNativePG 1.31 revokes CONNECT from PUBLIC on postgres, template1 and
   # the application database of a new initdb cluster (release notes 1.31.0,
   # "CONNECT is revoked from PUBLIC"); only cnpg_metrics_exporter, the owner
