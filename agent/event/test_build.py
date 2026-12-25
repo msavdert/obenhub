@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -811,6 +812,12 @@ class BuildTest(unittest.TestCase):
         self.assertIn("oldest_wait_age", e["rule"]["expr"])
         self.assertEqual([r["alertname"] for r in e["related_alerts"]], ["PostgresIdleInTransaction"])
         self.assertEqual(e["related_alerts"][0]["status"], "resolved")  # the later record wins
+        for part in (
+            "of every target in the log store",
+            "with the name and the instance of this one (or its name and no instance, when it has none), also on another",
+            "An empty list means that no other alert than these was notified",
+        ):
+            self.assertIn(part, e["related_alerts_statement"])
         self.assertEqual(e["logs"]["counts"]["state_code"], {"57P01": 1, "none": 2})
 
     def test_firing_alert_has_no_end(self):
@@ -850,15 +857,47 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(len(e["series"]), 20)
         self.assertTrue(all(len(s["values"]) == 240 for s in e["series"]))
         self.assertTrue(e["series_truncated"])
+        self.assertIn("26 series were returned, 25 of them of this target", e["series_statement"])
+        self.assertIn("only the first 20 of these are listed", e["series_statement"])
         self.assertTrue(all(s["labels"]["service.instance.id"] == "pg-primary" for s in e["series"]))  # standby dropped
         form = next(f for p, f in QUERIES if p == "/api/v1/query_range")
         span = int(form["end"]) - int(form["start"])
         self.assertGreaterEqual(int(form["step"]) * 239, span)  # the step keeps the window within 240 points
 
+    def test_no_series_returned_says_so(self):
+        STATE["series"] = 0  # the fake still returns one series of another instance
+        e = self.event()
+        self.assertEqual((e["series"], e["series_truncated"]), ([], False))
+        self.assertIn("1 series were returned, 0 of them of this target", e["series_statement"])
+        self.assertIn(
+            "Where the expression returned no value, its condition did not hold, or there was no data",
+            e["series_statement"],
+        )
+
+    def test_series_at_the_cap_are_not_called_cut(self):
+        STATE["series"] = 20
+        e = self.event()
+        self.assertEqual((len(e["series"]), e["series_truncated"]), (20, False))
+        self.assertNotIn("are listed", e["series_statement"])
+
+    def test_same_alert_on_another_cluster_is_left_out(self):
+        rows = [
+            {"commonLabels.alertname": n, "status": "firing", "first": FIRED, "last": FIRED}
+            for n in ("EtcdHighLeaderChanges", "PatroniClusterPaused")
+        ]
+        ep = types.SimpleNamespace(vl_rows=lambda query: rows)
+        got = build.build_related(ep, ("EtcdHighLeaderChanges", None), AT, NOW)
+        self.assertEqual([r["alertname"] for r in got], ["PatroniClusterPaused"])  # as the statement says
+
     def test_series_under_the_caps(self):
         STATE.update(series=3, points=10)
         e = self.event()
         self.assertEqual((len(e["series"]), e["series_truncated"]), (3, False))
+        step = next(f for p, f in QUERIES if p == "/api/v1/query_range")["step"]
+        self.assertIn(f"once every {step} s of the window", e["series_statement"])
+        self.assertNotIn("are listed", e["series_statement"])
+        self.assertIn("no data or none visible yet", e["series_statement"])
+        self.assertIn("What happened between two points may not be seen.", e["series_statement"])
         self.assertEqual(
             e["series"][0]["values"][1],
             [
@@ -894,6 +933,90 @@ class BuildTest(unittest.TestCase):
             '_time:[2026-12-11T11:26:15Z, 2026-12-11T11:32:15Z] obenhub.cluster.name:="slice1" '
             "postgresql.lock.role:* | sort by (_time desc)",
         )
+
+    def test_first_symptom_is_the_earliest_wait_and_marks_later_changes(self):
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20.5Z", "pg-primary", "blocker", 1, blocks="2", xact="600"),
+            lock_row("2026-12-11T11:31:20.5Z", "pg-primary", "waiter", 2, blocked_by="{1}", wait="17"),
+            lock_row("2026-12-11T11:31:20.5Z", "pg-primary", "waiter", 3, blocked_by="{1}", wait="80"),
+            lock_row("2026-12-11T11:29:00Z", "pg-primary", "waiter", 4, blocked_by="{9}", wait="100"),  # an older run
+        ]
+        start = "2026-12-11T11:30:00.500Z"  # not the blocker's transaction, 11:21:20
+        STATE["deployments"] = [
+            change_row("2026-12-11T11:25:00Z", "1"),  # after the blocker's transaction began, before the wait
+            change_row("2026-12-11T11:30:10.5Z", "2"),  # exactly the margin
+            change_row("2026-12-11T11:30:10.6Z", "3"),
+        ]
+        e = self.event()
+        self.assertEqual(e["first_symptom"]["time"], start)
+        self.assertEqual(
+            {c["version"]: c["recorded_after_first_symptom"] for c in self.deployments(e)},
+            {"1": False, "2": False, "3": True},
+        )
+        # configuration changes are marked by the same rule
+        late = build.parse_time(start) + dt.timedelta(seconds=10)
+        marks = [
+            (c["recorded_after_first_symptom"], build.parse_time(c["time"]) > late)
+            for c in e["recent_changes"]
+            if c["source"] == "postgresql_configuration"
+        ]
+        self.assertTrue(marks)
+        self.assertTrue(all(got == want for got, want in marks), marks)
+
+    def test_first_symptom_ignores_waits_that_may_be_over_or_unrelated(self):
+        old_run = lock_row("2026-12-11T11:27:00Z", "pg-primary", "waiter", 2, blocked_by="{1}", wait="11")
+        STATE["locks"] = [old_run]  # over 60 s before the first firing, 11:31:15
+        e = self.event()
+        self.assertEqual(len(e["blocking_sessions"]["sessions"]), 1)
+        self.assertIsNone(e["first_symptom"])
+        # kept because it is the alert's own instance, but the current wait is the standby's
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-standby", "waiter", 7, wait="30"), old_run]
+        e = self.event()
+        self.assertEqual(len(e["blocking_sessions"]["sessions"]), 2)
+        self.assertEqual(e["first_symptom"]["time"], "2026-12-11T11:30:50.000Z")
+        # a wait of two hours began before the window
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 2, blocked_by="{1}", wait="20"),
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 50, blocked_by="{40}", wait="7200"),
+        ]
+        self.assertEqual(self.event()["first_symptom"]["time"], "2026-12-11T11:31:00.000Z")
+
+    def symptom_of(self, time_, wait):
+        STATE["locks"] = [lock_row(time_, "pg-primary", "waiter", 2, blocked_by="{1}", wait=str(wait))]
+        e = self.event()
+        return e["first_symptom"] and e["first_symptom"]["time"], e
+
+    def test_first_symptom_bounds(self):
+        # a run counts from 60 s before the first firing (11:31:15) on
+        self.assertEqual(self.symptom_of("2026-12-11T11:30:15Z", 11)[0], "2026-12-11T11:30:04.000Z")
+        self.assertIsNone(self.symptom_of("2026-12-11T11:30:14.9Z", 11)[0])
+        # a wait counts when it began at the window's start or later
+        read = build.parse_time("2026-12-11T11:31:20Z")
+        start = build.parse_time(self.event()["window"]["start"])
+        age = int((read - start).total_seconds())
+        self.assertEqual(self.symptom_of("2026-12-11T11:31:20Z", age)[0], build.fmt_precise(start))
+        self.assertIsNone(self.symptom_of("2026-12-11T11:31:20Z", age + 1)[0])
+
+    def test_first_symptom_marks_a_later_configuration_change(self):
+        _, e = self.symptom_of("2026-12-11T11:31:20Z", 120)  # from 11:29:20
+        marks = {c["message"]: c["recorded_after_first_symptom"] for c in e["recent_changes"]}
+        self.assertTrue(marks['parameter "work_mem" changed to "8MB"'])
+
+    def test_first_symptom_counts_a_wait_the_cap_cuts(self):
+        at = "2026-12-11T11:31:20Z"
+        STATE["locks"] = [
+            *(lock_row(at, "pg-primary", "waiter", n, blocks="1", blocked_by="{1}", wait="20") for n in range(2, 22)),
+            lock_row(at, "pg-primary", "waiter", 99, blocked_by="{1}", wait="50"),
+        ]
+        e = self.event()
+        self.assertNotIn(99, [s["pid"] for s in e["blocking_sessions"]["sessions"]])
+        self.assertEqual(e["first_symptom"]["time"], "2026-12-11T11:30:30.000Z")
+
+    def test_no_first_symptom_without_a_wait_age(self):
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, blocks="1", xact="90")]
+        e = self.event()
+        self.assertIsNone(e["first_symptom"])
+        self.assertFalse(any("recorded_after_first_symptom" in c for c in e["recent_changes"]))
 
     def test_blocking_sessions_drop_an_old_run_of_another_instance(self):
         STATE["locks"] = [
@@ -1194,6 +1317,7 @@ class BuildTest(unittest.TestCase):
     def test_oracle_says_no_session_records_exist(self):
         e = self.oracle_event([])
         self.assertEqual((e["blocking_sessions"]["query"], e["blocking_sessions"]["sessions"]), (None, []))
+        self.assertIsNone(e["first_symptom"])
         self.assertIn("No records of blocking", e["blocking_sessions"]["statement"])
         self.assertIn(e["blocking_sessions"]["statement"], e["notes"])
         self.assertFalse([f for _, f in QUERIES if "postgresql.lock.role" in f.get("query", "")])
@@ -1623,6 +1747,7 @@ class BuildTest(unittest.TestCase):
         STATE["alertname"] = "PostgresAuthenticationFailures"
         e = self.event()
         self.assertEqual((e["series"], e["rule"]["group"]), ([], "postgresql-logs"))
+        self.assertIn("No metric was queried: the rule reads logs", e["series_statement"])
         self.assertTrue(any("LogsQL" in n for n in e["notes"]))
 
     def picked_group(self, *generators):
@@ -1645,6 +1770,7 @@ class BuildTest(unittest.TestCase):
         e = self.event()
         self.assertIsNone(e["rule"])
         self.assertEqual(e["series"], [])
+        self.assertIn("No metric was queried: the rule of the alert was not found", e["series_statement"])
         self.assertIsNone(e["runbook"])  # the anchor is no heading of the runbook page
 
     def test_runbook_section(self):

@@ -38,7 +38,10 @@ MAX_SERIES, MAX_POINTS, MAX_LINES, MAX_CHANGES = 20, 240, 50, 50
 MAX_SESSIONS = 20  # of the event; one run of packs/postgresql/queries-locks.yaml has at most as many
 # the lock records are searched from this long before the first firing to this long after it
 BLOCK_BEFORE, BLOCK_AFTER = 5 * 60, 60
-BLOCK_SPREAD = 60  # a run of another instance this much older than the newest one is left out
+# a run of another instance this much older than the newest one is left out; so is, for first_symptom only, any run this
+# much older than the first firing
+BLOCK_SPREAD = 60
+SYMPTOM_MARGIN = 10  # seconds; wait ages are rounded and a change record is timed by another clock
 # changes of both sources: logged or applied up to this long before the first firing
 CHANGE_BEFORE = 24 * 3600
 APPLIED = "obenhub.change.applied_at"  # every change record has it: ISO 8601 with an offset or Z
@@ -407,6 +410,7 @@ UNREDACTED = frozenset(
         "alerts.ends_at",
         "logs.lines.time",
         "blocking_sessions.sessions.time",
+        "first_symptom.time",
         "recent_changes.time",
         "recent_changes_coverage.sources.searched_from",
         "recent_changes_coverage.sources.searched_to",
@@ -584,6 +588,21 @@ def find_rule(ep, alertname, severity, groups=frozenset()):
 # ---- series ---------------------------------------------------------------------------------------------------
 
 
+NO_SERIES = "No metric was queried: {}. The empty list says nothing about the metrics."
+
+
+def series_statement(step, found, kept):
+    """What `series` covers: `found` series were returned, `kept` of them are of this target."""
+    listed = f"{found} series were returned, {kept} of them of this target or without a target label"
+    if kept > MAX_SERIES:
+        listed += f"; only the first {MAX_SERIES} of these are listed"
+    return (
+        f"Only the rule's expression was queried, once every {step} s of the window. {listed}. Where the expression "
+        "returned no value, its condition did not hold, or there was no data or none visible yet: these look the same "
+        "here. What happened between two points may not be seen."
+    )
+
+
 def build_series(ep, expr, start, end, target):
     span = max(1, int((end - start).total_seconds()))
     step = max(15, math.ceil(span / (MAX_POINTS - 1)))
@@ -605,7 +624,7 @@ def build_series(ep, expr, start, end, target):
         if len(values) > MAX_POINTS:
             values, truncated = values[-MAX_POINTS:], True
         out.append({"labels": r.get("metric", {}), "values": values})
-    return out, truncated
+    return out, truncated, series_statement(step, len(result), len(keep))
 
 
 # ---- logs -----------------------------------------------------------------------------------------------------
@@ -1026,6 +1045,15 @@ def build_sequences(ep, target, databases, first_firing, end, cuts):
     }
 
 
+RELATED = (
+    "The alerts Alertmanager notified inside the window, of every target in the log store and not only of this one. Left "
+    "out are Watchdog and every alert with the name and the instance of this one (or its name and no instance, when it "
+    "has none), also on another cluster. first_seen is the first notification inside the window, not the start of the "
+    "alert. An alert that has fired since before the window is listed only when it was notified again inside it. An "
+    "empty list means that no other alert than these was notified, not that nothing else was wrong."
+)
+
+
 def build_related(ep, own, start, end):
     query = (
         f"_time:[{fmt_time(start)}, {fmt_time(end)}] status:* -commonLabels.alertname:=Watchdog "
@@ -1048,6 +1076,13 @@ def build_related(ep, own, start, end):
 
 
 # ---- blocking sessions ----------------------------------------------------------------------------------------
+
+
+SYMPTOM = (
+    "The earliest start of a lock wait read from 60 s before the first firing on, among waits that began inside the "
+    "window. Trouble may have begun earlier (an ended wait, or a symptom that is not a lock wait, is not seen) or "
+    "later (the wait may have nothing to do with this alert)."
+)
 
 
 def number(text):
@@ -1104,8 +1139,9 @@ def blocking_coverage(ep, tf, found, lo, hi, end):
     )
 
 
-def build_blocking(ep, target, first_firing, end, cuts):
-    """The sessions of the newest lock-record run of every instance (queries-locks.yaml): of the whole cluster,
+def build_blocking(ep, target, first_firing, start, end, cuts):
+    """(blocking sessions, earliest start of a wait among them (see SYMPTOM) or None).
+    The sessions of the newest lock-record run of every instance (queries-locks.yaml): of the whole cluster,
     because an alert on PgBouncer can have its blocker in PostgreSQL; of the instance when the alert has no cluster.
     A run more than BLOCK_SPREAD seconds older than the newest of them is over and left out, but never the run of the
     alert's own instance, whose sessions also come first, so the cap cuts those of other instances."""
@@ -1116,7 +1152,7 @@ def build_blocking(ep, target, first_firing, end, cuts):
         tf = f"service.instance.id:={q(instance)}"
     else:
         statement = "The alert names no cluster and no instance: no lock record was searched."
-        return {"query": None, "reports": False, "statement": statement, "sessions": [], "truncated": False}
+        return {"query": None, "reports": False, "statement": statement, "sessions": [], "truncated": False}, None
     lo = first_firing - dt.timedelta(seconds=BLOCK_BEFORE)
     hi = min(ceil_second(first_firing + dt.timedelta(seconds=BLOCK_AFTER)), end)
     query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} postgresql.lock.role:* | sort by (_time desc)"
@@ -1146,6 +1182,14 @@ def build_blocking(ep, target, first_firing, end, cuts):
             s["pid"] or 0,
         )
     )
+    # Before the cap, so that a session it cuts still counts. Left out, because each would date the trouble too early
+    # and clear a change that caused it: an older run (its waits may be over) and a wait from before the window.
+    near = first_firing - dt.timedelta(seconds=BLOCK_SPREAD)
+    waits = [
+        parse_time(s["time"]) - dt.timedelta(seconds=s["wait_age"])
+        for s in sessions
+        if s["wait_age"] is not None and parse_time(s["time"]) >= near
+    ]
     reports, statement = blocking_coverage(ep, tf, bool(sessions), lo, hi, end)
     return {
         "query": query,
@@ -1153,7 +1197,14 @@ def build_blocking(ep, target, first_firing, end, cuts):
         "statement": statement,
         "sessions": sessions[:MAX_SESSIONS],
         "truncated": truncated or len(sessions) > MAX_SESSIONS,
-    }
+    }, min((w for w in waits if w >= start), default=None)
+
+
+def mark_changes(changes, symptom):
+    """The changes with recorded_after_first_symptom. The symptom is the start of a wait and not of the blocking
+    transaction: a change made while a harmless transaction was already open can be what made the others wait."""
+    late = symptom + dt.timedelta(seconds=SYMPTOM_MARGIN)
+    return [{**c, "recorded_after_first_symptom": parse_time(c["time"]) > late} for c in changes]
 
 
 # ---- runbook and inventory ------------------------------------------------------------------------------------
@@ -1283,11 +1334,12 @@ def build_event(ep, lab, alertname, instance, at, now):
     first_firing = min(i["starts"] for i in items)
     start, end = window_of(first_firing, resolved, rule_for, now)
 
-    series, series_truncated = [], False
+    series, series_truncated, series_covers = [], False, NO_SERIES.format("the rule of the alert was not found")
     if rule and rule_type == "vlogs":
+        series_covers = NO_SERIES.format("the rule reads logs (LogsQL)")
         notes.append("the rule is a LogsQL rule (vmalert-logs): no metric series for its expression")
     elif rule:
-        series, series_truncated = build_series(ep, rule["expr"], start, end, target)
+        series, series_truncated, series_covers = build_series(ep, rule["expr"], start, end, target)
     # what the queries and the redaction are chosen by; `target` keeps the labels of the alert
     service, inferred = target_service(lab, target, rule)
     scope = {**target, "service.name": service}
@@ -1303,7 +1355,7 @@ def build_event(ep, lab, alertname, instance, at, now):
     deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
     changes, changes_cut = merge_changes(configuration, deployments)
     coverage, incomplete = build_coverage(ep, scope, first_firing, end)
-    sequences = None
+    sequences = symptom = None
     if alertname == SEQUENCE_ALERT:
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
         sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
@@ -1317,7 +1369,9 @@ def build_event(ep, lab, alertname, instance, at, now):
         }
         notes.append(ORACLE_NO_SESSIONS)
     else:
-        blocking = build_blocking(ep, target, first_firing, end, cuts)
+        blocking, symptom = build_blocking(ep, target, first_firing, start, end, cuts)
+    if symptom:
+        changes = mark_changes(changes, symptom)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
     if cuts:
         notes.append(f"{len(cuts)} log message(s), change line(s) or statement(s) were cut at {MAX_TEXT} characters")
@@ -1337,12 +1391,15 @@ def build_event(ep, lab, alertname, instance, at, now):
         "rule": rule,
         "series": series,
         "series_truncated": series_truncated,
+        "series_statement": series_covers,
         "logs": logs,
         "recent_changes": changes,
         "recent_changes_truncated": configuration_cut or deployments_cut or changes_cut or incomplete,
         "recent_changes_coverage": coverage,
         "blocking_sessions": blocking,
+        "first_symptom": {"time": fmt_precise(symptom), "statement": SYMPTOM} if symptom else None,
         "related_alerts": related,
+        "related_alerts_statement": RELATED,
         "runbook": runbook,
         "inventory": inventory,
         "redactions": 0,

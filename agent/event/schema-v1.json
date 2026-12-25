@@ -106,6 +106,7 @@
       }
     },
     "series_truncated": {"type": "boolean"},
+    "series_statement": {"description": "What was queried for series, and what a missing point or series means. Absent in events built before 2026-12-25.", "type": "string"},
     "logs": {
       "description": "Log records of the target. Oracle: alert log entries, severity is severity_text (counted under error_severity), state_code the first ORA- code; when truncated, WARN and ERROR entries are kept before INFO ones.",
       "type": "object",
@@ -159,7 +160,8 @@
           "component": {"type": ["string", "null"]},
           "version": {"type": ["string", "null"]},
           "author": {"type": ["string", "null"]},
-          "link": {"type": ["string", "null"]}
+          "link": {"type": ["string", "null"]},
+          "recorded_after_first_symptom": {"description": "Whether time is more than 10 seconds after first_symptom.time; false also when that is too close to tell. Absent when first_symptom is null, and in events built before 2026-12-25.", "type": "boolean"}
         }
       }
     },
@@ -217,6 +219,16 @@
         "truncated": {"type": "boolean"}
       }
     },
+    "first_symptom": {
+      "description": "The earliest start of a lock wait in the runs blocking_sessions is made of (also of a session its cap cut), without runs over 60 s older than the first firing and waits from before the window. The wait may be unrelated to the alert. null when there is none. Absent in events built before 2026-12-25.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["time", "statement"],
+      "properties": {
+        "time": {"$ref": "#/$defs/time"},
+        "statement": {"type": "string"}
+      }
+    },
     "blocking_sessions": {
       "description": "Who blocks whom, from the lock records of the cluster around the first firing: the newest run of each instance, blockers first. Absent in events built before 2026-12-24.",
       "type": "object",
@@ -253,6 +265,7 @@
         "truncated": {"type": "boolean"}
       }
     },
+    "related_alerts_statement": {"description": "Which notifications related_alerts holds, and what an empty list means. Absent in events built before 2026-12-25.", "type": "string"},
     "related_alerts": {
       "type": "array",
       "items": {
