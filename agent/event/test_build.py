@@ -29,6 +29,7 @@ SCHEMA = HERE / "schema-v1.json"
 SPEC = importlib.util.spec_from_file_location("build", HERE / "build.py")
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
+sqlmask = sys.modules["sqlmask"]  # build.py imports it
 
 START = "2026-12-11T11:31:15Z"  # startsAt of the fake alert
 FIRED = "2026-12-11T11:31:22.519887613Z"  # time of its firing notification
@@ -88,6 +89,8 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
         for label, value in (("obenhub_cluster_name", STATE["cluster"]), ("service_instance_id", instance)):
             if not value:
                 del a["labels"][label]
+    elif STATE["cluster"]:
+        a["labels"]["obenhub_cluster_name"] = STATE["cluster"]
     if STATE["unlabelled"]:
         del a["labels"]["obenhub_cluster_name"], a["labels"]["service_instance_id"]
     if STATE.get("database"):
@@ -218,8 +221,12 @@ class Fake(BaseHTTPRequestHandler):
             rows = oracle_rows(query, int(form.get("limit", "100000")))
         elif "stats max(_time) v" in query:
             logged = "2026-12-11T11:00:00Z" if STATE["logged"] is True else STATE["logged"]
-            line = {"_time": logged, "error_severity": "LOG", "obenhub.cluster.name": "slice1"} if logged else None
-            stored = [*STATE["beats"], *STATE["deployments"], *([line] if line else [])]
+            line = (
+                {"_time": logged, "error_severity": "LOG", "obenhub.cluster.name": STATE["cluster"] or "slice1"}
+                if logged
+                else None
+            )
+            stored = [*STATE["beats"], *STATE["deployments"], *STATE["locks"], *([line] if line else [])]
             rows = [{"v": max((r["_time"] for r in selected(stored, query)), default="")}]
         elif "obenhub.change.heartbeat:*" in query:
             rows = sorted(selected(STATE["beats"], query), key=lambda r: r["_time"], reverse=True)
@@ -430,6 +437,302 @@ def validate(path):
     return done.returncode == 0, done.stdout + done.stderr
 
 
+class MaskTest(unittest.TestCase):
+    """sqlmask.py: (input, output), PostgreSQL and Oracle."""
+
+    CASES = (
+        ("SELECT 'it''s S'", "SELECT ?"),
+        ("SELECT E'a\\'S', e'b\\\\'", "SELECT ?, ?"),
+        ("SELECT $$S$$, $tag$ S $$ S $tag$, $1", "SELECT ?, ?, $1"),
+        ("SELECT B'101', X'1F', N'S', n'S', U&'d!0061t' UESCAPE '!'", "SELECT ?, ?, ?, ?, ? UESCAPE ?"),
+        ("SELECT q'[it's S]', q'{S}', q'!S!', NQ'<S>'", "SELECT ?, ?, ?, ?"),
+        ("SELECT 1, 1.5e-3, .5, 1_000, 0x1F, 2f FROM t", "SELECT ?, ?, ?, ?, ?, ? FROM t"),
+        ("WHERE a = -5 AND b IN (-1, - 2) AND c - 3 > x", "WHERE a = ? AND b IN (?,  ?) AND c - ? > x"),
+        (
+            'SELECT "Col 1", stock_levels2.a3, v$database FROM s1.t2',
+            'SELECT "Col 1", stock_levels2.a3, v$database FROM s1.t2',
+        ),
+        ("SELECT '5'::int4, x::numeric(10,2), 'r'::regclass", "SELECT ?::int4, x::numeric(10,2), ?::regclass"),
+        ("WHERE id = :1 AND n = :name", "WHERE id = :1 AND n = :name"),
+        ("SELECT 1 /* a /* S */ b */ -- S\nFOR UPDATE NOWAIT", "SELECT ? /* ? */ -- ?\nFOR UPDATE NOWAIT"),
+        ("SELECT a FROM t WHERE b = 'S cut", "SELECT a FROM t WHERE b = ?"),
+        ("SELECT /* S cut", "SELECT ?"),
+        ("SELECT $x$ S cut", "SELECT ?"),
+        ("SELECT \"a, 'S'", "SELECT ?"),
+        ("SELECT 'it\\'s S'", "SELECT ?"),  # standard_conforming_strings off: to the end
+        ("SELECT q'[S cut", "SELECT ?"),
+        ("ALTER SYSTEM SET work_mem = '64MB'", "ALTER SYSTEM SET work_mem = '64MB'"),
+        (
+            "ALTER DATABASE d SET statement_timeout = 5000; SELECT 7",
+            "ALTER DATABASE d SET statement_timeout = 5000; SELECT ?",
+        ),
+        ("ALTER ROLE r SET password_encryption = 'md5'", "ALTER ROLE r SET password_encryption = 'md5'"),
+        ("ALTER SYSTEM SET ssl_passphrase_command = 'echo S'", "ALTER SYSTEM SET ssl_passphrase_command = ?"),
+        ("ALTER SYSTEM SET my.api_key = 'S'", "ALTER SYSTEM SET my.api_key = ?"),
+        ("ALTER TABLE t ALTER c SET DEFAULT 'S'", "ALTER TABLE t ALTER c SET DEFAULT ?"),
+        ("SET app.user = 'S'", "SET app.user = ?"),
+        ("SELECT `S`", sqlmask.UNREADABLE),
+        ("SELECT 'a' \x00", sqlmask.UNREADABLE),
+    )
+
+    def test_cases(self):
+        for text, want in self.CASES:
+            out, count = sqlmask.mask(text, oracle="$database" in text or ":1" in text)
+            self.assertEqual(out, want, text)
+            self.assertEqual(count > 0, out != text, text)
+            if want != sqlmask.UNREADABLE:
+                self.assertEqual(
+                    sqlmask.mask(out, oracle="$database" in text or ":1" in text), (out, 0), f"not idempotent: {text}"
+                )
+
+    def test_messages_without_a_statement_are_unchanged(self):
+        for text in (
+            "process 19198 still waiting for ShareLock on transaction 12423513 after 1000.063 ms",
+            'parameter "work_mem" changed to "8MB"',
+            "checkpoint complete: wrote 51 buffers (0.3%)",
+            'sequence "orders_id_seq" reached 2147483647',
+            'update or delete on table "a" violates foreign key constraint "b" on table "c"',
+            "Thread 1 advanced to log sequence 38 (LGWR switch)",
+            "inventory-sync changed to version 2.0: Stock sync applies the whole update in one transaction.",
+            "Completed: ALTER DATABASE CLOSE NORMAL",
+        ):
+            self.assertEqual(sqlmask.mask_message(text), (text, 0), text)
+
+    def test_identified_by_in_every_event(self):
+        self.assertEqual(build.Redactor().text("CREATE USER u IDENTIFIED BY S3"), "CREATE USER u IDENTIFIED BY ***")
+
+    def test_linear_on_long_input(self):
+        for unit in ("'", '"', "/*", "$a$", "q'[", "a.", "1", "statement: ", "\\", "-- ", ")=("):
+            started = time.process_time()
+            sqlmask.mask_message((unit * 5000)[:4096], oracle=True)
+            self.assertLess(time.process_time() - started, 2, unit)
+
+
+class AuditTest(unittest.TestCase):
+    """Reproducers of the two audits of the literal masking, through Redactor.tree as build_event calls it."""
+
+    STATEMENT = "blocking_sessions.sessions.statement"
+    LINE = "logs.lines.message"
+    CHANGE = "recent_changes.message"
+    RECORD = build.RECORD_MESSAGE
+
+    def red(self, text, path, oracle=False):
+        return build.Redactor(oracle=oracle).tree(text, tuple(path.split(".")))
+
+    def gone(self, texts, path=LINE, oracle=False):
+        for text in texts:
+            out = self.red(text, path, oracle)
+            self.assertNotIn("PLANT", out, f"{text!r} -> {out!r}")
+
+    def exact(self, cases, path=LINE, oracle=False):
+        for text, want in cases:
+            self.assertEqual(self.red(text, path, oracle), want, text)
+
+    def test_only_the_line_of_an_alter_set_keeps_its_values(self):
+        for head in ("", "PDB19(3):"):
+            for tail in (
+                "SELECT 'PLANTED'",
+                "ALTER DATABASE LINK l CONNECT TO 'PLANTED'",
+                "SET app.ssn = 'PLANTED'",
+                ", x = 'PLANTED'",
+            ):
+                text = f"{head}ALTER SYSTEM SET log_archive_dest_1='ok'\n{tail}"
+                out = self.red(text, self.LINE, oracle=True)
+                self.assertNotIn("PLANT", out, text)
+                self.assertIn("log_archive_dest_1='ok'", out, text)
+
+    def test_a_comment_over_a_line_end_does_not_carry_the_exception(self):
+        out = self.red("ALTER SYSTEM SET a='1' /*\n*/ SELECT 'PLANTED'", self.LINE, oracle=True)
+        self.assertNotIn("PLANT", out)
+        self.exact((("Completed: ALTER SYSTEM SET a='ok'",) * 2,), oracle=True)
+
+    def test_more_commands_that_begin_a_line(self):
+        self.gone(
+            (
+                "values ('PLANTED')",
+                "explain analyze select 'PLANTED'",
+                "EXPLAIN (ANALYZE, BUFFERS) SELECT 'PLANTED'",
+                "PREPARE q (int) AS SELECT 'PLANTED'",
+                "execute <unnamed>: SELECT 'PLANTED'",
+            )
+        )
+        self.exact((("explain the values of the pool",) * 2,))
+
+    def test_a_quote_inside_an_sql_statement_context_does_not_end_it(self):
+        text = 'SQL statement "SELECT 1 -- end quote "\nWHERE a = \'PLANTED\'"\nPL/pgSQL function f() line 3'
+        out = self.red(text, self.LINE)
+        self.assertNotIn("PLANT", out)
+        self.assertTrue(out.endswith("PL/pgSQL function f() line 3"), out)
+
+    def test_migration_statements_in_a_change_record(self):
+        self.gone(
+            (
+                "CREATE INDEX CONCURRENTLY i ON t (a) WHERE b = 'PLANTED';",
+                "CREATE TABLE IF NOT EXISTS t (c text DEFAULT 'PLANTED');",
+                "ALTER TABLE IF EXISTS t ALTER COLUMN c SET DEFAULT 'PLANTED';",
+                "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ select 'PLANTED' $$",
+                "DELETE FROM users u WHERE mail = 'PLANTED'",
+            ),
+            self.CHANGE,
+        )
+
+    def test_commands_that_begin_a_line(self):
+        self.gone(
+            (
+                "WITH RECURSIVE t AS (SELECT 'PLANTED') SELECT 1",
+                "WITH t(a) AS (SELECT 'PLANTED') SELECT 1",
+                "with t as materialized (select 'PLANTED') select 1",
+                "update t a set x='PLANTED'",
+                "  SELECT 'PLANTED'",
+                "/* app:x */ SELECT * FROM t WHERE a='PLANTED'",
+                "(select 'PLANTED')",
+                "INSERT /*+ APPEND */ INTO t VALUES ('PLANTED')",
+                "duration: 12.3 ms  plan:\nQuery Text: SELECT 'PLANTED'",
+            )
+        )
+        head = "ORA-01555 caused by SQL statement below (SQL ID: 4jd, Query Duration=905 sec, SCN: 0x1):\n"
+        self.gone(
+            (
+                head + "update accounts a set pin='PLANTED' where id=7",
+                head + "/* app */ select * from t where ssn='PLANTED'",
+                head + "with x(a) as (select 'PLANTED' from dual) select * from x",
+                head + "lock_it('PLANTED')",
+                "ORA-00001 signalled\nINSERT /*+ APPEND */ INTO t VALUES ('PLANTED')",
+            ),
+            oracle=True,
+        )
+
+    def test_user_mappings_options_and_secret_names(self):
+        self.gone(
+            (
+                "ALTER USER MAPPING FOR app SERVER s OPTIONS (SET account_key 'PLANTED')",
+                "ALTER USER MAPPING FOR app SERVER s OPTIONS (SET private_key 'PLANTED')",
+                "ALTER DATABASE d SET x.y = 'a' OPTIONS (k 'PLANTED')",
+                "ALTER SYSTEM SET password_encryption_key = 'PLANTED'",
+            ),
+            self.STATEMENT,
+        )
+        self.exact([("ALTER ROLE r SET password_encryption = 'md5'",) * 2], self.STATEMENT)
+
+    def test_regions_of_a_message_end(self):
+        self.exact(
+            (
+                (
+                    'SQL statement "SELECT \'PLANTED\' AS "Col"\nFROM t"\nPL/pgSQL function f(int) line 3',
+                    'SQL statement "SELECT ? AS "Col"\nFROM t"\nPL/pgSQL function f(int) line 3',
+                ),
+                (
+                    "Process 101: UPDATE t SET a=1 WHERE id=2\nProcess 202: UPDATE t SET a = 'PLANTED'",
+                    "Process 101: UPDATE t SET a=? WHERE id=?\nProcess 202: UPDATE t SET a = ?",
+                ),
+                (
+                    "Process 101: SELECT 'abc\nProcess 202: UPDATE t SET a = 'PLANTED' WHERE id=1",
+                    "Process 101: SELECT ?\nProcess 202: UPDATE t SET a = ? WHERE id=?",
+                ),
+                (
+                    "statement: SELECT 'a\nstatement: SELECT 'PLANTED'",
+                    "statement: SELECT ?\nstatement: SELECT ?",
+                ),
+                (
+                    "statement: SELECT 1\nHINT:  Perhaps you meant column 2 of table t3.",
+                    "statement: SELECT ?\nHINT:  Perhaps you meant column 2 of table t3.",
+                ),
+                (
+                    "statement: ALTER SYSTEM SET work_mem = '4MB'\nLOG:  checkpoint of 'x'",
+                    "statement: ALTER SYSTEM SET work_mem = '4MB'\nLOG:  checkpoint of ?",
+                ),
+            )
+        )
+        self.exact(
+            (
+                (
+                    "ALTER SYSTEM SET x='a'\nALTER DATABASE LINK l CONNECT TO 'PLANTED'",
+                    "ALTER SYSTEM SET x='a'\nALTER DATABASE LINK l CONNECT TO ?",
+                ),
+                ("ALTER SYSTEM SET x='a'\nnote 'PLANTED'", "ALTER SYSTEM SET x='a'\nnote ?"),
+                ("ALTER SYSTEM SET a='1'\n  SCOPE=BOTH SID='*'", "ALTER SYSTEM SET a='1'\n  SCOPE=BOTH SID=?"),
+                (
+                    "ALTER DATABASE OPEN\nORA-01110: data file 1: '/u01/system01.dbf'",
+                    "ALTER DATABASE OPEN\nORA-01110: data file 1: '/u01/system01.dbf'",
+                ),
+            ),
+            self.CHANGE,
+            oracle=True,
+        )
+
+    def test_a_line_that_looks_like_a_boundary_inside_a_literal(self):
+        self.gone(
+            (
+                "statement: SELECT /* \nstatement: PLANTED */ 1",
+                "statement: SELECT E'\nprocess 1: PLANTED'",
+                "statement: SELECT 'a\nDETAIL: PLANTED'",
+                "statement: SELECT 'a\nDETAIL: x\nPLANTED'",
+                "statement: ALTER TA\nSQL statement \"SELECT E'PLANTED;'\"",
+                "statement: SELECT 'password\nSELECT 'PLANTED'",
+            )
+        )
+        self.gone(("SELECT 'a\nORA-1 PLANTED'",), oracle=True)
+
+    def test_standard_conforming_strings_off(self):
+        self.gone(
+            (
+                r"SELECT 'a\'' , 'PLANTED'",
+                r"SELECT 'it\'s', 'PLANTED'",
+                r"SELECT 'x\'', 'PLANTED', 'y'",
+                r"SELECT B'a\'' , 'PLANTED'",
+            ),
+            self.STATEMENT,
+        )
+
+    def test_binds_and_comments_of_each_engine(self):
+        self.exact([("SELECT arr[1:5] FROM t", "SELECT arr[?:?] FROM t")], self.STATEMENT)
+        self.exact([("SELECT :1, :name /* /* a */ x", "SELECT :1, :name /* ? */ x")], self.LINE, oracle=True)
+        for text, want in (
+            ("CAST(a AS numeric(10,2))", "CAST(a AS numeric(10,2))"),
+            ("a::pg_catalog.numeric(10,2)", "a::pg_catalog.numeric(10,2)"),
+            ("SELECT b AS values (31337)", "SELECT b AS values (?)"),
+        ):
+            self.assertEqual(sqlmask.mask(text)[0], want)
+
+    def test_row_values(self):
+        self.exact(
+            (
+                ("Key (url)=(?k=PLANTED) already exists.", "Key (url)=(?) already exists."),
+                ("Failing row contains (***, PLANTED).", "Failing row contains (?)."),
+                ("Key (a)=(x) is PLANTED) already exists.", "Key (a)=(?) already exists."),
+                (
+                    "Key (a)=(PLANTED) conflicts with existing key (a)=(PLANTED2).",
+                    "Key (a)=(?) conflicts with existing key (a)=(?).",
+                ),
+                ("Failing row contains (***",) * 2,
+                ("Key (a)=(?) already exists.",) * 2,
+            )
+        )
+
+    def test_prose_of_a_change_record_needs_a_whole_sql_shape(self):
+        prose = (
+            "Select new pool size 50 for the customer's service, 2024.10 release",
+            "Create index on orders(customer_id) - ticket ABC-123, build 4.5.1",
+            "Update pool settings of service 2",
+            "Grant the team access, 3 people",
+            "With version 2.0 as agreed",
+        )
+        self.exact([(t, t) for t in prose], self.RECORD)
+        self.gone(
+            (
+                "SELECT * FROM t WHERE a='PLANTED'",
+                "update t set a = 'PLANTED'",
+                "INSERT INTO t (a) VALUES ('PLANTED')",
+                "ALTER TABLE t ALTER c SET DEFAULT 'PLANTED'",
+                "ALTER ROLE r IDENTIFIED BY PLANTED",
+                "statement: SELECT 'PLANTED'",
+            ),
+            self.RECORD,
+        )
+        # in a log line, in doubt, it is masked
+        self.assertNotIn("50", self.red(prose[0], self.LINE))
+
+
 class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -466,6 +769,7 @@ class BuildTest(unittest.TestCase):
             alertname="PostgresBlockedSessions",
             generators=[],
             service="postgresql",
+            cluster="slice1",
             oracle=[],
         )
 
@@ -624,12 +928,12 @@ class BuildTest(unittest.TestCase):
         statement = (head + "SeCr3tVal" * 40)[: build.STATEMENT_CUT]
         STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement=statement)]
         e = self.event()
-        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], head + "***")
-        self.assertEqual(e["redactions"], 1)
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "SELECT dblink(?")
+        self.assertEqual(e["redactions"], 2)  # the URL, then the literal that holds it
         # a statement that was not cut keeps a URL without a password at its end
-        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement="x http://h:5432")]
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 1, statement="x http://h:?")]
         e = self.event()
-        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "x http://h:5432")
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "x http://h:?")
 
     def test_blocking_sessions_cap_and_none(self):
         self.assertEqual(self.event()["blocking_sessions"]["sessions"], [])
@@ -771,8 +1075,8 @@ class BuildTest(unittest.TestCase):
         ]
         e = self.oracle_event(rows)
         self.assertNotIn("s3cr3t", json.dumps(e))
-        self.assertEqual(e["redactions"], 3)
-        self.assertEqual(build.Redactor().text("identified by x"), "identified by x")
+        self.assertEqual(e["redactions"], 4)  # the third value is also an unterminated literal after `***`
+        self.assertEqual(build.Redactor().text("identified by x"), "identified by ***")
 
     def test_oracle_coverage(self):
         line = entry("2026-12-11T11:00:00Z", "ALTER SYSTEM ARCHIVE LOG")
@@ -844,7 +1148,7 @@ class BuildTest(unittest.TestCase):
         for service, instance in (("host", "ora-au-lab"), (None, "ora-au-lab")):
             STATE.update(service=service, instance=instance, cluster=None)
             e = self.event(lab="oracle", instance=instance)
-            self.assertNotIn("statement", e["blocking_sessions"])
+            self.assertFalse(e["blocking_sessions"]["reports"])
             self.assertIn("error_severity", e["logs"]["query"])
             self.assertFalse([n for n in e["notes"] if "Oracle" in n])
 
@@ -894,6 +1198,123 @@ class BuildTest(unittest.TestCase):
         self.assertIn(e["blocking_sessions"]["statement"], e["notes"])
         self.assertFalse([f for _, f in QUERIES if "postgresql.lock.role" in f.get("query", "")])
 
+    # one planted value in every field that carries statement text; none may be anywhere in the event
+    PLANTED = "Pl4ntedV4lue"
+
+    def planted(self, event):
+        text = json.dumps(event)
+        self.assertNotIn(self.PLANTED, text)
+        self.assertNotIn("987654321", text)
+
+    def test_planted_literal_in_every_postgresql_statement_field(self):
+        v = self.PLANTED
+        update = f"UPDATE users SET passwd = '{v}', card = 987654321 -- {v}"
+        STATE["locks"] = [
+            lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 113, blocks="1", statement=update),
+            lock_row(
+                "2026-12-11T11:31:20Z",
+                "pg-primary",
+                "waiter",
+                122,
+                blocked_by="{113}",
+                statement=f"SELECT * FROM stock_levels2 WHERE ssn = $${v}$$ AND id = $1 FOR UPDATE /* {v}",
+                cut="true",
+            ),
+        ]
+        messages = [
+            f"duration: 1203.442 ms  statement: {update}",
+            f"duration: 12 ms  execute <unnamed>: SELECT E'a\\'{v}'",
+            f"STATEMENT:  INSERT INTO api_keys VALUES ('{v}', 987654321)",
+            f"DETAIL:  Key (ssn)=({v}) already exists.",
+            f"DETAIL:  Failing row contains (1, {v}).",
+            f"canceling statement; QUERY: SELECT '{v}",
+            f"statement: SELECT '{v}' \\g",
+        ]
+        STATE["extra_rows"] = [
+            {"_time": f"2026-12-11T11:36:{i:02d}Z", "error_severity": "ERROR", "state_code": "", "_msg": m}
+            for i, m in enumerate(messages)
+        ]
+        STATE["deployments"] = [
+            {**change_row("2026-12-11T11:20:00Z"), "_msg": f"ALTER TABLE t ALTER c SET DEFAULT '{v}'"},
+        ]
+        e = self.event()
+        self.planted(e)
+        self.assertIn("ALTER TABLE t ALTER c SET DEFAULT ?", [c["message"] for c in e["recent_changes"]])
+        blocker, waiter = e["blocking_sessions"]["sessions"]
+        self.assertEqual(blocker["statement"], "UPDATE users SET passwd = ?, card = ? -- ?")
+        self.assertEqual(waiter["statement"], "SELECT * FROM stock_levels2 WHERE ssn = ? AND id = $1 FOR UPDATE ?")
+        lines = [line["message"] for line in e["logs"]["lines"]][: len(messages)]
+        self.assertEqual(lines[0], "duration: 1203.442 ms  statement: UPDATE users SET passwd = ?, card = ? -- ?")
+        self.assertEqual(lines[3], "DETAIL:  Key (ssn)=(?) already exists.")
+        self.assertEqual(lines[6], f"statement: {sqlmask.UNREADABLE}")
+        self.assertGreaterEqual(e["redactions"], 12)
+
+    def test_planted_literal_in_every_oracle_statement_field(self):
+        v = self.PLANTED
+        rows = [
+            entry("2026-12-11T11:30:00Z", f"ALTER DATABASE OPEN /* {v} */", "ERROR", code="ORA-01000"),
+            entry("2026-12-11T11:29:00Z", f"PDB19(3):ALTER TABLESPACE X ADD DATAFILE q'[{v}]' SIZE 987654321"),
+            entry("2026-12-11T11:28:00Z", f"ORA-1109 signalled during: ALTER DATABASE x '{v}'...", "WARN"),
+            entry("2026-12-11T11:27:00Z", f"ALTER SYSTEM SET log_password='{v}' SCOPE=BOTH;"),
+        ]
+        e = self.oracle_event(rows)
+        self.planted(e)
+        messages = [c["message"] for c in e["recent_changes"]]
+        self.assertIn("PDB19(3):ALTER TABLESPACE X ADD DATAFILE ? SIZE ?", messages)
+        self.assertIn("ORA-1109 signalled during: ALTER DATABASE x ?...", [x["message"] for x in e["logs"]["lines"]])
+
+    def test_blocking_sessions_say_what_was_searched(self):
+        b = self.event()["blocking_sessions"]
+        self.assertEqual((b["reports"], b["sessions"]), (False, []))
+        self.assertIn("nothing was reported", b["statement"])
+        STATE["locks"] = [lock_row("2026-12-10T09:00:00Z", "pg-primary", "blocker", 1)]
+        sent = build.Endpoints(self.env)
+        reports, statement = build.blocking_coverage(sent, 'obenhub.cluster.name:="slice1"', False, AT, AT, NOW)
+        self.assertTrue(reports)
+        self.assertIn("the last one of this target was at 2026-12-10T09:00:00Z", statement)
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 113, blocks="1")]
+        b = self.event()["blocking_sessions"]
+        self.assertTrue(b["reports"])
+        self.assertIn("newest ones", b["statement"])
+
+    def test_host_alert_searches_the_postgresql_log_of_its_instance(self):
+        # lab/pgha: the host resource has the service.instance.id of the PostgreSQL server
+        STATE.update(service="host")
+        logs = self.event()["logs"]
+        self.assertIn('service.instance.id:="pg-primary"', logs["query"])
+        self.assertTrue(logs["lines"])
+        self.assertTrue(logs["reports"])
+
+    def test_pgbouncer_alert_searches_no_log_source(self):
+        STATE.update(service="pgbouncer", instance="pgbouncer", logged=False)
+        e = self.event(instance="pgbouncer")
+        self.no_log_source(e, "pgbouncer")
+
+    def test_patroni_alert_still_searches_the_postgresql_log_of_its_instance(self):
+        STATE.update(service="patroni")
+        logs = self.event()["logs"]
+        self.assertIsNotNone(logs["query"])
+        self.assertTrue(logs["reports"])
+
+    def no_log_source(self, e, service):
+        logs = e["logs"]
+        self.assertEqual((logs["query"], logs["lines"], logs["reports"]), (None, [], False))
+        self.assertIn(f"This builder searches no log for service {service}.", logs["statement"])
+        self.assertFalse([f for _, f in QUERIES if "stats by (error_severity)" in f.get("query", "")])
+
+    def test_stage3_alert_says_logs_searched_and_no_lock_records(self):
+        STATE.update(cluster="stage3")
+        e = self.event(lab="stage3")
+        self.assertIsNotNone(e["logs"]["query"])
+        self.assertTrue(e["logs"]["reports"])
+        self.assertIn("PostgreSQL server log", e["logs"]["statement"])
+        self.assertFalse(e["blocking_sessions"]["reports"])
+        self.assertIn("Either nothing ships them here", e["blocking_sessions"]["statement"])
+        STATE["logged"] = False
+        e = self.event(lab="stage3")
+        self.assertFalse(e["logs"]["reports"])
+        self.assertIn("it is not known", e["logs"]["statement"])
+
     def test_postgresql_target_queries_are_unchanged(self):
         e = self.event()
         where = 'service.instance.id:="pg-primary" obenhub.cluster.name:="slice1"'
@@ -909,7 +1330,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn(f"{where} _msg:~{json.dumps(build.CHANGE.pattern)} | sort by (_time desc)", changes)
         self.assertTrue(changes.endswith("| fields _time, _msg"), changes)
         self.assertNotIn("filelogreceiver", json.dumps(QUERIES))
-        self.assertNotIn("statement", e["blocking_sessions"])
+        self.assertFalse(e["blocking_sessions"]["reports"])
         self.assertNotIn("instance", e["recent_changes"][0])
 
     def test_recent_changes_only_configuration_lines(self):
