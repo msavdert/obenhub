@@ -28,8 +28,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA = Path(__file__).resolve().parent / "schema-v1.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script's directory out
 sys.path.insert(0, str(ROOT / "scripts"))
 import packalerts  # noqa: E402  (scripts/packalerts.py: the runbook_url and anchor rules of lint:alert-docs)
+import sqlmask  # noqa: E402
 
 SCHEMA_VERSION = "obenhub.diagnosis/v1"
 MAX_SERIES, MAX_POINTS, MAX_LINES, MAX_CHANGES = 20, 240, 50, 50
@@ -88,6 +90,9 @@ CHANGE = re.compile(
 # severity_text (ERROR or WARN when the entry has an ORA- code, else INFO) and db.response.status_code, the first ORA-
 # code of the entry padded to five digits. One record is one entry and can have several lines.
 ORACLE_SERVICE = "oracledb"
+# services of the packs for which this builder searches no log. host, patroni and cnpg-instance-manager are not listed:
+# their instance can be that of a PostgreSQL server (lab/pgha, a host alert), whose log is the one to search
+NO_LOG_SOURCE = frozenset({"pgbouncer", "etcd", "pgbackrest"})
 ORACLE_ALERT_LOG = 'service.name:=oracledb scope.name:~"/filelogreceiver$" -event_name:*'
 ORACLE_SEVERITIES = ("WARN", "ERROR")
 # INFO entries that are kept next to WARN and ERROR, searched anywhere in the entry. The same regex is the LogsQL
@@ -221,7 +226,8 @@ def cut_text(text, cuts):
 
 
 class Redactor:
-    """Mask secrets in text that comes from outside the repository; `count` is the number of masked spans.
+    """Mask secrets in text that comes from outside the repository; `count` is the number of masked spans. In the
+    fields that carry SQL statement text, `tree` also replaces literals and comments (sqlmask.py says which stay).
 
     Keyword rule (fail-safe, no parser of SQL quoting). The keywords are password, pwd, secret, token and
     authorization, in any case, as a whole word or the end of one (PGPASSWORD, sslpassword, db_password; not
@@ -248,13 +254,11 @@ class Redactor:
     MASKED = re.compile(r"'?\*\*\*'?\s*")
     # the end of a cut statement: a URL whose user-info lost its `@` to the cut
     CUT_URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#]+\Z")
-    # Oracle events only, forms the rules above do not see. A gap is whitespace or a comment (bounded, possessive).
+    # forms the rules above do not see: IDENTIFIED BY in every event, the rest in Oracle events. A gap is whitespace or a comment (bounded, possessive).
     GAP = r"(?:\s|/\*(?s:(?:(?!\*/).){0,2000}+)\*/|--[^\n]{0,2000}+\n)"
     # IDENTIFIED BY [VALUES] value, and [WITH|ADD|UPDATE] SECRET value: masked to the end
-    VALUE_AFTER = (
-        re.compile(rf"(?i)\bIDENTIFIED{GAP}++BY(?![\w$#]){GAP}*+(?:VALUES(?![\w$#]){GAP}*+)?"),
-        re.compile(rf"(?i)\b(?:WITH|ADD|UPDATE){GAP}++SECRET(?![\w$#]){GAP}*+"),
-    )
+    IDENTIFIED = re.compile(rf"(?i)\bIDENTIFIED{GAP}++BY(?![\w$#]){GAP}*+(?:VALUES(?![\w$#]){GAP}*+)?")
+    ORACLE_SECRET = re.compile(rf"(?i)\b(?:WITH|ADD|UPDATE){GAP}++SECRET(?![\w$#]){GAP}*+")
     # a connect string user/password@target (the user and the target stay). The user does not follow a path character,
     # so /dir/name/x@y is not one; the password is quoted, or runs to the last `@` before a space or quote
     CONNECT = re.compile(
@@ -294,7 +298,10 @@ class Redactor:
 
         text = self.URL.sub(url, text)
         if self.oracle:
-            text = self._oracle(text)
+            text = self._connect(text)
+        text = self._to_end(text, self.IDENTIFIED)
+        if self.oracle:
+            text = self._to_end(text, self.ORACLE_SECRET)
         for word in self.WORD.finditer(text):
             if not self.KEYWORD.search(word.group()):
                 continue
@@ -308,20 +315,28 @@ class Redactor:
             return text[:value] + "***"
         return text
 
-    def _oracle(self, text):
+    def _connect(self, text):
         def connect(m):
             if m.group(2) == "***":
                 return m.group(0)
             self.count += 1
             return f"{m.group(1)}***"
 
-        text = self.CONNECT.sub(connect, text)
-        for rule in self.VALUE_AFTER:
-            m = rule.search(text)
-            if m and text[m.end() :] and not self.MASKED.fullmatch(text[m.end() :]):
-                self.count += 1
-                text = text[: m.end()] + "***"
+        return self.CONNECT.sub(connect, text)
+
+    def _to_end(self, text, rule):
+        m = rule.search(text)
+        if m and text[m.end() :] and not self.MASKED.fullmatch(text[m.end() :]):
+            self.count += 1
+            text = text[: m.end()] + "***"
         return text
+
+    def literals(self, text, mask):
+        """`text` through `mask` (of sqlmask); the mark of a cut text stays at its end."""
+        mark = CUT_MARK if text.endswith(CUT_MARK) else ""
+        text, n = mask(text[: len(text) - len(mark)], self.oracle)
+        self.count += n
+        return text + mark
 
     def has_keyword(self, name):
         return bool(self.KEYWORD.search(name))
@@ -346,7 +361,14 @@ class Redactor:
             if ".".join(path) == "blocking_sessions.sessions.statement" and len(value) == STATEMENT_CUT:
                 value, n = self.CUT_URL.subn(r"\1***", value)
                 self.count += n
-            return self.text(value)
+            value = self.text(value)
+            if ".".join(path) == "blocking_sessions.sessions.statement":
+                return self.literals(value, sqlmask.mask)
+            if ".".join(path) in MESSAGES:
+                return self.literals(value, sqlmask.mask_message)
+            if ".".join(path) == RECORD_MESSAGE:
+                return self.literals(value, functools.partial(sqlmask.mask_message, prose=True))
+            return value
         if isinstance(value, list):
             return [self.tree(v, path) for v in value]
         if isinstance(value, dict):
@@ -356,10 +378,17 @@ class Redactor:
                     self.count += 1
                     v = self.blank(v)
                 else:
-                    v = self.tree(v, (*path, k))
+                    # the message of a change record is a sentence, not a log line
+                    record = k == "message" and path == ("recent_changes",) and value.get("source") == DEPLOYMENT
+                    v = self.tree(v, tuple(RECORD_MESSAGE.split(".")) if record else (*path, k))
                 out[self.text(k)] = v
             return out
         return value
+
+
+# the fields that can carry statement text among other text
+MESSAGES = frozenset({"logs.lines.message", "recent_changes.message"})
+RECORD_MESSAGE = "recent_changes.record_message"
 
 
 # Not redacted: repository text (rule from the pack rule files via vmalert, runbook from docs/, inventory from
@@ -599,13 +628,42 @@ def counts(rows, field):
     return {(r.get(field) or "none"): int(r["n"]) for r in rows}
 
 
-def build_logs(ep, target, start, end, cuts):
+def logs_coverage(ep, target, first_firing, end):
+    """(reports, statement) of the log search: an empty list says something only while the target's log arrives."""
+    tf = target_filter(target)
+    since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
+    oracle = is_oracle(target)
+    kind = "Oracle alert log" if oracle else "PostgreSQL server log"
+    only = ORACLE_ALERT_LOG if oracle else "error_severity:*"
+    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} {only} | stats max(_time) v"
+    if oracle:
+        query = query.replace("| stats", "| stats by (service.instance.id)")
+    last = max((r["v"] for r in ep.vl_rows(query) if r.get("v")), default=None)
+    if last:
+        return True, (
+            f"The {kind} of this target was searched; only the entries an alert can need are listed. Its last line "
+            f"here was at {fmt_time(parse_time(last))}: what was logged after that may be missing."
+        )
+    return False, (
+        f"No {kind} line of this target is stored from {fmt_time(since)} to {fmt_time(end)}: it is not known that "
+        "its errors would be seen (an idle server also reads so). An empty list does not mean that nothing was logged."
+    )
+
+
+def build_logs(ep, target, first_firing, start, end, cuts):
     """PostgreSQL log records by error_severity; for Oracle the alert log by severity_text, with the first ORA- code
     as state_code. The counts keep the key error_severity for both."""
     empty = {"query": None, "lines": [], "counts": {"error_severity": {}, "state_code": {}}, "truncated": False}
     tf = target_filter(target)
     if not tf:
-        return empty, "the alert carries no service.instance.id or obenhub.cluster.name: no log query"
+        note = "the alert carries no service.instance.id or obenhub.cluster.name: no log query"
+        return {**empty, "reports": False, "statement": f"Nothing was searched: {note}."}, note
+    service = target["service.name"]
+    if service in NO_LOG_SOURCE:
+        statement = (
+            f"This builder searches no log for service {service}. An empty list does not mean that nothing was logged."
+        )
+        return {**empty, "reports": False, "statement": statement}, None
     if is_oracle(target):
         severity, state, diagnostic, info = "severity_text", "db.response.status_code", ORACLE_DIAGNOSTIC, "INFO"
         keep = f"(severity_text:in({', '.join(ORACLE_SEVERITIES)}) or _msg:~{q(diagnostic.pattern)})"
@@ -644,6 +702,7 @@ def build_logs(ep, target, start, end, cuts):
         "counts": {"error_severity": counts(by_sev, severity), "state_code": counts(by_state, state)},
         "truncated": truncated,
     }
+    logs["reports"], logs["statement"] = logs_coverage(ep, target, first_firing, end)
     return logs, None
 
 
@@ -1025,6 +1084,26 @@ def session_of(row, cuts):
     }
 
 
+def blocking_coverage(ep, tf, found, lo, hi, end):
+    """(reports, statement) of the lock records. They have no heartbeat and exist only while a wait is over 10 s, so
+    the only sign that something ships them is a record in the logs that are kept."""
+    what = "Lock records exist only while a session has waited over 10 s for a lock."
+    period = f"from {fmt_time(lo)} to {fmt_time(hi)}"
+    if found:
+        return True, f"{what} These are the newest ones {period}."
+    last = last_received(ep, f"{tf} postgresql.lock.role:*", end)
+    if last:
+        return True, (
+            f"{what} None is stored {period}; the last one of this target was at {fmt_time(last)}. Whether they were "
+            "still being collected around this alert is not known."
+        )
+    return False, (
+        f"No lock record of this target is stored in the 7 days of logs before the window's end: nothing was reported. "
+        f"{what} Either nothing ships them here or there was no such wait; which one is not known. An empty list does "
+        "not mean that no session was blocked."
+    )
+
+
 def build_blocking(ep, target, first_firing, end, cuts):
     """The sessions of the newest lock-record run of every instance (queries-locks.yaml): of the whole cluster,
     because an alert on PgBouncer can have its blocker in PostgreSQL; of the instance when the alert has no cluster.
@@ -1036,7 +1115,8 @@ def build_blocking(ep, target, first_firing, end, cuts):
     elif instance:
         tf = f"service.instance.id:={q(instance)}"
     else:
-        return {"query": None, "sessions": [], "truncated": False}
+        statement = "The alert names no cluster and no instance: no lock record was searched."
+        return {"query": None, "reports": False, "statement": statement, "sessions": [], "truncated": False}
     lo = first_firing - dt.timedelta(seconds=BLOCK_BEFORE)
     hi = min(ceil_second(first_firing + dt.timedelta(seconds=BLOCK_AFTER)), end)
     query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} postgresql.lock.role:* | sort by (_time desc)"
@@ -1066,8 +1146,11 @@ def build_blocking(ep, target, first_firing, end, cuts):
             s["pid"] or 0,
         )
     )
+    reports, statement = blocking_coverage(ep, tf, bool(sessions), lo, hi, end)
     return {
         "query": query,
+        "reports": reports,
+        "statement": statement,
         "sessions": sessions[:MAX_SESSIONS],
         "truncated": truncated or len(sessions) > MAX_SESSIONS,
     }
@@ -1213,7 +1296,7 @@ def build_event(ep, lab, alertname, instance, at, now):
             f"the alert carries no service.name: read as an Oracle (oracledb) target, inferred from {inferred}"
         )
     cuts = []
-    logs, note = build_logs(ep, scope, start, end, cuts)
+    logs, note = build_logs(ep, scope, first_firing, start, end, cuts)
     if note:
         notes.append(note)
     configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts)
@@ -1225,7 +1308,13 @@ def build_event(ep, lab, alertname, instance, at, now):
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
         sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
     if is_oracle(scope):
-        blocking = {"query": None, "statement": ORACLE_NO_SESSIONS, "sessions": [], "truncated": False}
+        blocking = {
+            "query": None,
+            "reports": False,
+            "statement": ORACLE_NO_SESSIONS,
+            "sessions": [],
+            "truncated": False,
+        }
         notes.append(ORACLE_NO_SESSIONS)
     else:
         blocking = build_blocking(ep, target, first_firing, end, cuts)

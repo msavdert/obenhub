@@ -113,6 +113,8 @@
       "required": ["query", "lines", "counts", "truncated"],
       "properties": {
         "query": {"type": ["string", "null"]},
+        "reports": {"description": "Whether a log line of the target is stored from 1 hour before the first firing to the window's end; false also when no log source of the service was searched. Absent in events built before 2026-12-25.", "type": "boolean"},
+        "statement": {"description": "What was searched. Absent in events built before 2026-12-25.", "type": "string"},
         "lines": {
           "type": "array",
           "maxItems": 50,
@@ -222,7 +224,8 @@
       "required": ["query", "sessions", "truncated"],
       "properties": {
         "query": {"type": ["string", "null"]},
-        "statement": {"description": "Present when nothing could be searched because no session records exist (Oracle).", "type": "string"},
+        "reports": {"description": "Whether a lock record of the target is stored in the 7 days of logs before the window's end. It does not say that they were collected around the alert. Absent in events built before 2026-12-25.", "type": "boolean"},
+        "statement": {"description": "What was searched and what an empty list means. Events built before 2026-12-25 have it for Oracle only.", "type": "string"},
         "sessions": {
           "type": "array",
           "maxItems": 20,

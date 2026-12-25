@@ -20,6 +20,15 @@ first firing to 60 s after it, with its time; `statement` says so when there is 
 and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
+`logs` and `blocking_sessions` carry `reports` and `statement`, so that an empty list is not read as "nothing there":
+
+- `logs.reports`: a log line of the target is stored from 1 hour before the first firing on. For a PgBouncer, etcd or
+  pgBackRest alert this builder searches no log (`query` is null). A host, Patroni or CNPG instance manager alert
+  searches the PostgreSQL log of its instance.
+- `blocking_sessions.reports`: lock records exist only while a wait is over 10 s and have no heartbeat, so it is true
+  only when a record of the cluster is stored in the 7 days before the window's end. False means that nothing was
+  reported, not that nothing blocked; true does not show that records were collected around the alert.
+
 `event/build.py` only reads: VictoriaMetrics, VictoriaLogs and the vmalert rules API over HTTP, plus the
 repository files (runbooks, `lab/<lab>/targets.json`). The alerts come from the Alertmanager notifications the
 lab stores in VictoriaLogs. Endpoints default to the slice1 ports and are set with `VM`, `VL`, `VMALERT` and
@@ -71,7 +80,7 @@ was inferred from.
   Oracle events have further rules (see Redaction). `reports` is true when an alert log line of the alert's database
   (of any database, when the alert names none) is stored from 1 hour before the first firing on; the statement says what the alert log does not record.
 - `blocking_sessions`: nothing records blocking sessions of Oracle, so nothing is searched: `query` is null,
-  `sessions` is empty and `statement` (also in `notes`) says so.
+  `sessions` is empty, `reports` false and `statement` (also in `notes`) says so.
 
 The caps keep the newest entries: `truncated` or `recent_changes_truncated` says so, and an older line or change, such
 as the statement or shutdown that began the incident, may be missing.
@@ -117,7 +126,7 @@ that has fired for over a day); `recent_changes_truncated` is then true as well.
 
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
-interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `blocking_sessions` (its statements are raw text),
+interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `blocking_sessions`,
 `related_alerts` and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
@@ -140,19 +149,52 @@ scanned. Three rules:
 A statement of `blocking_sessions` that was cut (200 characters long) and ends inside the user-info of a URL, before
 the `@`, is masked from the password to the end.
 
-Oracle events also mask, to the end of the string, what follows `IDENTIFIED BY` (`VALUES` kept; comments or no space
-between the words and the value) and `WITH SECRET`, `ADD SECRET` or `UPDATE SECRET`; and the password of a connect
+Every event also masks, to the end of the string, what follows `IDENTIFIED BY` (`VALUES` kept; comments or no space
+between the words and the value). Oracle events also mask `WITH SECRET`, `ADD SECRET` or `UPDATE SECRET`; and the password of a connect
 string `user/password@target`, where the user does not follow a path character. Not covered: `user/password` without
 `@`, a proxy user `user[client]/password@`, and a connect string that lost its `@` to the 4096-character cut.
 
-Spans are counted in `redactions`. The rules are fail-safe, not complete. Not covered: forms without a trigger
+The rules are fail-safe, not complete. Not covered: forms without a trigger
 (`password("S")`), keyword prefixes (`secret_key=`, `password_hash=`), other names (`pw=`, `pass=`, `passwd=`,
 `apikey=`), an identifier-quoted keyword followed by a value (`"password"="S"`), percent-encoded values, a
 user-info without a scheme (`user:pw@host`) or with whitespace in it, zero-width characters and NUL between the
-keyword and the value, a value that follows its column name elsewhere (`INSERT INTO users(name,password) VALUES
-('a','secret')`), JSON-escaped quotes (`\"password\":`), an unterminated comment before the value, and secrets
-with no keyword at all. Accepted over-masking, because the trigger matches ordinary text: `Token "abc" is invalid`,
+keyword and the value, a value that follows its column name elsewhere (`name,password VALUES`), JSON-escaped quotes
+(`\"password\":`), an unterminated comment before the value, and secrets with no keyword at all. Accepted
+over-masking, because the trigger matches ordinary text: `Token "abc" is invalid`,
 `SET SESSION AUTHORIZATION 'app'`, `WHERE token = 'abc'`, `the password: is rotated ...`, `Token: x`.
+
+### Literals in statement text
+
+After those rules, `event/sqlmask.py` replaces string literals, numbers and comments with `?` (PostgreSQL and Oracle
+quoting; identifiers, `$1` and, in Oracle events, `:name` stay). The length or precision of a simple cast
+(`::numeric(10,2)`, `CAST(x AS varchar(20))`) stays; in other forms it is masked too. It reads the whole of
+`blocking_sessions[].statement`, and in `logs.lines[].message` and `recent_changes[].message` the statement regions it
+finds by pattern:
+
+- A region starts after `statement:`, `query:`, `query text:`, `parameters:`, `SQL statement "`,
+  `SQL expression "`, `signalled during:`, `execute NAME:`, a deadlock's
+  `process N:`, a `duration:` parse, bind or execute, or Oracle's `SQL statement below ...:`, and at a line that
+  begins like a SQL command (`event/sqlmask.py` lists them). In the message of a change record, which is prose, such a
+  line needs a whole SQL shape, such as `UPDATE t SET c =`.
+- It ends at a line with a `DETAIL:`, `HINT:`, `CONTEXT:`, `STATEMENT:` or similar prefix or a `process N:`, in Oracle
+  events also at an `ORA-` line (only there after `SQL statement below`), and for `SQL statement "` at the last quote
+  before such a line or the end.
+- An unterminated literal, comment or quoted identifier is replaced to the end of its region, and so is, with
+  `standard_conforming_strings` possibly off, a plain string with a backslash before a quote. After such a region the
+  text up to the next one is replaced, and so is a next one that does not begin with a SQL command or is not complete.
+- A statement with a character the lexer does not know is replaced whole by `[statement not readable: replaced]`.
+- `ALTER SYSTEM`, `SESSION`, `DATABASE`, `ROLE` and `USER ... SET` keep their values up to `;` or the end of
+  that line, unless the statement has a user mapping, `OPTIONS` or a password-like name (`password`,
+  `passwd`, `pwd`, `secret`, `token`, `passphrase`, `credential`, `api_key`; `password_encryption` is not one). A
+  secret in a parameter with another name stays.
+- Outside the regions, only what stands between the parentheses of `Key (...)=(...)` and
+  `Failing row contains (...)` is replaced.
+
+`redactions` counts what either step replaced. Not replaced: values that an error message quotes outside a statement
+(`invalid input syntax for type integer: "x"`), identifiers (a secret written as a name), a statement inside a sentence
+without a marker (a change record that says `ran: ALTER ...`), lines before a region that no rule above matches, and
+annotations, labels and notes. A literal that is cut and then followed, with no marker between, by another statement
+can leave words of that statement readable. The raw text stays in the log store.
 
 ## Evaluation (L2)
 
