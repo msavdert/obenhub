@@ -114,6 +114,18 @@ run = "python3 -I scripts/check-deploy-pins.py"
 description = "per lab: do the latest full suite and the targeted suites after it cover the lab's code? warns; --strict fails, --full counts only a full suite (before a release and after a dependency update batch)"
 run = "scripts/check-evidence.sh"
 
+[tasks."lab:detection-times"]
+description = "how long each alert took to arrive in the recorded runs, per lab and scenario: median, longest, newest (seconds)"
+run = "python3 -I scripts/detection-times.py"
+
+[tasks."lab:detection-times-check"]
+description = "fail when a critical alert took longer than 300 s in the newest recorded run of its scenario (exceptions with their reason in scripts/detection-times.py)"
+run = "python3 -I scripts/detection-times.py --check"
+
+[tasks."lab:detection-times-test"]
+description = "test detection-times.py on fixture packs and records; no docker"
+run = "python3 -I scripts/test-detection-times.py"
+
 [tasks."lab:affected"]
 description = "which scenarios of a lab need a run against its current evidence (scripts/lab-affected.sh): suite.txt order, control last, ALL, or nothing"
 usage = 'arg "<lab>" help "slice1, stage3, pgha, k8s or oracle"'
@@ -348,6 +360,8 @@ depends = [
   "lab:evidence-test",
   "lab:affected-test",
   "lab:evidence",
+  "lab:detection-times-test",
+  "lab:detection-times-check",
   "lint:pack-names",
   "packs:sql-test",
   "packs:queries-gen-check",

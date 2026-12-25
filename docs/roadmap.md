@@ -87,13 +87,6 @@ Only `PostgresReplicationSlotNearLoss` projects forward today; no pack uses
 
 ## 5. Detection time and the operating system
 
-- [ ] Detection time per alert printed from `runs.jsonl`
-      (`seconds_to_detect` is recorded and nothing reads it), with an upper
-      bound for critical alerts that a check enforces. Read on 2026-12-23: an
-      instance crash is reported after about 3.5 minutes by construction;
-      `PatroniNoWritablePrimary` arrives 170 to 181 s after the fault while
-      the measured failovers take 14 to 43 s; the connection exhaustion
-      alert fires 115 s after the first client error.
 - [ ] Operating system. Five alerts today: filesystem space, available
       memory, disk queue, reboot, out-of-memory kill. Rules for CPU
       saturation, swap, inodes, I/O latency, network errors and a read-only

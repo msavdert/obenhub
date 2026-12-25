@@ -34,7 +34,10 @@ that affects the lab since, as a release requires; `AGENTS.md` says how often
 the full chain runs and what closes a roadmap item between two chains. In
 both modes a scenario that failed in a suite after the
 counted one keeps the lab stale until it passes again, and `lab:affected` lists
-it.
+it. `mise run lab:detection-times` prints how long each alert took to arrive in
+the runs of slice1, stage3, pgha, k8s and oracle; `mise run check` fails when a
+critical alert took longer than 300 s in the newest run of its scenario (the
+exceptions, each with its reason, are in `scripts/detection-times.py`).
 
 | Lab | Topology | Where it runs | Scenarios | Evidence |
 | --- | --- | --- | --- | --- |
