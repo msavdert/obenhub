@@ -84,6 +84,84 @@ CHANGE = re.compile(
 )
 
 
+# Oracle (service.name oracledb) reads the text alert log (packs/oracledb-dg/otelcol.yaml): no error_severity, but
+# severity_text (ERROR or WARN when the entry has an ORA- code, else INFO) and db.response.status_code, the first ORA-
+# code of the entry padded to five digits. One record is one entry and can have several lines.
+ORACLE_SERVICE = "oracledb"
+ORACLE_ALERT_LOG = 'service.name:=oracledb scope.name:~"/filelogreceiver$" -event_name:*'
+ORACLE_SEVERITIES = ("WARN", "ERROR")
+# INFO entries that are kept next to WARN and ERROR, searched anywhere in the entry. The same regex is the LogsQL
+# filter (RE2 syntax) and a check in Python. The numbers are the INFO entries of the Oracle lab's alert logs that
+# matched, counted on 2026-12-24 in VictoriaLogs (6459 entries of all severities, 2026-12-17T00:01Z to
+# 2026-12-24T23:37Z); "none" was not in them. An entry that only records an archived log, a log sequence advance,
+# ALTER SYSTEM ARCHIVE LOG or a Media Recovery Log matches none.
+ORACLE_DIAGNOSTIC = re.compile(
+    "(?m)(?:"
+    + "|".join(
+        (
+            # redo and space: 35, 35 (both also in transport-cut 2026-12-23), 330, 27
+            "cannot allocate new log",
+            "Checkpoint not complete",
+            "long redo log write elapsed times",
+            "db_recovery_file_dest_size of [0-9]+ MB is",
+            # none; in the lab's archiver-stuck entry of 2026-12-01 (packs/oracledb-dg/log-rules.yml)
+            "Cannot allocate log, archival required",
+            "All online logs need archiving",
+            # protection mode and roles: 192 (also in transport-cut 2026-12-23), 64, 14, 4, 13
+            "RT_PMODE:",
+            "DBROLE:",
+            "Switchover complete",
+            "Failover succeeded",
+            "Fast-Start Failover",
+            # media recovery: 36, 23, 23, 23, 24, 3, and a wait for redo that is not in transit 22
+            "Media Recovery (?:Start|Complete|Continuing)",
+            "Media Recovery process shutdown",
+            "Background Media Recovery cancelled",
+            "Recovery process started",
+            "Managed Standby Recovery starting",
+            "Recovery interrupted",
+            r"Media Recovery Waiting for T-[0-9]+\.S-[0-9]+$",
+            # redo transport: 46, 34, 1, 3, 1
+            "Error [0-9]+ received logging on to the standby",
+            "Possible network disconnect",
+            "network reconnect",
+            "Unable to find connect string",
+            "Errors with log",
+            # instance start and stop: 28, 14, 14, 19, 19, 14, 1, 3
+            "Starting ORACLE instance",
+            "Shutting down ORACLE instance",
+            "Instance shutdown complete",
+            "Instance terminated by",
+            "terminating the instance",
+            "Shutdown is initiated by",
+            "implicit shutdown abort",
+            "[Cc]rash recovery",
+            # what Oracle marks itself, and a block dump: 6, 2
+            r"^(?:\S+\([0-9]+\):)?WARNING:",
+            r"Hex dump of \(file [0-9]+, block [0-9]+\)",
+        )
+    )
+    + ")"
+)
+# Statements the alert log records that change configuration or the state of the database, at the start of any line
+# of an entry ("PDB19(3):" prefix for a PDB; "Completed: ..." lines do not match). Entries with such a line in the lab,
+# same count and period as above: ALTER SYSTEM SET 208 (also SCOPE=MEMORY, parameter-drift 2026-12-17;
+# log_archive_dest_state_2, transport-cut 2026-12-23), ALTER DATABASE 174 and ALTER PLUGGABLE DATABASE 26 (both also
+# in lower case), ALTER TABLESPACE 8, CREATE TABLESPACE 2, DROP TABLESPACE 2, FLASHBACK DATABASE 4. None: ALTER SYSTEM
+# RESET, CREATE or DROP PLUGGABLE DATABASE, ADMINISTER KEY MANAGEMENT.
+ORACLE_CHANGE = re.compile(
+    r"(?im)^(?:\S+\([0-9]+\):)?(?:ALTER +SYSTEM +(?:SET|RESET)|ALTER +(?:PLUGGABLE +)?DATABASE|ALTER +TABLESPACE"
+    r"|(?:CREATE|DROP) +(?:BIGFILE +)?(?:TABLESPACE|PLUGGABLE +DATABASE)|FLASHBACK +DATABASE"
+    r"|ADMINISTER +KEY +MANAGEMENT)\b"
+)
+ORACLE_CHANGES = "oracle_alert_log"
+ORACLE_COVERAGE = COVERAGE.replace("schema changes (DDL)", "changes of tables, indexes and other objects (DDL)")
+ORACLE_NO_SESSIONS = (
+    "No records of blocking or waiting sessions exist for Oracle: none were searched. An empty list does not mean "
+    "that no session was blocked."
+)
+
+
 class BuildError(Exception):
     """A failure the caller must see: an endpoint that does not answer, or no such alert."""
 
@@ -170,9 +248,23 @@ class Redactor:
     MASKED = re.compile(r"'?\*\*\*'?\s*")
     # the end of a cut statement: a URL whose user-info lost its `@` to the cut
     CUT_URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#]+\Z")
+    # Oracle events only, forms the rules above do not see. A gap is whitespace or a comment (bounded, possessive).
+    GAP = r"(?:\s|/\*(?s:(?:(?!\*/).){0,2000}+)\*/|--[^\n]{0,2000}+\n)"
+    # IDENTIFIED BY [VALUES] value, and [WITH|ADD|UPDATE] SECRET value: masked to the end
+    VALUE_AFTER = (
+        re.compile(rf"(?i)\bIDENTIFIED{GAP}++BY(?![\w$#]){GAP}*+(?:VALUES(?![\w$#]){GAP}*+)?"),
+        re.compile(rf"(?i)\b(?:WITH|ADD|UPDATE){GAP}++SECRET(?![\w$#]){GAP}*+"),
+    )
+    # a connect string user/password@target (the user and the target stay). The user does not follow a path character,
+    # so /dir/name/x@y is not one; the password is quoted, or runs to the last `@` before a space or quote
+    CONNECT = re.compile(
+        r"""(?<![\w$#/\\.+-])((?:"[^"\n]{1,128}"|[A-Za-z][\w$#]{0,127})/)"""
+        r"""("[^"\n]{0,1024}"|[^\s"'/@][^\s"']{0,1023})(?=@[\w/(\["])"""
+    )
 
-    def __init__(self):
+    def __init__(self, oracle=False):
         self.count = 0
+        self.oracle = oracle
 
     def _value_start(self, text, word):
         """Index where the value starts for a word that contains a keyword, or None."""
@@ -201,6 +293,8 @@ class Redactor:
             return f"{m.group(1)}***@"
 
         text = self.URL.sub(url, text)
+        if self.oracle:
+            text = self._oracle(text)
         for word in self.WORD.finditer(text):
             if not self.KEYWORD.search(word.group()):
                 continue
@@ -212,6 +306,21 @@ class Redactor:
                 continue  # nothing there, or masked already
             self.count += 1
             return text[:value] + "***"
+        return text
+
+    def _oracle(self, text):
+        def connect(m):
+            if m.group(2) == "***":
+                return m.group(0)
+            self.count += 1
+            return f"{m.group(1)}***"
+
+        text = self.CONNECT.sub(connect, text)
+        for rule in self.VALUE_AFTER:
+            m = rule.search(text)
+            if m and text[m.end() :] and not self.MASKED.fullmatch(text[m.end() :]):
+                self.count += 1
+                text = text[: m.end()] + "***"
         return text
 
     def has_keyword(self, name):
@@ -482,56 +591,86 @@ def target_filter(target):
     return " ".join(parts)
 
 
+def is_oracle(target):
+    return target["service.name"] == ORACLE_SERVICE
+
+
 def counts(rows, field):
     return {(r.get(field) or "none"): int(r["n"]) for r in rows}
 
 
 def build_logs(ep, target, start, end, cuts):
+    """PostgreSQL log records by error_severity; for Oracle the alert log by severity_text, with the first ORA- code
+    as state_code. The counts keep the key error_severity for both."""
     empty = {"query": None, "lines": [], "counts": {"error_severity": {}, "state_code": {}}, "truncated": False}
     tf = target_filter(target)
     if not tf:
         return empty, "the alert carries no service.instance.id or obenhub.cluster.name: no log query"
-    keep = f"(error_severity:in({', '.join(SEVERITIES)}) or (error_severity:=LOG _msg:~{q(DIAGNOSTIC_LOG.pattern)}))"
+    if is_oracle(target):
+        severity, state, diagnostic, info = "severity_text", "db.response.status_code", ORACLE_DIAGNOSTIC, "INFO"
+        keep = f"(severity_text:in({', '.join(ORACLE_SEVERITIES)}) or _msg:~{q(diagnostic.pattern)})"
+        keep = f"{ORACLE_ALERT_LOG} {keep}"
+    else:
+        severity, state, diagnostic, info = "error_severity", "state_code", DIAGNOSTIC_LOG, "LOG"
+        keep = f"(error_severity:in({', '.join(SEVERITIES)}) or (error_severity:=LOG _msg:~{q(diagnostic.pattern)}))"
     base = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} {keep}"
     query = f"{base} | sort by (_time desc)"
-    rows = ep.vl_rows(query + " | fields _time, error_severity, state_code, _msg", limit=MAX_LINES + 1)
+    oracle = is_oracle(target)
+    fields = f" | fields _time, {severity}, {state}, _msg" + (", service.instance.id" if oracle else "")
+    rows = ep.vl_rows(query + fields, limit=MAX_LINES + 1)
+    truncated = len(rows) > MAX_LINES
+    if truncated and oracle:
+        # repeated INFO entries must not push a WARN or ERROR entry out: those come first, INFO fills the rest
+        errors = f"{base} severity_text:in({', '.join(ORACLE_SEVERITIES)}) | sort by (_time desc)"
+        first = ep.vl_rows(errors + fields, limit=MAX_LINES)
+        rest = [r for r in rows if r.get(severity) == info][: MAX_LINES - len(first)]
+        rows = sorted(first + rest, key=lambda r: parse_time(r["_time"]), reverse=True)
     lines = [
         {
             "time": fmt_precise(parse_time(r["_time"])),
-            "severity": r.get("error_severity") or None,
-            "state_code": r.get("state_code") or None,
+            "severity": r.get(severity) or None,
+            "state_code": r.get(state) or None,
             "message": cut_text(r.get("_msg", ""), cuts),
+            **({"instance": r.get("service.instance.id") or None} if oracle else {}),
         }
         for r in rows[:MAX_LINES]
-        if r.get("error_severity") != "LOG" or DIAGNOSTIC_LOG.match(r.get("_msg", ""))
+        if r.get(severity) != info or diagnostic.search(r.get("_msg", ""))
     ]
-    by_sev = ep.vl_rows(f"{base} | stats by (error_severity) count() n")
-    by_state = ep.vl_rows(f"{base} | stats by (state_code) count() n")
+    by_sev = ep.vl_rows(f"{base} | stats by ({severity}) count() n")
+    by_state = ep.vl_rows(f"{base} | stats by ({state}) count() n")
     logs = {
         "query": query,
         "lines": lines,
-        "counts": {"error_severity": counts(by_sev, "error_severity"), "state_code": counts(by_state, "state_code")},
-        "truncated": len(rows) > MAX_LINES,
+        "counts": {"error_severity": counts(by_sev, severity), "state_code": counts(by_state, state)},
+        "truncated": truncated,
     }
     return logs, None
 
 
 def build_changes(ep, target, first_firing, end, cuts):
-    tf = target_filter(target)
+    """(entries, truncated) of the configuration changes in the log. PostgreSQL: of the alert's instance. Oracle: of
+    every database of the cluster, because an alert of a standby often has its cause in a statement on the primary."""
+    oracle = is_oracle(target)
+    tf = cluster_filter(target) if oracle else target_filter(target)
     if not tf:
         return [], False
+    pattern, source = (ORACLE_CHANGE, ORACLE_CHANGES) if oracle else (CHANGE, CONFIGURATION)
+    if oracle:
+        tf = f"{tf} {ORACLE_ALERT_LOG}"
     start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
-    query = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} _msg:~{q(CHANGE.pattern)} | sort by (_time desc)"
-    rows = ep.vl_rows(query + " | fields _time, _msg", limit=MAX_CHANGES + 1)
+    query = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} _msg:~{q(pattern.pattern)} | sort by (_time desc)"
+    fields = "_time, _msg, service.instance.id" if oracle else "_time, _msg"
+    rows = ep.vl_rows(query + f" | fields {fields}", limit=MAX_CHANGES + 1)
     changes = [
         {
             "time": fmt_precise(parse_time(r["_time"])),
-            "source": CONFIGURATION,
+            "source": source,
             "message": cut_text(r["_msg"], cuts),
             **dict.fromkeys(CHANGE_FIELDS),
+            **({"instance": r.get("service.instance.id") or None} if oracle else {}),
         }
         for r in rows
-        if CHANGE.match(r.get("_msg", ""))
+        if pattern.search(r.get("_msg", ""))
     ]
     return changes[:MAX_CHANGES], len(changes) > MAX_CHANGES
 
@@ -707,15 +846,50 @@ def configuration_coverage(ep, tf, first_firing, end):
     )
 
 
+def oracle_coverage(ep, cf, instance, first_firing, end):
+    """(reports, statement) of the alert log: its statements are seen only while the log arrives."""
+    since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
+    query = (
+        f"_time:[{fmt_time(since)}, {fmt_time(end)}] {cf} {ORACLE_ALERT_LOG} "
+        "| stats by (service.instance.id) max(_time) v"
+    )
+    last = {r.get("service.instance.id", ""): r["v"] for r in ep.vl_rows(query) if r.get("v")}
+    what = (
+        "Statements that the Oracle alert logs of this cluster's databases recorded (ALTER SYSTEM SET or RESET, "
+        "ALTER, CREATE or DROP of a database, pluggable database or tablespace, FLASHBACK DATABASE, ADMINISTER KEY "
+        "MANAGEMENT). Only these are read: do not expect ALTER SESSION, "
+        "grants, changes of tables and other objects, Data Guard broker settings that run no statement, resource plan "
+        "contents, host or network changes."
+    )
+    heard = ", ".join(f"{name} at {fmt_time(parse_time(t))}" for name, t in sorted(last.items()))
+    if last and (not instance or instance in last):
+        return True, (
+            f"{what} Last alert log line: {heard}. A change logged after that, or on a database not named here, may "
+            "be missing."
+        )
+    others = f" Only these sent lines: {heard}." if last else ""
+    return False, (
+        f"{what} No alert log line of {instance or 'this cluster'} is stored from {fmt_time(since)} to "
+        f"{fmt_time(end)}: it is not known that its changes would be seen, so they may NOT be visible here.{others} "
+        "An empty list does not mean nothing changed."
+    )
+
+
 def build_coverage(ep, target, first_firing, end):
     """(recent_changes_coverage, whether deployment records are known to be, or may be, missing from the list)"""
     tf, cf = target_filter(target), cluster_filter(target)
     nothing = (False, "The alert names no cluster and no instance: nothing was searched. An empty list says nothing.")
-    logged = configuration_coverage(ep, tf, first_firing, end) if tf else nothing
+    oracle = is_oracle(target)
+    if not tf:
+        logged = nothing
+    elif oracle:
+        logged = oracle_coverage(ep, cf, target["service.instance.id"], first_firing, end)
+    else:
+        logged = configuration_coverage(ep, tf, first_firing, end)
     *deployed, incomplete = deployment_coverage(ep, cf, first_firing, end) if cf else (*nothing, False)
     searched_from = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
     return {
-        "statement": COVERAGE,
+        "statement": ORACLE_COVERAGE if oracle else COVERAGE,
         "sources": [
             {
                 "source": source,
@@ -724,7 +898,10 @@ def build_coverage(ep, target, first_firing, end):
                 "reports": reports,
                 "statement": statement,
             }
-            for source, (reports, statement) in ((CONFIGURATION, logged), (DEPLOYMENT, deployed))
+            for source, (reports, statement) in (
+                (ORACLE_CHANGES if oracle else CONFIGURATION, logged),
+                (DEPLOYMENT, deployed),
+            )
         ],
     }, incomplete
 
@@ -945,25 +1122,56 @@ def build_runbook(url):
     return None
 
 
-def build_inventory(lab, target):
+def inventory_targets(lab):
+    """The target records of lab/<lab>/targets.json."""
     path = ROOT / "lab" / lab / "targets.json"
-    if not path.exists() or not target["service.instance.id"]:
-        return None
+    if not path.exists():
+        return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return next(
-            (
-                t
-                for group in data.get("groups", [])
-                for record in group.get("records", [])
-                for t in record.get("targets", [])
-                if t.get("id") == target["service.instance.id"]
-                and t.get("cluster") in (None, target["obenhub.cluster.name"])
-            ),
-            None,
-        )
+        records = [r for group in data.get("groups", []) for r in group.get("records", [])]
+        return [dict(t) for r in records for t in r.get("targets", [])]
     except (OSError, ValueError, AttributeError, TypeError) as e:
         raise BuildError(f"cannot read the inventory {path}: {e}") from e
+
+
+def build_inventory(lab, target):
+    if not target["service.instance.id"]:
+        return None
+    return next(
+        (
+            t
+            for t in inventory_targets(lab)
+            if t.get("id") == target["service.instance.id"]
+            and t.get("cluster") in (None, target["obenhub.cluster.name"])
+        ),
+        None,
+    )
+
+
+def target_service(lab, target, rule):
+    """(service of the alert, what it was inferred from or None). Many rules aggregate the service.name label away."""
+    if target["service.name"]:
+        return target["service.name"], None
+    instance, cluster = target["service.instance.id"], target["obenhub.cluster.name"]
+    found = set()
+    if instance:
+        found = {
+            t.get("service")
+            for t in inventory_targets(lab)
+            if t.get("id") == instance and (not cluster or t.get("cluster") in (None, cluster))
+        }
+        how = f"the target {instance} of lab/{lab}/targets.json"
+    elif cluster:
+        found = {t.get("service") for t in inventory_targets(lab) if t.get("cluster") == cluster}
+        how = f"the targets of cluster {cluster} in lab/{lab}/targets.json"
+    if not found:
+        # also an instance the inventory lacks: its cluster alone says nothing, a host can carry the same cluster name
+        pack = Path(rule["file"]).name if rule else ""
+        found = {ORACLE_SERVICE} if pack.startswith(ORACLE_SERVICE) else set()
+        how = f"the rule file {pack}"
+    service = found.pop() if len(found) == 1 else None
+    return service, how if service else None
 
 
 # ---- the event ------------------------------------------------------------------------------------------------
@@ -997,19 +1205,30 @@ def build_event(ep, lab, alertname, instance, at, now):
         notes.append("the rule is a LogsQL rule (vmalert-logs): no metric series for its expression")
     elif rule:
         series, series_truncated = build_series(ep, rule["expr"], start, end, target)
+    # what the queries and the redaction are chosen by; `target` keeps the labels of the alert
+    service, inferred = target_service(lab, target, rule)
+    scope = {**target, "service.name": service}
+    if is_oracle(scope) and inferred:
+        notes.append(
+            f"the alert carries no service.name: read as an Oracle (oracledb) target, inferred from {inferred}"
+        )
     cuts = []
-    logs, note = build_logs(ep, target, start, end, cuts)
+    logs, note = build_logs(ep, scope, start, end, cuts)
     if note:
         notes.append(note)
-    configuration, configuration_cut = build_changes(ep, target, first_firing, end, cuts)
+    configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts)
     deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
     changes, changes_cut = merge_changes(configuration, deployments)
-    coverage, incomplete = build_coverage(ep, target, first_firing, end)
+    coverage, incomplete = build_coverage(ep, scope, first_firing, end)
     sequences = None
     if alertname == SEQUENCE_ALERT:
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
         sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
-    blocking = build_blocking(ep, target, first_firing, end, cuts)
+    if is_oracle(scope):
+        blocking = {"query": None, "statement": ORACLE_NO_SESSIONS, "sessions": [], "truncated": False}
+        notes.append(ORACLE_NO_SESSIONS)
+    else:
+        blocking = build_blocking(ep, target, first_firing, end, cuts)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
     if cuts:
         notes.append(f"{len(cuts)} log message(s), change line(s) or statement(s) were cut at {MAX_TEXT} characters")
@@ -1043,7 +1262,7 @@ def build_event(ep, lab, alertname, instance, at, now):
     if sequences is not None:
         event["sequences"] = sequences
     # redaction, once, over the whole finished tree (every string and key; times and the schema version excepted)
-    redactor = Redactor()
+    redactor = Redactor(oracle=is_oracle(scope))
     event = redactor.tree(event)
     event["redactions"] = redactor.count
     return event

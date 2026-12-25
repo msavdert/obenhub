@@ -21,6 +21,7 @@ import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -55,6 +56,9 @@ STATE = {
     "beats": [],
     "database": None,
     "alerts_of_databases": [],
+    "service": "postgresql",
+    "cluster": "slice1",  # read only when "service" is None
+    "oracle": [],  # alert log entries, as VictoriaLogs returns them
 }
 
 
@@ -66,7 +70,7 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
             "alertname": name,
             "obenhub_cluster_name": "slice1",
             "service_instance_id": instance,
-            "service_name": "postgresql",
+            "service_name": STATE["service"],
             "service_namespace": "obenhub-lab",
             "severity": severity,
         },
@@ -78,6 +82,12 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
         "endsAt": ends,
         "fingerprint": f"fp-{name}",
     }
+    if STATE["service"] is None:  # a rule that aggregates the label away, with the cluster given by STATE
+        del a["labels"]["service_name"]
+        a["labels"]["obenhub_cluster_name"] = STATE["cluster"]
+        for label, value in (("obenhub_cluster_name", STATE["cluster"]), ("service_instance_id", instance)):
+            if not value:
+                del a["labels"][label]
     if STATE["unlabelled"]:
         del a["labels"]["obenhub_cluster_name"], a["labels"]["service_instance_id"]
     if STATE.get("database"):
@@ -204,6 +214,8 @@ class Fake(BaseHTTPRequestHandler):
             return self.send_error(404)
         if "| fields _time, alerts" in query:
             rows = notifications()
+        elif "/filelogreceiver$" in query:
+            rows = oracle_rows(query, int(form.get("limit", "100000")))
         elif "stats max(_time) v" in query:
             logged = "2026-12-11T11:00:00Z" if STATE["logged"] is True else STATE["logged"]
             line = {"_time": logged, "error_severity": "LOG", "obenhub.cluster.name": "slice1"} if logged else None
@@ -302,6 +314,45 @@ class Fake(BaseHTTPRequestHandler):
                 for i in range(min(n, STATE["lines"]))
             ]
         self.reply("\n".join(json.dumps(r) for r in rows) + "\n")
+
+
+def oracle_rows(query, limit):
+    """The fake alert log answers as the query says: its _msg regex, its severities, its stats."""
+    rows = STATE["oracle"]
+    if "stats by (service.instance.id) max(_time) v" in query:
+        newest = {}
+        for r in rows:
+            name = r["service.instance.id"]
+            newest[name] = max(newest.get(name, ""), r["_time"])
+        return [{"service.instance.id": k, "v": v} for k, v in newest.items()]
+    scoped = re.search(r'service\.instance\.id:="([^"]+)"', query)
+    if scoped:
+        rows = [r for r in rows if r["service.instance.id"] == scoped.group(1)]
+    pattern = re.search(r'_msg:~("(?:\\.|[^"\\])*")', query)
+    errors = "severity_text:in(WARN, ERROR)" in query
+    if pattern:
+        regex = re.compile(json.loads(pattern.group(1)))
+        rows = [r for r in rows if regex.search(r["_msg"]) or (errors and r["severity_text"] != "INFO")]
+    elif errors:
+        rows = [r for r in rows if r["severity_text"] != "INFO"]
+    if query.count("severity_text:in(WARN, ERROR)") > 1:  # the second filter of a cut answer
+        rows = [r for r in rows if r["severity_text"] != "INFO"]
+    for field in ("severity_text", "db.response.status_code"):
+        if f"stats by ({field})" in query:
+            values = [r.get(field, "") for r in rows]
+            return [{field: v, "n": str(values.count(v))} for v in sorted(set(values))]
+    return sorted(rows, key=lambda r: r["_time"], reverse=True)[:limit]
+
+
+def entry(time_, msg, severity="INFO", instance="CDB19", code=""):
+    """An alert log record (packs/oracledb-dg/otelcol.yaml)."""
+    return {
+        "_time": time_,
+        "_msg": msg,
+        "severity_text": severity,
+        "db.response.status_code": code,
+        "service.instance.id": instance,
+    }
 
 
 def lock_row(time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", xact="", statement="", cut="false"):
@@ -414,12 +465,19 @@ class BuildTest(unittest.TestCase):
             resolved=True,
             alertname="PostgresBlockedSessions",
             generators=[],
+            service="postgresql",
+            oracle=[],
         )
 
     def event(self, **kw):
         ep = build.Endpoints(self.env)
         event = build.build_event(
-            ep, "slice1", STATE["alertname"], kw.get("instance", "pg-primary"), kw.get("at", AT), kw.get("now", NOW)
+            ep,
+            kw.get("lab", "slice1"),
+            STATE["alertname"],
+            kw.get("instance", "pg-primary"),
+            kw.get("at", AT),
+            kw.get("now", NOW),
         )
         path = Path(self.tmp.name) / f"event-{len(QUERIES)}.json"
         path.write_text(json.dumps(event), encoding="utf-8")
@@ -643,6 +701,216 @@ class BuildTest(unittest.TestCase):
             self.assertTrue(build.DIAGNOSTIC_LOG.match(ok), ok)
         for no in ("process 1 terminated with signal 9", "checkpoint complete", " process 1 acquired x"):
             self.assertIsNone(build.DIAGNOSTIC_LOG.match(no), no)
+
+    def oracle_event(self, rows, instance="CDB19"):
+        STATE.update(service="oracledb", instance=instance, oracle=rows)
+        return self.event(instance=instance)
+
+    def test_oracle_log_query_and_lines(self):
+        waited = "Thread 1 cannot allocate new log, sequence 37\nCheckpoint not complete\n  Current log# 3"
+        rows = [
+            entry("2026-12-11T11:30:05Z", waited),
+            entry("2026-12-11T11:30:04Z", "Errors in file x.trc:\nORA-16037: canceled", "ERROR", code="ORA-16037"),
+            entry("2026-12-11T11:30:03Z", "WARNING: inbound connection timed out (ORA-3136)", "WARN", code="ORA-03136"),
+            entry("2026-12-11T11:30:02Z", "PR00 (PID:1): Media Recovery Waiting for T-1.S-35"),
+            entry("2026-12-11T11:30:01Z", "PR00 (PID:1): Media Recovery Waiting for T-1.S-36 (in transit)"),
+            entry("2026-12-11T11:30:00Z", "Thread 1 advanced to log sequence 38 (LGWR switch)"),
+            entry("2026-12-11T11:29:59Z", "ALTER SYSTEM ARCHIVE LOG"),
+            entry("2026-12-11T11:29:58Z", "ARC2 (PID:1): Archived Log entry 9 added for T-1.S-37"),
+        ]
+        e = self.oracle_event(rows)
+        self.assertEqual([line["message"] for line in e["logs"]["lines"]], [r["_msg"] for r in rows[:4]])
+        self.assertEqual([line["severity"] for line in e["logs"]["lines"]], ["INFO", "ERROR", "WARN", "INFO"])
+        self.assertEqual([line["state_code"] for line in e["logs"]["lines"]], [None, "ORA-16037", "ORA-03136", None])
+        self.assertEqual(e["logs"]["counts"]["error_severity"], {"ERROR": 1, "INFO": 2, "WARN": 1})
+        self.assertEqual(e["logs"]["counts"]["state_code"], {"none": 2, "ORA-16037": 1, "ORA-03136": 1})
+        query = e["logs"]["query"]
+        for part in (
+            'service.instance.id:="CDB19"',
+            "service.name:=oracledb",
+            'scope.name:~"/filelogreceiver$"',
+            "-event_name:*",
+            "severity_text:in(WARN, ERROR)",
+        ):
+            self.assertIn(part, query)
+        self.assertNotIn("error_severity", query)
+
+    def test_oracle_log_cap_keeps_errors_before_info(self):
+        rows = [entry("2026-12-11T11:20:00Z", "ORA-00600: x", "ERROR", code="ORA-00600")]
+        rows += [entry(f"2026-12-11T11:30:{i:02d}Z", "LGWR: RT_PMODE: x") for i in range(60)]
+        e = self.oracle_event(rows)
+        self.assertEqual((len(e["logs"]["lines"]), e["logs"]["truncated"]), (50, True))
+        self.assertEqual(e["logs"]["lines"][-1]["state_code"], "ORA-00600")
+        self.assertEqual(e["logs"]["lines"][0]["time"], "2026-12-11T11:30:59.000Z")
+
+    def test_oracle_statements_are_the_changes_of_the_whole_cluster(self):
+        reset = "ALTER SYSTEM SET log_archive_dest_state_2='RESET' SCOPE=BOTH;"
+        pdb = "PDB19(3):ALTER TABLESPACE X OFFLINE NORMAL\nPDB19(3):Completed: ALTER TABLESPACE X OFFLINE NORMAL"
+        second = "Completed: ALTER DATABASE CLOSE NORMAL\nalter database dismount"
+        rows = [
+            entry("2026-12-11T11:30:00Z", reset),
+            entry("2026-12-11T11:29:00Z", pdb),
+            entry("2026-12-11T11:28:00Z", second, instance="CDB19_STBY"),
+            entry("2026-12-11T11:27:00Z", "ALTER SYSTEM ARCHIVE LOG"),
+            entry("2026-12-11T11:26:00Z", "Completed: ALTER DATABASE DISMOUNT"),
+        ]
+        e = self.oracle_event(rows, instance="CDB19_STBY")
+        self.assertEqual([c["message"] for c in e["recent_changes"]], [reset, pdb, second])
+        self.assertEqual([c["instance"] for c in e["recent_changes"]], ["CDB19", "CDB19", "CDB19_STBY"])
+        self.assertEqual({c["source"] for c in e["recent_changes"]}, {"oracle_alert_log"})
+        sent = next(f["query"] for _, f in QUERIES if "ALTER +SYSTEM" in f.get("query", ""))
+        self.assertIn('obenhub.cluster.name:="slice1"', sent)
+        self.assertNotIn("service.instance.id:=", sent)
+        self.assertIn("_time:[2026-12-10T11:31:15Z", sent)
+
+    def test_oracle_statement_secrets_are_masked(self):
+        rows = [
+            entry("2026-12-11T11:30:00Z", 'ALTER SYSTEM SET ENCRYPTION KEY IDENTIFIED BY "s3cr3t"'),
+            entry("2026-12-11T11:29:00Z", "ALTER DATABASE LINK l CONNECT TO u IDENTIFIED BY VALUES 's3cr3t'"),
+            entry("2026-12-11T11:28:00Z", "ALTER SYSTEM SET x='password=s3cr3t' SCOPE=BOTH;"),
+        ]
+        e = self.oracle_event(rows)
+        self.assertNotIn("s3cr3t", json.dumps(e))
+        self.assertEqual(e["redactions"], 3)
+        self.assertEqual(build.Redactor().text("identified by x"), "identified by x")
+
+    def test_oracle_coverage(self):
+        line = entry("2026-12-11T11:00:00Z", "ALTER SYSTEM ARCHIVE LOG")
+        cover = self.coverage(self.oracle_event([line]), "oracle_alert_log")
+        self.assertTrue(cover["reports"])
+        self.assertIn("CDB19 at 2026-12-11T11:00:00Z", cover["statement"])
+        other = {**line, "service.instance.id": "CDB19_STBY"}
+        e = self.oracle_event([other])
+        cover = self.coverage(e, "oracle_alert_log")
+        self.assertFalse(cover["reports"])
+        self.assertIn("may NOT be visible", cover["statement"])
+        self.assertNotIn("PostgreSQL", json.dumps(e["recent_changes_coverage"]))
+        self.assertEqual(
+            [s["source"] for s in e["recent_changes_coverage"]["sources"]], ["oracle_alert_log", "deployment_records"]
+        )
+
+    def unlabelled_service(self, lab, instance, cluster):
+        """An event of an alert without a service_name label, with these instance and cluster labels."""
+        STATE.update(service=None, instance=instance or None, cluster=cluster, oracle=self.pair_rows())
+        return self.event(lab=lab, instance=instance)
+
+    def pair_rows(self):
+        return [
+            entry("2026-12-11T11:30:00Z", "Starting ORACLE instance (normal)"),
+            entry("2026-12-11T11:29:00Z", "DBROLE: x", instance="CDB19_STBY"),
+        ]
+
+    def assert_oracle(self, event, how):
+        self.assertIsNone(event["target"]["service.name"])
+        self.assertTrue(all("instance" in line for line in event["logs"]["lines"]))
+        self.assertIn("statement", event["blocking_sessions"])
+        self.assertEqual(event["recent_changes_coverage"]["sources"][0]["source"], "oracle_alert_log")
+        note = next(n for n in event["notes"] if "no service.name" in n)
+        self.assertIn(how, note)
+
+    def test_oracle_service_from_the_inventory_instance(self):
+        for cluster in ("cdb19", None):
+            e = self.unlabelled_service("oracle", "CDB19", cluster)
+            self.assert_oracle(e, "the target CDB19 of lab/oracle/targets.json")
+            self.assertEqual([line["instance"] for line in e["logs"]["lines"]], ["CDB19"])
+
+    def test_oracle_service_from_the_cluster_and_instance_on_lines(self):
+        e = self.unlabelled_service("oracle", "", "cdb19")
+        self.assert_oracle(e, "the targets of cluster cdb19")
+        self.assertEqual([line["instance"] for line in e["logs"]["lines"]], ["CDB19", "CDB19_STBY"])
+        self.assertIsNone(e["inventory"])
+
+    def test_an_instance_the_inventory_lacks_is_decided_by_the_rule_file(self):
+        target = dict.fromkeys(build.TARGET_KEYS) | {
+            "service.instance.id": "CDB19_NEW",
+            "obenhub.cluster.name": "cdb19",
+        }
+        service, how = build.target_service("oracle", target, {"file": "/etc/vmalert/pack/oracledb-dg.yml"})
+        self.assertEqual((service, how), ("oracledb", "the rule file oracledb-dg.yml"))
+        for rule in ({"file": "/etc/vmalert/pack/host.yml"}, None):
+            with self.subTest(rule):
+                self.assertEqual(build.target_service("oracle", target, rule), (None, None))
+
+    def test_oracle_service_from_the_rule_file(self):
+        rule = dict(GROUPS["/a"][0])
+        with mock.patch.dict(GROUPS, {"/a": [{**rule, "file": "/etc/vmalert/pack/oracledb-dg.yml"}]}):
+            STATE.update(service=None, instance=None, cluster=None)
+            e = self.event(lab="oracle", instance="")
+        self.assertIn("inferred from the rule file oracledb-dg.yml", "\n".join(e["notes"]))
+        self.assertIn("statement", e["blocking_sessions"])
+        self.assertIsNone(e["logs"]["query"])
+
+    def test_host_alert_of_the_oracle_lab_is_not_oracle(self):
+        for service, instance in (("host", "ora-au-lab"), (None, "ora-au-lab")):
+            STATE.update(service=service, instance=instance, cluster=None)
+            e = self.event(lab="oracle", instance=instance)
+            self.assertNotIn("statement", e["blocking_sessions"])
+            self.assertIn("error_severity", e["logs"]["query"])
+            self.assertFalse([n for n in e["notes"] if "Oracle" in n])
+
+    def test_oracle_redaction(self):
+        masked = {
+            'IDENTIFIED BY"S3cr3t"': "IDENTIFIED BY***",
+            "IDENTIFIED /*x*/ BY S3cr3t": "IDENTIFIED /*x*/ BY ***",
+            "IDENTIFIED BY/*x*/S3cr3t": "IDENTIFIED BY/*x*/***",
+            "identified by values 'S3cr3t'": "identified by values ***",
+            "USING 'sys/S3cr3t@//host:1521/CDB19'": "USING 'sys/***@//host:1521/CDB19'",
+            "SERVICE=sys/S3cr3t@cdb19_stby": "SERVICE=sys/***@cdb19_stby",
+            "CONNECT sys/S3cr3t@cdb19": "CONNECT sys/***@cdb19",
+            'sys/"a b@c"@cdb19': "sys/***@cdb19",
+            "C##OBENHUB/S3@cr3t@cdb19 x": "C##OBENHUB/***@cdb19 x",
+            "WITH SECRET S3cr3t TO x": "WITH SECRET ***",
+            "ADD SECRET S3cr3t FOR CLIENT 'a'": "ADD SECRET ***",
+        }
+        for text, want in masked.items():
+            redactor = build.Redactor(oracle=True)
+            self.assertEqual(redactor.text(text), want)
+            self.assertEqual(redactor.count, 1, text)
+            self.assertEqual(redactor.text(want), want)
+        plain = (
+            "/u02/fra/CDB19_STBY/x@y",
+            "Errors in file /u01/app/oracle/diag/rdbms/cdb19/CDB19/trace/a@b.trc:",
+            "Shutdown is initiated by sqlplus@ora-au-lab.lab.local (TNS V1-V3).",
+            "ALTER SYSTEM SET fal_server='cdb19_stby' SCOPE=BOTH;",
+            "Identified database type as 'PHYSICAL'",
+            "the secret of the archive/redo ratio",
+        )
+        for text in plain:
+            self.assertEqual(build.Redactor(oracle=True).text(text), text)
+        self.assertEqual(build.Redactor().text("CONNECT sys/S3cr3t@cdb19"), "CONNECT sys/S3cr3t@cdb19")
+
+    def test_oracle_redaction_is_linear(self):
+        redactor = build.Redactor(oracle=True)
+        for unit in ("=a/(", " a/@@@@", "IDENTIFIED /*", "IDENTIFIED ", "WITH --", 'a/"', "sys/x@ "):
+            text = (unit * 4096)[:4096]
+            started = time.monotonic()
+            redactor.text(text)
+            self.assertLess(time.monotonic() - started, 1, unit)
+
+    def test_oracle_says_no_session_records_exist(self):
+        e = self.oracle_event([])
+        self.assertEqual((e["blocking_sessions"]["query"], e["blocking_sessions"]["sessions"]), (None, []))
+        self.assertIn("No records of blocking", e["blocking_sessions"]["statement"])
+        self.assertIn(e["blocking_sessions"]["statement"], e["notes"])
+        self.assertFalse([f for _, f in QUERIES if "postgresql.lock.role" in f.get("query", "")])
+
+    def test_postgresql_target_queries_are_unchanged(self):
+        e = self.event()
+        where = 'service.instance.id:="pg-primary" obenhub.cluster.name:="slice1"'
+        waits = json.dumps(build.DIAGNOSTIC_LOG.pattern)
+        self.assertEqual(
+            e["logs"]["query"],
+            f"_time:[{e['window']['start']}, {e['window']['end']}] {where} "
+            f"(error_severity:in(WARNING, ERROR, FATAL, PANIC) or (error_severity:=LOG _msg:~{waits})) "
+            "| sort by (_time desc)",
+        )
+        changes = next(f["query"] for _, f in QUERIES if "received SIGHUP" in f.get("query", ""))
+        self.assertTrue(changes.startswith("_time:[2026-12-10T11:31:15Z, "), changes)
+        self.assertIn(f"{where} _msg:~{json.dumps(build.CHANGE.pattern)} | sort by (_time desc)", changes)
+        self.assertTrue(changes.endswith("| fields _time, _msg"), changes)
+        self.assertNotIn("filelogreceiver", json.dumps(QUERIES))
+        self.assertNotIn("statement", e["blocking_sessions"])
+        self.assertNotIn("instance", e["recent_changes"][0])
 
     def test_recent_changes_only_configuration_lines(self):
         e = self.event()

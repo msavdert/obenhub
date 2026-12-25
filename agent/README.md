@@ -8,7 +8,8 @@ diagnosis event.
 `obenhub.diagnosis/v1` is one JSON document per alert group: the alerts as Alertmanager sent them, the rule
 expression and its series over the window, PostgreSQL log lines of the same target (WARNING and above, plus the LOG lines about lock waits and
 deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired`, `failed to acquire`,
-`avoided deadlock for`, `detected deadlock while waiting for`), the
+`avoided deadlock for`, `detected deadlock while waiting for`; for an Oracle target see
+[Oracle targets](#oracle-targets)), the
 changes (`recent_changes`: configuration-change log lines of the target and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
 of each instance of the lock records of `packs/postgresql/queries-locks.yaml` in the whole cluster, from 5 minutes
 before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
@@ -49,6 +50,31 @@ and ends 10 minutes after the resolution (the build time while the alert still f
 
 Tests: `mise run agent:event-test` (a fake VictoriaMetrics, VictoriaLogs and vmalert; no docker). Events are
 checked against the schema with `check-jsonschema`, which `mise.toml` pins.
+
+## Oracle targets
+
+An Oracle alert reads the text alert log (`packs/oracledb-dg/otelcol.yaml`) where a PostgreSQL target reads its
+server log; every other target is read as described above. An alert is Oracle when its `service.name` label is
+`oracledb`. Many rules aggregate that label away; then the service is that of the alert's instance in
+`lab/<lab>/targets.json`, without an instance the one service all targets of its cluster share there, and when that
+finds nothing `oracledb` if the rule's file name starts with it. `target` keeps the alert's labels; a note says what the service
+was inferred from.
+
+- `logs`: the alert's database, or every database of the cluster when the alert names no instance; `instance` of a
+  line says which. Every `WARN` and `ERROR` entry (those with an `ORA-` code) and the `INFO` entries that
+  match `ORACLE_DIAGNOSTIC` in `event/build.py`, where each pattern says whether it was seen in the lab. `severity`
+  is `severity_text` (counted under the key `error_severity`), `state_code` the first `ORA-` code. When more than 50
+  match, `WARN` and `ERROR` come first and the newest `INFO` fill the rest.
+- `recent_changes` (source `oracle_alert_log`): the statements the alert log recorded that change configuration or
+  state (`ORACLE_CHANGE`), of every database of the cluster, because an alert of a standby often has its cause on the
+  primary; `instance` names the database. The 24 hours, the cap and the redaction are those of the other sources, and
+  Oracle events have further rules (see Redaction). `reports` is true when an alert log line of the alert's database
+  (of any database, when the alert names none) is stored from 1 hour before the first firing on; the statement says what the alert log does not record.
+- `blocking_sessions`: nothing records blocking sessions of Oracle, so nothing is searched: `query` is null,
+  `sessions` is empty and `statement` (also in `notes`) says so.
+
+The caps keep the newest entries: `truncated` or `recent_changes_truncated` says so, and an older line or change, such
+as the statement or shutdown that began the incident, may be missing.
 
 ## Change records
 
@@ -113,6 +139,11 @@ scanned. Three rules:
 
 A statement of `blocking_sessions` that was cut (200 characters long) and ends inside the user-info of a URL, before
 the `@`, is masked from the password to the end.
+
+Oracle events also mask, to the end of the string, what follows `IDENTIFIED BY` (`VALUES` kept; comments or no space
+between the words and the value) and `WITH SECRET`, `ADD SECRET` or `UPDATE SECRET`; and the password of a connect
+string `user/password@target`, where the user does not follow a path character. Not covered: `user/password` without
+`@`, a proxy user `user[client]/password@`, and a connect string that lost its `@` to the 4096-character cut.
 
 Spans are counted in `redactions`. The rules are fail-safe, not complete. Not covered: forms without a trigger
 (`password("S")`), keyword prefixes (`secret_key=`, `password_hash=`), other names (`pw=`, `pass=`, `passwd=`,
