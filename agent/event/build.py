@@ -163,6 +163,24 @@ ORACLE_CHANGE = re.compile(
     r"|ADMINISTER +KEY +MANAGEMENT)\b"
 )
 ORACLE_CHANGES = "oracle_alert_log"
+MAX_ORACLE_ROWS = 1000  # alert log entries with a statement that are fetched
+MAX_STATEMENT_LINES = 10
+# The alert log does not mark where a statement ends. A line that ends with a semicolon ends it (what the broker and
+# ALTER SYSTEM write), and so does a line that is one of these messages. Any other line is kept with the statement: a
+# message too much is noise, a clause too few hides what was done. The first two rows are the lines that followed a
+# statement in the lab's 442 entries of 8 days (read 2026-12-25); the others are from memory, not seen there.
+ORACLE_MESSAGE = re.compile(
+    r"^\s*(?:\S+\([0-9]+\):)?\s*(?:Completed: |Starting |Stopping |Shutting down |Maximum wait |Clearing |Archivelog |TMI: |SUPLOG: "
+    r"|Offline data file |Pluggable database |Deleted file |Data Guard Broker |[A-Za-z0-9]+ \(PID:"
+    r"|Resize operation |Using default |Online log |Read of |Current log# |Errors in |ORA-[0-9])"
+)
+ORACLE_PID = re.compile(r"\[Process Id: [0-9]+\]")  # of a switchover statement: another one in every run
+# Lines ORACLE_CHANGE matches that nobody ran: the standby redo logs a role change advises to add ("Use the following SQL
+# commands on the standby database to create standby redo logfiles ...") and a remark on a statement that goes on.
+# Seen in the lab, 2026-12-25 (planned-switchover, primary-no-force-logging).
+ORACLE_ADVICE = "Use the following SQL commands on the standby database"
+ORACLE_ADVISED = re.compile(r"(?i)^(?:\S+\([0-9]+\):)?ALTER +DATABASE +ADD +STANDBY +LOGFILE\b")
+ORACLE_REMARK = re.compile(r"^(?:\S+\([0-9]+\):)?ALTER DATABASE FORCE LOGGING command is waiting\b")
 ORACLE_COVERAGE = COVERAGE.replace("schema changes (DDL)", "changes of tables, indexes and other objects (DDL)")
 ORACLE_NO_SESSIONS = (
     "No records of blocking or waiting sessions exist for Oracle: none were searched. An empty list does not mean "
@@ -725,9 +743,66 @@ def build_logs(ep, target, first_firing, start, end, cuts):
     return logs, None
 
 
-def build_changes(ep, target, first_firing, end, cuts):
+def oracle_statements(text):
+    """The statements of one alert log entry, each with the lines that continue it. An entry in which the redaction
+    finds a secret stays whole: it masks to the end of the text, which a part of it could escape."""
+    lines, found = text.splitlines(), []
+    for n, line in enumerate(lines):
+        if not ORACLE_CHANGE.search(line) or ORACLE_REMARK.search(line):
+            continue
+        if ORACLE_ADVICE in text and ORACLE_ADVISED.search(line):
+            continue
+        statement = [line.strip()]
+        for more in lines[n + 1 :]:
+            if statement[-1].rstrip().endswith(";") or ORACLE_CHANGE.search(more) or ORACLE_MESSAGE.search(more):
+                break
+            statement.append(more)
+        found.append("\n".join(statement))
+    return [text] if found and Redactor(oracle=True).text(text) != text else found
+
+
+def first_lines(statement):
+    lines = statement.split("\n")
+    return "\n".join(lines[:MAX_STATEMENT_LINES] + ["…[cut]"] * (len(lines) > MAX_STATEMENT_LINES))
+
+
+def oracle_changes(rows, first_firing, room, cuts):
+    """(entries, truncated) from alert log rows, newest first, at most `room` entries. The same statement in the same
+    alert log is one entry with the number of its `occurrences` and the time of the last one, separately up to the
+    first firing and after it. When there are more, the newest half of `room` up to the first firing stays, then come the
+    other statements up to it, those that occurred least often first (the broker repeats its own at every role change)
+    and the newer of two, and last the ones after it, which cannot be the cause."""
+    seen = {}
+    for r in rows:
+        at = parse_time(r["_time"])
+        instance = r.get("service.instance.id") or None
+        for text in oracle_statements(r.get("_msg", "")):
+            # rows come newest first: the first one seen has the time
+            key = (instance, ORACLE_PID.sub("", text), at <= first_firing)
+            item = seen.setdefault(key, {"at": at, "before": key[2], "instance": instance, "text": text, "n": 0})
+            item["n"] += 1
+    found = sorted(seen.values(), key=lambda f: f["at"], reverse=True)
+    near = [f for f in found if f["before"]][: room // 2]
+    rest = [f for f in found if not any(f is n for n in near)]
+    rest.sort(key=lambda f: (not f["before"], f["n"], abs(f["at"] - first_firing)))
+    entries = [
+        {
+            "time": fmt_precise(f["at"]),
+            "source": ORACLE_CHANGES,
+            "message": cut_text(first_lines(f["text"]), cuts),
+            **dict.fromkeys(CHANGE_FIELDS),
+            "instance": f["instance"],
+            "occurrences": f["n"],
+        }
+        for f in sorted(near + rest[: room - len(near)], key=lambda f: f["at"], reverse=True)
+    ]
+    return entries, len(found) > room
+
+
+def build_changes(ep, target, first_firing, end, cuts, others=0):
     """(entries, truncated) of the configuration changes in the log. PostgreSQL: of the alert's instance. Oracle: of
-    every database of the cluster, because an alert of a standby often has its cause in a statement on the primary."""
+    every database of the cluster, because an alert of a standby often has its cause in a statement on the primary;
+    the list leaves room for the `others`, the change records, as merge_changes shares it."""
     oracle = is_oracle(target)
     tf = cluster_filter(target) if oracle else target_filter(target)
     if not tf:
@@ -737,15 +812,18 @@ def build_changes(ep, target, first_firing, end, cuts):
         tf = f"{tf} {ORACLE_ALERT_LOG}"
     start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
     query = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} _msg:~{q(pattern.pattern)} | sort by (_time desc)"
-    fields = "_time, _msg, service.instance.id" if oracle else "_time, _msg"
-    rows = ep.vl_rows(query + f" | fields {fields}", limit=MAX_CHANGES + 1)
+    if oracle:
+        rows = ep.vl_rows(query + " | fields _time, _msg, service.instance.id", limit=MAX_ORACLE_ROWS + 1)
+        room = max(MAX_CHANGES // 2, MAX_CHANGES - others)
+        changes, cut = oracle_changes(rows[:MAX_ORACLE_ROWS], first_firing, room, cuts)
+        return changes, cut or len(rows) > MAX_ORACLE_ROWS
+    rows = ep.vl_rows(query + " | fields _time, _msg", limit=MAX_CHANGES + 1)
     changes = [
         {
             "time": fmt_precise(parse_time(r["_time"])),
             "source": source,
             "message": cut_text(r["_msg"], cuts),
             **dict.fromkeys(CHANGE_FIELDS),
-            **({"instance": r.get("service.instance.id") or None} if oracle else {}),
         }
         for r in rows
         if pattern.search(r.get("_msg", ""))
@@ -1351,8 +1429,8 @@ def build_event(ep, lab, alertname, instance, at, now):
     logs, note = build_logs(ep, scope, first_firing, start, end, cuts)
     if note:
         notes.append(note)
-    configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts)
     deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
+    configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts, len(deployments))
     changes, changes_cut = merge_changes(configuration, deployments)
     coverage, incomplete = build_coverage(ep, scope, first_firing, end)
     sequences = symptom = None

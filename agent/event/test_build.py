@@ -1182,13 +1182,124 @@ class BuildTest(unittest.TestCase):
             entry("2026-12-11T11:26:00Z", "Completed: ALTER DATABASE DISMOUNT"),
         ]
         e = self.oracle_event(rows, instance="CDB19_STBY")
-        self.assertEqual([c["message"] for c in e["recent_changes"]], [reset, pdb, second])
+        self.assertEqual(
+            [c["message"] for c in e["recent_changes"]], [reset, pdb.splitlines()[0], "alter database dismount"]
+        )
         self.assertEqual([c["instance"] for c in e["recent_changes"]], ["CDB19", "CDB19", "CDB19_STBY"])
         self.assertEqual({c["source"] for c in e["recent_changes"]}, {"oracle_alert_log"})
         sent = next(f["query"] for _, f in QUERIES if "ALTER +SYSTEM" in f.get("query", ""))
         self.assertIn('obenhub.cluster.name:="slice1"', sent)
         self.assertNotIn("service.instance.id:=", sent)
         self.assertIn("_time:[2026-12-10T11:31:15Z", sent)
+
+    def test_oracle_statement_repeats_are_one_entry(self):
+        x, y = "ALTER SYSTEM SET x=1 SCOPE=BOTH;", "ALTER SYSTEM SET y=1 SCOPE=BOTH;"
+        rows = [
+            entry("2026-12-11T11:33:00Z", x),  # after the first firing at 11:31:15
+            entry("2026-12-11T11:30:00Z", f"noise\n{x}\nnoise\n{y}"),
+            entry("2026-12-11T10:00:00Z", x + "\nStarting background process NSV0"),
+            entry("2026-12-11T09:00:00Z", x, instance="CDB19_STBY"),
+        ]
+        got = [
+            (c["time"].replace(".000", ""), c["message"], c["instance"], c["occurrences"])
+            for c in self.oracle_event(rows)["recent_changes"]
+        ]
+        self.assertEqual(got[0], ("2026-12-11T11:33:00Z", x, "CDB19", 1))
+        self.assertEqual(
+            sorted(got[1:3]), [("2026-12-11T11:30:00Z", x, "CDB19", 2), ("2026-12-11T11:30:00Z", y, "CDB19", 1)]
+        )
+        self.assertEqual(got[3:], [("2026-12-11T09:00:00Z", x, "CDB19_STBY", 1)])
+
+    def oracle_messages(self, *messages):
+        rows = [entry(f"2026-12-11T11:{29 - n}:00Z", m) for n, m in enumerate(messages)]
+        return [(c["message"], c["occurrences"]) for c in self.oracle_event(rows)["recent_changes"]]
+
+    def test_oracle_statement_text(self):
+        add = "ALTER DATABASE ADD STANDBY LOGFILE GROUP g"
+        got = self.oracle_messages(
+            "banner\nCREATE TABLESPACE T\nDATAFILE x\n  SIZE y\nStarting background process NSV0",
+            f"{build.ORACLE_ADVICE} to create\n{add}",
+            "ALTER DATABASE FORCE LOGGING command is waiting for existing direct writes.",
+            add,
+            "\n".join(["ALTER DATABASE OPEN", *["  more"] * 20]),
+        )
+        long = "\n".join(["ALTER DATABASE OPEN", *["  more"] * 9, "…[cut]"])
+        self.assertEqual(got, [("CREATE TABLESPACE T\nDATAFILE x\n  SIZE y", 1), (add, 1), (long, 1)])
+
+    def test_oracle_statements_that_differ_stay_apart(self):
+        got = self.oracle_messages("ALTER DATABASE DATAFILE a\nRESIZE x", "ALTER DATABASE DATAFILE a\nOFFLINE DROP")
+        self.assertEqual([n for _, n in got], [1, 1])
+        for first, one, other in (
+            ("ALTER PLUGGABLE DATABASE p", "OPEN READ WRITE", "CLOSE IMMEDIATE"),
+            ("ALTER TABLESPACE u", "BEGIN BACKUP", "END BACKUP"),
+            ("ALTER DATABASE", "FORCE LOGGING", "NO FORCE LOGGING"),
+            ("PDB19(3):ALTER TABLESPACE u", "PDB19(3):OFFLINE", "PDB19(3):ONLINE"),
+        ):
+            with self.subTest(first):
+                got = self.oracle_messages(f"{first}\n{one}", f"{first}\n{other}")
+                self.assertEqual(got, [(f"{first}\n{one}", 1), (f"{first}\n{other}", 1)])
+        tail = "CREATE TABLESPACE t\n" + "  x,\n" * 12
+        self.assertEqual(
+            [n for _, n in self.oracle_messages(tail + "OFFLINE", tail + "ONLINE")], [1, 1]
+        )  # past the cut
+        got = self.oracle_messages("ALTER DATABASE OPEN", "ALTER DATABASE OPEN\n  Current log# x seq# y mem# z")
+        self.assertEqual(got, [("ALTER DATABASE OPEN", 2)])
+        got = self.oracle_messages("ALTER SYSTEM SET a=b;\nwhatever follows\nALTER DATABASE OPEN\nALTER DATABASE MOUNT")
+        self.assertEqual(
+            sorted(m for m, _ in got), ["ALTER DATABASE MOUNT", "ALTER DATABASE OPEN", "ALTER SYSTEM SET a=b;"]
+        )
+        got = self.oracle_messages(*(f"ALTER DATABASE SWITCHOVER TO X [Process Id: {n}] (X)" for n in (17, 18)))
+        self.assertEqual([n for _, n in got], [2])
+
+    def test_oracle_statement_after_a_secret_is_masked(self):
+        got = self.oracle_messages("x password:\nALTER SYSTEM SET a='s3cr3t';")
+        self.assertEqual(got, [("x password:***", 1)])
+
+    def test_oracle_statement_cap(self):
+        def rows(names, minute):
+            return [entry(f"2026-12-11T{minute}:{i:02d}Z", f"ALTER SYSTEM SET {n}=1;") for i, n in enumerate(names)]
+
+        def names(e):
+            return [re.search(r"SET (\w+)=", c["message"]).group(1) for c in e["recent_changes"] if "instance" in c]
+
+        often = [f"often{i}" for i in range(20)]
+        new = [*(f"new{i}" for i in range(24)), "often0"]  # often0 again just before the first firing, 11:31:15
+        old = [f"rare{i}" for i in range(10)]
+        late = [f"late{i}" for i in range(30)]
+        data = rows(old, "09:00") + rows(often, "09:10") + rows(often, "09:20") + rows(new, "11:30")
+        e = self.oracle_event(data)
+        self.assertEqual((len(names(e)), e["recent_changes_truncated"]), (50, True))
+        self.assertEqual({*often, *new, *old} - set(names(e)), {f"often{i}" for i in range(1, 5)})
+        times = [c["time"] for c in e["recent_changes"]]
+        self.assertEqual(times, sorted(times, reverse=True))
+        # what came after the firing pushes out nothing that came before it
+        before = set(names(e))
+        self.assertEqual(set(names(self.oracle_event(data + rows(late, "11:33")))), before)
+        # with change records 25 statements are left: the newest 12, then the rare ones, the newer first
+        STATE["deployments"] = [change_row("2026-12-11T11:20:00Z", f"release {i}") for i in range(30)]
+        rare = [f"rare{i}" for i in range(20)]
+        e = self.oracle_event(
+            rows(rare, "09:00") + rows(often, "09:10") + rows(often, "09:20") + rows(new[:12], "11:30")
+        )
+        self.assertEqual((len(e["recent_changes"]), len(names(e))), (50, 25))
+        self.assertEqual(set(names(e)), {*new[:12], *rare[-13:]})
+        STATE["deployments"] = []
+        e = self.oracle_event(data[:40])
+        self.assertEqual((len(names(e)), e["recent_changes_truncated"]), (30, False))
+
+    def test_oracle_statement_at_the_first_firing_counts_as_before(self):
+        rows = [entry(t, "ALTER DATABASE OPEN") for t in (START, "2026-12-11T11:00:00Z")]
+        self.assertEqual([c["occurrences"] for c in self.oracle_event(rows)["recent_changes"]], [2])
+
+    def test_oracle_long_statement_is_cut_with_a_note(self):
+        e = self.oracle_event([entry("2026-12-11T11:30:00Z", "ALTER DATABASE OPEN " + "x" * 5000)])
+        self.assertTrue(any("were cut at" in n for n in e["notes"]))
+
+    def test_oracle_statement_row_limit_is_a_cut(self):
+        many = [entry("2026-12-11T11:30:00Z", "ALTER DATABASE OPEN")] * (build.MAX_ORACLE_ROWS + 1)
+        e = self.oracle_event(many)
+        self.assertEqual((e["recent_changes"][0]["occurrences"], e["recent_changes_truncated"]), (1000, True))
+        self.assertFalse(self.oracle_event(many[1:])["recent_changes_truncated"])
 
     def test_oracle_statement_secrets_are_masked(self):
         rows = [

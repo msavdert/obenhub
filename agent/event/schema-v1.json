@@ -161,6 +161,7 @@
           "version": {"type": ["string", "null"]},
           "author": {"type": ["string", "null"]},
           "link": {"type": ["string", "null"]},
+          "occurrences": {"description": "Only of oracle_alert_log: how often this alert log has the statement, up to the first firing or after it, whichever side time is on; time is that of the last one. Absent in events built before 2026-12-25.", "type": "integer", "minimum": 1},
           "recorded_after_first_symptom": {"description": "Whether time is more than 10 seconds after first_symptom.time; false also when that is too close to tell. Absent when first_symptom is null, and in events built before 2026-12-25.", "type": "boolean"}
         }
       }
