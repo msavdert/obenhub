@@ -45,8 +45,6 @@ and 7 come first and run side by side; the others follow in order.
       enabled in slice1 only, `db.server.query_sample` nowhere; activity
       samples need an amendment of ADR 0009), with two dashboards: load by
       wait event, and the blocking chain.
-- [ ] I/O latency from `pg_stat_io` and the cache hit ratio (neither is
-      collected).
 
 ## 2. PostgreSQL: replication and standbys
 
