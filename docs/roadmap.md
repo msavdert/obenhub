@@ -126,12 +126,6 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
       It waits for an upstream `oracledbreceiver` change that reads the
       database name from the data; the role refresh under "Upstream PR
       candidates" does not unblock it.
-- [ ] RAC. The Oracle guide says RAC and ASM are not covered; it does not
-      say that the pack can mislead there: every query reads instance-local
-      `V$` views, no metric carries the instance, and
-      `OracleStandbyApplyStopped` can raise a false critical on a RAC
-      standby instance that does not apply (read from the SQL, not run).
-      Done: `docs/guides/monitor/oracle.md` states it.
 
 ## 7. The agent
 
@@ -157,10 +151,8 @@ was not there adds a row to sections 1 to 6.
       runs each from a quiet window with a clean change history, each
       answer judged three times. Done: one table of root-cause grades per
       variant.
-- [ ] Before the standing loop: literals in statement text are replaced by
-      `?` in the event (owner, 2026-12-24), every list of the event says what was searched, the prompt
-      marks the event as data, change records carry the previous version,
-      and each report records its cost. Done: a unit test for each.
+- [ ] Before the standing loop: change records carry the previous version.
+      Done: a unit test.
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
