@@ -89,13 +89,18 @@ was inferred from.
   match, `WARN` and `ERROR` come first and the newest `INFO` fill the rest.
 - `recent_changes` (source `oracle_alert_log`): the statements the alert log recorded that change configuration or
   state (`ORACLE_CHANGE`), of every database of the cluster, because an alert of a standby often has its cause on the
-  primary; `instance` names the database. The 24 hours, the cap and the redaction are those of the other sources, and
+  primary; `instance` names the database. A statement that an alert log has several times is one entry with its
+  `occurrences` and the time of the last one, counted separately up to the first firing and after it; at most
+  1000 log entries are read. Over the cap the newest 25 up to the first firing stay (fewer when change records need the
+  room), then the others up to it that occurred least often, because the broker repeats its own at every role change,
+  and last those after it. The log does not mark the end of a statement, so a message line can follow one.
+  Standby redo logs that a role change only advises to add are not listed. The 24 hours, the cap and the redaction are those of the other sources, and
   Oracle events have further rules (see Redaction). `reports` is true when an alert log line of the alert's database
   (of any database, when the alert names none) is stored from 1 hour before the first firing on; the statement says what the alert log does not record.
 - `blocking_sessions`: nothing records blocking sessions of Oracle, so nothing is searched: `query` is null,
   `sessions` is empty, `reports` false and `statement` (also in `notes`) says so.
 
-The caps keep the newest entries: `truncated` or `recent_changes_truncated` says so, and an older line or change, such
+The other caps keep the newest entries: `truncated` or `recent_changes_truncated` says so, and an older line or change, such
 as the statement or shutdown that began the incident, may be missing.
 
 ## Change records

@@ -161,8 +161,6 @@ was not there adds a row to sections 1 to 6.
       recorded, and the owner has graded them.
 - [ ] The three drafted skills run once on slice1 under the agent's role.
       Done: the hard scenarios graded with and without them, in one table.
-- [ ] L6. Diagnosis event for Oracle. Done: every Oracle suite scenario's
-      expected alert yields an event and a unit test checks the schema.
 - [ ] Later, in the order the owner set on 2026-12-21, each with the details
       written under "LLM layer" at `fa8ac37`: shadow mode with memory on
       slice1, pgha and k8s (cause right in at least 80 % of the graded
