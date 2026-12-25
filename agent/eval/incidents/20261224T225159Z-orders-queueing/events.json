@@ -1,0 +1,390 @@
+{
+  "schema_version": "obenhub.diagnosis/v1",
+  "built_at": "2026-12-24T22:54:54Z",
+  "lab": "slice1",
+  "window": {
+    "start": "2026-12-24T22:23:30Z",
+    "end": "2026-12-24T22:54:55Z"
+  },
+  "alerts": [
+    {
+      "alertname": "PostgresBlockedSessions",
+      "labels": {
+        "alertgroup": "postgresql",
+        "alertname": "PostgresBlockedSessions",
+        "db.system.name": "postgresql",
+        "obenhub.cluster.name": "slice1",
+        "server.address": "pg-primary",
+        "server.port": "5432",
+        "service.instance.id": "pg-primary",
+        "service.name": "postgresql",
+        "service.namespace": "obenhub-lab",
+        "severity": "warning"
+      },
+      "annotations": {
+        "description": "A session has waited more than the limit (30 s) for a lock. The blocker is in the lock records, where the Collector reads them (log records with postgresql.lock.role, packs/postgresql/queries-locks.yaml); else join pg_locks with pg_stat_activity or call pg_blocking_pids().",
+        "runbook_url": "https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions",
+        "summary": "A session on pg-primary has waited 1m 13s for a lock"
+      },
+      "starts_at": "2026-12-24T22:53:30Z",
+      "ends_at": null,
+      "status": "firing"
+    }
+  ],
+  "target": {
+    "service.namespace": "obenhub-lab",
+    "service.name": "postgresql",
+    "service.instance.id": "pg-primary",
+    "obenhub.cluster.name": "slice1"
+  },
+  "rule": {
+    "name": "PostgresBlockedSessions",
+    "expr": "postgresql.lock.oldest_wait_age\n  > on() group_left()\n(obenhub.postgresql.lock_wait_age.limit or on() vector(120))",
+    "for": "30s",
+    "group": "postgresql",
+    "file": "/etc/vmalert/pack/rules.yml"
+  },
+  "series": [
+    {
+      "labels": {
+        "__name__": "postgresql.lock.oldest_wait_age",
+        "db.system.name": "postgresql",
+        "obenhub.cluster.name": "slice1",
+        "server.address": "pg-primary",
+        "server.port": "5432",
+        "service.instance.id": "pg-primary",
+        "service.name": "postgresql",
+        "service.namespace": "obenhub-lab"
+      },
+      "values": [
+        [
+          1798151625,
+          "40.065993"
+        ],
+        [
+          1798151640,
+          "55.06634"
+        ],
+        [
+          1798151655,
+          "70.066665"
+        ],
+        [
+          1798151670,
+          "85.037046"
+        ],
+        [
+          1798151685,
+          "100.073506"
+        ],
+        [
+          1798151700,
+          "115.045356"
+        ],
+        [
+          1798151715,
+          "130.064769"
+        ],
+        [
+          1798151730,
+          "145.056055"
+        ],
+        [
+          1798151745,
+          "160.039416"
+        ],
+        [
+          1798151760,
+          "175.047619"
+        ],
+        [
+          1798151775,
+          "190.036132"
+        ],
+        [
+          1798151790,
+          "205.048636"
+        ],
+        [
+          1798152780,
+          "43.773655"
+        ],
+        [
+          1798152795,
+          "58.814705"
+        ],
+        [
+          1798152810,
+          "73.79813"
+        ],
+        [
+          1798152825,
+          "88.788327"
+        ],
+        [
+          1798152840,
+          "103.915808"
+        ],
+        [
+          1798152855,
+          "118.81836"
+        ],
+        [
+          1798152870,
+          "118.81836"
+        ],
+        [
+          1798152885,
+          "118.81836"
+        ]
+      ]
+    }
+  ],
+  "series_truncated": false,
+  "logs": {
+    "query": "_time:[2026-12-24T22:23:30Z, 2026-12-24T22:54:55Z] service.instance.id:=\"pg-primary\" obenhub.cluster.name:=\"slice1\" (error_severity:in(WARNING, ERROR, FATAL, PANIC) or (error_severity:=LOG _msg:~\"^process [0-9]+ (still waiting for|acquired|failed to acquire|avoided deadlock for|detected deadlock while waiting for) \")) | sort by (_time desc)",
+    "lines": [
+      {
+        "time": "2026-12-24T22:52:11.084Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 19198 still waiting for ShareLock on transaction 12423513 after 1000.063 ms"
+      },
+      {
+        "time": "2026-12-24T22:52:10.922Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 18807 still waiting for ShareLock on transaction 12423513 after 1000.296 ms"
+      },
+      {
+        "time": "2026-12-24T22:52:10.144Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 18989 still waiting for ShareLock on transaction 12423513 after 1000.195 ms"
+      },
+      {
+        "time": "2026-12-24T22:52:09.681Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 18799 still waiting for ShareLock on transaction 12423513 after 1000.069 ms"
+      },
+      {
+        "time": "2026-12-24T22:52:09.214Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 18987 still waiting for ShareLock on transaction 12423513 after 1000.056 ms"
+      },
+      {
+        "time": "2026-12-24T22:36:29.983Z",
+        "severity": "FATAL",
+        "state_code": "57P01",
+        "message": "terminating connection due to administrator command"
+      },
+      {
+        "time": "2026-12-24T22:36:29.983Z",
+        "severity": "FATAL",
+        "state_code": "57P01",
+        "message": "terminating connection due to administrator command"
+      },
+      {
+        "time": "2026-12-24T22:32:57.951Z",
+        "severity": "LOG",
+        "state_code": null,
+        "message": "process 16687 still waiting for AccessShareLock on relation 29247 of database 5 after 1000.059 ms"
+      }
+    ],
+    "counts": {
+      "error_severity": {
+        "FATAL": 2,
+        "LOG": 6
+      },
+      "state_code": {
+        "none": 6,
+        "57P01": 2
+      }
+    },
+    "truncated": false
+  },
+  "recent_changes": [
+    {
+      "time": "2026-12-24T22:52:01.000Z",
+      "source": "deployment_records",
+      "message": "inventory-sync changed to version 2.0 (mira.kaya (warehouse team)): Stock sync applies the whole update in one transaction and confirms it with the supplier before committing.",
+      "component": "inventory-sync",
+      "version": "2.0",
+      "author": "mira.kaya (warehouse team)",
+      "link": "changes/inventory-sync-2.0.sql"
+    }
+  ],
+  "recent_changes_truncated": false,
+  "recent_changes_coverage": {
+    "statement": "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else is visible: not schema changes (DDL), data loads, host, network or manual changes that no source records. An empty list does not mean that nothing changed.",
+    "sources": [
+      {
+        "source": "postgresql_configuration",
+        "searched_from": "2026-12-23T22:53:30Z",
+        "searched_to": "2026-12-24T22:54:55Z",
+        "reports": true,
+        "statement": "PostgreSQL configuration reloads and parameter changes that this target logged. Its last log line here was at 2026-12-24T22:53:36Z: a change logged after that may be missing."
+      },
+      {
+        "source": "deployment_records",
+        "searched_from": "2026-12-23T22:53:30Z",
+        "searched_to": "2026-12-24T22:54:55Z",
+        "reports": true,
+        "statement": "Application deployments that the team's change log recorded for this cluster. The change log was last read at 2026-12-24T22:54:26Z (heartbeat): changes recorded after that may be missing, and a deployment the change log does not record is not visible."
+      }
+    ]
+  },
+  "blocking_sessions": {
+    "query": "_time:[2026-12-24T22:48:30Z, 2026-12-24T22:54:30Z] obenhub.cluster.name:=\"slice1\" postgresql.lock.role:* | sort by (_time desc)",
+    "sessions": [
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "blocker",
+        "pid": 19196,
+        "blocks": 5,
+        "blocked_by": [],
+        "wait_age": null,
+        "transaction_age": 134,
+        "database": "orders_prod",
+        "user": "inventory_sync",
+        "application": "inventory_sync",
+        "state": "idle in transaction",
+        "statement": "UPDATE stock_levels SET quantity = CASE WHEN quantity < 200 THEN quantity + 500 ELSE quantity END, updated_at = now();"
+      },
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "waiter",
+        "pid": 18987,
+        "blocks": 0,
+        "blocked_by": [
+          19196
+        ],
+        "wait_age": 134,
+        "transaction_age": 134,
+        "database": "orders_prod",
+        "user": "app",
+        "application": "order_api",
+        "state": "active",
+        "statement": "SELECT s.sku FROM stock_levels s JOIN products p ON p.sku = s.sku\n WHERE p.id IN (SELECT u.id FROM unnest(ARRAY[194, 3819, 1052, 466, 4757]) WITH ORDINALITY AS u(id, n) WHERE u.n <= 3)\n ORDER BY s.sku"
+      },
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "waiter",
+        "pid": 18799,
+        "blocks": 0,
+        "blocked_by": [
+          19196
+        ],
+        "wait_age": 133,
+        "transaction_age": 133,
+        "database": "orders_prod",
+        "user": "app",
+        "application": "order_api",
+        "state": "active",
+        "statement": "SELECT s.sku FROM stock_levels s JOIN products p ON p.sku = s.sku\n WHERE p.id IN (SELECT u.id FROM unnest(ARRAY[354, 2669, 4563, 23, 3732]) WITH ORDINALITY AS u(id, n) WHERE u.n <= 5)\n ORDER BY s.sku "
+      },
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "waiter",
+        "pid": 18989,
+        "blocks": 0,
+        "blocked_by": [
+          19196
+        ],
+        "wait_age": 133,
+        "transaction_age": 133,
+        "database": "orders_prod",
+        "user": "app",
+        "application": "order_api",
+        "state": "active",
+        "statement": "SELECT s.sku FROM stock_levels s JOIN products p ON p.sku = s.sku\n WHERE p.id IN (SELECT u.id FROM unnest(ARRAY[3343, 3270, 1423, 2096, 244]) WITH ORDINALITY AS u(id, n) WHERE u.n <= 4)\n ORDER BY s.sk"
+      },
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "waiter",
+        "pid": 18807,
+        "blocks": 0,
+        "blocked_by": [
+          19196
+        ],
+        "wait_age": 132,
+        "transaction_age": 132,
+        "database": "orders_prod",
+        "user": "app",
+        "application": "order_api",
+        "state": "active",
+        "statement": "SELECT s.sku FROM stock_levels s JOIN products p ON p.sku = s.sku\n WHERE p.id IN (SELECT u.id FROM unnest(ARRAY[4897, 2677, 4921, 2916, 2010]) WITH ORDINALITY AS u(id, n) WHERE u.n <= 3)\n ORDER BY s.s"
+      },
+      {
+        "time": "2026-12-24T22:54:22.148Z",
+        "instance": "pg-primary",
+        "role": "waiter",
+        "pid": 19198,
+        "blocks": 0,
+        "blocked_by": [
+          19196
+        ],
+        "wait_age": 132,
+        "transaction_age": 132,
+        "database": "orders_prod",
+        "user": "app",
+        "application": "order_api",
+        "state": "active",
+        "statement": "SELECT s.sku FROM stock_levels s JOIN products p ON p.sku = s.sku\n WHERE p.id IN (SELECT u.id FROM unnest(ARRAY[2718, 2171, 1716, 2336, 3018]) WITH ORDINALITY AS u(id, n) WHERE u.n <= 4)\n ORDER BY s.s"
+      }
+    ],
+    "truncated": false
+  },
+  "related_alerts": [
+    {
+      "alertname": "PostgresSequenceNearExhaustion",
+      "instance": "pg-primary",
+      "status": "resolved",
+      "first_seen": "2026-12-24T22:27:09Z"
+    },
+    {
+      "alertname": "PostgresIdleInTransaction",
+      "instance": "pg-primary",
+      "status": "firing",
+      "first_seen": "2026-12-24T22:35:22Z"
+    },
+    {
+      "alertname": "PostgresSnapshotHeldTooLong",
+      "instance": "pg-primary",
+      "status": "resolved",
+      "first_seen": "2026-12-24T22:36:22Z"
+    },
+    {
+      "alertname": "ObenhubSinkProbe",
+      "instance": null,
+      "status": "resolved",
+      "first_seen": "2026-12-24T22:38:33Z"
+    },
+    {
+      "alertname": "PgbouncerClientsWaiting",
+      "instance": "pgbouncer",
+      "status": "firing",
+      "first_seen": "2026-12-24T22:54:07Z"
+    }
+  ],
+  "runbook": {
+    "url": "https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions",
+    "source_file": "docs/runbooks/postgresql.md",
+    "section": "## PostgresBlockedSessions\n\nA session has waited more than its limit (120 s unless the lab sets `obenhub.postgresql.lock_wait_age.limit`) for a lock. Reference: [PostgresBlockedSessions](../reference/postgresql-pack-alerts.md#postgresblockedsessions).\n\nLook first: the lock records in VictoriaLogs (LogsQL), where the Collector reads them. The alert may come from another target than the blocker's (PgBouncer), so filter by cluster:\n\n```text\n_time:15m obenhub.cluster.name:=\"<cluster>\" postgresql.lock.role:* | sort by (_time desc) | fields _time, service.instance.id, _msg, db.query.text\n```\n\nOne run of the query writes its rows with one `_time`, every 30 s and only while a wait is older than 10 s (`packs/postgresql/queries-locks.yaml`); `blocker` rows wait for nobody, at most 10 of them and 10 `waiter` rows. `postgresql.lock.truncated:=\"true\"` means the run left sessions out: the counts are lower bounds, and a waiter whose blockers were not looked up says so. Then on the instance:\n\n```sql\nSELECT pid, locktype, mode, clock_timestamp() - waitstart AS waiting\nFROM pg_locks WHERE NOT granted ORDER BY waitstart;\nSELECT pid, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity\nWHERE cardinality(pg_blocking_pids(pid)) > 0;\n-- the sessions at the head of the queue: they block others and wait for nobody\nWITH w AS MATERIALIZED (\n  SELECT pid, unnest(pg_blocking_pids(pid)) AS blocker\n  FROM pg_stat_activity WHERE wait_event_type = 'Lock')\nSELECT a.pid, a.usename, a.application_name, a.state, a.xact_start,\n       count(DISTINCT w.pid) AS blocks_directly, left(a.query, 60) AS last_query\nFROM w JOIN pg_stat_activity a ON a.pid = w.blocker\nWHERE a.pid NOT IN (SELECT pid FROM w)\nGROUP BY a.pid, a.usename, a.application_name, a.state, a.xact_start, a.query;\n```\n\nThe last statement names the session to look at when sessions wait in a chain; often it is `idle in transaction`. A prepared transaction shows as blocker pid 0 and is missing there: look in `pg_prepared_xacts`. When the head is a long read and an `ALTER TABLE` waits behind it, every later query on the table queues behind the `ALTER TABLE`: cancel that one (its pid is in the second statement), not the read, and run it again with `lock_timeout` set. The statement that finds the head needs `pg_monitor`: without it other users' sessions are missing and it returns no row, without an error. Cancelling needs the role of that session, or `pg_signal_backend` (not enough for a superuser's session). The first statement is the lock-wait query of `packs/postgresql/queries.yaml` per row; the lock records call `pg_blocking_pids()` at most 20 times per run, the second statement here for every one, so a person runs it once.\n"
+  },
+  "inventory": {
+    "service": "postgresql",
+    "cluster": "slice1",
+    "id": "pg-primary",
+    "collector": "otelcol-slice1"
+  },
+  "redactions": 0,
+  "notes": []
+}

@@ -1,0 +1,20 @@
+**Cause:** `inventory-sync` v2.0 (warehouse team, mira.kaya) went live at 22:52:01. It runs one bulk `UPDATE stock_levels` in a single transaction and waits for supplier confirmation before it commits. That session (pid 19196, user `inventory_sync`) is still idle in transaction. It has been open for about 3.5 minutes and holds row locks on `stock_levels`.
+
+**Chain of events**
+1. v2.0 ran the update at about 22:52:08 and left the transaction open.
+2. `order_api` (user `app`) runs `SELECT … FROM stock_levels … FOR UPDATE`. Five of those sessions (pids 18987, 18799, 18989, 18807, 19198) are waiting on pid 19196. The log shows `still waiting for ShareLock on transaction 12423513`, and `pg_blocking_pids` confirms all five are blocked by 19196.
+3. Those waiters hold their PgBouncer server connections, so the `orders_prod/app` pool fills. Other clients then queue, which fired `PgbouncerClientsWaiting`.
+4. The three alerts are one incident. `PostgresIdleInTransaction` fired at 22:35, before the deployment, so it was a separate, earlier alert. The 22:36 `FATAL 57P01` lines are an unrelated admin termination and look like a separate earlier event. I didn't trace either one.
+
+**What users notice:** Order and checkout requests that check or reserve stock hang for 2 minutes or more, then time out or fail. Other requests stall while they wait for a pool connection. I didn't measure the error rate in the application.
+
+**Now**
+- Confirm with the warehouse team, then cancel or end pid 19196: `SELECT pg_terminate_backend(19196);`. This rolls back the stock update, which is safe to re-run. The waiters should clear right away, and the PgBouncer queue should drain after that.
+- Stop or roll back `inventory-sync` 2.0 so it doesn't start another long transaction.
+- Run the checks again: `pg_blocking_pids` should return no rows, and `SHOW POOLS` should show `cl_waiting` at 0.
+
+**Later**
+- Change `inventory-sync` so it doesn't hold a transaction open while it calls the supplier. It should confirm with the supplier first, then run a short transaction. Alternatively, run the update in small batches, ideally with `lock_timeout`.
+- Set `idle_in_transaction_session_timeout` (for example 30 s) on the `inventory_sync` role, and a `statement_timeout`/`lock_timeout` on `app`.
+- Add a review step for changes that touch `stock_levels`, and test this kind of change before release.
+- Consider running the sync under a separate PgBouncer pool, so it can't starve order traffic.
