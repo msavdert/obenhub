@@ -35,7 +35,7 @@ Form from `lab/slice1/scenarios/control.sh` (the k8s lab names the field `user_n
 
 Seen in the lab:
 
-- slice1: `standby-stopped` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `standby-stopped` (suite `slice1-20261225T014831Z-376a357`)
 
 ## PostgresStandbyNotStreaming
 
@@ -551,7 +551,7 @@ Form from `lab/slice1/scenarios/control.sh` (the k8s lab names the field `user_n
 
 Seen in the lab:
 
-- slice1: `permission-revoked` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `permission-revoked` (suite `slice1-20261225T014831Z-376a357`)
 
 ## PostgresLogicalApplyErrors
 
