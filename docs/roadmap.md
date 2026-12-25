@@ -21,34 +21,11 @@ ways: an alert that a scenario fires, or a signal that is stored and on a
 dashboard with the reason for no alert written next to its query. Sections 1
 and 7 come first and run side by side; the others follow in order.
 
-## First: close 0.32.0
-
-- [ ] One full chain over every lab, the last one before the monthly rhythm
-      of `AGENTS.md`, after #385 (database images). #404 (Grafana 13.4.1,
-      VictoriaMetrics 1.159.0) follows the release (owner, 2026-12-24).
-      The chain is the evidence for everything
-      merged since 0.31.0, for Collector 0.167.0 on the Oracle lab, for the
-      standard error of `archive_command` in slice1 (`archiver-failing`) and
-      for seven suite scenarios that have no passing suite record yet:
-      `failsafe-active` (`PatroniFailsafeActive`), `filesystem-full` (the
-      data filesystem really full, with recovery), `xmin-horizon-held`
-      (`PostgresXminHorizonHeld`), and on Oracle `redo-gap`
-      (`OracleRedoGap`), `pair-down` (`OracleNoPrimary`,
-      `OracleTargetAbsent`), `planned-switchover` and
-      `primary-corrupt-block`. Done: `scripts/check-evidence.sh --strict
-      --full` passes and the owner is told that the release pull request is
-      ready.
-
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-- [ ] `PostgresFatalErrors` fired by a slice1 scenario with `control`.
-      `PostgresServerPanic` gets no scenario of its own if pgha
-      `filesystem-full` in the next chain delivers it: it is then a known
-      gap (owner, 2026-12-24); otherwise the owner decides. The record does
-      not show an allowed alert: read it from the lab's VictoriaLogs within
-      seven days of the chain and write it here. Neither has
-      fired in a lab yet, and vmalert-tool cannot unit-test log rules: only
-      their syntax is checked (`packs/postgresql/log-rules.yml`).
+- [ ] `PostgresFatalErrors` fired by a slice1 scenario with `control`. It
+      has not fired in a lab yet, and vmalert-tool cannot unit-test log
+      rules: only their syntax is checked (`packs/postgresql/log-rules.yml`).
 - [ ] `PostgresStatementLatencyRegression` against a change of statement
       mix. It fired without a fault during `pgbouncer-queueing`
       (2026-12-24T10:01:07Z, suite `slice1-20261224T091535Z-4fa7779`),
@@ -243,6 +220,11 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
 - `PostgresTransactionIdWraparound` is unit-tested only; no scenario
   induces it (owner decision 2026-11-19: burning a billion transaction IDs
   tests the lab, and `pg_resetwal` tests `pg_resetwal`)
+- `PostgresServerPanic` has no scenario of its own (owner, 2026-12-24):
+  pgha `filesystem-full` delivers it, but does not expect it, so the record
+  does not show it. In suite `pgha-20261225T151658Z-c89d3ff` pgha-3 logged
+  the PANIC (SQLSTATE 53100) at 15:50:53Z and the alert was delivered at
+  15:51:24Z (read from the lab's VictoriaLogs)
 - No Kubernetes volume fill rule: the kind lab's local-path volumes
   produce no kubelet volume stats. The kubelet stats summary of the node
   (`/stats/summary`, measured 2026-11-29) lists for the pod `pg-1` only its
