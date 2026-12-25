@@ -1,0 +1,158 @@
+# PostgresStatementLatencyRegression against the same time of the day before (shared PostgreSQL pack): a daily job that
+# is slower than the rest of the day. The other cases are in statement-latency-rollbacks.yml. A file of its own with one
+# sample a minute: 27 hours at 15 s take long. The job starts at minute 120 and a day later, at minute 1560.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: latency - a job of 20 times slower statements, every day at the same time
+    interval: 1m
+    input_series:
+      # early: it comes 20 minutes earlier than yesterday
+      - series: 'postgresql.statement.call{service.instance.id="pg-early",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x29 60400+400x1389 616400+400x29 628400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-early",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 112+16x29 576.8+0.8x1389 1704+16x29 2168.8+0.8x59'
+      # calm: faster than usual for 90 minutes yesterday, as slow as usual today
+      - series: 'postgresql.statement.call{service.instance.id="pg-calm",postgresql.database.name="app"}'
+        values: '400+400x89 36400+400x89 72400+400x1469'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-calm",postgresql.database.name="app"}'
+        values: '16+16x89 1440.8+0.8x89 1528+16x1469'
+      # lone: no load at this time yesterday but one minute of 1200 slow calls
+      - series: 'postgresql.statement.call{service.instance.id="pg-lone",postgresql.database.name="app"}'
+        values: '400+400x59 24010+10x64 25850+1200x0 25860+10x53 26790+400x1379 578790+400x29 590790+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-lone",postgresql.database.name="app"}'
+        values: '0.8+0.8x59 48.02+0.02x64 97.3+48x0 97.32+0.02x53 99.18+0.8x1379 1218.38+16x29 1683.18+0.8x59'
+      # nightly: the job of yesterday comes again
+      - series: 'postgresql.statement.call{service.instance.id="pg-nightly",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x29 60400+400x1409 624400+400x29 636400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-nightly",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 112+16x29 576.8+0.8x1409 1720+16x29 2184.8+0.8x59'
+      # late: it comes 20 minutes later than yesterday
+      - series: 'postgresql.statement.call{service.instance.id="pg-late",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x29 60400+400x1429 632400+400x29 644400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-late",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 112+16x29 576.8+0.8x1429 1736+16x29 2200.8+0.8x59'
+      # fault: 20 times slower, no job yesterday
+      - series: 'postgresql.statement.call{service.instance.id="pg-fault",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x29 60400+400x1409 624400+400x29 636400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-fault",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 96.8+0.8x29 120.8+0.8x1409 1264+16x29 1728.8+0.8x59'
+      # worse: the job takes ten times as long as yesterday
+      - series: 'postgresql.statement.call{service.instance.id="pg-worse",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x29 60400+400x1409 624400+400x29 636400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-worse",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 112+16x29 576.8+0.8x1409 1864+160x29 6504.8+0.8x59'
+      # burst: one slow minute yesterday, 30 today
+      - series: 'postgresql.statement.call{service.instance.id="pg-burst",postgresql.database.name="app"}'
+        values: '400+400x124 50400+400x0 50800+400x1433 624400+400x29 636400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-burst",postgresql.database.name="app"}'
+        values: '0.8+0.8x124 132+32x0 132.8+0.8x1433 1295.2+16x29 1760+0.8x59'
+      # unloaded: at this time yesterday a few statements, as slow, and no load
+      - series: 'postgresql.statement.call{service.instance.id="pg-unloaded",postgresql.database.name="app"}'
+        values: '400+400x59 24010+10x119 25600+400x1379 577600+400x29 589600+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-unloaded",postgresql.database.name="app"}'
+        values: '0.8+0.8x59 48.4+0.4x119 96.8+0.8x1379 1216+16x29 1680.8+0.8x59'
+      # short: a job of 8 minutes
+      - series: 'postgresql.statement.call{service.instance.id="pg-short",postgresql.database.name="app"}'
+        values: '400+400x119 48400+400x7 51600+400x1431 624400+400x7 627600+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-short",postgresql.database.name="app"}'
+        values: '0.8+0.8x119 120+24x7 288.8+0.8x1431 1457.6+24x7 1626.4+0.8x59'
+    alert_rule_test:
+      - eval_time: 129m   # the first day: nothing to compare with
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-early
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-early take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-late
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-late take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-nightly
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-nightly take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-short
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-short take 15 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-worse
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-worse take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+      - eval_time: 1549m   # a day later the early job runs
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 1569m   # the others
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-burst
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-burst take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-fault
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-fault take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-lone
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-lone take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-unloaded
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-unloaded take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-worse
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-worse take 10 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+      - eval_time: 1595m   # the late job runs
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []

@@ -531,11 +531,23 @@ groups:
       # database or a promoted standby is quiet until then. More than 30 s of
       # execution time in the window (a tenth of a session) keeps a slowdown
       # that nobody notices out.
-      # The mean moves with the mix of statements: a database whose loaded hours
-      # differ this much from each other (a night job of many slower statements)
-      # fires without a fault. When faults fill more than half of the loaded
-      # minutes of the last day, one long fault or a second one after it, the
-      # median is that of the fault: the alert resolves, or does not come.
+      # The mean moves with the mix of statements: a database whose loaded
+      # hours differ this much from each other (a night job of many slower
+      # statements) would fire every day without a fault. So usual is the
+      # larger of the median and of what the time was a day ago, within half
+      # an hour of the same time of day: the 0.9 quantile of the minutes of
+      # that hour, a minute without load as 0. A job that kept the time above
+      # the limit for the 7 minutes an alert needs reaches it, a burst of a
+      # minute or two does not (unless most samples of that hour are missing:
+      # a minute without samples does not count). Without load in that hour a
+      # day ago the median decides alone. So a job fires on its first day, and
+      # when it comes at another time or not daily; a fault that comes back at
+      # the same time a day later, or lasts a day, is silent then, and the
+      # alert of a fault that runs into the hour of yesterday's job resolves
+      # for that time and fires again after it. When faults fill more than
+      # half of the loaded minutes of the last day, one long fault or a second
+      # one after it, the median is that of the fault: the alert resolves, or
+      # does not come.
       # A slowdown that also takes the calls below the load condition is silent
       # (ten connections with statements of 5 s make 600 calls in 5 minutes):
       # few slow statements after a busy day look the same as a nightly report.
@@ -553,10 +565,23 @@ groups:
           (
             (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
               / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-              / quantile_over_time(0.5, (
-                  (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                    / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-                )[1d:1m])
+              / (
+                  (
+                    quantile_over_time(0.9, (
+                        (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                          / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+                        or 0 * (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m]))
+                      )[1h:1m] offset 23h30m)
+                      > quantile_over_time(0.5, (
+                          (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                            / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+                        )[1d:1m])
+                  )
+                  or quantile_over_time(0.5, (
+                      (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                        / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+                    )[1d:1m])
+                )
                 > on() group_left()
               (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
           )
@@ -571,7 +596,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Statements in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} take {{ $value | printf "%.0f" }} times their usual time'
-          description: "The mean execution time of the statements of a database over 5 minutes has been more than {{ with query \"obenhub.postgresql.statement_slowdown.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+          description: "The mean execution time of the statements of a database over 5 minutes has been more than {{ with query \"obenhub.postgresql.statement_slowdown.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
 
       # The share of transactions that roll back, against its own median of the

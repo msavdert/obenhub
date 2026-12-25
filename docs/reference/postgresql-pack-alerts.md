@@ -322,7 +322,7 @@ last_over_time(postgresql.statement.deallocation[5m]) - first_over_time(postgres
 
 ## PostgresStatementLatencyRegression
 
-The mean execution time of the statements of a database over 5 minutes has been more than 5 (unless the lab sets obenhub.postgresql.statement_slowdown.limit) times its median under load of the last day for 6 minutes. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load.
+The mean execution time of the statements of a database over 5 minutes has been more than 5 (unless the lab sets obenhub.postgresql.statement_slowdown.limit) times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load.
 
 **warning**, for 6m
 
@@ -330,10 +330,23 @@ The mean execution time of the statements of a database over 5 minutes has been 
 (
   (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
     / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-    / quantile_over_time(0.5, (
-        (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-          / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-      )[1d:1m])
+    / (
+        (
+          quantile_over_time(0.9, (
+              (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+              or 0 * (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m]))
+            )[1h:1m] offset 23h30m)
+            > quantile_over_time(0.5, (
+                (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                  / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+              )[1d:1m])
+        )
+        or quantile_over_time(0.5, (
+            (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+              / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+          )[1d:1m])
+      )
       > on() group_left()
     (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
 )
