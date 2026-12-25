@@ -24,6 +24,10 @@ receivers:
         enabled: true
       postgresql.temp_files:
         enabled: true
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
     # insecure_skip_verify defaults to true in this receiver, so it is set
     # false explicitly. OBENHUB_PG_TLS_INSECURE=true disables TLS.
     tls:

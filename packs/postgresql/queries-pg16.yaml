@@ -350,6 +350,60 @@
     - {metric_name: postgresql.archiver.failure, value_column: failures, value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{failure}', description: "pg_stat_archiver.failed_count: failed archive attempts"}
     - {metric_name: postgresql.archiver.failing, value_column: failing, value_type: int, data_type: gauge, unit: "1", description: "1 when the last failed archive attempt is newer than the last success"}
     - {metric_name: postgresql.archiver.ready_file.count, value_column: ready_files, value_type: int, data_type: gauge, unit: '{file}', description: "WAL files waiting for the archiver (.ready files in pg_wal/archive_status)"}
+# I/O operations and their time from pg_stat_io (PostgreSQL 16 docs, view
+# pg_stat_io, from 16; 18 adds the object wal and the *_bytes columns, none of
+# which is read). Time is summed from read_time, write_time, extend_time and
+# fsync_time, which stay 0 unless track_io_timing is on (object wal:
+# track_wal_io_timing, 18 docs, runtime-config-statistics); both are off by
+# default. A 'time' row is written only while the setting of its object is on and
+# the sum is above 0, so an untimed row is no series, never a latency of 0 (with
+# the setting turned off again the sum stays where it was while the operations
+# grow). The ratio time / operations is computed in the panel. From 18 the time
+# is what the process spent issuing and waiting for the I/O (18 docs:
+# "Time spent waiting"; bufmgr.c, REL_19_0, AsyncReadBuffers and
+# WaitReadBuffers), and one read may cover several blocks.
+# Folding: context is summed away; backend_type becomes client (client backends
+# and background workers, which include parallel query workers), autovacuum,
+# checkpointer_bgwriter or other (startup, WAL sender, receiver and writer, ...);
+# pg_stat_io has no type of its own for logical replication workers (seen on
+# 16, 18 and 19), so they are probably under client (not run);
+# standalone backend (initdb) is left out. Cardinality: per instance at most 4
+# backend groups x 3 objects x 4 operations = 48 series of each of the two
+# metrics (fewer exist: the view has no row or a NULL for many combinations).
+# Counters fall on pg_stat_reset_shared('io') and after a crash. No alert: a
+# useful latency limit depends on the storage, and the labs share their disk
+# with other work; the dashboard's I/O latency panels show it (roadmap section 1).
+# pg-min: 16
+- sql: |
+    WITH io AS (
+      SELECT
+        CASE
+          WHEN backend_type IN ('client backend', 'background worker') THEN 'client'
+          WHEN backend_type IN ('autovacuum launcher', 'autovacuum worker') THEN 'autovacuum'
+          WHEN backend_type IN ('checkpointer', 'background writer') THEN 'checkpointer_bgwriter'
+          ELSE 'other'
+        END AS backend_group,
+        object, o.operation,
+        sum(o.operations)::bigint AS operations,
+        (sum(o.ms) / 1000)::float8 AS seconds
+      FROM pg_stat_io
+      CROSS JOIN LATERAL (VALUES
+        ('read', reads, read_time), ('write', writes, write_time),
+        ('extend', extends, extend_time), ('fsync', fsyncs, fsync_time)) AS o(operation, operations, ms)
+      WHERE backend_type <> 'standalone backend' AND o.operations IS NOT NULL
+      GROUP BY 1, 2, 3
+    )
+    SELECT 'operations' AS row_kind, backend_group AS "postgresql.io.backend_group", object AS "postgresql.io.object",
+      operation AS "postgresql.io.operation", operations, 0::float8 AS seconds
+    FROM io
+    UNION ALL
+    SELECT 'time', backend_group, object, operation, 0, seconds
+    FROM io
+    WHERE seconds > 0
+      AND current_setting(CASE WHEN object = 'wal' THEN 'track_wal_io_timing' ELSE 'track_io_timing' END)::boolean
+  metrics:
+    - {metric_name: postgresql.io.operation, value_column: operations, row_condition: {column: row_kind, value: operations}, attribute_columns: ["postgresql.io.backend_group", "postgresql.io.object", "postgresql.io.operation"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{operation}', description: "pg_stat_io reads, writes, extends and fsyncs, by backend group, object and operation; PostgreSQL 16 and later"}
+    - {metric_name: postgresql.io.operation_time, value_column: seconds, row_condition: {column: row_kind, value: time}, attribute_columns: ["postgresql.io.backend_group", "postgresql.io.object", "postgresql.io.operation"], value_type: double, data_type: sum, monotonic: true, aggregation: cumulative, unit: s, description: "Time of those operations (pg_stat_io *_time); no series while track_io_timing (object wal: track_wal_io_timing) is off"}
 # pg_stat_statements: the statement totals per database and the eviction count,
 # in one statement so that the guard below runs once per scrape (F6; as two
 # queries each ran the guard, 79-86% of the pack's execution time in the F4

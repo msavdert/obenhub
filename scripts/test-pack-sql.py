@@ -1301,6 +1301,55 @@ def check_role_scripts(fleet, majors):
     return errors
 
 
+def check_io_timing(fleet, queries, majors):
+    """The pg_stat_io query (from 16): a 'time' row only while the timing of its object is on.
+
+    With track_io_timing off (the default) there is no time row, while operations are counted; with it on, time rows
+    appear; turned off again the accumulated time stays in the view and must not be reported. Returns mismatch lines.
+    """
+    [q] = [q for q in queries if "pg_stat_io" in q["sql"]]
+    errors = []
+
+    def times(major):
+        p = fleet.psql(major, q["sql"], header=True)
+        if p.returncode != 0:
+            errors.append(f"pg_stat_io query on {major}: {p.stderr.strip()[-200:]}")
+            return []
+        rows = [ln.split("\t") for ln in p.stdout.split("\n")[1:] if ln]
+        if not any(r[0] == "operations" and int(r[4]) > 0 for r in rows):
+            errors.append(f"pg_stat_io query on {major}: no operations counted")
+        return [r for r in rows if r[0] == "time"]
+
+    def setting(major, value, name="track_io_timing"):
+        for stmt in (f"ALTER SYSTEM SET {name} = {value}", "SELECT pg_reload_conf()"):
+            p = fleet.psql(major, stmt, role="postgres")
+            if p.returncode != 0:
+                errors.append(f"{name} {value} on {major}: {p.stderr.strip()[-200:]}")
+        time.sleep(1)
+
+    for major in [m for m in majors if m >= q["pg_min"]]:
+        if times(major):
+            errors.append(f"track_io_timing off on {major}: time rows reported")
+        setting(major, "on")
+        # a session's statistics are published when it ends; extends of a new table are timed
+        fleet.psql(major, "CREATE TABLE io_probe AS SELECT g FROM generate_series(1, 100000) g", role="postgres")
+        got = times(major)
+        if not got or any(float(r[5]) <= 0 for r in got):
+            errors.append(f"track_io_timing on, {major}: time rows {got}")
+        setting(major, "off")
+        if times(major):
+            errors.append(f"track_io_timing off again on {major}: time rows reported")
+        if major >= 18:  # the object wal has a setting of its own
+            setting(major, "on", "track_wal_io_timing")
+            fleet.psql(major, "INSERT INTO io_probe SELECT g FROM generate_series(1, 100000) g", role="postgres")
+            got = times(major)
+            if {r[2] for r in got} != {"wal"}:
+                errors.append(f"only track_wal_io_timing on, {major}: time rows {got}, expected object wal alone")
+            setting(major, "off", "track_wal_io_timing")
+        fleet.psql(major, "DROP TABLE io_probe", role="postgres")
+    return errors
+
+
 def check_generated_files(fleet, majors):
     """Every query of a generated queries-pg<M>.yaml (scripts/gen-pg-queries.py) succeeds on major M, with its columns.
 
@@ -1378,6 +1427,7 @@ def main():
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
             + check_generated_files(fleet, majors)
+            + check_io_timing(fleet, queries, majors)
         )
 
     mismatches = 0

@@ -26,6 +26,10 @@ receivers:
         enabled: true
       postgresql.temp_files:
         enabled: true
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
     tls:
       insecure: true
   # Top-K statements of the primary as db.server.top_query log events (ADR
@@ -70,6 +74,10 @@ receivers:
         enabled: true
       postgresql.temp_files:
         enabled: true
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
     tls:
       insecure: true
 
@@ -89,6 +97,10 @@ receivers:
       postgresql.temp.io:
         enabled: true
       postgresql.temp_files:
+        enabled: true
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
         enabled: true
     tls:
       insecure: true

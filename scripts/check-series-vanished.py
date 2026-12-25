@@ -39,6 +39,10 @@ EXCLUDED = {
     # Primary only: a standby has no row, so a failover or switchover would
     # make the old primary's series "vanish" for an hour.
     "postgresql.wal.written",
+    # No series while track_io_timing (object wal: track_wal_io_timing) is off,
+    # the default, so it comes and goes with a setting; postgresql.io.operation
+    # of the same query is watched.
+    "postgresql.io.operation_time",
 }
 
 

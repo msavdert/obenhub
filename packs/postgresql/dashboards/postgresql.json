@@ -2608,13 +2608,133 @@
       ]
     },
     {
+      "id": 228,
+      "title": "I/O: read latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 86,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(sum by (postgresql.io.backend_group, postgresql.io.object) (rate(postgresql.io.operation_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\", postgresql.io.operation=\"read\"}[$__rate_interval])) > 0) / (sum by (postgresql.io.backend_group, postgresql.io.object) (rate(postgresql.io.operation{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\", postgresql.io.operation=\"read\"}[$__rate_interval])) > 0)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.io.backend_group}} {{postgresql.io.object}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Time per operation as the server processes measured it, pg_stat_io time / operations (PostgreSQL 16 and later; from 18 the time spent waiting, and one read may cover several blocks). No alert: the limit depends on the storage. track_io_timing is off by default: then there is no line for relation data (empty panel, not 0 ms), and WAL has a line only with track_wal_io_timing on (18 and later). Also empty while there is no such I/O."
+    },
+    {
+      "id": 229,
+      "title": "I/O: write, extend and fsync latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 86,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(sum by (postgresql.io.backend_group, postgresql.io.object, postgresql.io.operation) (rate(postgresql.io.operation_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\", postgresql.io.operation=~\"write|extend|fsync\"}[$__rate_interval])) > 0) / (sum by (postgresql.io.backend_group, postgresql.io.object, postgresql.io.operation) (rate(postgresql.io.operation{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\", postgresql.io.operation=~\"write|extend|fsync\"}[$__rate_interval])) > 0)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.io.operation}} {{postgresql.io.backend_group}} {{postgresql.io.object}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Time per operation as the server processes measured it, pg_stat_io time / operations (PostgreSQL 16 and later; from 18 the time spent waiting, and one read may cover several blocks). No alert: the limit depends on the storage. track_io_timing is off by default: then there is no line for relation data (empty panel, not 0 ms), and WAL has a line only with track_wal_io_timing on (18 and later). Also empty while there is no such I/O."
+    },
+    {
+      "id": 230,
+      "title": "Buffer cache hit ratio",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 86,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (postgresql.database.name) (rate(postgresql.blks_hit{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[$__rate_interval])) / (sum by (postgresql.database.name) (rate(postgresql.blks_hit{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[$__rate_interval])) + sum by (postgresql.database.name) (rate(postgresql.blks_read{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[$__rate_interval])) > 0)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.database.name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "description": "blks_hit / (blks_hit + blks_read) of pg_stat_database, per database the receiver lists: shared buffers only, so a block read from the operating system's page cache counts as a miss; the monitoring queries are counted too. Does not need track_io_timing. No line while a database has no block access; no alert."
+    },
+    {
       "id": 101,
       "type": "row",
       "title": "Logical replication (labs with a subscriber: slice1)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 86,
+        "y": 94,
         "w": 24,
         "h": 1
       },
@@ -2629,7 +2749,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 78,
+            "y": 86,
             "w": 12,
             "h": 8
           },
@@ -2689,7 +2809,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 78,
+            "y": 86,
             "w": 12,
             "h": 8
           },
@@ -2749,7 +2869,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 86,
+            "y": 94,
             "w": 24,
             "h": 8
           },
@@ -2820,7 +2940,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 94,
+            "y": 102,
             "w": 12,
             "h": 8
           },
@@ -2879,7 +2999,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 87,
+        "y": 95,
         "w": 24,
         "h": 1
       },
@@ -2894,7 +3014,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 79,
+            "y": 87,
             "w": 8,
             "h": 8
           },
@@ -2954,7 +3074,7 @@
           },
           "gridPos": {
             "x": 8,
-            "y": 79,
+            "y": 87,
             "w": 8,
             "h": 8
           },
@@ -3036,7 +3156,7 @@
           },
           "gridPos": {
             "x": 16,
-            "y": 79,
+            "y": 87,
             "w": 8,
             "h": 8
           },
@@ -3096,7 +3216,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 87,
+            "y": 95,
             "w": 12,
             "h": 8
           },
@@ -3156,7 +3276,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 87,
+            "y": 95,
             "w": 12,
             "h": 8
           },
@@ -3215,7 +3335,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 88,
+        "y": 96,
         "w": 24,
         "h": 1
       },
@@ -3230,7 +3350,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 80,
+            "y": 88,
             "w": 6,
             "h": 4
           },
@@ -3292,7 +3412,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 80,
+            "y": 88,
             "w": 6,
             "h": 4
           },
@@ -3373,7 +3493,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 80,
+            "y": 88,
             "w": 6,
             "h": 4
           },
@@ -3454,7 +3574,7 @@
           },
           "gridPos": {
             "x": 18,
-            "y": 80,
+            "y": 88,
             "w": 6,
             "h": 4
           },
@@ -3537,7 +3657,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 97,
         "w": 12,
         "h": 8
       },
@@ -3587,7 +3707,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 89,
+        "y": 97,
         "w": 12,
         "h": 8
       },
@@ -3624,7 +3744,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 105,
         "w": 24,
         "h": 9
       },
@@ -3661,7 +3781,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 106,
+        "y": 114,
         "w": 24,
         "h": 9
       },
@@ -3698,7 +3818,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 115,
+        "y": 123,
         "w": 24,
         "h": 9
       },
