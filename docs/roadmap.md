@@ -38,9 +38,9 @@ and 7 come first and run side by side; the others follow in order.
       every PostgreSQL lab, with a dashboard of the load.
 - [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
       with a dashboard of the blocking chain.
-- [ ] Activity samples and wait events (`db.server.query_sample`, enabled
-      nowhere): the amendment of ADR 0009 first, then a dashboard of the
-      load by wait event.
+- [ ] Activity samples and wait events, as decision 10 of
+      [ADR 0009](adr/0009-query-and-relation-cardinality.md) sets out, with a
+      dashboard of the load by wait event and by statement.
 
 ## 2. PostgreSQL: replication and standbys
 
