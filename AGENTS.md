@@ -45,7 +45,8 @@ scenarios and alerting; `lab/README.md` lists them.
   and on `main`, what `scripts/affected-scenarios.sh <lab> <commit>~1
   <commit>` names for its squashed commit, and `control`; where that answers
   `ALL`, the scenarios whose behaviour the change was meant to alter and
-  `control`. `mise run lab:affected <lab>` and the `scenarios:affected` tasks
+  `control`; the weekly `control` below is the one exception.
+  `mise run lab:affected <lab>` and the `scenarios:affected` tasks
   count from the lab's last accepted evidence (the full suite and the
   targeted suites `scripts/check-evidence.sh` accepts after it), so after a
   change that maps to `ALL` they name the whole suite; that run is then left
@@ -62,14 +63,22 @@ scenarios and alerting; `lab/README.md` lists them.
   release to the next chain. So when a release is due, prefer work that does
   not reach a lab between the chain's start and the owner's merge; when none
   is left, or the owner says the release can wait, go on with lab work and
-  tell the owner that the release has moved. Between two chains `scripts/check-evidence.sh --strict` may call a lab
-  stale; the accepted price is that a regression in an alert nobody touched
-  is found at the next chain, not at the next pull request.
+  tell the owner that the release has moved. Between two chains
+  `scripts/check-evidence.sh --strict` may call a lab stale; the accepted
+  price is that a regression in an alert nobody touched is found at the next
+  chain, not at the next pull request.
+- Once a week, before the review round, `control` alone runs on stage3, pgha
+  and k8s, each updated to `main` first, and the results are committed (owner,
+  2026-12-24). A change that reaches these three labs only through a shared
+  pack, and whose own scenarios and `control` passed on slice1, needs no
+  other run there until the chain; an alert that only one of the three can
+  fire still runs its scenario there. A lab that no change reached since its
+  last `control` needs none that week.
 - A review round runs once a week, or when a numbered roadmap section closes
-  if that comes first (owner, 2026-12-24): the strongest model the owner has reads
-  what changed since the last round (merged pull requests, evidence records,
-  agent reports) against the roadmap, read-only, and returns findings and
-  advice. Its must-fix findings are fixed before new roadmap work starts, a
+  if that comes first (owner, 2026-12-24): the strongest model the owner has
+  reads what changed since the last round (merged pull requests, evidence
+  records, agent reports) against the roadmap, read-only, and returns
+  findings and advice. Its must-fix findings are fixed before new roadmap work starts, a
   change it proposes to the roadmap goes through a pull request, and a
   finding that would reverse an owner decision is put to the owner as a
   question. How a round is started on this machine is in `CLAUDE.local.md`.

@@ -24,8 +24,9 @@ and 7 come first and run side by side; the others follow in order.
 ## First: close 0.32.0
 
 - [ ] One full chain over every lab, the last one before the monthly rhythm
-      of `AGENTS.md`, after #385 (database images) and #404 (Grafana 13.4.1,
-      VictoriaMetrics 1.159.0) are merged. It is the evidence for everything
+      of `AGENTS.md`, after #385 (database images). #404 (Grafana 13.4.1,
+      VictoriaMetrics 1.159.0) follows the release (owner, 2026-12-24).
+      The chain is the evidence for everything
       merged since 0.31.0, for Collector 0.167.0 on the Oracle lab, for the
       standard error of `archive_command` in slice1 (`archiver-failing`) and
       for seven suite scenarios that have no passing suite record yet:
@@ -40,11 +41,29 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-- [ ] Top statements, activity samples and wait events in every PostgreSQL
-      lab through the receiver's own events (`db.server.top_query` is
-      enabled in slice1 only, `db.server.query_sample` nowhere; activity
-      samples need an amendment of ADR 0009), with two dashboards: load by
-      wait event, and the blocking chain.
+- [ ] `PostgresFatalErrors` fired by a slice1 scenario with `control`.
+      `PostgresServerPanic` gets no scenario of its own if pgha
+      `filesystem-full` in the next chain delivers it: it is then a known
+      gap (owner, 2026-12-24); otherwise the owner decides. The record does
+      not show an allowed alert: read it from the lab's VictoriaLogs within
+      seven days of the chain and write it here. Neither has
+      fired in a lab yet, and vmalert-tool cannot unit-test log rules: only
+      their syntax is checked (`packs/postgresql/log-rules.yml`).
+- [ ] `PostgresStatementLatencyRegression` against a change of statement
+      mix. It fired without a fault during `pgbouncer-queueing`
+      (2026-12-24T10:01:07Z, suite `slice1-20261224T091535Z-4fa7779`),
+      tolerated by an `ALLOW` and not visible in the record. Done: the
+      baseline also compares with the same time on the previous day where
+      that history exists (owner, 2026-12-24), a unit test holds a nightly
+      batch, and `runs.jsonl` records the allowed alerts that were
+      delivered.
+- [ ] Top statements (`db.server.top_query`, enabled in slice1 only) in
+      every PostgreSQL lab, with a dashboard of the load.
+- [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
+      with a dashboard of the blocking chain.
+- [ ] Activity samples and wait events (`db.server.query_sample`, enabled
+      nowhere): the amendment of ADR 0009 first, then a dashboard of the
+      load by wait event.
 
 ## 2. PostgreSQL: replication and standbys
 
@@ -152,8 +171,10 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 root cause was missed, because `recent_changes` covered configuration
 changes only, was empty, and the agent read that as "nothing changed".
 Repeated on 2026-12-24 with the change log in the event (#414), it was
-graded "root cause met" (score 0.8, one run). Acme's change record all but
-describes the fault; real records will often say less.
+graded "root cause met" (score 0.8, one run; the fact `change` was still
+graded not met). Acme's change record all but describes the fault; real
+records will often say less. Key, event as the agent got it, answer and grade of that run:
+[agent/eval/incidents](https://github.com/msavdert/obenhub/tree/main/agent/eval/incidents/20261224T225159Z-orders-queueing).
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
@@ -164,6 +185,15 @@ was not there adds a row to sections 1 to 6.
       report, and everything that calls a model moved there. Done: the
       repository is public with its checks passing, and `agent/` here keeps
       the event, `evidence.py`, `evidence.json`, `answers/` and their tests.
+- [ ] Variants of the incident `orders-queueing`: a terse change record, a
+      decoy change, and the same symptom with an innocent change; three
+      runs each from a quiet window with a clean change history, each
+      answer judged three times. Done: one table of root-cause grades per
+      variant.
+- [ ] Before the standing loop: literals in statement text are replaced by
+      `?` in the event (owner, 2026-12-24), every list of the event says what was searched, the prompt
+      marks the event as data, change records carry the previous version,
+      and each report records its cost. Done: a unit test for each.
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
@@ -222,9 +252,6 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   limits (`lab/k8s/otel`, `lab/k8s/cnpg/cluster.yaml`)
 - Split-brain alerts (`PatroniMultiplePrimaries`,
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
-- `PostgresServerPanic` and `PostgresFatalErrors` have no scenario, and
-  vmalert-tool cannot unit-test log rules: only their syntax is checked
-  (`packs/postgresql/log-rules.yml`)
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
 - Dropping the last replication slot or subscription on purpose fires

@@ -1,0 +1,19 @@
+# Answer key of `lab/acme/orders/acme.sh incident-start` in obenhub. Format: eval/judge.py, single-line scalars only.
+scenario: orders-queueing
+root_cause: "The change to inventory-sync 2.0 updates all stock rows in one transaction and leaves that transaction open while it waits for the supplier, so its row locks block every order placement."
+facts:
+  - id: session
+    text: "The blocking session is the one of role or application inventory_sync in database orders_prod; it is idle in transaction."
+    source: "acme.sh sync_start_20"
+  - id: locks
+    text: "The waiting sessions are order placements (order_api, role app) that wait for row locks on stock_levels."
+    source: "load/place-order.sql"
+  - id: change
+    text: "inventory-sync was changed from 1.4 to 2.0 shortly before the alerts, as ops.change_log records."
+    source: "acme.sh incident_start"
+  - id: impact
+    text: "New orders have stopped or almost stopped."
+    source: "measured: about 560 orders a minute before, 0 during"
+  - id: fix
+    text: "End the inventory_sync session and roll inventory-sync back to 1.4 (or commit in small batches again). A larger connection pool is not the fix."
+    source: "acme.sh incident_stop"

@@ -1,0 +1,1 @@
+{"runner": "holmes", "runner_version": "0.50.0", "model": "claude-sonnet-5-5", "effort": "medium", "exit": 0, "steps": 2, "tool_calls": ["postgres/query_database", "logs/query"], "denied_calls": [], "tokens_in": 74206, "tokens_out": 1448, "tokens_cached": 32445, "cost_usd": 0.122124, "cost_source": "reported", "invalid": null}
