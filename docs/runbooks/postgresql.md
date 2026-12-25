@@ -240,7 +240,7 @@ Seen in the lab:
 
 ## PostgresStatementLatencyRegression
 
-The statements of one database have taken several times their usual mean execution time for 6 minutes; usual is the median of the last day, over the minutes in which the database had load. Reference: [PostgresStatementLatencyRegression](../reference/postgresql-pack-alerts.md#postgresstatementlatencyregression).
+The statements of one database have taken several times their usual mean execution time for 6 minutes; usual is the median of the last day, over the minutes in which the database had load, or the time around the same hour a day ago when that was longer. A nightly job therefore fires on its first day only, and a fault that returns at the same time the next day, or lasts a day, is silent then. While a fault goes on, the alert can resolve around the time of yesterday's job and fire again after it: a resolved notification alone does not say that the statements are fast again. Reference: [PostgresStatementLatencyRegression](../reference/postgresql-pack-alerts.md#postgresstatementlatencyregression).
 
 Look first: On the instance named in the alert, in the database that has the extension.
 

@@ -148,6 +148,14 @@ revert() { :; }'
 mk late 'EXPECT=(Foo:x)
 inject() { sleep 1; emit firing Foo x; }
 revert() { sleep 1; emit resolved Foo x; }'
+mk allowed 'EXPECT=(Foo:x)
+ALLOW=(Bar:y Foo:x Never:z)
+inject() { sleep 1; emit firing Foo x; emit firing Bar y; }
+revert() { sleep 1; emit resolved Foo x; }'
+mk allowed_and_more 'EXPECT=()
+ALLOW=(Bar:y)
+inject() { sleep 1; emit firing Bar y; emit firing Baz z; }
+revert() { :; }'
 mk settle 'EXPECT=()
 inject() { :; }
 revert() { wait_slow_tier_settled "${SETTLE_T:-4}"; }'
@@ -223,6 +231,23 @@ check "a resolved notification of an alert the previous scenario did not expect 
 reset
 run first; rc=$?
 check "outside a suite the window starts at the scenario start" bash -c 'test '"$rc"' -eq 0 && jq -e ".window_start == .start" "$1"' _ "$RESULTS"
+
+echo "--- allowed alerts"
+reset
+run allowed; rc=$?
+check "an allowed alert that was delivered does not fail the run" test "$rc" -eq 0
+check "the record lists it, not the expected one nor the one that never came" rec '.allowed_alerts == [{alertname: "Bar", instance: "y", status: "firing", count: 1}] and .unexpected_alerts == []'
+reset
+run first
+check "without an allowed alert the list is empty" rec '.allowed_alerts == []'
+reset
+run allowed_and_more
+check "an unexpected alert is not listed as allowed" rec '.pass == false and [.allowed_alerts[].alertname] == ["Bar"] and [.unexpected_alerts[].alertname] == ["Baz"]'
+reset
+printf 'sha256:bbb\n' >"$work/running/web"
+VL=http://127.0.0.1:1 run noop
+check "the run got as far as the query of the alerts" rec '.inject != null and (.failure_reasons | join(" ") | test("unexpected-alert query"))'
+check "alerts that could not be read are not recorded as none" rec '.pass == false and .allowed_alerts == null'
 
 echo "--- control proves the sinks"
 reset

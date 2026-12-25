@@ -15,7 +15,9 @@
 #
 # Every record carries `suite` (SUITE_ID exported by lab/scenarios/run-suite.sh,
 # null for a single scenario run) and `detected_at` (EXPECT entry as written ->
-# time of its first firing notification, null when never seen). A scenario
+# time of its first firing notification, null when never seen). `allowed_alerts`
+# lists the delivered groups of ALLOW that EXPECT does not name, in the form of
+# `unexpected_alerts`; null when the alerts of the window were not read. A scenario
 # refuses to start while another run, suite or single, holds its lab's lock
 # (guard.sh).
 #
@@ -355,6 +357,7 @@ S_INJECT="" S_HOLD=0
 HOLD_AFTER_DETECT=${HOLD_AFTER_DETECT:-0}
 FAILS=()
 UNEXPECTED="[]"
+ALLOWED=null   # until the alerts of the window were read
 REVERTED=0
 WRITTEN=0
 CONFIG_HASH=""   # alerting config as loaded by the containers (reload_config); empty = not checked
@@ -501,7 +504,7 @@ write_result() {
     --arg tdetect "${S_DETECT:-}" --arg tresolve "${S_RESOLVE:-}" \
     --arg tinject "${S_INJECT:-}" --arg hold "${S_HOLD:-0}" \
     --arg gsha "$(git_sha)" --argjson gdirty "$(git_dirty)" --arg chash "$CONFIG_HASH" \
-    --argjson expected "$exp" --argjson unexpected "$UNEXPECTED" \
+    --argjson expected "$exp" --argjson unexpected "$UNEXPECTED" --argjson allowed "$ALLOWED" \
     --argjson pass "$pass" --argjson reasons "$reasons" \
     --argjson components "$(component_versions)" --argjson running "$RUNNING_IMAGES" --arg wstart "$WINDOW_START" --arg rbr "$RESOLVED_BEFORE_REVERT" --arg extra "${EXTRA_JSON:-null}" \
     --arg suite "$SUITE_ID" --arg ssize "${SUITE_SIZE:-}" --argjson det "$DETECTED_AT" --arg crash "$CRASH_RESTARTS" \
@@ -513,7 +516,7 @@ write_result() {
      seconds_to_resolve: ($tresolve|nz|if . then tonumber else . end),
      inject_seconds: ($tinject|nz|if . then tonumber else . end), hold_seconds: ($hold|tonumber),
      git_sha: $gsha, git_dirty: $gdirty, config_sha256: ($chash|nz),
-     expected_alert: $expected, unexpected_alerts: $unexpected,
+     expected_alert: $expected, unexpected_alerts: $unexpected, allowed_alerts: $allowed,
      pass: $pass, failure_reasons: $reasons, extra: ($extra|fromjson), images: $components,
      running_images: $running, window_start: ($wstart|nz), resolved_before_revert: ($rbr|nz|if . then (. == "true") else . end),
      suite: ($suite|nz), suite_size: ($ssize|nz|if . then tonumber else . end), detected_at: (reduce $expected[] as $e ({}; .[$e] = ($det[$e] // null)))}
@@ -628,14 +631,18 @@ run_scenario() {
 
   # unexpected = any delivered group (firing or resolved) that is not expected,
   # from the end of the previous scenario of the suite (WINDOW_START)
-  local rows
+  local rows read_ok=1
   if ! rows=$(window_alerts "$WINDOW_START" "$T_END"); then
     FAILS+=("unexpected-alert query against VictoriaLogs failed")
-    rows=""
+    rows="" read_ok=0
   fi
+  # alerts_json: rows (name, instance, status, count; tab separated) as a JSON array
+  alerts_json() { jq -R -s -c 'split("\n") | map(select(length>0) | split("\t") | {alertname: .[0], instance: .[1], status: .[2], count: (.[3]|tonumber)})'; }
+  [ "$read_ok" = 0 ] || ALLOWED=$(printf '%s\n' "$rows" | awk -F'\t' -v want="$(printf '%s,' "${EXPECT[@]}")" -v allow="$(printf '%s,' "${ALLOW[@]}")" '
+    NF >= 4 { key = "," $1 ":" $2 ","; if (index("," want, key) == 0 && index("," allow, key) > 0) print $1 "\t" $2 "\t" $3 "\t" $4 }' | alerts_json)
   UNEXPECTED=$(printf '%s\n' "$rows" | awk -F'\t' -v want="$(printf '%s,' "${EXPECT[@]}" "${ALLOW[@]}")" -v prev="$PREV_ALLOW" '
     NF >= 4 { key = $1 ":" $2; if (index("," want, "," key ",") == 0 && !($3 == "resolved" && index("," prev ",", "," key ",") > 0)) print $1 "\t" $2 "\t" $3 "\t" $4 }' \
-    | jq -R -s -c 'split("\n") | map(select(length>0) | split("\t") | {alertname: .[0], instance: .[1], status: .[2], count: (.[3]|tonumber)})')
+    | alerts_json)
   if [ "$UNEXPECTED" != "[]" ]; then FAILS+=("unexpected alerts delivered: $UNEXPECTED"); fi
 
   if declare -F lab_final_checks >/dev/null; then lab_final_checks || true; fi

@@ -2179,7 +2179,7 @@
         },
         {
           "id": 221,
-          "title": "Statements: mean execution time under load vs the day's median",
+          "title": "Statements: mean execution time under load vs the usual time",
           "type": "timeseries",
           "datasource": {
             "type": "victoriametrics-metrics-datasource",
@@ -2208,7 +2208,7 @@
                 "type": "victoriametrics-metrics-datasource",
                 "uid": "vm"
               },
-              "expr": "quantile_over_time(0.5, ((last_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) / ((last_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) > 1000))[1d:1m]) * on() group_left() (obenhub.postgresql.statement_slowdown.limit or on() vector(5))",
+              "expr": "((quantile_over_time(0.9, ((last_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) / ((last_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) > 1000) or 0 * (last_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])))[1h:1m] offset 23h30m) > quantile_over_time(0.5, ((last_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) / ((last_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) > 1000))[1d:1m])) or quantile_over_time(0.5, ((last_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.execution_time{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) / ((last_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m]) - first_over_time(postgresql.statement.call{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[5m])) > 1000))[1d:1m])) * on() group_left() (obenhub.postgresql.statement_slowdown.limit or on() vector(5))",
               "refId": "B",
               "range": true,
               "instant": false,
@@ -2235,7 +2235,7 @@
               "mode": "multi"
             }
           },
-          "description": "Execution time over calls of the last 5 minutes, per database, only where there were more than 1000 calls (gaps: less load), and the limit of PostgresStatementLatencyRegression: 5 times the median of the same value over the last day (obenhub.postgresql.statement_slowdown.limit). The alert also needs more than 30 s of execution time in 5 minutes and an hour of load in the last day. Cancelled statements are not in pg_stat_statements."
+          "description": "Execution time over calls of the last 5 minutes, per database, only where there were more than 1000 calls (gaps: less load), and the limit of PostgresStatementLatencyRegression: 5 times the median of the same value over the last day, or of its 0.9 quantile within half an hour of this time a day ago when that was longer (obenhub.postgresql.statement_slowdown.limit). The alert also needs more than 30 s of execution time in 5 minutes and an hour of load in the last day. Cancelled statements are not in pg_stat_statements."
         }
       ]
     },
