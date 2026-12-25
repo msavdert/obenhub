@@ -12,7 +12,7 @@
 # and its Alertmanager config.
 services:
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
+    image: victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14
     restart: unless-stopped
     mem_limit: 512m
     command: ["-retentionPeriod=7d", "-opentelemetry.promoteScopeMetadata=false"]
@@ -37,7 +37,7 @@ services:
       - mon
 
   vmalert:
-    image: victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
+    image: victoriametrics/vmalert:v1.159.0@sha256:def50f99c54475118ef0d03f0f06e0675fed67a90e7eb5bcf9ead2f12a0c795c
     restart: unless-stopped
     mem_limit: 128m
     command:
@@ -103,7 +103,7 @@ services:
   # AGPL-3.0, run unmodified as a separate service (ADR 0004); nothing of it
   # is copied into this repository. Plugins are downloaded at start.
   grafana:
-    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     restart: unless-stopped
     mem_limit: 512m
     environment:
