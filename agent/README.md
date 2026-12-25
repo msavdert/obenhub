@@ -20,6 +20,9 @@ first firing to 60 s after it, with its time; `statement` says so when there is 
 and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
+`series_statement` and `related_alerts_statement` say what was searched for these two lists and what an empty one
+means. The related alerts are those of every target in the log store, by the time of their notifications, without
+Watchdog and the alerts that have the name and the instance of this one, on whatever cluster.
 `logs` and `blocking_sessions` carry `reports` and `statement`, so that an empty list is not read as "nothing there":
 
 - `logs.reports`: a log line of the target is stored from 1 hour before the first firing on. For a PgBouncer, etcd or
@@ -28,6 +31,16 @@ lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncate
 - `blocking_sessions.reports`: lock records exist only while a wait is over 10 s and have no heartbeat, so it is true
   only when a record of the cluster is stored in the 7 days before the window's end. False means that nothing was
   reported, not that nothing blocked; true does not show that records were collected around the alert.
+
+`first_symptom` is the earliest start of a lock wait in those runs, null when there is none (always for Oracle). With
+it every entry of `recent_changes` has `recorded_after_first_symptom`: true when its time is over 10 s later. A wrong
+true would clear the change that caused the trouble, so doubt reads false:
+
+- It is the start of a wait, not of the blocking transaction: a change made while that transaction was already open
+  can be what made the others wait.
+- Runs over 60 s older than the first firing and waits from before the window do not count.
+- The 10 s cover the rounding of wait ages and small clock differences; a deploying system whose clock is further
+  ahead than that is not caught, nor is a wait inside the window that has nothing to do with the alert.
 
 `event/build.py` only reads: VictoriaMetrics, VictoriaLogs and the vmalert rules API over HTTP, plus the
 repository files (runbooks, `lab/<lab>/targets.json`). The alerts come from the Alertmanager notifications the
@@ -127,7 +140,7 @@ that has fired for over a day); `recent_changes_truncated` is then true as well.
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
 interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `blocking_sessions`,
-`related_alerts` and `notes`. Not scanned, because the text is the
+`related_alerts`, the statements of `series` and `related_alerts`, and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
 scanned. Three rules:

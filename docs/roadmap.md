@@ -155,9 +155,6 @@ records will often say less. Key, event as the agent got it, answer and grade of
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
-- [ ] L1. Diagnosis event for PostgreSQL: a versioned schema and a builder.
-      Done: every slice1 scenario's expected alert yields an event and a
-      unit test checks the schema.
 - [ ] The agent repository, `obenhub-sre`, opened with Acme's first incident
       report, and everything that calls a model moved there. Done: the
       repository is public with its checks passing, and `agent/` here keeps
