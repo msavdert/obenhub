@@ -1,5 +1,94 @@
 # Changelog
 
+## [0.32.0](https://github.com/msavdert/obenhub/compare/v0.31.0...v0.32.0) (2026-12-25)
+
+
+### Features
+
+* **agent:** a local model answers from recorded diagnosis events ([#402](https://github.com/msavdert/obenhub/issues/402)) ([35090e0](https://github.com/msavdert/obenhub/commit/35090e05b4bf254f69418db15da7908a6325f271))
+* **agent:** archiver-failing evaluated again and an evidence check without a model ([#379](https://github.com/msavdert/obenhub/issues/379)) ([334dc73](https://github.com/msavdert/obenhub/commit/334dc735dc390e164d9aa86c9dc0a3a1ef7635e0))
+* **agent:** change records and sequence names in the diagnosis event ([#414](https://github.com/msavdert/obenhub/issues/414)) ([02e09ed](https://github.com/msavdert/obenhub/commit/02e09ed478a48fa535d6f0d7076586d5f9f8244f))
+* **agent:** date the first lock wait and say what two lists cover ([#422](https://github.com/msavdert/obenhub/issues/422)) ([18af2ed](https://github.com/msavdert/obenhub/commit/18af2edd0b41704a5aa17c59828048ea53fc2be0))
+* **agent:** diagnosis event v1 for PostgreSQL alerts (L1 code) ([#373](https://github.com/msavdert/obenhub/issues/373)) ([6580a3c](https://github.com/msavdert/obenhub/commit/6580a3c623cd4aba37063b677abd18f8c0b42b90))
+* **agent:** five hard scenarios with answer keys for the evaluation ([#380](https://github.com/msavdert/obenhub/issues/380)) ([47ba8e7](https://github.com/msavdert/obenhub/commit/47ba8e7915a15f3ad92e78024c60f13a75349414))
+* **agent:** HolmesGPT evaluation on slice1 (L2) ([#374](https://github.com/msavdert/obenhub/issues/374)) ([0e83712](https://github.com/msavdert/obenhub/commit/0e837125f865add17532fd967f442b6771fe8937))
+* **agent:** mask SQL literals and say what the event searched ([#420](https://github.com/msavdert/obenhub/issues/420)) ([c89d3ff](https://github.com/msavdert/obenhub/commit/c89d3ffe45360a1276ae9b3240dd5b93ff42513f))
+* **agent:** one entry per Oracle statement in the diagnosis event ([#426](https://github.com/msavdert/obenhub/issues/426)) ([9d761d8](https://github.com/msavdert/obenhub/commit/9d761d82061623364f1f499f384a862d4f8a18bc))
+* **agent:** Oracle logs and changes in the diagnosis event ([#416](https://github.com/msavdert/obenhub/issues/416)) ([d4aaa66](https://github.com/msavdert/obenhub/commit/d4aaa669b848a8d343afe4be3042a968c043271c))
+* **agent:** run Claude Code on the person's subscription ([#391](https://github.com/msavdert/obenhub/issues/391)) ([d6b4242](https://github.com/msavdert/obenhub/commit/d6b424226a61efab9e78188c997a91d241adc4ff))
+* **agent:** run the evaluation through HolmesGPT, Claude Code and agy ([#390](https://github.com/msavdert/obenhub/issues/390)) ([fa7cb44](https://github.com/msavdert/obenhub/commit/fa7cb4446497315fcf2d88a225b89e358b400e73))
+* **agent:** the judge can run on a Claude Code subscription ([#405](https://github.com/msavdert/obenhub/issues/405)) ([1f46cea](https://github.com/msavdert/obenhub/commit/1f46ceaf9276b0d79e556e80aa0a6dc50573b204))
+* **deploy:** evaluate the packs' log rules in deploy/compose ([#346](https://github.com/msavdert/obenhub/issues/346)) ([d05083f](https://github.com/msavdert/obenhub/commit/d05083fa89ed39e2761184ac88eaaf51b549810c))
+* **k8s:** expect database instances by count, not by pod name ([#361](https://github.com/msavdert/obenhub/issues/361)) ([36111d9](https://github.com/msavdert/obenhub/commit/36111d9e27812ae92767f4bacf9eff982128d101))
+* **lab:** account for client writes in the failover scenarios ([#342](https://github.com/msavdert/obenhub/issues/342)) ([dcab426](https://github.com/msavdert/obenhub/commit/dcab426aee3d567e5411a9ece951c54f7f6dd9e2))
+* **lab:** Acme's order system on slice 1 ([#406](https://github.com/msavdert/obenhub/issues/406)) ([fa8ac37](https://github.com/msavdert/obenhub/commit/fa8ac3758c768b4ddb19fd391645c05307531da3))
+* **lab:** collect archive_command errors in slice1 ([#376](https://github.com/msavdert/obenhub/issues/376)) ([b044748](https://github.com/msavdert/obenhub/commit/b0447486cad1d89f1ce0039a63429a78ddebac46))
+* **lab:** give the Oracle lab a suite lock of its own ([#395](https://github.com/msavdert/obenhub/issues/395)) ([4fd1138](https://github.com/msavdert/obenhub/commit/4fd1138a2f7dc601e840c3bd95442698716abed2))
+* **lab:** move pgha and stage3 to Patroni 5.0.0 ([#383](https://github.com/msavdert/obenhub/issues/383)) ([527bc30](https://github.com/msavdert/obenhub/commit/527bc3036c2aba1bc949df3abdf4944a8902196b))
+* **lab:** PostgreSQL full filesystem and held xmin horizon scenarios ([#343](https://github.com/msavdert/obenhub/issues/343)) ([ebeee69](https://github.com/msavdert/obenhub/commit/ebeee69d5db36012554c2045df3db0eb273d5bdb))
+* **lab:** print detection times and hold critical alerts to 300 s ([#423](https://github.com/msavdert/obenhub/issues/423)) ([0820991](https://github.com/msavdert/obenhub/commit/08209912ed94a447671a73e14fefc4bb19349174))
+* **lab:** scenario failsafe-active for the Patroni labs ([#400](https://github.com/msavdert/obenhub/issues/400)) ([52a86bd](https://github.com/msavdert/obenhub/commit/52a86bd6988bf0d296990ad4e6dedba66c22e08e))
+* **oracle:** monitor a database with no standby without SYSDG ([#359](https://github.com/msavdert/obenhub/issues/359)) ([cd65615](https://github.com/msavdert/obenhub/commit/cd656152a26ca5a0d593f70fa9f446d10e758e3d))
+* **oracle:** planned switchover, redo gap, pair down and corrupt block scenarios ([#344](https://github.com/msavdert/obenhub/issues/344)) ([cb3262a](https://github.com/msavdert/obenhub/commit/cb3262a49eb9dbd208450fd8b0ccaa50f91df646))
+* **oracle:** primary-only queries follow the primary through a role service ([#364](https://github.com/msavdert/obenhub/issues/364)) ([81a3332](https://github.com/msavdert/obenhub/commit/81a3332edca51ef280ca565e126f3cdd6bb66725))
+* **patroni:** alert on REST API certificate expiry, show failsafe and failover priority ([#384](https://github.com/msavdert/obenhub/issues/384)) ([6835c17](https://github.com/msavdert/obenhub/commit/6835c17ea161097a8cb789dda5950b5b16e10c32))
+* **postgresql:** alert for temporary file spills ([#410](https://github.com/msavdert/obenhub/issues/410)) ([6958081](https://github.com/msavdert/obenhub/commit/6958081f3ca76ee9e11fe801c33cd458e8aa775a))
+* **postgresql:** alerts for PANIC, FATAL and data corruption ([#412](https://github.com/msavdert/obenhub/issues/412)) ([5b8c212](https://github.com/msavdert/obenhub/commit/5b8c212c1db54acfaac3dcb9069b9bb8a1d28fd3))
+* **postgresql:** alerts for slow statements and rolled back transactions ([#408](https://github.com/msavdert/obenhub/issues/408)) ([4fa7779](https://github.com/msavdert/obenhub/commit/4fa77794b942b0304e7457e6dd1f3a9d317a6c4c))
+* **postgresql:** generated query files for PostgreSQL 15 and 16 ([#349](https://github.com/msavdert/obenhub/issues/349)) ([e96055a](https://github.com/msavdert/obenhub/commit/e96055a63f680240bbcf864fae31c1677c0e7799))
+* **postgresql:** I/O latency and cache hit ratio ([#417](https://github.com/msavdert/obenhub/issues/417)) ([376a357](https://github.com/msavdert/obenhub/commit/376a357653b56460669901e6e5c156aa29d9b7b8))
+* **postgresql:** name the blocking session in lock records and the event ([#411](https://github.com/msavdert/obenhub/issues/411)) ([c41245d](https://github.com/msavdert/obenhub/commit/c41245d64fa2b670638cecfaed4ea8d3a6d2c66e))
+* **postgresql:** replication slot and subscription series on PostgreSQL 15 and 16 ([#347](https://github.com/msavdert/obenhub/issues/347)) ([7939385](https://github.com/msavdert/obenhub/commit/79393850aa41947e8fe88162a44b29987202c105))
+
+
+### Bug fixes
+
+* **agent:** give agy's model the results that agy saves to a file ([#398](https://github.com/msavdert/obenhub/issues/398)) ([8352feb](https://github.com/msavdert/obenhub/commit/8352febbfe9b76c9f65c72fcb6072125536c09c6))
+* **dashboards:** show role names in the state timelines ([#387](https://github.com/msavdert/obenhub/issues/387)) ([49037ed](https://github.com/msavdert/obenhub/commit/49037ed2cdf5183d39bdefbf3971130f3b0fb5fc))
+* **k8s:** name the kubelet receiver kubelet_stats ([#356](https://github.com/msavdert/obenhub/issues/356)) ([7a2c9d1](https://github.com/msavdert/obenhub/commit/7a2c9d10f7cef0ec7714d03e5acdca5b21296961))
+* **k8s:** recreate backend services that read a replaced mounted file ([#358](https://github.com/msavdert/obenhub/issues/358)) ([abfe92b](https://github.com/msavdert/obenhub/commit/abfe92b837950225183a142262a462559d7d4adc))
+* **lab:** recreate stale mounted-file services in every lab bring-up ([#368](https://github.com/msavdert/obenhub/issues/368)) ([9fbe751](https://github.com/msavdert/obenhub/commit/9fbe7510bddeb60561a1c437ca3ed81284ed28ea))
+* **oracle:** keep OracleNoPrimary firing with both databases down and read backup age per cluster ([#345](https://github.com/msavdert/obenhub/issues/345)) ([a93b290](https://github.com/msavdert/obenhub/commit/a93b29083efeea7c827d982ef1b5d0fef9497c84))
+* **oracle:** mark the tablespace status panel as scenario-only ([#340](https://github.com/msavdert/obenhub/issues/340)) ([f1cd60d](https://github.com/msavdert/obenhub/commit/f1cd60dc49265c5e3be3e4d2b8f008224a9f22e3))
+* **oracle:** read datafiles needing recovery apart from V$IR_FAILURE ([#360](https://github.com/msavdert/obenhub/issues/360)) ([f2f16c3](https://github.com/msavdert/obenhub/commit/f2f16c3da81ac7f859fd3001ed9478e38c2dcf8f))
+* **packs:** alert descriptions state the limit in force ([#401](https://github.com/msavdert/obenhub/issues/401)) ([c0db717](https://github.com/msavdert/obenhub/commit/c0db717fe6bd8028dcd505da533f33c9a058f481))
+
+
+### Performance
+
+* **ci:** run vmalert unit test files in parallel ([#363](https://github.com/msavdert/obenhub/issues/363)) ([9f7c7df](https://github.com/msavdert/obenhub/commit/9f7c7df90fb8f004d37e7909e991b41dc803fa64))
+
+
+### Documentation
+
+* **adr:** 0012 LLM layer, a read-only agent with a memory repository ([#365](https://github.com/msavdert/obenhub/issues/365)) ([0c884cf](https://github.com/msavdert/obenhub/commit/0c884cfdd25051cd9ca578fc1186829a9f8cc2f2))
+* **adr:** accept the LLM layer with a plan for a database SRE agent ([#378](https://github.com/msavdert/obenhub/issues/378)) ([3fbaa58](https://github.com/msavdert/obenhub/commit/3fbaa58e4d4063b0d6b6be2a720ee571cf4464c4))
+* **adr:** activity samples come from the pack's own aggregate ([#425](https://github.com/msavdert/obenhub/issues/425)) ([042032b](https://github.com/msavdert/obenhub/commit/042032bc322edc8b221f9ce7c53df5e64b46fd22))
+* **agent:** agy finds the cause of double-wal once it sees large results ([#399](https://github.com/msavdert/obenhub/issues/399)) ([58bcead](https://github.com/msavdert/obenhub/commit/58bceadd515ecfc542ca8e61f3831c3c6f8e602d))
+* **agent:** evidence for change records and the repeated incident ([#415](https://github.com/msavdert/obenhub/issues/415)) ([6136bd2](https://github.com/msavdert/obenhub/commit/6136bd2802648e3c0c4142e9e78ff4b4d529149d))
+* **agent:** results of the five hard scenarios ([#381](https://github.com/msavdert/obenhub/issues/381)) ([028cf46](https://github.com/msavdert/obenhub/commit/028cf46d407fa83afd7a99871cea1a434cf9731e))
+* **agent:** results of the runner comparison ([#393](https://github.com/msavdert/obenhub/issues/393)) ([90d732f](https://github.com/msavdert/obenhub/commit/90d732f57368150b7abc0de5f4611fe2a9e84a1c))
+* evidence of the full chain for 0.32.0 ([#421](https://github.com/msavdert/obenhub/issues/421)) ([5f66dd7](https://github.com/msavdert/obenhub/commit/5f66dd78c7be402b1ebd81f96b725fad441f5bc6))
+* guide for upgrading Patroni 4 to 5 ([#389](https://github.com/msavdert/obenhub/issues/389)) ([3306cbc](https://github.com/msavdert/obenhub/commit/3306cbc5318ac08ffc3c3ef6ca1c8bd7b4efa620))
+* **guides:** close the container and Kubernetes page gaps the reruns found ([#355](https://github.com/msavdert/obenhub/issues/355)) ([f755b29](https://github.com/msavdert/obenhub/commit/f755b29ddfee4a6b894b80a1635f92f4649c6531))
+* **guides:** close the Kubernetes page gaps an install trial found ([#351](https://github.com/msavdert/obenhub/issues/351)) ([003f672](https://github.com/msavdert/obenhub/commit/003f6722df5bb0b0415289439cf5f02040db9522))
+* **guides:** close the VM page gaps the install reruns found ([#354](https://github.com/msavdert/obenhub/issues/354)) ([d61fade](https://github.com/msavdert/obenhub/commit/d61fade8667d2f8a3ea7c96d09c5b62861801b9a))
+* **guides:** close the VM page gaps two install trials found ([#352](https://github.com/msavdert/obenhub/issues/352)) ([84af45f](https://github.com/msavdert/obenhub/commit/84af45fd5758b9c3f4186354b9835260f9ad75ae))
+* **guides:** fix three gaps an agent install trial found in the monitor guide ([#348](https://github.com/msavdert/obenhub/issues/348)) ([8642fec](https://github.com/msavdert/obenhub/commit/8642fec498b802f3a14d80fdd1e59e17dbb9d3be))
+* **guides:** make the container page a durable install ([#353](https://github.com/msavdert/obenhub/issues/353)) ([2858f57](https://github.com/msavdert/obenhub/commit/2858f578bd625ee3983c5c984f3bf20dc369bcde))
+* **k8s:** evidence of suite 7a2c9d1 after the kubelet_stats rename ([#357](https://github.com/msavdert/obenhub/issues/357)) ([d94c391](https://github.com/msavdert/obenhub/commit/d94c3918275f6eeb1b5178b797bf1fafef0aacb5))
+* **lab:** evidence for the archive_command errors in slice1 ([#377](https://github.com/msavdert/obenhub/issues/377)) ([17c8942](https://github.com/msavdert/obenhub/commit/17c89426bc7317eef76ff7ab19e7ee50659729b9))
+* narrow the roadmap and prove an item with its own scenarios ([#407](https://github.com/msavdert/obenhub/issues/407)) ([696a63a](https://github.com/msavdert/obenhub/commit/696a63ac59bc27602d4b0cbd580090b0c394f7f0))
+* **oracle:** say where the Oracle packs mislead on RAC ([#424](https://github.com/msavdert/obenhub/issues/424)) ([8b60d5c](https://github.com/msavdert/obenhub/commit/8b60d5c689296bc541ff9247dcfb3a62fd060458))
+* **postgresql:** evidence for I/O latency and the cache hit ratio ([#418](https://github.com/msavdert/obenhub/issues/418)) ([0c37858](https://github.com/msavdert/obenhub/commit/0c37858d47247a25aee59b9f4272b0f5ef398501))
+* **postgresql:** evidence for lock records, spills and log alerts ([#413](https://github.com/msavdert/obenhub/issues/413)) ([97932c5](https://github.com/msavdert/obenhub/commit/97932c5ec625982c88ac45cbaad504ebcb501bb3))
+* **postgresql:** evidence for slow statements and rolled back transactions ([#409](https://github.com/msavdert/obenhub/issues/409)) ([bf4720b](https://github.com/msavdert/obenhub/commit/bf4720b21eb5aa54db28d707f16df644c434b3fd))
+* **roadmap:** adoption item 4 done in [#361](https://github.com/msavdert/obenhub/issues/361) ([#362](https://github.com/msavdert/obenhub/issues/362)) ([35b4cf4](https://github.com/msavdert/obenhub/commit/35b4cf412a17fc2cde1096994f7b85b53149950f))
+* **roadmap:** findings and decisions of the first review round ([#419](https://github.com/msavdert/obenhub/issues/419)) ([f6cd0f3](https://github.com/msavdert/obenhub/commit/f6cd0f3dfcd0772468174e84662a0f62c13ac430))
+* **roadmap:** L0 pre-test done, findings for L1 and L2 ([#371](https://github.com/msavdert/obenhub/issues/371)) ([48d5260](https://github.com/msavdert/obenhub/commit/48d52606ed1504c7b5395606e85a00881af0efef))
+* **roadmap:** L2 done, archive_command errors are not collected ([#375](https://github.com/msavdert/obenhub/issues/375)) ([fea94e9](https://github.com/msavdert/obenhub/commit/fea94e9d08fe9c10c54bb67433e1c909ee5dc356))
+* stand without the predecessor projects ([#386](https://github.com/msavdert/obenhub/issues/386)) ([b3d326f](https://github.com/msavdert/obenhub/commit/b3d326fffadd8b046f671661e1faa1ea8474e923))
+
 ## [0.31.0](https://github.com/msavdert/obenhub/compare/v0.30.0...v0.31.0) (2026-12-17)
 
 
