@@ -107,6 +107,7 @@
     },
     "series_truncated": {"type": "boolean"},
     "logs": {
+      "description": "Log records of the target. Oracle: alert log entries, severity is severity_text (counted under error_severity), state_code the first ORA- code; when truncated, WARN and ERROR entries are kept before INFO ones.",
       "type": "object",
       "additionalProperties": false,
       "required": ["query", "lines", "counts", "truncated"],
@@ -123,7 +124,8 @@
               "time": {"$ref": "#/$defs/time"},
               "severity": {"type": ["string", "null"]},
               "state_code": {"type": ["string", "null"]},
-              "message": {"type": "string"}
+              "message": {"type": "string"},
+              "instance": {"description": "Oracle only: the database whose alert log has the entry.", "type": ["string", "null"]}
             }
           }
         },
@@ -140,7 +142,7 @@
       }
     },
     "recent_changes": {
-      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
+      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target (Oracle: the alert log statements of the cluster) and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
       "type": "array",
       "maxItems": 50,
       "items": {
@@ -150,7 +152,8 @@
         "properties": {
           "time": {"description": "When the change was logged or applied.", "$ref": "#/$defs/time"},
           "message": {"type": "string"},
-          "source": {"enum": ["postgresql_configuration", "deployment_records"]},
+          "source": {"enum": ["postgresql_configuration", "oracle_alert_log", "deployment_records"]},
+          "instance": {"description": "Only of oracle_alert_log: the database whose alert log has the statement.", "type": ["string", "null"]},
           "component": {"type": ["string", "null"]},
           "version": {"type": ["string", "null"]},
           "author": {"type": ["string", "null"]},
@@ -173,10 +176,10 @@
             "additionalProperties": false,
             "required": ["source", "searched_from", "searched_to", "reports", "statement"],
             "properties": {
-              "source": {"enum": ["postgresql_configuration", "deployment_records"]},
+              "source": {"enum": ["postgresql_configuration", "oracle_alert_log", "deployment_records"]},
               "searched_from": {"$ref": "#/$defs/time"},
               "searched_to": {"$ref": "#/$defs/time"},
-              "reports": {"description": "Whether the source is known to have reported for this target around the alert: for deployment records a heartbeat from 2 minutes before the first firing to the window's end, for the configuration a PostgreSQL log line from 1 hour before the first firing to the window's end. It does not say that the list is complete: recent_changes_truncated and the statement do.", "type": "boolean"},
+              "reports": {"description": "Whether the source is known to have reported for this target around the alert: for deployment records a heartbeat from 2 minutes before the first firing to the window's end, for the configuration a PostgreSQL log line from 1 hour before the first firing to the window's end, for oracle_alert_log an alert log line of the alert's database in that period. It does not say that the list is complete: recent_changes_truncated and the statement do.", "type": "boolean"},
               "statement": {"type": "string"}
             }
           }
@@ -219,6 +222,7 @@
       "required": ["query", "sessions", "truncated"],
       "properties": {
         "query": {"type": ["string", "null"]},
+        "statement": {"description": "Present when nothing could be searched because no session records exist (Oracle).", "type": "string"},
         "sessions": {
           "type": "array",
           "maxItems": 20,
