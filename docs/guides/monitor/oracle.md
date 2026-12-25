@@ -273,6 +273,26 @@ inactive.
 - A CDB on its primary, one database per Collector process (the pack README).
   A standby, a pair, RAC, ASM, a non-CDB and a PDB-only connection are not
   covered here; the lab covers the CDB19 pair (`lab/oracle/README.md`).
+- On RAC the packs can mislead, not only miss things. This is read from their
+  SQL and Oracle's 19c documentation; it was never run on RAC. The next three points are about it.
+- Every query reads `V$` views, none a `GV$` view. `V$SESSION`, `V$SQL` or
+  `V$SYSTEM_EVENT` describe
+  [the instance the Collector is connected to](https://docs.oracle.com/en/database/oracle/oracle-database/19/racad/monitoring-performance.html),
+  so sessions, lock waits and load on the other instances are not seen, and
+  a low value does not speak for the database.
+- No metric of the packs' queries names the instance it was read from (the
+  redo metrics carry a thread number). Through a SCAN or load-balanced
+  service a reconnect can move the readings to another instance under the
+  same labels.
+- `OracleStandbyApplyStopped` can raise a false critical on a RAC standby.
+  Redo apply runs
+  [on one instance by default](https://docs.oracle.com/en/database/oracle/oracle-database/19/sbydb/configuring-data-guard-standby-databases-in-oracle-RAC.html),
+  and the query counts the managed recovery process in
+  `V$DATAGUARD_PROCESS`. Its reference page does not say so, but as a `V$`
+  view it should show the connected instance's processes only: 0 on any
+  other instance. The `apply lag` of `V$DATAGUARD_STATS` is
+  [relevant only to the applying instance](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/V-DATAGUARD_STATS.html)
+  as well.
 - The Oracle test ran Collector 0.165.0, the gateway's image. The lab's own
   Oracle Collectors are pinned to 0.167.0 (ADR 0008; `lab/pgha/versions.sh`).
 - `oracledbreceiver` metrics are alpha (ADR 0008 context); the packs are tested
