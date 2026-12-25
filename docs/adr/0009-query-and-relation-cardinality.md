@@ -1,6 +1,7 @@
 # ADR 0009: Query-level and relation-scaled signals - cardinality
 
-- Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24)
+- Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24,
+  decision 10 on 2026-12-25)
 - Date: 2026-11-24
 
 ## Context
@@ -121,6 +122,30 @@ two queries (F4).
    a period again at every poll, with a heartbeat from the same read
    (the contract is in `agent/README.md`). Volume is bounded by the source's
    row limit and interval.
+10. (2026-12-25) Activity samples are log records of the pack's own
+    aggregate query, not the receiver's `db.server.query_sample`: every
+    15 s the client sessions that are not idle, the monitoring role's left
+    out, grouped by database, query id, state, wait event type and wait
+    event, with their number and the longest running time; at most 20
+    groups, the largest first, marked when groups were left out. They do
+    not say which session it is, and hold no statement text: the query id
+    joins `db.server.top_query` (a statement that waits for a table lock has
+    none yet). No `pg_blocking_pids()`: decision 7 has the blockers. Off in
+    the pack, like decision 3.
+
+    The receiver's event writes one record per session, its only setting is
+    a row limit without an order, and it calls `pg_blocking_pids()` for
+    every session, where decision 7 allows 20 calls per run (contrib
+    v0.167.0, `config.go` and `templates/querySampleTemplate.tmpl`). Execution
+    time of both queries, median of 5, one run on PostgreSQL 18.7 with 2 CPUs
+    on a busy machine, the aggregate still without the state and the mark;
+    the sessions slept, so lock manager contention was not measured:
+
+    | Sessions | Receiver's query | Aggregate |
+    | --- | --- | --- |
+    | 101, none waiting for a lock | 4.1 ms | 1.1 ms |
+    | 301, none waiting for a lock | 16.1 ms | 2.3 ms |
+    | 402, 100 waiting for one row | 50.4 ms | 3.4 ms |
 
 ## Consequences
 
