@@ -99,7 +99,7 @@ Seen in the lab:
 
 A standby is behind in time by more than the limit (300 s unless the lab sets `obenhub.postgresql.replication_delay.limit`). Reference: [PostgresReplicationDelay](../reference/postgresql-pack-alerts.md#postgresreplicationdelay).
 
-Look first: with a `postgresql.replication.application_name` label that client streams and the alert names the server that sends the WAL. On that server:
+Look first: `postgresql.replication.application_name` and `.client_address` name the standby or subscriber, `service.instance.id` the server that sends the WAL. On that server:
 
 ```sql
 SELECT client_addr, application_name, state, write_lag, flush_lag, replay_lag FROM pg_stat_replication;
@@ -107,9 +107,9 @@ SELECT client_addr, application_name, state, write_lag, flush_lag, replay_lag FR
 
 A `replay_lag` far above `flush_lag` means the standby has the WAL and does not replay it: go on with [PostgresReplayBacklog](#postgresreplaybacklog). When all three are high, the network or the standby's disk is slow. A standby delayed on purpose (`recovery_min_apply_delay` above the limit) fires all the time: silence it or raise the limit, which holds for all servers.
 
-`replay_lag` counts from the connection: a standby that has just come back shows less than it is behind, and the alert can resolve and fire again while it catches up. The second query below shows how old its data is.
+`replay_lag` counts from the connection: a standby that has just come back shows less than it is behind, and the alert can resolve and fire again while it catches up. The query below shows how old its data is; on an idle primary that is more than the delay.
 
-Without that label the standby has not streamed for 5 minutes: go on with [PostgresStandbyNotStreaming](#postgresstandbynotstreaming). The value is then the age of the last transaction the standby replayed, which is more than the delay when the primary committed nothing since:
+On the standby:
 
 ```sql
 SELECT clock_timestamp() - pg_last_xact_replay_timestamp() AS transaction_age;
@@ -117,7 +117,7 @@ SELECT clock_timestamp() - pg_last_xact_replay_timestamp() AS transaction_age;
 
 Seen in the lab:
 
-- slice1: `repl-cut`, `replay-paused` (suite `slice1-20261226T013555Z-847f988`: delivered on the standby 464 s after the cut, on the primary 415 s after the pause)
+- slice1: `replay-paused` (suite `slice1-20261226T013555Z-847f988`: delivered 415 s after the pause)
 
 ## PostgresSnapshotHeldTooLong
 
@@ -654,6 +654,26 @@ Seen in the lab:
 
 - slice1: `data-corrupted` (suite `slice1-20261224T194139Z-5b8c212`: delivered 104 s after the start; both rules fired)
 
+## PostgresRecoveryConflicts
+
+A standby cancelled queries or ended sessions because they held up the replay of WAL for longer than `max_standby_streaming_delay` (30 s by default). The client gets SQLSTATE 40001, "canceling statement due to conflict with recovery", or loses its connection when it sat idle in a transaction. Reference: [PostgresRecoveryConflicts](../reference/postgresql-pack-alerts.md#postgresrecoveryconflicts).
+
+Look first: on the standby, which kind it is; the server log has the statement. The alert covers the databases the Collector's receiver lists.
+
+```sql
+SELECT * FROM pg_stat_database_conflicts WHERE datname = '<database>';
+```
+
+- `confl_snapshot`: vacuum on the primary removed row versions that the query could still see. Shorten the query, or turn on `hot_standby_feedback` on the standby, which makes the primary keep those rows for as long as the query runs: bloat there, and [PostgresXminHorizonHeld](#postgresxminhorizonheld) when it lasts.
+- `confl_lock`: a statement on the primary took ACCESS EXCLUSIVE on a table the query reads (DDL, TRUNCATE, or vacuum cutting off the empty end of a table). Move the DDL out of the reporting hours.
+- `confl_bufferpin`, `confl_deadlock`, `confl_tablespace`: rare; the log line's DETAIL says what was held.
+
+A higher `max_standby_streaming_delay` lets queries finish at the price of a standby that falls behind for that long ([PostgresReplicationDelay](#postgresreplicationdelay)); a standby kept for failover should not have it.
+
+Seen in the lab:
+
+- slice1: `recovery-conflict` (expected by the scenario, no suite record yet)
+
 ## PostgresFatalErrors
 
 More than 5 FATAL server log lines on one instance in 5 minutes with a SQLSTATE that no other alert explains. FATAL ends one session or process, so something keeps being ended: a client that asks for a database that does not exist, or a process that fails each time it starts. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [PostgresFatalErrors](../reference/postgresql-pack-alerts.md#postgresfatalerrors).
@@ -661,7 +681,7 @@ More than 5 FATAL server log lines on one instance in 5 minutes with a SQLSTATE 
 Look first: the lines the alert counts, by SQLSTATE and message, in VictoriaLogs (Grafana, Explore, the VictoriaLogs data source).
 
 ```text
-_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (state_code, _msg, user, dbname, remote_host) count() lines | sort by (lines desc) | limit 10
+_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (state_code, _msg, user, dbname, remote_host) count() lines | sort by (lines desc) | limit 10
 ```
 
 The codes left out are normal, such as a shutdown, or have an alert of their own. On CloudNativePG the fields are `sql_state_code`, `user_name` and `database_name`; its `connection_from` holds the client's port as well, so group without it and read it from single lines.

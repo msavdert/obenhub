@@ -101,7 +101,12 @@ groups:
       # or has its own alert: 28P01 and 28000 (PostgresAuthenticationFailures),
       # 53300 (PostgresConnectionSaturation), 57P01 (administrator command), 57P03
       # (starting up, shutting down, in recovery), 57P05, 25P03 and 25P04
-      # (configured session and transaction timeouts), 08006 (connection lost,
+      # (configured session and transaction timeouts), 40001 (a standby
+      # ends a session that conflicts with replay: PostgresRecoveryConflicts,
+      # which sees only the databases the receiver lists), 57P04 (the same
+      # because its database was dropped, on purpose; no alert). As FATAL both
+      # come only from there (src/backend/tcop/postgres.c, PostgreSQL 15 to
+      # 19). 08006 (connection lost,
       # which includes a walreceiver that cannot reach the primary:
       # PostgresStandbyNotStreaming), XX001 and XX002 (PostgresDataCorruption).
       # Code names: src/backend/utils/errcodes.txt at REL_19_0.
@@ -113,7 +118,7 @@ groups:
       # repeating internal, I/O, memory or missing-database failure passes it
       # within minutes.
       - alert: PostgresFatalErrors
-        expr: '_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5'
+        expr: '_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5'
         labels:
           severity: warning
         annotations:

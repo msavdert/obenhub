@@ -21,6 +21,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="critical"` | 1800 | `s` | above the limit |
 | PostgresBlockedSessions | `obenhub.postgresql.lock_wait_age.limit` |  | 120 | `s` | above the limit |
 | PostgresLockTableSaturation | `obenhub.postgresql.lock_table_saturation.limit` |  | 0.8 | `1` | at or above the limit |
+| PostgresRecoveryConflicts | `obenhub.postgresql.recovery_conflicts.limit` |  | 0 | `{conflict}` | above the limit |
 | PostgresStatementLatencyRegression | `obenhub.postgresql.statement_slowdown.limit` |  | 5 | `1` | above the limit |
 | PostgresStatementLatencyRegression | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
 | PostgresRollbackRatioHigh | `obenhub.postgresql.rollback_ratio_rise.limit` |  | 0.05 | `1` | above the limit |
@@ -144,32 +145,14 @@ postgresql.recovery.active == 1
 
 ## PostgresReplicationDelay
 
-A standby or subscriber is behind by more than the limit (300 s unless the lab sets obenhub.postgresql.replication_delay.limit) for a minute. With a postgresql.replication.application_name label the instance sends the WAL and the value is replay_lag of that client. Without one the instance is a standby that has not streamed for 5 minutes and the value is the age of the last transaction it replayed, which is more than the delay when the primary committed nothing since.
+A standby or logical subscriber that streams from the instance is behind by more than the limit (300 s unless the lab sets obenhub.postgresql.replication_delay.limit) for a minute: the value is its replay_lag in pg_stat_replication. The labels postgresql.replication.application_name and .client_address say which one.
 
 **warning**, for 1m
 
 ```text
-(
-  postgresql.replication.replay_age
-    > on() group_left()
-  (obenhub.postgresql.replication_delay.limit or on() vector(300))
-)
-  or
-(
-  (
-    postgresql.replay.transaction_age
-      > on() group_left()
-    (obenhub.postgresql.replication_delay.limit or on() vector(300))
-  )
-    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-  max_over_time(postgresql.wal_receiver.streaming[5m]) == 0
-    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-  postgresql.recovery.active offset 5m == 1
-    and on(obenhub.cluster.name)
-  count by (obenhub.cluster.name) (postgresql.recovery.active == 0) > 0
-    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-  postgresql.recovery.active == 1
-)
+postgresql.replication.replay_age
+  > on() group_left()
+(obenhub.postgresql.replication_delay.limit or on() vector(300))
 ```
 
 ## PostgresSnapshotHeldTooLong
@@ -339,6 +322,18 @@ The deadlock counter of a database rose within the last 5 minutes. PostgreSQL re
 
 ```text
 last_over_time(postgresql.deadlocks[5m]) - first_over_time(postgresql.deadlocks[5m]) > 0
+```
+
+## PostgresRecoveryConflicts
+
+More than 0 (unless the lab sets obenhub.postgresql.recovery_conflicts.limit) queries or sessions of a database were ended on a standby within 5 minutes because they conflicted with the replay of WAL. Type snapshot: vacuum on the primary removed rows the query could still see; lock: a DDL statement on the primary. Shorten the query, or weigh hot_standby_feedback and max_standby_streaming_delay.
+
+**warning**, no hold time
+
+```text
+last_over_time(postgresql.query.conflicts[5m]) - first_over_time(postgresql.query.conflicts[5m])
+  > on() group_left()
+(obenhub.postgresql.recovery_conflicts.limit or on() vector(0))
 ```
 
 ## PostgresStatementsEvicted
@@ -774,5 +769,5 @@ A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it agai
 **warning**, no hold time
 
 ```text
-_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5
+_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5
 ```
