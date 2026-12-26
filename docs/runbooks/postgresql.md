@@ -662,7 +662,7 @@ The codes left out are normal, such as a shutdown, or have an alert of their own
 
 Seen in the lab:
 
-- slice1: `database-renamed` (expected by the scenario, no suite record yet)
+- slice1: `database-renamed` (suite `slice1-20261226T052745Z-587639f`: delivered 76 s after the start)
 
 ## PostgresAuthenticationFailures
 
