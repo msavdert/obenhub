@@ -26,6 +26,8 @@ receivers:
         enabled: true
       postgresql.temp_files:
         enabled: true
+      postgresql.query.conflicts:
+        enabled: true
       postgresql.blks_hit:
         enabled: true
       postgresql.blks_read:
@@ -74,6 +76,8 @@ receivers:
         enabled: true
       postgresql.temp_files:
         enabled: true
+      postgresql.query.conflicts:
+        enabled: true
       postgresql.blks_hit:
         enabled: true
       postgresql.blks_read:
@@ -97,6 +101,8 @@ receivers:
       postgresql.temp.io:
         enabled: true
       postgresql.temp_files:
+        enabled: true
+      postgresql.query.conflicts:
         enabled: true
       postgresql.blks_hit:
         enabled: true

@@ -2,6 +2,7 @@ standby-stopped
 collector-stopped
 repl-cut
 replay-paused
+recovery-conflict
 snapshot-held
 xmin-horizon-held
 connections-exhausted

@@ -1,0 +1,65 @@
+# PostgresRecoveryConflicts: the rise of postgresql.query.conflicts within 5 minutes, per database and type.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: conflicts on a standby fire at once and leave with the window; an old total, a reset and other types stay silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.query.conflicts{service.instance.id="s",postgresql.database.name="app",postgresql.conflict.type="snapshot"}'
+        values: '2x8 9x100'
+      - series: 'postgresql.query.conflicts{service.instance.id="s",postgresql.database.name="app",postgresql.conflict.type="lock"}'
+        values: '4x108'
+      - series: 'postgresql.query.conflicts{service.instance.id="reset",postgresql.database.name="app",postgresql.conflict.type="snapshot"}'
+        values: '5x8 0x100'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: postgresql
+        alertname: PostgresRecoveryConflicts
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresRecoveryConflicts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: s
+              postgresql.database.name: app
+              postgresql.conflict.type: snapshot
+            exp_annotations:
+              summary: 'Replay cancelled 7 queries in app on s in the last 5 minutes (snapshot)'
+              description: "More than 0 queries or sessions of a database were ended on a standby within 5 minutes because they conflicted with the replay of WAL. Type snapshot: vacuum on the primary removed rows the query could still see; lock: a DDL statement on the primary. Shorten the query, or weigh hot_standby_feedback and max_standby_streaming_delay."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrecoveryconflicts
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresRecoveryConflicts
+        exp_alerts: []
+
+  - name: one conflict is enough without a recorded limit
+    interval: 15s
+    input_series:
+      - series: 'postgresql.query.conflicts{service.instance.id="s",postgresql.database.name="app",postgresql.conflict.type="lock"}'
+        values: '0x8 1x32'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresRecoveryConflicts", alertstate="firing"})
+        eval_time: 3m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  - name: a limit recorded by the lab replaces the default
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.recovery_conflicts.limit'
+        values: '10x40'
+      - series: 'postgresql.query.conflicts{service.instance.id="ten",postgresql.database.name="app",postgresql.conflict.type="lock"}'
+        values: '0x8 10x32'
+      - series: 'postgresql.query.conflicts{service.instance.id="eleven",postgresql.database.name="app",postgresql.conflict.type="lock"}'
+        values: '0x8 11x32'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresRecoveryConflicts"}
+        eval_time: 3m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresRecoveryConflicts", alertgroup="postgresql", alertstate="firing", service.instance.id="eleven", postgresql.database.name="app", postgresql.conflict.type="lock", severity="warning"}'
+            value: 1

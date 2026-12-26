@@ -34,6 +34,7 @@
 # unit obenhub.postgresql.rollback_ratio_rise.limit 1
 # unit obenhub.postgresql.load_history.limit s
 # unit obenhub.postgresql.requested_checkpoints.limit {checkpoint}
+# unit obenhub.postgresql.recovery_conflicts.limit {conflict}
 # unit obenhub.postgresql.temp_file_rate.limit By/s
 # unit obenhub.postgresql.physical_slot_inactive_age.limit s
 # unit obenhub.postgresql.slot_retained_wal.limit By
@@ -221,50 +222,25 @@ groups:
           description: "A standby has received more WAL than the limit ({{ with query \"obenhub.postgresql.replay_backlog.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}256MiB{{ end }}) that it has not replayed, for a minute. Check pg_get_wal_replay_pause_state() on the standby."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplaybacklog
 
-      # Two sources, because neither covers both cases (measured on 18.7,
-      # 2026-12-25). While the standby streams, the primary's replay_lag is the
-      # delay, also when replay is paused, but it counts from the connection: a
-      # standby that comes back with hours of WAL to replay starts near 0, so
-      # the alert resolves and returns once that passes the limit (measured on
-      # 15.20: 40 s shown, 208 s behind). Once the connection is gone the
-      # primary has no row, and the age of the last replayed transaction is what
-      # is left. That age is no delay while nothing is committed, so it counts
-      # only for a standby that has been one and has not streamed for 5 minutes
-      # (the default limit; structural, not a parameter). The joins of that part
-      # keep k8s.pod.uid: the last samples of a deleted pod must not speak for
-      # its successor. The offsets keep out a server that was a primary or away
-      # 5 minutes ago, the last line a standby promoted since.
-      # A logical subscriber has a replay_lag too and is covered by the first
-      # part; a standby with recovery_min_apply_delay above the limit fires.
+      # The primary's replay_lag of a client that streams, also when its replay
+      # is paused. It counts from the connection: a standby that comes back with
+      # hours of WAL to replay starts near 0, so the alert resolves and returns
+      # once that passes the limit (measured on 15.20, 2026-12-25: 40 s shown,
+      # 208 s behind). A standby that does not stream has no row on the primary:
+      # that is PostgresStandbyNotStreaming.
+      # A logical subscriber has a replay_lag too; a standby with
+      # recovery_min_apply_delay above the limit fires.
       - alert: PostgresReplicationDelay
         expr: |
-          (
-            postgresql.replication.replay_age
-              > on() group_left()
-            (obenhub.postgresql.replication_delay.limit or on() vector(300))
-          )
-            or
-          (
-            (
-              postgresql.replay.transaction_age
-                > on() group_left()
-              (obenhub.postgresql.replication_delay.limit or on() vector(300))
-            )
-              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-            max_over_time(postgresql.wal_receiver.streaming[5m]) == 0
-              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-            postgresql.recovery.active offset 5m == 1
-              and on(obenhub.cluster.name)
-            count by (obenhub.cluster.name) (postgresql.recovery.active == 0) > 0
-              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
-            postgresql.recovery.active == 1
-          )
+          postgresql.replication.replay_age
+            > on() group_left()
+          (obenhub.postgresql.replication_delay.limit or on() vector(300))
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: 'Replication seen from {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} behind'
-          description: "A standby or subscriber is behind by more than the limit ({{ with query \"obenhub.postgresql.replication_delay.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for a minute. With a postgresql.replication.application_name label the instance sends the WAL and the value is replay_lag of that client. Without one the instance is a standby that has not streamed for 5 minutes and the value is the age of the last transaction it replayed, which is more than the delay when the primary committed nothing since."
+          summary: '{{ (index $labels "postgresql.replication.application_name") }} ({{ (index $labels "postgresql.replication.client_address") }}) is {{ $value | humanizeDuration }} behind {{ (index $labels "service.instance.id") }}'
+          description: "A standby or logical subscriber that streams from the instance is behind by more than the limit ({{ with query \"obenhub.postgresql.replication_delay.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for a minute: the value is its replay_lag in pg_stat_replication. The labels postgresql.replication.application_name and .client_address say which one."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationdelay
 
       - alert: PostgresSnapshotHeldTooLong
@@ -537,6 +513,28 @@ groups:
           summary: '{{ $value | printf "%.0f" }} deadlock(s) in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
           description: "The deadlock counter of a database rose within the last 5 minutes. PostgreSQL resolves a deadlock by aborting one session, so this is evidence, not an outage; pg_stat_database.deadlocks shows which database and the PostgreSQL log has the details."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresdeadlocks
+
+      # Queries that a standby cancelled, or sessions it ended, because they held
+      # up the replay of WAL for longer than max_standby_streaming_delay or
+      # max_standby_archive_delay: postgresqlreceiver's optional metric
+      # postgresql.query.conflicts (pg_stat_database_conflicts), per listed
+      # database and type; always 0 on a primary. Its types leave out
+      # confl_active_logicalslot (PostgreSQL 16; receiver v0.167.0), and a
+      # session ended because its database was dropped has no row left to count
+      # in. Last minus first sample, for the reason given at PostgresDeadlocks.
+      # Any conflict fires, because each one is a failed query of a client that
+      # a retry may not save; a standby where that is accepted sets the limit.
+      - alert: PostgresRecoveryConflicts
+        expr: |
+          last_over_time(postgresql.query.conflicts[5m]) - first_over_time(postgresql.query.conflicts[5m])
+            > on() group_left()
+          (obenhub.postgresql.recovery_conflicts.limit or on() vector(0))
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Replay cancelled {{ $value | printf "%.0f" }} queries in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} in the last 5 minutes ({{ (index $labels "postgresql.conflict.type") }})'
+          description: "More than {{ with query \"obenhub.postgresql.recovery_conflicts.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}0{{ end }} queries or sessions of a database were ended on a standby within 5 minutes because they conflicted with the replay of WAL. Type snapshot: vacuum on the primary removed rows the query could still see; lock: a DDL statement on the primary. Shorten the query, or weigh hot_standby_feedback and max_standby_streaming_delay."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrecoveryconflicts
 
       # postgresql.statement.deallocation is pg_stat_statements_info.dealloc:
       # entries were evicted because more distinct statements arrived than
