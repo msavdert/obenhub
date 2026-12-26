@@ -115,7 +115,8 @@ A contract for what the team deploys, in any tool: one log record per change, in
 - `obenhub.cluster.name` (and `service.instance.id`) of the database the change concerns.
 - `obenhub.change.applied_at`, ISO 8601 with an offset or `Z`: when it was applied. The record's own time may be later
   (the time it was collected) and is not read as the time of the change.
-- `obenhub.change.component`, `.version`, `.author`, `.link`; `deployment.id`, the change's id in the team's tool.
+- `obenhub.change.component`, `.version`, `.previous_version` (the component's version before the change; empty when the
+  source does not know it), `.author`, `.link`; `deployment.id`, the change's id in the team's tool.
 
 The source **sends a whole period again at every poll**, and **from the same read** one heartbeat record, also when the
 period has no change: `obenhub.change.heartbeat`, the same cluster, `obenhub.change.period_start` (the start of the
@@ -132,7 +133,8 @@ release has no deployment or change event (the `events.yaml` files of `model/`),
 
 The one source that runs is Acme's change table: one statement of the Collector's `sql_query` receiver every 30 s,
 the last 48 hours, at most 100 changes ([lab/acme/orders/otelcol.yaml](../lab/acme/orders/otelcol.yaml)). The same
-record sent twice is one entry.
+record sent twice is one entry, also when only its previous version differs: the record collected last decides, an
+empty value included.
 
 The event takes changes from 24 hours before the first firing to the window's end: the change records of the whole
 cluster by `applied_at` (the newest 1000 distinct records are read; `recent_changes_truncated` when that or the cap
