@@ -117,7 +117,7 @@ SELECT clock_timestamp() - pg_last_xact_replay_timestamp() AS transaction_age;
 
 Seen in the lab:
 
-- slice1: `replay-paused` (suite `slice1-20261226T013555Z-847f988`: delivered 415 s after the pause)
+- slice1: `replay-paused` (suite `slice1-20261226T210312Z-f2cb1d0`: delivered 418 s after the pause)
 
 ## PostgresSnapshotHeldTooLong
 
@@ -246,7 +246,7 @@ The last statement names the session to look at when sessions wait in a chain; o
 Seen in the lab:
 
 - managed: `lock-blocked` (suite `managed-20261201T061111Z-facb4f4`)
-- slice1: `lock-blocked` (suite `slice1-20261224T221959Z-02e09ed`: the diagnosis event named the blocker)
+- slice1: `lock-blocked` (suite `slice1-20261226T210312Z-f2cb1d0`: the diagnosis event named the blocker and the waiter's `FOR UPDATE`)
 - stage3: `lock-blocked` (suite `stage3-20261226T094426Z-f75d571`)
 - pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)
 - k8s: `lock-blocked` (suite `k8s-20261226T104833Z-f75d571`)
@@ -488,6 +488,25 @@ Seen in the lab:
 
 - slice1: `checkpoint-pressure` (suite `slice1-20261118T134118Z-37e22f2`)
 
+## PostgresWalSpike
+
+The primary has written more than five times the usual WAL of its cluster, and more than 1 MiB/s, for 6 minutes (`obenhub.postgresql.wal_rise.limit`, `obenhub.postgresql.wal_rate.limit`). Usual is the median of the last day, or the time around this hour a day ago when that was more. A bulk load, a job that rewrites rows without changing them, or a new index does this. Reference: [PostgresWalSpike](../reference/postgresql-pack-alerts.md#postgreswalspike).
+
+Look first: which statement writes it. The totals run since the last reset, so read them twice a minute apart.
+
+```sql
+SELECT queryid, calls, wal_records, wal_fpi, pg_size_pretty(wal_bytes) AS wal, left(query, 120) AS query
+FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 10;
+```
+
+For INSERT, UPDATE and DELETE, many `wal_fpi` (full page images) for few records mean that checkpoints come too often for the load (building an index writes full pages anyway): see [PostgresCheckpointsRequested](#postgrescheckpointsrequested). VACUUM and COPY are in the view as well; autovacuum is not.
+
+A planned load ends by itself. Until then watch what the WAL fills: [PostgresArchiveBacklog](#postgresarchivebacklog), [PostgresReplicationSlotNearLoss](#postgresreplicationslotnearloss) and [PostgresReplayBacklog](#postgresreplaybacklog). A load that comes every day at the same hour fires on its first day only.
+
+Seen in the lab:
+
+- slice1: `wal-spike` (expected by the scenario, no suite record yet)
+
 ## PostgresPhysicalSlotInactive
 
 A physical replication slot has had no consumer for more than its limit (900 s unless the lab sets `obenhub.postgresql.physical_slot_inactive_age.limit`) and keeps WAL. Reference: [PostgresPhysicalSlotInactive](../reference/postgresql-pack-alerts.md#postgresphysicalslotinactive).
@@ -672,7 +691,7 @@ A higher `max_standby_streaming_delay` lets queries finish at the price of a sta
 
 Seen in the lab:
 
-- slice1: `recovery-conflict` (expected by the scenario, no suite record yet)
+- slice1: `recovery-conflict` (suite `slice1-20261226T210312Z-f2cb1d0`: delivered 90 s after the start; 7 sessions ended, 1 query cancelled)
 
 ## PostgresFatalErrors
 

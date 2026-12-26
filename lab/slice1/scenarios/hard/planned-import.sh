@@ -11,7 +11,8 @@ set -uo pipefail
 
 EXPECT=("PostgresCheckpointsRequested:pg-primary")
 # as in checkpoint-pressure: the backups are paused, and a long hold outlasts the 780 s stale limit
-ALLOW=("PgBackRestBackupStale:pgbackrest")
+# 8 MB/s for more than 6 minutes is also a WAL spike
+ALLOW=("PgBackRestBackupStale:pgbackrest" "PostgresWalSpike:pg-primary")
 BATCH_ROWS=130000   # rows per batch, one batch a second: about 8.5 MB of WAL each (7.2 MB measured for 110000 rows)
 LOAD_SECONDS=3600   # the load ends by itself after this, revert stops it earlier
 BATCH_FILE=/tmp/stock_import_batch.csv

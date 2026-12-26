@@ -28,6 +28,9 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresRollbackRatioHigh | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
 | PostgresTempFileSpill | `obenhub.postgresql.temp_file_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | PostgresCheckpointsRequested | `obenhub.postgresql.requested_checkpoints.limit` |  | 3 | `{checkpoint}` | above the limit |
+| PostgresWalSpike | `obenhub.postgresql.wal_rate.limit` |  | 1048576 | `By/s` | above the limit |
+| PostgresWalSpike | `obenhub.postgresql.wal_rise.limit` |  | 5 | `1` | above the limit |
+| PostgresWalSpike | `obenhub.postgresql.load_history.limit` |  | 3600 | `s` | at or above the limit |
 | PostgresPhysicalSlotInactive | `obenhub.postgresql.physical_slot_inactive_age.limit` |  | 900 | `s` | above the limit |
 | PostgresReplicationSlotRetainingWAL | `obenhub.postgresql.slot_retained_wal.limit` |  | 8589934592 | `By` | above the limit |
 | PostgresReplicationSlotNearLoss | `obenhub.postgresql.slot_time_to_loss.limit` |  | 3600 | `s` | below the limit |
@@ -438,6 +441,35 @@ More than 3 (unless the lab sets obenhub.postgresql.requested_checkpoints.limit)
 (obenhub.postgresql.requested_checkpoints.limit or on() vector(3))
   and on(obenhub.cluster.name, service.instance.id)
 postgresql.recovery.active == 0
+```
+
+## PostgresWalSpike
+
+The WAL a primary wrote over 5 minutes has been more than 5 (unless the lab sets obenhub.postgresql.wal_rise.limit) times the usual rate of its cluster and above 1MiB (unless the lab sets obenhub.postgresql.wal_rate.limit) a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys.
+
+**warning**, for 6m
+
+```text
+(
+  max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m]))
+    > on() group_left()
+  (obenhub.postgresql.wal_rate.limit or on() vector(1048576))
+)
+  and on(k8s.namespace.name, obenhub.cluster.name) (
+    max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m]))
+      / (
+        quantile_over_time(0.9, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1h:1m] offset 23h30m)
+          > quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+        or quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+      )
+      > on() group_left()
+    (obenhub.postgresql.wal_rise.limit or on() vector(5))
+  )
+  and on(k8s.namespace.name, obenhub.cluster.name) (
+    60 * count_over_time((max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+      >= on() group_left()
+    (obenhub.postgresql.load_history.limit or on() vector(3600))
+  )
 ```
 
 ## PostgresPhysicalSlotInactive
