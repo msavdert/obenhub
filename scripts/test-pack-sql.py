@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml on every supported major.
+"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml, queries-sequences.yaml and queries-activity.yaml on every supported major.
 
 One throwaway container per major (packs/postgresql/tests/images.sh), the
 monitoring role applied as postgres, each query run as otel_monitor. A query
@@ -657,6 +657,143 @@ def check_lock_sessions(fleet, queries, majors):
     print(
         f"lock records: {len(majors)} majors, no row below 10 s, plain, chain, readers, deep, third level, "
         "parallel, no grants"
+    )
+    return errors
+
+
+def check_activity(fleet, queries, majors):
+    """The activity samples query (queries-activity.yaml), on every major.
+
+    Sessions in a database of their own: 3 in the same pg_sleep, the first 3 s before the others, one idle in a
+    transaction that locks a table, one that waits for that table (no query id yet), one idle and one of the monitoring
+    role (no rows). Then statements that differ in their shape, so in their query id: at 20 groups nothing is marked, at
+    22 there are 20 rows, all marked, with the group of 3 first. Parallel workers are not tested.
+    """
+    sql = next(q["sql"] for q in queries if q["file"] == packsql.QUERIES_ACTIVITY.name)
+
+    def session(major, statement, role="postgres"):
+        """A session in database act that runs the statement and stays connected."""
+        psql = ["psql", "-h", "127.0.0.1", "-U", role, "-d", "act", "-X", "-q"]
+        proc = subprocess.Popen(
+            ["docker", "exec", "-i", "-e", "PGPASSWORD", fleet.name(major), *psql],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**fleet.env, "PGPASSWORD": fleet.password},
+            text=True,
+        )
+        proc.stdin.write(statement + "\n")
+        proc.stdin.flush()
+        return proc
+
+    def running(major, condition):
+        """A superuser's session in database act meets the condition, within 60 s."""
+        sql = f"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = 'act' AND usename = 'postgres' AND {condition})"
+        for _ in range(120):
+            if fleet.psql(major, sql, role="postgres", tuples=True).stdout.strip() == "t":
+                return True
+            time.sleep(0.5)
+        return False
+
+    def one(major):
+        out, procs = [], []
+
+        def rows():
+            p = fleet.psql(major, sql, header=True)
+            lines = p.stdout.rstrip("\n").split("\n")
+            if p.returncode != 0 or not lines[0]:
+                return [{"error": p.stderr.strip()[-200:]}]
+            head = lines[0].split("\t")
+            return [
+                r
+                for r in (dict(zip(head, x.split("\t"), strict=True)) for x in lines[1:])
+                if r["db.namespace"] == "act"
+            ]
+
+        def until(want):
+            for _ in range(60):
+                got = rows()
+                if want(got):
+                    return None
+                time.sleep(1)
+            return got
+
+        p = fleet.psql(major, "CREATE DATABASE act", role="postgres")
+        if p.returncode != 0:
+            return [f"activity setup on {major}: {p.stderr.strip()[-200:]}"]
+        try:
+            procs.append(session(major, "SELECT pg_sleep(300);"))
+            if not running(major, "wait_event = 'PgSleep'"):
+                return [f"activity on {major}: the first session did not start"]
+            time.sleep(3)
+            procs += [session(major, "SELECT pg_sleep(300);") for _ in range(2)]
+            procs.append(session(major, "SET statement_timeout = 0; SELECT pg_sleep(300);", role="otel_monitor"))
+            procs.append(session(major, "CREATE TABLE act_t (); BEGIN; LOCK TABLE act_t;"))
+            if not running(major, "state = 'idle in transaction'"):
+                return [f"activity on {major}: the table was not locked"]
+            procs += [session(major, "SELECT * FROM act_t;"), session(major, "SELECT 1;")]
+
+            def grouped(got):
+                by = {(r.get("postgresql.state"), r.get("postgresql.wait_event.name")): r for r in got}
+                asleep, idle, waits = (
+                    by.get(k)
+                    for k in (("active", "PgSleep"), ("idle in transaction", "ClientRead"), ("active", "relation"))
+                )
+                return (
+                    len(got) == 3
+                    and asleep
+                    and idle
+                    and waits
+                    and [r["postgresql.activity.session.count"] for r in (asleep, idle, waits)] == ["3", "1", "1"]
+                    and [r["postgresql.wait_event.type"] for r in (asleep, idle, waits)]
+                    == ["Timeout", "Client", "Lock"]
+                    and asleep["postgresql.queryid"] not in ("", idle["postgresql.queryid"])
+                    and waits["postgresql.queryid"] == ""
+                    and {r["postgresql.activity.truncated"] for r in got} == {"false"}
+                )
+
+            bad = until(grouped)
+            if bad is not None:
+                return [f"activity groups on {major}: {bad}"]
+            ages = "extract(epoch FROM clock_timestamp() - query_start)"
+            p = fleet.psql(
+                major,
+                f"SELECT min({ages}), max({ages}) FROM pg_stat_activity WHERE datname = 'act' AND usename = 'postgres'"
+                " AND wait_event = 'PgSleep'",
+                role="postgres",
+                tuples=True,
+            )
+            youngest, oldest = (float(x) for x in p.stdout.split())
+            got = next(float(r["postgresql.activity.longest_age"]) for r in rows() if "3" in r.values())
+            if oldest - youngest < 2.5 or not oldest - 0.1 <= got <= oldest + 30:
+                out.append(f"activity age on {major}: {got}, sessions {youngest} to {oldest}")
+
+            def add(numbers):
+                return [session(major, f"SELECT pg_sleep(300){', 1' * n};") for n in numbers]
+
+            def marks(got):
+                return len(got), {r["postgresql.activity.truncated"] for r in got}
+
+            procs += add(range(1, 18))
+            bad = until(lambda got: marks(got) == (20, {"false"}))
+            if bad is not None:
+                out.append(f"activity below the cap on {major}: {marks(bad)}")
+            procs += add(range(18, 20))
+            bad = until(lambda got: marks(got) == (20, {"true"}) and got[0]["postgresql.activity.session.count"] == "3")
+            if bad is not None:
+                out.append(f"activity cap on {major}: {marks(bad)}, first {bad[0]}")
+        finally:
+            fleet.psql(major, "DROP DATABASE act WITH (FORCE)", role="postgres")
+            for p in procs:
+                p.kill()
+        return out
+
+    errors = []
+    with ThreadPoolExecutor(len(majors)) as ex:
+        for res in ex.map(one, majors):
+            errors += res
+    print(
+        f"activity samples: {len(majors)} majors, grouped, idle left out, monitoring role left out, no id in a table lock wait, cap of 20 marked"
     )
     return errors
 
@@ -1424,6 +1561,7 @@ def main():
             + check_sequences(fleet, queries, majors)
             + check_locks_indexes(fleet, queries, majors)
             + check_lock_sessions(fleet, queries, majors)
+            + check_activity(fleet, queries, majors)
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
             + check_generated_files(fleet, majors)

@@ -103,6 +103,16 @@ session has waited more than 10 s, one log record per blocking and waiting sessi
 `postgresql.lock.role` and `postgresql.lock.truncated`. The file's header has the bounds, the cost, the attribute names and how to leave it out;
 `db.query.text` is raw statement text, which may hold personal data.
 
+## Activity samples
+
+`queries-activity.yaml` is off in the pack ([ADR 0009](../../docs/adr/0009-query-and-relation-cardinality.md), decision 10) and on
+for slice1's primary: every 15 s one log record per group of sessions that are not idle, by database, query id, state and
+wait event, at most 20, with their number and the longest running time. The file's header has the bounds, the cost and the
+attribute names. To use it, copy `sql_query/obenhub-postgresql-locks` and `logs/obenhub-postgresql-locks` of `otelcol.yaml` under
+another name, with this file and `collection_interval: 15s`. On
+Kubernetes also add the file to the ConfigMap of the pack; the Helm values have no block for it. `postgresql.queryid` joins the
+records to the statements of `db.server.top_query`, except where it is empty (the header says when).
+
 ## Sequence records
 
 `queries-sequences.yaml` is read by `sql_query/obenhub-postgresql-sequences` every 5 minutes, on the slow tier's database,

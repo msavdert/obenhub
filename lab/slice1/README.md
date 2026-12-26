@@ -166,8 +166,8 @@ server log). Notable details:
   `postgres` (created by `postgres/10-init-primary.sh`). `lock-blocked` also
   checks that `postgresql.client_session.count` shows sessions with wait
   event type `Lock`, that VictoriaLogs has the lock records of the blocker and
-  the waiter and that the diagnosis event names the blocker (needs `python3`
-  on the host).
+  the waiter and an activity sample of the waiter, and that the diagnosis
+  event names the blocker (needs `python3` on the host).
 - `temp-spill` sorts in database `app` with a `work_mem` of 1 MB, about
   23 MB of temporary files every 5 seconds from one session, so
   `PostgresTempFileSpill` fires.

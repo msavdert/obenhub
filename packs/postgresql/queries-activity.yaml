@@ -1,0 +1,66 @@
+# PostgreSQL pack, activity samples: what the client sessions run and wait
+# for, as log records, never as metrics (ADR 0009, decision 10). Off in the
+# pack: no fragment reads this file; README.md, "Activity samples", has the
+# receiver and the pipeline to add. Meant for a 15 s interval.
+# Selection: client backends that are not idle, those of the monitoring role
+# left out (its queries every 15 s would be most of an idle server's load), so
+# the monitor needs a role that no application uses. A connection that is still
+# authenticating (state starting, seen on 19.0) has no user yet and is left out
+# too. Grouped by database, query id, state, wait event type and wait event. No row
+# while every session is idle. Parallel workers are not counted: they are no
+# client backends.
+# Bounded: the 20 groups with the most sessions, then the longest running;
+# postgresql.activity.truncated is "true" on every row of a sample that left
+# groups out.
+# postgresql.queryid is the attribute of db.server.top_query, so the two join
+# on it. It is empty where the server computes no query id (compute_query_id
+# off, or auto without pg_stat_statements), for a session that has run
+# nothing, and for a statement that waits for the lock of a table it names:
+# that lock is taken before the id is computed (seen on 18.7 and 19.0). So the
+# queue behind an ALTER TABLE is one group with no id; queries-locks.yaml has
+# its statements. Outside the state "active" the query id, the wait event and the age
+# belong to the last statement: a session idle in a transaction waits for its
+# client. A wait event "none" is a session that waits for nothing it reports:
+# it runs on a CPU, or wants one.
+# postgresql.activity.longest_age is the time since query_start of the group's
+# oldest statement, in seconds.
+# Cost: one scan of pg_stat_activity per sample and no pg_blocking_pids()
+# (measured in ADR 0009, decision 10); who blocks whom is in
+# queries-locks.yaml.
+# Personal data: no statement text, user or client address.
+# Without pg_monitor the state, wait event and query id of other users'
+# sessions are not shown, and those sessions are missing here.
+# No column is NULL and all are strings: see queries-locks.yaml.
+# pg-min: 15
+- sql: |
+    WITH grouped AS MATERIALIZED (
+      SELECT
+        coalesce(datname, '') AS datname,
+        coalesce(query_id::text, '') AS queryid,
+        state,
+        coalesce(wait_event_type, 'none') AS wait_type,
+        coalesce(wait_event, 'none') AS wait_name,
+        count(*) AS sessions,
+        coalesce(round(extract(epoch FROM max(clock_timestamp() - query_start)), 1), 0) AS longest_s
+      FROM pg_stat_activity
+      WHERE backend_type = 'client backend' AND state NOT IN ('idle', 'starting')
+        AND usename IS DISTINCT FROM session_user
+      GROUP BY 1, 2, 3, 4, 5
+    )
+    SELECT
+      concat(sessions, ' session(s) ', state, ', wait event ',
+        CASE WHEN wait_type = 'none' THEN 'none' ELSE wait_type || ':' || wait_name END,
+        ', query id ' || nullif(queryid, ''), ', database ' || nullif(datname, ''), ', longest ', longest_s, ' s') AS body,
+      sessions::text AS "postgresql.activity.session.count",
+      longest_s::text AS "postgresql.activity.longest_age",
+      ((SELECT count(*) FROM grouped) > 20)::text AS "postgresql.activity.truncated",
+      datname AS "db.namespace",
+      queryid AS "postgresql.queryid",
+      state AS "postgresql.state",
+      wait_type AS "postgresql.wait_event.type",
+      wait_name AS "postgresql.wait_event.name"
+    FROM grouped
+    ORDER BY sessions DESC, longest_s DESC, queryid, state, wait_type, wait_name, datname
+    LIMIT 20
+  logs:
+    - {body_column: body, attribute_columns: ["postgresql.activity.session.count", "postgresql.activity.longest_age", "postgresql.activity.truncated", "db.namespace", "postgresql.queryid", "postgresql.state", "postgresql.wait_event.type", "postgresql.wait_event.name"]}
