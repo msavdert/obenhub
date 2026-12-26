@@ -23,9 +23,6 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-- [ ] `PostgresFatalErrors` fired by a slice1 scenario with `control`. It
-      has not fired in a lab yet, and vmalert-tool cannot unit-test log
-      rules: only their syntax is checked (`packs/postgresql/log-rules.yml`).
 - [ ] Top statements (`db.server.top_query`, enabled in slice1 only) in
       every PostgreSQL lab, with a dashboard of the load.
 - [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
