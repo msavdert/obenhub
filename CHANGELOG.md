@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.33.0](https://github.com/msavdert/obenhub/compare/v0.32.0...v0.33.0) (2026-12-26)
+
+
+### Features
+
+* **lab:** lock and sequence records in stage3, pgha and k8s ([#440](https://github.com/msavdert/obenhub/issues/440)) ([f75d571](https://github.com/msavdert/obenhub/commit/f75d5714f39faed8412cc995a3789702e663f10b))
+* **lab:** top statements in stage3, pgha and k8s ([#438](https://github.com/msavdert/obenhub/issues/438)) ([9c46438](https://github.com/msavdert/obenhub/commit/9c4643827a6aeaf4ec125f7bb9eeac817b3ad744))
+* **postgresql:** activity samples by statement and wait event ([#433](https://github.com/msavdert/obenhub/issues/433)) ([47f3e3b](https://github.com/msavdert/obenhub/commit/47f3e3b2175df95722ad47508c1006bc53b1525a))
+* **postgresql:** alert on replication lag in time ([#432](https://github.com/msavdert/obenhub/issues/432)) ([847f988](https://github.com/msavdert/obenhub/commit/847f988f185c0df440c539db147e88ad2f8c5364))
+* **postgresql:** latency baseline against the same hour a day ago ([#427](https://github.com/msavdert/obenhub/issues/427)) ([aa66a5e](https://github.com/msavdert/obenhub/commit/aa66a5ee49c4785ba8e965efcb3332f1b44fc295))
+
+
+### Bug fixes
+
+* **dashboards:** one panel per id, and an idle hour on k8s is no failure ([#430](https://github.com/msavdert/obenhub/issues/430)) ([fd74c0e](https://github.com/msavdert/obenhub/commit/fd74c0ee6e9995a5cf73426e8a93e2383ee01542))
+* **lab:** PostgreSQL dashboard in stage3 and a log check per instance ([#443](https://github.com/msavdert/obenhub/issues/443)) ([c54a557](https://github.com/msavdert/obenhub/commit/c54a5572f32650fb53f98414792bac81b54d0c13))
+* **lab:** stage3's image keeps its id between builds ([#444](https://github.com/msavdert/obenhub/issues/444)) ([cd31742](https://github.com/msavdert/obenhub/commit/cd3174275b70bf7f1934260f2056edcef5c82103))
+* **postgresql:** show every standby's replay age on the delay panel ([#434](https://github.com/msavdert/obenhub/issues/434)) ([5db8f5d](https://github.com/msavdert/obenhub/commit/5db8f5d863f1b83776b61208b727ed4902dcc9d9))
+
+
+### Documentation
+
+* evidence and corrections from the review of 2026-12-26 ([#442](https://github.com/msavdert/obenhub/issues/442)) ([bffa110](https://github.com/msavdert/obenhub/commit/bffa110d3e84d6fe56885e164c2689d13067a2cd))
+* **lab:** evidence for the top statements in every PostgreSQL lab ([#439](https://github.com/msavdert/obenhub/issues/439)) ([140cc87](https://github.com/msavdert/obenhub/commit/140cc87bfdf01bb6d4d598407d4d17808fb4612d))
+* **postgresql:** evidence for PostgresFatalErrors ([#437](https://github.com/msavdert/obenhub/issues/437)) ([d1992fc](https://github.com/msavdert/obenhub/commit/d1992fcb07f087673cff81f2b12c093c59c8c272))
+* **postgresql:** evidence for the activity samples ([#435](https://github.com/msavdert/obenhub/issues/435)) ([699ce13](https://github.com/msavdert/obenhub/commit/699ce13928afe2c380d77895de8478acb75342c9))
+* **postgresql:** evidence for the latency baseline of the day before ([#431](https://github.com/msavdert/obenhub/issues/431)) ([27044b8](https://github.com/msavdert/obenhub/commit/27044b89b06cadbc294b732e803f88b82e90b59c))
+* **postgresql:** evidence for the lock and sequence records in every lab ([#441](https://github.com/msavdert/obenhub/issues/441)) ([e19fcf5](https://github.com/msavdert/obenhub/commit/e19fcf54d3e4deaa920112a895f1052f91de8b43))
+
 ## [0.32.0](https://github.com/msavdert/obenhub/compare/v0.31.0...v0.32.0) (2026-12-25)
 
 
