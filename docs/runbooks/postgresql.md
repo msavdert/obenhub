@@ -277,6 +277,7 @@ Look first: On the instance named in the alert, in the database that has the ext
 ```sql
 SELECT queryid, calls, round(mean_exec_time) AS mean_ms, round(max_exec_time) AS max_ms, round(total_exec_time) AS total_ms, left(query, 120) AS query
 FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = '<database>')
+  AND userid <> (SELECT oid FROM pg_roles WHERE rolname = '<monitoring role>')  -- the alert leaves its statements out
 ORDER BY total_exec_time DESC LIMIT 10;
 ```
 

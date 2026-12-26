@@ -29,7 +29,7 @@ of that day.
 - [ ] The statement and rollback baselines survive a pod recreation: on
       Kubernetes the series carry the pod's uid, so the history gate and the
       day-ago comparison start again with every new pod. The monitoring
-      role's own statements are left out of the "under load" gates. Done: a
+      role's own statements are left out of the statement totals. Done: a
       unit test changes the pod's uid.
 - [ ] Lock records keep the lock clause: the statement is cut at 200
       characters, which loses a trailing `FOR UPDATE`.

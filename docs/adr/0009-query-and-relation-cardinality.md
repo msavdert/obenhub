@@ -73,7 +73,8 @@ two queries (F4).
 2. Query-level metrics are per-database totals from `pg_stat_statements`
    in pack SQL: execution time, calls, temporary blocks written, and the
    deallocation count from `pg_stat_statements_info`, which shows that
-   statements are evicted and the totals undercount. A plain query on a
+   statements are evicted and the totals undercount. The totals leave out the
+   statements of the role the pack connects as (since 2026-12-26). A plain query on a
    server without the extension fails at parse time (`relation
    "pg_stat_statements" does not exist`, run on the slice1 PostgreSQL 18.7
    image), so these queries need a guard: `query_to_xml` behind a check of

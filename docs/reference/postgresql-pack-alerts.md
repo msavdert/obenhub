@@ -359,31 +359,31 @@ The mean execution time of the statements of a database over 5 minutes has been 
 
 ```text
 (
-  (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-    / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+  max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+    / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
     / (
         (
           quantile_over_time(0.9, (
-              (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-              or 0 * (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m]))
+              max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+              or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m]))
             )[1h:1m] offset 23h30m)
             > quantile_over_time(0.5, (
-                (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                  / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+                max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+                  / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
               )[1d:1m])
         )
         or quantile_over_time(0.5, (
-            (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-              / ((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
+              / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
           )[1d:1m])
       )
       > on() group_left()
     (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
 )
-  and (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) > 30
+  and max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) > 30
   and (
-    60 * count_over_time(((last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)[1d:1m])
+    60 * count_over_time((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)[1d:1m])
       >= on() group_left()
     (obenhub.postgresql.load_history.limit or on() vector(3600))
   )
@@ -397,20 +397,20 @@ The share of transactions that rolled back over 5 minutes has been more than 5% 
 
 ```text
 (
-  (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-    / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-      + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+  max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+    / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+      + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
     - quantile_over_time(0.5, (
-        (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-          / (((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-            + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+        max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+          / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+            + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
       )[1d:1m])
       > on() group_left()
     (obenhub.postgresql.rollback_ratio_rise.limit or on() vector(0.05))
 )
   and (
-    60 * count_over_time((((last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-      + (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
+    60 * count_over_time(((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
+      + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
       >= on() group_left()
     (obenhub.postgresql.load_history.limit or on() vector(3600))
   )
