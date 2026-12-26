@@ -119,4 +119,4 @@ groups:
         annotations:
           summary: '{{ $value | printf "%.0f" }} unexplained FATAL lines on {{ (index $labels "service.instance.id") }} in the last 5 minutes'
           description: "More than 5 FATAL log lines on one instance in 5 minutes with a SQLSTATE that no other alert explains and that is not a normal shutdown, start-up, timeout or lost connection: sessions or processes keep being ended. Group the lines by SQLSTATE and message."
-          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresfatalerrors
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresfatalerrors

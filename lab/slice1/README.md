@@ -62,8 +62,8 @@ access to `apt.postgresql.org`.
 Each metric alert rule has `vmalert-tool unittest` tests (the log rules have
 none: vmalert-tool takes no log input; `mise run lint:log-rules` checks their
 syntax) and is fired by one scenario in `scenarios/` (of the log rules,
-`PostgresServerPanic` and `PostgresFatalErrors` have no slice 1 scenario, and
-a PANIC cannot be induced safely); `control` is the
+`PostgresServerPanic` has no slice 1 scenario: a PANIC cannot be induced
+safely); `control` is the
 no-fault run (only the Watchdog fires, zero monitoring-role errors in the
 server log). Notable details:
 

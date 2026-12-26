@@ -644,6 +644,26 @@ Seen in the lab:
 
 - slice1: `data-corrupted` (suite `slice1-20261224T194139Z-5b8c212`: delivered 104 s after the start; both rules fired)
 
+## PostgresFatalErrors
+
+More than 5 FATAL server log lines on one instance in 5 minutes with a SQLSTATE that no other alert explains. FATAL ends one session or process, so something keeps being ended: a client that asks for a database that does not exist, or a process that fails each time it starts. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [PostgresFatalErrors](../reference/postgresql-pack-alerts.md#postgresfatalerrors).
+
+Look first: the lines the alert counts, by SQLSTATE and message, in VictoriaLogs (Grafana, Explore, the VictoriaLogs data source).
+
+```text
+_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 08006, XX001, XX002) | stats by (state_code, _msg, user, dbname, remote_host) count() lines | sort by (lines desc) | limit 10
+```
+
+The codes left out are normal, such as a shutdown, or have an alert of their own. On CloudNativePG the fields are `sql_state_code`, `user_name` and `database_name`; its `connection_from` holds the client's port as well, so group without it and read it from single lines.
+
+- 3D000, "database ... does not exist": the client passed authentication, so its credential is right and the name is wrong. `SELECT datname FROM pg_database` lists the names that exist: look for a typing error or a new name of the same database. Whether it was renamed, dropped or never created here is in the server log only where DDL is logged (`log_statement`). Give it its name back or correct the client's connection string; PgBouncer has the name in its `[databases]` section as well.
+- 53100 or 53200: the disk is full or memory ran out. Look at the host first.
+- 58P01, 58030 and XX000: a missing file, an I/O error or an internal error. Read the lines around it before restarting anything.
+
+Seen in the lab:
+
+- slice1: `database-renamed` (expected by the scenario, no suite record yet)
+
 ## PostgresAuthenticationFailures
 
 More than 10 failed logins on one instance in 5 minutes: FATAL server log lines with SQLSTATE 28P01 (wrong password, or a role that does not exist) or 28000 (no `pg_hba.conf` entry, a rejected role). A client holds a wrong credential, or someone is guessing one. A LogsQL rule, evaluated by vmalert-logs against VictoriaLogs. Reference: [PostgresAuthenticationFailures](../reference/postgresql-pack-alerts.md#postgresauthenticationfailures).

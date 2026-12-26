@@ -39,4 +39,5 @@ data-corrupted
 top-query
 dropped-index
 auth-failures
+database-renamed
 control
