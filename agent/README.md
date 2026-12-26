@@ -66,6 +66,10 @@ mise run agent:event -- --lab slice1 --runs lab/slice1/results/runs.jsonl \
   --suite slice1-20261211T093720Z-adbab52 --out /tmp/events
 ```
 
+`event/results/` keeps that summary for the full suites of 2026-12-25 (commit c89d3ff), rebuilt on 2026-12-26 with
+the builder at e19fcf5: every alert slice1 (51) and oracle (57) expected gave an event that validates. For another
+lab than slice1 set `VM`, `VL`, `VMALERT` and `VMALERT_LOGS` to its ports.
+
 The window starts at the first firing time minus the larger of 30 minutes and the rule's `for` plus 15 minutes,
 and ends 10 minutes after the resolution (the build time while the alert still fires). VictoriaLogs keeps about
 7 days, so a suite older than that finds no notifications and its events are reported as not built.
