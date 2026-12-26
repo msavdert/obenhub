@@ -84,6 +84,66 @@ receivers:
     tls:
       insecure: true
 
+  # Top statements as db.server.top_query log events, configured as in
+  # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every node: the
+  # leader moves and each server counts its own statements.
+  postgresql/pg-1-topquery:
+    endpoint: pg-1:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    collection_interval: 5m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_rows_per_query: 200
+      top_n_query: 20
+      max_explain_each_interval: 0
+    tls:
+      insecure: true
+
+  # Top statements as db.server.top_query log events, configured as in
+  # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every node: the
+  # leader moves and each server counts its own statements.
+  postgresql/pg-2-topquery:
+    endpoint: pg-2:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    collection_interval: 5m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_rows_per_query: 200
+      top_n_query: 20
+      max_explain_each_interval: 0
+    tls:
+      insecure: true
+
+  # Top statements as db.server.top_query log events, configured as in
+  # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every node: the
+  # leader moves and each server counts its own statements.
+  postgresql/pg-3-topquery:
+    endpoint: pg-3:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    collection_interval: 5m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_rows_per_query: 200
+      top_n_query: 20
+      max_explain_each_interval: 0
+    tls:
+      insecure: true
+
   # Patroni REST API /metrics (Prometheus text format). Contrib has no
   # Patroni receiver, so this is the generic prometheusreceiver.
   prometheus/pg-1:
@@ -447,6 +507,10 @@ service:
       receivers: [file_log/pg-1]
       processors: [memory_limiter, resource/pg-1, batch]
       exporters: [otlp_http/vl]
+    logs/pg-1-topquery:
+      receivers: [postgresql/pg-1-topquery]
+      processors: [memory_limiter, resource/pg-1, batch]
+      exporters: [otlp_http/vl]
     metrics/pg-2:
       receivers: [postgresql/pg-2, sql_query/pg-2, sql_query/pg-2-slow]
       processors: [memory_limiter, resource/pg-2, batch]
@@ -459,6 +523,10 @@ service:
       receivers: [file_log/pg-2]
       processors: [memory_limiter, resource/pg-2, batch]
       exporters: [otlp_http/vl]
+    logs/pg-2-topquery:
+      receivers: [postgresql/pg-2-topquery]
+      processors: [memory_limiter, resource/pg-2, batch]
+      exporters: [otlp_http/vl]
     metrics/pg-3:
       receivers: [postgresql/pg-3, sql_query/pg-3, sql_query/pg-3-slow]
       processors: [memory_limiter, resource/pg-3, batch]
@@ -469,6 +537,10 @@ service:
       exporters: [otlp_http/vm]
     logs/pg-3:
       receivers: [file_log/pg-3]
+      processors: [memory_limiter, resource/pg-3, batch]
+      exporters: [otlp_http/vl]
+    logs/pg-3-topquery:
+      receivers: [postgresql/pg-3-topquery]
       processors: [memory_limiter, resource/pg-3, batch]
       exporters: [otlp_http/vl]
     metrics/etcd-1:

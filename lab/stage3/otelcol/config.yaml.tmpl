@@ -39,6 +39,28 @@ receivers:
 
 #@end
 #@for NODE in pg-1 pg-2 pg-3
+  # Top statements as db.server.top_query log events, configured as in
+  # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every node: the
+  # leader moves and each server counts its own statements.
+  postgresql/@NODE@-topquery:
+    endpoint: @NODE@:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    collection_interval: 5m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_rows_per_query: 200
+      top_n_query: 20
+      max_explain_each_interval: 0
+    tls:
+      insecure: true
+
+#@end
+#@for NODE in pg-1 pg-2 pg-3
   # Patroni REST API /metrics (Prometheus text format). Contrib has no
   # Patroni receiver, so this is the generic prometheusreceiver.
   prometheus/@NODE@:
@@ -202,6 +224,10 @@ service:
       exporters: [otlp_http/vm]
     logs/@NODE@:
       receivers: [file_log/@NODE@]
+      processors: [memory_limiter, resource/@NODE@, batch]
+      exporters: [otlp_http/vl]
+    logs/@NODE@-topquery:
+      receivers: [postgresql/@NODE@-topquery]
       processors: [memory_limiter, resource/@NODE@, batch]
       exporters: [otlp_http/vl]
 #@end

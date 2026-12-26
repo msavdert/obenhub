@@ -312,7 +312,25 @@ UNMAPPED_OK = [
         "lab/slice1/otelcol/config.yaml",
         "receivers",
         "postgresql/primary-topquery",
-        "db.server.top_query events, on in slice1 only and off in the pack (ADR 0009 decision 3)",
+        "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
+    ),
+    (
+        "lab/stage3/otelcol/config.yaml",
+        "receivers",
+        "postgresql/pg-*-topquery",
+        "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
+    ),
+    (
+        "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
+        "receivers",
+        "postgresql/topquery",
+        "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
+    ),
+    (
+        "lab/k8s/otel/agent-lab-values.yaml",
+        "receivers",
+        "receiver_creator/postgresql-topquery",
+        "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
     ),
     (
         "lab/slice1/otelcol/config.yaml",
@@ -577,6 +595,9 @@ def classify(kind, cid, cfg):
             return [("k8s", "kubelet_stats/obenhub-k8s")]
         if t == "receiver_creator":
             inner = cfg.get("receivers", {})
+            # one that starts only top-query receivers: as those, unmapped
+            if inner and all(top_query_receiver(k, (v or {}).get("config")) for k, v in inner.items()):
+                return None
             if "postgresql" in inner:
                 return [("cnpg", "receiver_creator/obenhub-cnpg-postgresql")]
             if "prometheus" in inner:

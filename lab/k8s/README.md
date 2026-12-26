@@ -41,7 +41,14 @@ lab/k8s/scripts/down.sh   # deletes the kind cluster, the backend and all data
 `up.sh` waits for the CloudNativePG webhook endpoint (`CNPG_WEBHOOK_TIMEOUT`,
 seconds, default 120, minimum 10) and for a healthy `pg` Cluster with every Pod
 on the pinned images, which covers the operator's rolling restart after an
-operator upgrade (`CLUSTER_READY_TIMEOUT`, default 900, minimum 30).
+operator upgrade (`CLUSTER_READY_TIMEOUT`, default 900, minimum 30). The same
+restart follows a changed `pg_stat_statements.*` parameter in
+`cnpg/cluster.yaml`, which the top statements and the statement metrics need:
+replicas first, then the primary in place (CloudNativePG 1.31,
+`docs/src/rolling_update.md`). `up.sh` applies the file to a running lab too,
+but does not wait for that restart: it checks the Pods' images. Check
+`SHOW shared_preload_libraries` on every instance before a suite; without the
+library `control` fails for want of `db.server.top_query` records.
 
 ## Monitoring
 
@@ -81,6 +88,8 @@ kind cluster                                   box (Compose project obenhub-k8s)
   pod labelled `cnpg.io/cluster=pg` on the agent's own node. Series are named
   by pod (`service.instance.id`, `server.address` = `pg-1`...), never by role,
   and carry the `k8s.*` attributes.
+- Top statements: `receiver_creator/postgresql-topquery` does the same for the
+  `db.server.top_query` log events, configured as in [slice1](../slice1/README.md).
 - CloudNativePG's exporter (container port `metrics`, 9187, plain HTTP):
   the same `k8s_observer` starts a `prometheus` receiver per instance pod,
   which keeps `cnpg_collector_*` and `cnpg_last_error`: operator state

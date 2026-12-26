@@ -5,7 +5,7 @@ Run as: python3 -I test-stub.py PORT RECORDS_FILE [PROBE_MODE]
 
 VictoriaLogs: POST /select/logsql/query (form field query) answers the subset
 of LogsQL the harness sends, over the JSON lines in RECORDS_FILE: filters
-_time:>X, _time:<=X, FIELD:=VAL, FIELD:*, -FIELD:=VAL, FIELD:in(a,b), then the
+_time:>X, _time:<=X, FIELD:=VAL, FIELD:~"RE", FIELD:*, -FIELD:=VAL, FIELD:in(a,b), then the
 pipes stats [by (f,...)] count() n, sort by (_time [desc]), limit N,
 fields f,... Times compare as strings (the harness writes fixed-width UTC).
 Alertmanager: POST /-/reload and /api/v2/alerts, GET /api/v2/alerts. A posted
@@ -49,7 +49,7 @@ def split_pipes(q):
 
 
 def matches(rec, tok):
-    m = re.match(r"^(-?)([\w.]+):(>|<=|=|\*|in\()(.*)$", tok)
+    m = re.match(r"^(-?)([\w.]+):(>|<=|=|~|\*|in\()(.*)$", tok)
     if not m:
         raise ValueError("filter not supported: " + tok)
     neg, field, op, val = m.groups()
@@ -60,6 +60,8 @@ def matches(rec, tok):
         ok = got is not None and got <= val
     elif op == "=":
         ok = got == val.strip('"')
+    elif op == "~":
+        ok = got is not None and re.search(val.strip('"'), got) is not None
     elif op == "*":
         ok = got is not None and got != ""
     else:
@@ -78,7 +80,8 @@ def query(q):
         m = re.match(r"^stats(?: by \(([^)]*)\))? count\(\) (\w+)$", p)
         if m:
             by = [x.strip() for x in m.group(1).split(",")] if m.group(1) else []
-            groups = {}
+            # without by, VictoriaLogs answers one row even when nothing matches (n 0)
+            groups = {} if by else {(): 0}
             for r in recs:
                 k = tuple(r.get(f, "") for f in by)
                 groups[k] = groups.get(k, 0) + 1

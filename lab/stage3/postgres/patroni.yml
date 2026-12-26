@@ -67,6 +67,9 @@ bootstrap:
         # applies only on a fresh bootstrap: a running lab needs patronictl edit-config.
         wal_keep_size: 768MB
         shared_buffers: 128MB
+        # the statement metrics and the top statements need it; a running lab
+        # needs more than this line, see "pg_stat_statements" in the lab README
+        shared_preload_libraries: pg_stat_statements
   initdb:
     - encoding: UTF8
     - data-checksums

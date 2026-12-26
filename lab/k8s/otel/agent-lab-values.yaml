@@ -2,9 +2,10 @@
 # agent-values.yaml (`helm -f agent-values.yaml -f agent-lab-values.yaml`, lab/k8s/scripts/up.sh):
 # what the kind lab needs and another installation of the same Collector, such as
 # targets/homelab, must not have: container-log collection (root, hostPath), its
-# parser and the CloudNativePG log transform. Split out of agent-values.yaml so
+# parser, the CloudNativePG log transform and the top statements. Split out of agent-values.yaml so
 # that an overlay adds instead of nulling; the two files merged render exactly
-# what the single file did (helm template compared before and after).
+# what the single file did (helm template compared before and after; the top
+# statements came later).
 presets:
   logsCollection:
     enabled: true
@@ -20,6 +21,33 @@ securityContext:
 
 config:
   receivers:
+    # Top statements as db.server.top_query log events, configured as in
+    # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every instance:
+    # the primary moves and each server counts its own statements. A creator of
+    # its own, because this one is in a logs pipeline only.
+    receiver_creator/postgresql-topquery:
+      watch_observers: [k8s_observer]
+      receivers:
+        postgresql:
+          rule: type == "pod" && labels["cnpg.io/cluster"] == "pg" && labels["cnpg.io/podRole"] == "instance"
+          config:
+            endpoint: '`endpoint`:5432'
+            transport: tcp
+            username: otel_monitor
+            password: ${env:OTEL_MONITOR_PASSWORD}
+            collection_interval: 5m
+            events:
+              db.server.top_query:
+                enabled: true
+            top_query_collection:
+              collection_interval: 5m
+              max_rows_per_query: 200
+              top_n_query: 20
+              max_explain_each_interval: 0
+            tls:
+              insecure: false
+              # as receiver_creator/postgresql in agent-values.yaml
+              insecure_skip_verify: true
     # The container logs of the pods; the Collectors' own are excluded (the
     # chart README warns about the log loop). The JSON line of an
     # obenhub namespace pod (CloudNativePG logs JSON) is parsed into
@@ -75,4 +103,8 @@ config:
       logs:
         receivers: []
         processors: [memory_limiter, k8s_attributes, transform/cnpg, batch]
+        exporters: [otlp_http/gateway]
+      logs/postgresql-topquery:
+        receivers: [receiver_creator/postgresql-topquery]
+        processors: [memory_limiter, k8s_attributes, resource/postgresql, batch]
         exporters: [otlp_http/gateway]

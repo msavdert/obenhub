@@ -37,6 +37,11 @@ spec:
       # off by default; the I/O latency panels of the PostgreSQL pack need it
       # (packs/postgresql/README.md, "I/O latency and cache hit ratio")
       track_io_timing: "on"
+      # the statement metrics and the top statements need pg_stat_statements;
+      # for a pg_stat_statements.* parameter CloudNativePG loads the library
+      # (a rolling restart) and creates the extension in every database
+      # (docs/src/postgresql_conf.md, release-1.31). 5000 is PostgreSQL's default.
+      pg_stat_statements.max: "5000"
   # CloudNativePG 1.31 revokes CONNECT from PUBLIC on postgres, template1 and
   # the application database of a new initdb cluster (release notes 1.31.0,
   # "CONNECT is revoked from PUBLIC"); only cnpg_metrics_exporter, the owner

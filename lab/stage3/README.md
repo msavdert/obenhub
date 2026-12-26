@@ -19,7 +19,10 @@ sits under `bootstrap.dcs`, so Patroni applies it only when it bootstraps a new
 cluster: a stage3 lab started before that line was added needs `mise run
 lab:stage3:down` and `up` (`use_unix_socket_repl` next to it is read at
 Patroni's start), otherwise the replicas log FATAL 28000 and
-PostgresAuthenticationFailures fires.
+PostgresAuthenticationFailures fires. The same `down` and `up` brings
+`shared_preload_libraries: pg_stat_statements` and its extension to a lab
+started before 2026-12-26; without them `control` fails for want of
+`db.server.top_query` records.
 
 ## What runs
 
@@ -29,7 +32,9 @@ PostgresAuthenticationFailures fires.
   `target_session_attrs=read-write`.
 - One Collector: the shared PostgreSQL pack on every node, named by node and
   never by role, `prometheusreceiver` on each node's Patroni `/metrics`
-  (contrib has no Patroni receiver) and on each etcd member.
+  (contrib has no Patroni receiver) and on each etcd member. The top
+  statements of every node as `db.server.top_query` log events
+  (`postgresql/<node>-topquery`, configured as in [slice1](../slice1/README.md)).
 - `mise run lab:stage3:panels` runs the Patroni dashboard's panel queries
   against the live Grafana.
 - The Collector config `otelcol/config.yaml` is rendered from

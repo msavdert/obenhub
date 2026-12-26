@@ -2089,7 +2089,7 @@
     {
       "id": 207,
       "type": "row",
-      "title": "pg_stat_statements (labs with the extension: slice1)",
+      "title": "pg_stat_statements (labs with the extension: slice1, stage3, pgha, k8s)",
       "collapsed": true,
       "gridPos": {
         "x": 0,
@@ -2353,6 +2353,85 @@
             }
           },
           "description": "Execution time over calls of the last 5 minutes, per database, only where there were more than 1000 calls (gaps: less load), and the limit of PostgresStatementLatencyRegression: 5 times the median of the same value over the last day, or of its 0.9 quantile within half an hour of this time a day ago when that was longer (obenhub.postgresql.statement_slowdown.limit). The alert also needs more than 30 s of execution time in 5 minutes and an hour of load in the last day. Cancelled statements are not in pg_stat_statements."
+        },
+        {
+          "id": 235,
+          "title": "Top statements: execution time per 5 minutes",
+          "type": "timeseries",
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 93,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-logs-datasource",
+                "uid": "vl"
+              },
+              "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" event_name:=\"db.server.top_query\" | stats by (postgresql.queryid, db.namespace) sum(postgresql.total_exec_time) seconds",
+              "step": "5m",
+              "refId": "A",
+              "queryType": "statsRange"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 30,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "description": "Which statements the server spends its time on: execution time per query id and database, from the receiver's db.server.top_query records (every 5 minutes, the 20 statements with the largest increase among the 200 most called). A slow statement with few calls can be missing. The first read after a Collector start sends the totals so far, a false high bar; after a server crash empties pg_stat_statements a statement is missing until its totals pass the old ones. Off in the pack: empty where the Collector does not collect them (packs/postgresql/README.md)."
+        },
+        {
+          "id": 236,
+          "title": "Top statements (log records)",
+          "type": "logs",
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 93,
+            "w": 12,
+            "h": 9
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-logs-datasource",
+                "uid": "vl"
+              },
+              "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" event_name:=\"db.server.top_query\" | format \"<postgresql.total_exec_time> s in <postgresql.calls> calls, <postgresql.rolname> in <db.namespace>, query id <postgresql.queryid>: <db.query.text>\" as _msg",
+              "refId": "A",
+              "queryType": "range"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "options": {
+            "showTime": true,
+            "wrapLogMessage": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true
+          },
+          "description": "The records themselves, newest first: execution time and calls since the read before (the first record of a statement after a Collector start: its totals so far), and the statement with its literals replaced. The query id joins them to the activity samples."
         }
       ]
     },

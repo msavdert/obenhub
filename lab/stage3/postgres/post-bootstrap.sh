@@ -12,13 +12,15 @@ set -euo pipefail
 psql -X -v ON_ERROR_STOP=1 "$1" <<'SQL'
 \getenv mon_pw OTEL_MONITOR_PASSWORD
 \getenv app_pw APP_PASSWORD
--- statements carrying a password must not reach the log
+-- statements carrying a password must not reach the log or pg_stat_statements
+SET pg_stat_statements.track = 'none';
 SET log_min_duration_statement = -1;
 SET log_statement = 'none';
 SET log_min_error_statement = panic;
 -- option (a) of the role script: pg_read_all_data, for the sequence query
 \set read_all_data on
 \ir /etc/patroni/monitoring-role.sql
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE ROLE app WITH LOGIN PASSWORD :'app_pw';
 CREATE DATABASE app OWNER app;
 SQL

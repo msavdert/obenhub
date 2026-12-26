@@ -44,6 +44,28 @@ receivers:
       insecure_skip_verify: false
       ca_file: /etc/otelcol-contrib/tls/ca.crt
 
+  # Top statements as db.server.top_query log events, configured as in
+  # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every node: the
+  # leader moves and each server counts its own statements.
+  postgresql/topquery:
+    endpoint: @IP@:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    collection_interval: 5m
+    events:
+      db.server.top_query:
+        enabled: true
+    top_query_collection:
+      collection_interval: 5m
+      max_rows_per_query: 200
+      top_n_query: 20
+      max_explain_each_interval: 0
+    tls:
+      insecure: false
+      insecure_skip_verify: false
+      ca_file: /etc/otelcol-contrib/tls/ca.crt
+
   # Shared pack: packs/postgresql/queries.yaml, installed beside this file.
   sql_query:
     driver: postgres
@@ -266,6 +288,10 @@ service:
       exporters: [otlp_http/gateway]
     logs/postgresql:
       receivers: [file_log/postgresql]
+      processors: [memory_limiter, resource/postgresql, batch]
+      exporters: [otlp_http/gateway]
+    logs/topquery:
+      receivers: [postgresql/topquery]
       processors: [memory_limiter, resource/postgresql, batch]
       exporters: [otlp_http/gateway]
     logs/host:

@@ -455,14 +455,46 @@ sink_probe_check() {
 # pg_log_records_check [SERVICE]: control proves the log path of the database
 # (default service.name postgresql): at least one record in the run's window
 pg_log_records_check() {
-  local svc=${1:-postgresql} n
-  if ! n=$(vl_count "_time:>$T_START _time:<=$T_END service.name:=$svc"); then
+  local svc=${1:-postgresql} n own=""
+  # a server log record has a severity; top statements and the records of sql_query carry the same service.name and
+  # would hide a dead log path
+  [ "$svc" = postgresql ] && own=" error_severity:*"
+  if ! n=$(vl_count "_time:>$T_START _time:<=$T_END service.name:=$svc$own"); then
     FAILS+=("$svc log records: VictoriaLogs query failed or unparsable")
     return 0
   fi
   log "$svc log records in the window: $n"
   extra_set "${svc}_log_records" "$n"
   [ "$n" -gt 0 ] || FAILS+=("no $svc log records in the window: the log path is not alive")
+}
+# top_statements_mark INSTANCE...: run a statement of this run's own name on every instance (the lab's psql_n), for
+# top_statements_check to look for. Counting any record would not do: the receiver (v0.167.0, collectTopQuery) sends a
+# known statement only once its counters pass the last ones it saw, so after a crash empties pg_stat_statements the
+# usual statements stay silent, for hours on a server that had run long. A new name is a new query id (PostgreSQL 18).
+# 300 calls of 10 ms in one session: the receiver looks only at the 200 most called statements and sends the 20 with the
+# largest increase of execution time.
+top_statements_mark() {
+  local i n args=()
+  TOP_MARKER=obenhub_top_statements_$(date +%s)
+  for ((n = 0; n < 300; n++)); do args+=(-c "SELECT pg_sleep(0.01) FROM (VALUES (1)) AS $TOP_MARKER"); done
+  for i in "$@"; do
+    psql_n "$i" "${args[@]}" >/dev/null || FAILS+=("top statements: the marker statement failed on $i")
+  done
+}
+# top_statements_check INSTANCE...: the marker of every instance arrived as a db.server.top_query record. The receiver
+# reads every 5 minutes, so more than that has to lie between the two calls (control: 600 s).
+top_statements_check() {
+  local i n counts='{}'
+  for i in "$@"; do
+    if ! n=$(vl_count "_time:>$T_START _time:<=$T_END event_name:=\"db.server.top_query\" service.instance.id:=\"$i\" db.query.text:~\"${TOP_MARKER:-unset}\""); then
+      FAILS+=("top statements of $i: VictoriaLogs query failed or unparsable")
+      return 0
+    fi
+    counts=$(jq -c --arg i "$i" --argjson n "$n" '.[$i] = $n' <<<"$counts")
+    [ "$n" -gt 0 ] || FAILS+=("no db.server.top_query record of the marker statement from $i in the window")
+  done
+  log "marker records of the top statements: $counts"
+  extra_set top_statement_records "$counts"
 }
 
 # provenance: git_sha and git_dirty (guard.sh: dirty = changes outside
