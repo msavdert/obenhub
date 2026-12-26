@@ -36,10 +36,6 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 2. PostgreSQL: replication and standbys
 
-- [ ] Replication lag in time: `PostgresReplicationDelay`, over the
-      primary's `postgresql.replication.replay_age` and the standby's
-      `postgresql.replay.transaction_age`. Done: `replay-paused` and
-      `repl-cut` fired it on slice1 with `control`.
 - [ ] Recovery conflicts on standbys (not collected).
 - [ ] WAL generation spikes: stored, no rule.
 - [ ] The standard error of `archive_command` in stage3, which still reads

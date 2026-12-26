@@ -117,7 +117,7 @@ SELECT clock_timestamp() - pg_last_xact_replay_timestamp() AS transaction_age;
 
 Seen in the lab:
 
-- slice1: `repl-cut`, `replay-paused` (expected by the scenarios, no suite record yet)
+- slice1: `repl-cut`, `replay-paused` (suite `slice1-20261226T013555Z-847f988`: delivered on the standby 464 s after the cut, on the primary 415 s after the pause)
 
 ## PostgresSnapshotHeldTooLong
 

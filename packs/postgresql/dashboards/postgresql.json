@@ -480,11 +480,11 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "vm"
           },
-          "expr": "postgresql.replay.transaction_age{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}",
+          "expr": "postgresql.replay.transaction_age{obenhub.cluster.name=\"$cluster\"}",
           "refId": "C",
           "range": true,
           "instant": false,
-          "legendFormat": "age of the last replayed transaction"
+          "legendFormat": "age of the last transaction replayed on {{service.instance.id}}"
         }
       ],
       "fieldConfig": {
@@ -553,7 +553,7 @@
           "mode": "multi"
         }
       },
-      "description": "On a server that sends WAL: replay_lag per standby or subscriber, no point while there is nothing to replay. On a standby: the age of the last transaction it replayed, which also grows while the primary commits nothing, and which PostgresReplicationDelay reads only after 5 minutes without streaming. The dashed line is the limit of that alert: obenhub.postgresql.replication_delay.limit, 300 s when the lab records none."
+      "description": "On a server that sends WAL: replay_lag per standby or subscriber, no point while there is nothing to replay. For every standby of the cluster, whichever instance is chosen: the age of the last transaction it replayed, which also grows while the primary commits nothing, and which PostgresReplicationDelay reads only after 5 minutes without streaming. The dashed line is the limit of that alert: obenhub.postgresql.replication_delay.limit, 300 s when the lab records none."
     },
     {
       "id": 6,
