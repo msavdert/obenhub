@@ -27,6 +27,10 @@
 # Cost: one scan of pg_stat_activity per sample and no pg_blocking_pids()
 # (measured in ADR 0009, decision 10); who blocks whom is in
 # queries-locks.yaml.
+# No alert: the samples explain a load, they do not judge one. How many
+# sessions are too many depends on the server, and the cases that are always
+# wrong have rules of their own (PostgresBlockedSessions,
+# PostgresSnapshotHeldTooLong, PostgresConnectionSaturation).
 # Personal data: no statement text, user or client address.
 # Without pg_monitor the state, wait event and query id of other users'
 # sessions are not shown, and those sessions are missing here.

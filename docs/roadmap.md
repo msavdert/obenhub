@@ -23,11 +23,21 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-Closed on 2026-12-26: every item has its evidence.
+The rows of 2026-12-23 closed on 2026-12-26; these were found by the review
+of that day.
+
+- [ ] The statement and rollback baselines survive a pod recreation: on
+      Kubernetes the series carry the pod's uid, so the history gate and the
+      day-ago comparison start again with every new pod. The monitoring
+      role's own statements are left out of the "under load" gates. Done: a
+      unit test changes the pod's uid.
+- [ ] Lock records keep the lock clause: the statement is cut at 200
+      characters, which loses a trailing `FOR UPDATE`.
 
 ## 2. PostgreSQL: replication and standbys
 
-- [ ] Recovery conflicts on standbys (not collected).
+- [ ] Recovery conflicts on standbys (not collected), with their SQLSTATEs
+      left out of `PostgresFatalErrors`.
 - [ ] WAL generation spikes: stored, no rule.
 - [ ] The standard error of `archive_command` in stage3, which still reads
       only the JSON log files.
@@ -131,6 +141,15 @@ was not there adds a row to sections 1 to 6.
       variant.
 - [ ] Before the standing loop: change records carry the previous version.
       Done: a unit test.
+- [ ] DDL as change records: the cause of `database-renamed` is in no event.
+- [ ] Acme's order system reports its request and error rate (the fact
+      `impact` of the incident has no source).
+- [ ] Before the standing loop: the webhook writes one event file per
+      delivered alert on slice1, without a model. Done: a week of files,
+      their number, and a cost estimate for the agent from it.
+- [ ] Before the standing loop: the data marker measured once. Done: a
+      planted instruction in a FATAL line, answers with and without the
+      marker in one table.
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
@@ -179,10 +198,15 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   induces it (owner decision 2026-11-19: burning a billion transaction IDs
   tests the lab, and `pg_resetwal` tests `pg_resetwal`)
 - `PostgresServerPanic` has no scenario of its own (owner, 2026-12-24):
-  pgha `filesystem-full` delivers it, but does not expect it, so the record
-  does not show it. In suite `pgha-20261225T151658Z-c89d3ff` pgha-3 logged
+  pgha `filesystem-full` delivers it, but does not expect it. Records written
+  since #427 list such an alert under `allowed_alerts`, so the next full suite
+  should show it. In suite `pgha-20261225T151658Z-c89d3ff` pgha-3 logged
   the PANIC (SQLSTATE 53100) at 15:50:53Z and the alert was delivered at
   15:51:24Z (read from the lab's VictoriaLogs)
+- `PostgresStatementsEvicted` and `PostgresStatementLatencyRegression` have
+  data on stage3, pgha and k8s since #438, but no fault scenario of these labs
+  has run with them yet: a false alarm would show at the next full chain. The
+  load of the k8s lab is too small to fire the latency rule at all
 - No Kubernetes volume fill rule: the kind lab's local-path volumes
   produce no kubelet volume stats. The kubelet stats summary of the node
   (`/stats/summary`, measured 2026-11-29) lists for the pod `pg-1` only its
