@@ -20,8 +20,8 @@ running these commands as written (Docker 29.10.0, Compose v5.8.0, mise
 | 1 | Docker Engine and the Compose plugin | 45 s |
 | 2, 3 | git, jq, openssl; mise and the repository | 11 s |
 | 4 | `mise run --skip-tools lab:up` | 263 s |
-| 5 | The scenario, pre-flight included | 214 s |
-| | Total | 539 s, about 9 min |
+| 5 | The scenario, pre-flight included | 214 s, about 5 min more since it waits for a second alert |
+| | Total | 539 s, about 9 min, plus the same 5 min |
 
 ## 1. Docker Engine with the Compose plugin
 
@@ -120,7 +120,8 @@ The scenario is `replay-paused`
 ([`lab/slice1/scenarios/replay-paused.sh`](https://github.com/msavdert/obenhub/blob/main/lab/slice1/scenarios/replay-paused.sh)).
 It pauses WAL replay on the standby (`pg_wal_replay_pause()`), writes about
 100 MB of WAL on the primary so the standby receives it but does not replay it,
-waits until `PostgresReplayBacklog` for `pg-standby` is delivered by
+waits until `PostgresReplayBacklog` for `pg-standby` and, about five minutes
+later, `PostgresReplicationDelay` for `pg-primary` are delivered by
 Alertmanager, then resumes replay and waits until the resolved notification is
 delivered. It also fails on any alert it did not expect. It can run on a tree
 with local changes (the record then says `git_dirty: true`); only a suite
@@ -145,6 +146,10 @@ run 111.7 s): a backlog above 16 MiB (the lab's override; the pack default is
 256 MiB) held for `for: 1m` (`packs/postgresql/rules.yml`), plus scrape and
 evaluation every 15 s. After replay resumes it resolves within about a minute
 (58.3 s).
+
+`PostgresReplicationDelay` says the same in time: the primary's `replay_lag`
+above 300 s, the pack default, for a minute. It was added after the timed run,
+so its times are computed from the rule, not measured.
 
 The scenario's own output is the primary evidence. Its log lines include
 `delivered firing PostgresReplayBacklog:pg-standby at <time>`,

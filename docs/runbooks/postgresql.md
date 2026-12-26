@@ -95,6 +95,30 @@ Seen in the lab:
 - slice1: `replay-paused` (suite `slice1-20261118T134118Z-37e22f2`)
 - stage3: `replay-paused` (suite `stage3-20261118T214721Z-e47dc14`)
 
+## PostgresReplicationDelay
+
+A standby is behind in time by more than the limit (300 s unless the lab sets `obenhub.postgresql.replication_delay.limit`). Reference: [PostgresReplicationDelay](../reference/postgresql-pack-alerts.md#postgresreplicationdelay).
+
+Look first: with a `postgresql.replication.application_name` label that client streams and the alert names the server that sends the WAL. On that server:
+
+```sql
+SELECT client_addr, application_name, state, write_lag, flush_lag, replay_lag FROM pg_stat_replication;
+```
+
+A `replay_lag` far above `flush_lag` means the standby has the WAL and does not replay it: go on with [PostgresReplayBacklog](#postgresreplaybacklog). When all three are high, the network or the standby's disk is slow. A standby delayed on purpose (`recovery_min_apply_delay` above the limit) fires all the time: silence it or raise the limit, which holds for all servers.
+
+`replay_lag` counts from the connection: a standby that has just come back shows less than it is behind, and the alert can resolve and fire again while it catches up. The second query below shows how old its data is.
+
+Without that label the standby has not streamed for 5 minutes: go on with [PostgresStandbyNotStreaming](#postgresstandbynotstreaming). The value is then the age of the last transaction the standby replayed, which is more than the delay when the primary committed nothing since:
+
+```sql
+SELECT clock_timestamp() - pg_last_xact_replay_timestamp() AS transaction_age;
+```
+
+Seen in the lab:
+
+- slice1: `repl-cut`, `replay-paused` (expected by the scenarios, no suite record yet)
+
 ## PostgresSnapshotHeldTooLong
 
 A client transaction or prepared transaction has held a snapshot or an xid for longer than its limit (1800 s unless the lab sets `obenhub.postgresql.snapshot_age.limit`), which holds back the xmin horizon. Reference: [PostgresSnapshotHeldTooLong](../reference/postgresql-pack-alerts.md#postgressnapshotheldtoolong).

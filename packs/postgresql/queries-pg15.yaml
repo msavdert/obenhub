@@ -30,6 +30,31 @@
     - {metric_name: postgresql.wal_receiver.streaming, value_column: wal_receiver_streaming, value_type: int, data_type: gauge, unit: "1", description: "1 when a WAL receiver is streaming (always 0 on a primary)"}
     - {metric_name: postgresql.replay.backlog, value_column: replay_backlog, value_type: double, data_type: gauge, unit: By, description: "Received but not yet replayed WAL"}
     - {metric_name: postgresql.replay.paused, value_column: replay_paused, value_type: int, data_type: gauge, unit: "1", description: "1 when WAL replay is paused"}
+# How far each client of pg_stat_replication is behind, in time. The receiver's postgresql.wal.delay is the same replay_lag,
+# but for every client and without application_name: pg_receivewal and pg_basebackup never report a replay position, so
+# their lag grows without bound while WAL is written (measured on 18.7, 2026-12-25), and they are left out here. No row
+# while there is nothing to replay (replay_lag is NULL then).
+# pg-min: 15
+- sql: |
+    SELECT
+      application_name AS "postgresql.replication.application_name",
+      coalesce(host(client_addr), 'unix') AS "postgresql.replication.client_address",
+      max(extract(epoch FROM replay_lag))::float8 AS replay_age
+    FROM pg_stat_replication
+    WHERE replay_lsn IS NOT NULL AND replay_lag IS NOT NULL
+    GROUP BY 1, 2
+  metrics:
+    - {metric_name: postgresql.replication.replay_age, value_column: replay_age, attribute_columns: ["postgresql.replication.application_name", "postgresql.replication.client_address"], value_type: double, data_type: gauge, unit: s, description: "replay_lag of a standby or logical subscriber, read on the server that sends the WAL"}
+# The age of the last transaction a standby replayed. It cannot replace replay_age: it also grows while the primary is
+# idle or runs one long transaction (58 s during a bulk load that the standby replayed within 1 s, same measurement).
+# When the standby is cut off, the primary has no row for it and this is what is left. No row on a primary, or before the
+# first transaction is replayed.
+# pg-min: 15
+- sql: |
+    SELECT extract(epoch FROM clock_timestamp() - pg_last_xact_replay_timestamp())::float8 AS transaction_age
+    WHERE pg_is_in_recovery() AND pg_last_xact_replay_timestamp() IS NOT NULL
+  metrics:
+    - {metric_name: postgresql.replay.transaction_age, value_column: transaction_age, value_type: double, data_type: gauge, unit: s, description: "Time since the commit or abort, on the primary, of the last transaction this standby replayed"}
 # Every read of pg_stat_activity in this file is one statement over one
 # MATERIALIZED scan of the view (F4, ADR 0009 decision 4); the postgresql
 # receiver's postgresql.backends (on by default, contrib v0.165.0 client.go
