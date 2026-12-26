@@ -483,7 +483,9 @@ run = "exec scripts/lab-affected.sh --run k8s"
 description = "start the stage 3 lab (three etcd members, three Patroni nodes, load client, collector, VictoriaMetrics/Logs)"
 run = """
 lab/scripts/gen-env.sh lab/stage3/.env POSTGRES_PASSWORD REPLICATOR_PASSWORD OTEL_MONITOR_PASSWORD APP_PASSWORD GRAFANA_ADMIN_PASSWORD
-lab/scripts/compose-up.sh obenhub-stage3 lab/stage3/compose.yaml --build
+# without the default attestation the image id depends on the content only; with it every build gives the tag a new
+# id, and the scenarios stop because the servers run another image than the one declared
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 lab/scripts/compose-up.sh obenhub-stage3 lab/stage3/compose.yaml --build
 """
 
 [tasks."lab:stage3:down"]
