@@ -237,7 +237,10 @@ run = "scripts/vmalert-unittest.sh packs/postgresql/tests"
 
 [tasks."lab:slice1:panels"]
 description = "run the panel queries of the slice 1 PostgreSQL dashboard against the running slice 1 Grafana (scripts/check-panels.sh); needs the lab, not part of check"
-run = "scripts/check-panels.sh --strict-rows packs/postgresql/dashboards/postgresql.json http://127.0.0.1:13000 lab/slice1/.env pg-primary slice1"
+# the rollback share has a point only above 1000 transactions in 5 minutes; the resting load is about 700
+run = '''
+scripts/check-panels.sh --strict-rows --may-be-empty "Share of transactions rolled back under load vs the day's median" packs/postgresql/dashboards/postgresql.json http://127.0.0.1:13000 lab/slice1/.env pg-primary slice1
+'''
 
 [tasks."lab:stage3:panels"]
 description = "run the panel queries of the Patroni dashboard against the running stage 3 Grafana (scripts/check-panels.sh); needs the lab, not part of check"
