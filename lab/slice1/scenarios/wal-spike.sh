@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Scenario wal-spike: a job writes and empties a staging table of database postgres every second, half more WAL than five times the usual rate, at least 3.2 MB/s (usually the cluster writes 0.1). Expect PostgresWalSpike for pg-primary. after_detect runs the runbook's query: the statement with the most wal_bytes must be the job's.
+# shellcheck disable=SC1091,SC2034
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+EXPECT=("PostgresWalSpike:pg-primary")
+# above about 5 MB a second, as in hard/planned-import: checkpoints by WAL volume, and an archiver that lags on a busy box
+ALLOW=("PostgresCheckpointsRequested:pg-primary" "PostgresArchiveBacklog:pg-primary")
+DETECT_TIMEOUT=900   # a 5 minute rate and "for: 6m"
+JOB=slice1-wal-job
+TABLE=obenhub_wal_scratch
+MAX_LIMIT=7000000    # the scenario waits while five times the usual rate is above this many bytes per second
+ROW_BYTES=135        # WAL of one inserted row
+LIMIT="" WAL_RATE=""
+wal_position() { psql_p -c "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint"; }
+job_running() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = '$JOB'")" = 1 ]; }
+# five times the usual rate as the rule sees it: the median of the day, or the time around this hour a day ago; the
+# second also as the rule will see it in 15 minutes, because a load of yesterday can enter that hour during the run
+threshold() {
+  local r='max(rate({"postgresql.wal.written","service.instance.id"="pg-primary"}[5m]))'
+  vm_query "5 * max(union(quantile_over_time(0.5, ($r)[1d:1m]), quantile_over_time(0.9, ($r)[1h:1m] offset 23h30m), quantile_over_time(0.9, ($r)[1h:1m] offset 23h15m)))"
+}
+limit_low_enough() { LIMIT=$(threshold) && [ -n "$LIMIT" ] && awk -v l="$LIMIT" -v m="$MAX_LIMIT" 'BEGIN { exit !(l < m) }'; }
+inject() {
+  local w0 w1 rows
+  # a load at this hour yesterday raises what the rule calls usual; most are over within the hour
+  wait_until 3600 "five times the usual WAL rate below $MAX_LIMIT bytes per second" limit_low_enough \
+    || { FAILS+=("five times the usual WAL rate stays at ${LIMIT:-unknown} bytes per second"); return 1; }
+  T_INJECT=$(now_ts)   # the wait is not detection time
+  # half more than the rule asks for, at least 3.2 MB a second
+  rows=$(awk -v l="$LIMIT" -v b="$ROW_BYTES" 'BEGIN { r = 1.5 * l; if (r < 3200000) r = 3200000; printf "%d", r / b }')
+  psql_p -c "DROP TABLE IF EXISTS $TABLE" -c "CREATE TABLE $TABLE (id integer, pad text)" >/dev/null || return 1
+  w0=$(wal_position) || return 1
+  docker exec -d -e PGAPPNAME="$JOB" "$PRIMARY" sh -c "
+    printf '%s\n' \"INSERT INTO $TABLE SELECT g, md5(g::text) || md5((g + 1)::text) FROM generate_series(1, $rows) g \\; TRUNCATE $TABLE \\watch 1\" \
+      | timeout 1500 psql -U postgres -X -q -o /dev/null" || return 1
+  wait_until 30 "the job running" job_running || return 1
+  sleep 30   # a load duration, to measure its rate
+  w1=$(wal_position) || return 1
+  WAL_RATE=$(((w1 - w0) / 30))
+  log "about $WAL_RATE bytes of WAL per second; the alert needs more than $LIMIT and 1 MiB per second"
+  awk -v r="$WAL_RATE" -v l="$LIMIT" 'BEGIN { exit !(r > 1.2 * l && r > 1.2 * 1048576) }' \
+    || { FAILS+=("the job writes only $WAL_RATE bytes of WAL per second, the alert needs more than $LIMIT"); return 1; }
+}
+after_detect() {
+  local top
+  extra_set wal_bytes_per_second "$WAL_RATE"
+  extra_set wal_limit_bytes_per_second "$LIMIT"
+  top=$(psql_p -c "SELECT query FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 1") || return 1
+  case $top in
+    *"INSERT INTO $TABLE"*) extra_set top_wal_statement_is_job true ;;
+    *) FAILS+=("the statement with the most wal_bytes is not the job's: $top"); return 1 ;;
+  esac
+}
+revert() {
+  local rc=0
+  psql_p -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = '$JOB'" >/dev/null || rc=1
+  psql_p -c "SET lock_timeout = '30s'" -c "DROP TABLE IF EXISTS $TABLE" >/dev/null || rc=1
+  forget_statements "$TABLE" || rc=1
+  return $rc
+}
+run_scenario wal-spike

@@ -23,24 +23,11 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-The rows of 2026-12-23 closed on 2026-12-26; these were found by the review
-of that day.
-
-- [ ] The statement and rollback baselines survive a pod recreation: on
-      Kubernetes the series carry the pod's uid, so the history gate and the
-      day-ago comparison start again with every new pod. The monitoring
-      role's own statements are left out of the statement totals. Done: a
-      unit test changes the pod's uid.
-- [ ] Lock records keep the lock clause: the statement is cut at 200
-      characters, which loses a trailing `FOR UPDATE`.
+Closed on 2026-12-26, with the two rows the review of that day added.
 
 ## 2. PostgreSQL: replication and standbys
 
-- [ ] Recovery conflicts on standbys (not collected), with their SQLSTATEs
-      left out of `PostgresFatalErrors`.
-- [ ] WAL generation spikes: stored, no rule.
-- [ ] The standard error of `archive_command` in stage3, which still reads
-      only the JSON log files.
+- [ ] WAL generation spikes: `PostgresWalSpike` waits for its slice1 suite.
 
 ## 3. PostgreSQL: forecasts
 
@@ -214,6 +201,10 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   (owner decision 2026-11-29)
 - k8s Collectors and the CloudNativePG Cluster have no resource requests or
   limits (`lab/k8s/otel`, `lab/k8s/cnpg/cluster.yaml`)
+- The PostgreSQL pack reads the server's JSON log only. The output of a failing
+  `archive_command` goes to the server's standard error, and its format is
+  that of the archiving tool; slice1 collects pgBackRest's
+  (`file_log/primary-stderr`, `archiver-failing`). stage3 does not archive
 - Split-brain alerts (`PatroniMultiplePrimaries`,
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
 - Dashboard metric names are checked only against a running lab

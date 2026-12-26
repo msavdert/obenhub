@@ -20,6 +20,7 @@ idle-in-transaction
 lock-blocked
 deadlock
 checkpoint-pressure
+wal-spike
 temp-spill
 physical-slot-inactive
 slot-invalidated

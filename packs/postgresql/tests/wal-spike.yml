@@ -1,0 +1,124 @@
+# PostgresWalSpike: the WAL rate of a primary against the usual rate of its cluster. One sample a minute: a day at 15 s
+# takes long.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: 4 MiB/s after hours of 100 kB/s fires after the hold; a burst, a small rise, a quiet cluster and a new one do not
+    interval: 1m
+    input_series:
+      - series: 'postgresql.wal.written{obenhub.cluster.name="spike",service.instance.id="p"}'
+        values: '0+6000000x179 1080000000+251658240x39'
+      # five minutes only
+      - series: 'postgresql.wal.written{obenhub.cluster.name="burst",service.instance.id="p"}'
+        values: '0+6000000x179 1080000000+251658240x4 2338291200+6000000x34'
+      # four times the usual, above 1 MiB/s
+      - series: 'postgresql.wal.written{obenhub.cluster.name="busy",service.instance.id="p"}'
+        values: '0+251658240x179 45298483200+1006632960x39'
+      # fifty times the usual, below 1 MiB/s
+      - series: 'postgresql.wal.written{obenhub.cluster.name="quiet",service.instance.id="p"}'
+        values: '0+600000x179 108000000+30000000x39'
+      # usually no WAL at all
+      - series: 'postgresql.wal.written{obenhub.cluster.name="idle",service.instance.id="p"}'
+        values: '5x179 5+251658240x39'
+      # half an hour old
+      - series: 'postgresql.wal.written{obenhub.cluster.name="new",service.instance.id="p"}'
+        values: '_x150 0+6000000x29 180000000+251658240x39'
+      # a failover half an hour before: the new primary has no history of its own, its cluster has
+      - series: 'postgresql.wal.written{obenhub.cluster.name="failover",service.instance.id="a"}'
+        values: '0+6000000x149'
+      - series: 'postgresql.wal.written{obenhub.cluster.name="failover",service.instance.id="b"}'
+        values: '_x150 900000000+6000000x29 1080000000+251658240x39'
+    alert_rule_test:
+      - eval_time: 185m
+        groupname: postgresql
+        alertname: PostgresWalSpike
+        exp_alerts: []
+      - eval_time: 200m
+        groupname: postgresql
+        alertname: PostgresWalSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              obenhub.cluster.name: spike
+              service.instance.id: p
+            exp_annotations:
+              summary: 'p writes 4MiB/s of WAL, more than 5 times the usual rate'
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
+          - exp_labels:
+              severity: warning
+              obenhub.cluster.name: idle
+              service.instance.id: p
+            exp_annotations:
+              summary: 'p writes 4MiB/s of WAL, more than 5 times the usual rate'
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
+          - exp_labels:
+              severity: warning
+              obenhub.cluster.name: failover
+              service.instance.id: b
+            exp_annotations:
+              summary: 'b writes 4MiB/s of WAL, more than 5 times the usual rate'
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
+
+  - name: fires within ten minutes and stays while the day's median is the old rate; a namespace is a cluster of its own
+    interval: 1m
+    input_series:
+      - series: 'postgresql.wal.written{obenhub.cluster.name="c",service.instance.id="b",k8s.namespace.name="b"}'
+        values: '0+6000000x179 1080000000+251658240x59'
+      # the same cluster name in another namespace, always at 4 MiB/s
+      - series: 'postgresql.wal.written{obenhub.cluster.name="c",service.instance.id="a",k8s.namespace.name="a"}'
+        values: '0+251658240x239'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 190m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 230m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  - name: the job of yesterday at the same hour is usual; limits recorded by the lab replace the defaults
+    interval: 1m
+    input_series:
+      - series: 'postgresql.wal.written{obenhub.cluster.name="nightly",service.instance.id="p"}'
+        values: '0+6000000x119 720000000+251658240x29 8269747200+6000000x1409 16729747200+251658240x29'
+      - series: 'postgresql.wal.written{obenhub.cluster.name="daily-new",service.instance.id="p"}'
+        values: '0+6000000x1559 9360000000+251658240x29'
+      # a single minute of 8 MiB/s yesterday does not make it usual
+      - series: 'postgresql.wal.written{obenhub.cluster.name="one-minute",service.instance.id="p"}'
+        values: '0+6000000x119 720000000+503316480x0 1223316480+6000000x1438 9857316480+251658240x29'
+    metricsql_expr_test:
+      - expr: count by (obenhub.cluster.name) (ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 1580m
+        exp_samples:
+          - labels: '{obenhub.cluster.name="daily-new"}'
+            value: 1
+          - labels: '{obenhub.cluster.name="one-minute"}'
+            value: 1
+
+  - name: a recorded rate and rise replace the defaults
+    interval: 1m
+    input_series:
+      - series: 'obenhub.postgresql.wal_rate.limit'
+        values: '3145728x220'
+      - series: 'obenhub.postgresql.wal_rise.limit'
+        values: '3x220'
+      # four times the usual, 16 MiB/s
+      - series: 'postgresql.wal.written{obenhub.cluster.name="busy",service.instance.id="p"}'
+        values: '0+251658240x179 45298483200+1006632960x39'
+      # 2 MiB/s, below the recorded rate
+      - series: 'postgresql.wal.written{obenhub.cluster.name="low",service.instance.id="p"}'
+        values: '0+6000000x179 1080000000+125829120x39'
+    metricsql_expr_test:
+      - expr: count by (obenhub.cluster.name) (ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 200m
+        exp_samples:
+          - labels: '{obenhub.cluster.name="busy"}'
+            value: 1

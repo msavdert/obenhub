@@ -34,6 +34,8 @@
 # unit obenhub.postgresql.rollback_ratio_rise.limit 1
 # unit obenhub.postgresql.load_history.limit s
 # unit obenhub.postgresql.requested_checkpoints.limit {checkpoint}
+# unit obenhub.postgresql.wal_rate.limit By/s
+# unit obenhub.postgresql.wal_rise.limit 1
 # unit obenhub.postgresql.recovery_conflicts.limit {conflict}
 # unit obenhub.postgresql.temp_file_rate.limit By/s
 # unit obenhub.postgresql.physical_slot_inactive_age.limit s
@@ -757,6 +759,53 @@ groups:
           summary: '{{ (index $labels "service.instance.id") }} had {{ $value | printf "%.0f" }} requested checkpoints in 5 minutes'
           description: "More than {{ with query \"obenhub.postgresql.requested_checkpoints.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}3{{ end }} requested checkpoints in 5 minutes on a primary. Usually WAL reached max_wal_size before checkpoint_timeout, but CHECKPOINT, CREATE DATABASE, base backups, promotion and shutdown also request one. Check pg_stat_checkpointer, max_wal_size against the WAL volume and what writes it."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescheckpointsrequested
+
+      # A cluster writes several times its usual WAL: its rate over 5
+      # minutes against the median of the same value over the last day, or
+      # against the time around this hour a day ago when that was more (the 0.9
+      # quantile of that hour, as in PostgresStatementLatencyRegression, with
+      # the same consequences: a daily job fires on its first day, a fault that
+      # returns at the same time a day later is silent). WAL fills the archive,
+      # the slots and the link to the standbys, whose own alerts come when that
+      # has happened; this one says that the cause has begun.
+      # Usual is per cluster, the value per instance: only the primary has the
+      # series, and after a failover the new one has no history of its own.
+      # Below 1 MiB/s nothing fires, however quiet the cluster usually is, and
+      # the history must be an hour long (obenhub.postgresql.load_history.limit).
+      # Limits are choices. Replayed over the 7 days to 2026-12-26: pgha and
+      # k8s (usual 56 kB/s to 300 kB/s) never hold the condition for 6 minutes,
+      # slice1 10 times, 8 of them a planned bulk import of up to 9.9 MiB/s.
+      # rate() as in PostgresReplicationSlotNearLoss: the LSN does not start
+      # from zero, and rate() does not count a new series from zero.
+      - alert: PostgresWalSpike
+        expr: |
+          (
+            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m]))
+              > on() group_left()
+            (obenhub.postgresql.wal_rate.limit or on() vector(1048576))
+          )
+            and on(k8s.namespace.name, obenhub.cluster.name) (
+              max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m]))
+                / (
+                  quantile_over_time(0.9, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1h:1m] offset 23h30m)
+                    > quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+                  or quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+                )
+                > on() group_left()
+              (obenhub.postgresql.wal_rise.limit or on() vector(5))
+            )
+            and on(k8s.namespace.name, obenhub.cluster.name) (
+              60 * count_over_time((max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
+                >= on() group_left()
+              (obenhub.postgresql.load_history.limit or on() vector(3600))
+            )
+        for: 6m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ (index $labels "service.instance.id") }} writes {{ $value | humanize1024 }}B/s of WAL, more than {{ with query "obenhub.postgresql.wal_rise.limit" }}{{ . | first | value | printf "%.10g" }}{{ else }}5{{ end }} times the usual rate'
+          description: "The WAL a primary wrote over 5 minutes has been more than {{ with query \"obenhub.postgresql.wal_rise.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times the usual rate of its cluster and above {{ with query \"obenhub.postgresql.wal_rate.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}1MiB{{ end }} a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
 
       # A physical slot without a consumer keeps WAL until
       # max_slot_wal_keep_size. Primary only: Patroni keeps member slots on

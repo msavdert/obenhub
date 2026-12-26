@@ -1017,7 +1017,7 @@
       "gridPos": {
         "x": 0,
         "y": 28,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -1054,6 +1054,77 @@
         }
       },
       "description": "safe_wal_size (WAL that can still be written before the slot is lost) divided by the WAL rate of the last 5 minutes (postgresql.wal.written), per slot: the time left if the slot never catches up. No line for a slot with max_slot_wal_keep_size -1 or a lost slot (no safe_wal_size) or while no WAL is written. A healthy slot shows a long time too, because the projection ignores its consumer; PostgresReplicationSlotNearLoss fires below obenhub.postgresql.slot_time_to_loss.limit (1 h by default) only for a slot whose safe_wal_size is falling, on a primary."
+    },
+    {
+      "id": 239,
+      "title": "WAL written per second (5 minute average)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (service.instance.id) (rate(postgresql.wal.written{obenhub.cluster.name=\"$cluster\"}[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(quantile_over_time(0.9, (max(rate(postgresql.wal.written{obenhub.cluster.name=\"$cluster\"}[5m])))[1h:1m] offset 23h30m) > quantile_over_time(0.5, (max(rate(postgresql.wal.written{obenhub.cluster.name=\"$cluster\"}[5m])))[1d:1m]) or quantile_over_time(0.5, (max(rate(postgresql.wal.written{obenhub.cluster.name=\"$cluster\"}[5m])))[1d:1m])) * on() (obenhub.postgresql.wal_rise.limit or on() vector(5))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "usual rate times the limit"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.postgresql.wal_rate.limit or on() vector(1048576)",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "lowest rate that alerts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "binBps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "WAL of the cluster's primary. PostgresWalSpike fires when it stays above both other lines for 6 minutes: five times the usual rate of the cluster (obenhub.postgresql.wal_rise.limit; usual is the median of the last day, or the time around this hour a day ago when that was more) and 1 MiB/s (obenhub.postgresql.wal_rate.limit)."
     },
     {
       "id": 105,
