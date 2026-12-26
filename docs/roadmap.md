@@ -26,14 +26,6 @@ and 7 come first and run side by side; the others follow in order.
 - [ ] `PostgresFatalErrors` fired by a slice1 scenario with `control`. It
       has not fired in a lab yet, and vmalert-tool cannot unit-test log
       rules: only their syntax is checked (`packs/postgresql/log-rules.yml`).
-- [ ] `PostgresStatementLatencyRegression` against a change of statement
-      mix. It fired without a fault during `pgbouncer-queueing`
-      (2026-12-24T10:01:07Z, suite `slice1-20261224T091535Z-4fa7779`),
-      tolerated by an `ALLOW` and not visible in the record. Done: the
-      baseline also compares with the same time on the previous day where
-      that history exists (owner, 2026-12-24), a unit test holds a nightly
-      batch, and `runs.jsonl` records the allowed alerts that were
-      delivered.
 - [ ] Top statements (`db.server.top_query`, enabled in slice1 only) in
       every PostgreSQL lab, with a dashboard of the load.
 - [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
