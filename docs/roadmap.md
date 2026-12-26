@@ -23,8 +23,7 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-- [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
-      with a dashboard of the blocking chain.
+Closed on 2026-12-26: every item has its evidence.
 
 ## 2. PostgreSQL: replication and standbys
 

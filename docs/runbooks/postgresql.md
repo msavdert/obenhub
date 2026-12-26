@@ -141,9 +141,9 @@ Seen in the lab:
 - managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked`, `snapshot-held` (suite `slice1-20261118T134118Z-37e22f2`)
 - slice1: `xmin-horizon-held`, on the standby (trial 2026-12-17, no suite yet)
-- stage3: `lock-blocked` (expected by the scenario, no suite record yet)
-- pgha: `lock-blocked` (expected by the scenario, no suite record yet)
-- k8s: `lock-blocked` (expected by the scenario, no suite record yet)
+- stage3: `lock-blocked` (suite `stage3-20261226T094426Z-f75d571`)
+- pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)
+- k8s: `lock-blocked` (suite `k8s-20261226T104833Z-f75d571`)
 
 ## PostgresXminHorizonHeld
 
@@ -247,9 +247,9 @@ Seen in the lab:
 
 - managed: `lock-blocked` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked` (suite `slice1-20261224T221959Z-02e09ed`: the diagnosis event named the blocker)
-- stage3: `lock-blocked` (expected by the scenario, no suite record yet)
-- pgha: `lock-blocked` (expected by the scenario, no suite record yet)
-- k8s: `lock-blocked` (expected by the scenario, no suite record yet)
+- stage3: `lock-blocked` (suite `stage3-20261226T094426Z-f75d571`)
+- pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)
+- k8s: `lock-blocked` (suite `k8s-20261226T104833Z-f75d571`)
 
 ## PostgresDeadlocks
 
@@ -408,9 +408,9 @@ Seen in the lab:
 
 - managed: `sequence-near-exhaustion` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `sequence-near-exhaustion` (suite `slice1-20261224T221959Z-02e09ed`: the diagnosis event named the sequence and its column)
-- stage3: `sequence-near-exhaustion` (expected by the scenario, no suite record yet)
-- pgha: `sequence-near-exhaustion` (expected by the scenario, no suite record yet)
-- k8s: `sequence-near-exhaustion` (expected by the scenario, no suite record yet)
+- stage3: `sequence-near-exhaustion` (suite `stage3-20261226T094426Z-f75d571`)
+- pgha: `sequence-near-exhaustion` (suite `pgha-20261226T101720Z-f75d571`)
+- k8s: `sequence-near-exhaustion` (suite `k8s-20261226T104833Z-f75d571`)
 
 ## PostgresLockTableSaturation
 
