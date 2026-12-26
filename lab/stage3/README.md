@@ -36,8 +36,8 @@ started before 2026-12-26; without them `control` fails for want of
   statements of every node as `db.server.top_query` log events
   (`postgresql/<node>-topquery`, configured as in [slice1](../slice1/README.md)), and the
   [lock and sequence records](../../packs/postgresql/README.md#lock-records) of the pack.
-- `mise run lab:stage3:panels` runs the Patroni dashboard's panel queries
-  against the live Grafana.
+- `mise run lab:stage3:panels` runs the panel queries of the Patroni dashboard
+  and, on the leader, of the PostgreSQL dashboard against the live Grafana.
 - The Collector config `otelcol/config.yaml` is rendered from
   `otelcol/config.yaml.tmpl` (`scripts/gen-otelcol.sh`; `mise run
   lab:stage3:otelcol-check` fails when the two disagree): edit the template.

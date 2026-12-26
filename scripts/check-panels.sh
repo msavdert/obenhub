@@ -9,18 +9,23 @@
 # panels of a component only some labs run (PgBouncer, a logical subscriber).
 # --strict-rows turns the last exception off, for a lab that runs the component.
 # --may-be-empty TITLE lets one panel be empty on a lab whose load does not always feed it.
+# --need-rows TITLE (repeatable) makes 0 rows a failure for a panel that could otherwise be empty: a log panel whose
+# signal the lab always has. PANELS_NEED_ROWS adds titles, separated by ";", for panels that have rows only within an
+# hour of a scenario (lock records after lock-blocked).
 # An optional fourth argument replaces $instance, an optional fifth $cluster
 # (the PostgreSQL dashboard's variables) and an optional sixth $namespace (the
 # CloudNativePG dashboard's; pass "" to skip an earlier one) in the queries. Needs the lab running.
-# Usage: check-panels.sh [--strict-rows] [--may-be-empty TITLE] <dashboard.json> <grafana-url> <env-file-with-GRAFANA_ADMIN_PASSWORD> [instance [cluster [namespace]]]
+# Usage: check-panels.sh [--strict-rows] [--may-be-empty TITLE] [--need-rows TITLE]... <dashboard.json> <grafana-url> <env-file-with-GRAFANA_ADMIN_PASSWORD> [instance [cluster [namespace]]]
 # Example: scripts/check-panels.sh packs/cnpg/dashboards/cnpg.json http://127.0.0.1:43000 lab/k8s/mon/.env
 set -euo pipefail
 
-strict=false; mayempty=""
+strict=false; mayempty=""; need=()
+[ -z "${PANELS_NEED_ROWS:-}" ] || IFS=";" read -ra need <<<"${PANELS_NEED_ROWS//$'\n'/;}"
 while :; do
   case "${1:-}" in
     --strict-rows) strict=true; shift ;;
     --may-be-empty) mayempty="${2:?--may-be-empty needs a panel title}"; shift 2 ;;
+    --need-rows) need+=("${2:?--need-rows needs a panel title}"); shift 2 ;;
     *) break ;;
   esac
 done
@@ -32,6 +37,11 @@ if [ -n "$mayempty" ]; then
   n=$(jq --arg t "$mayempty" '[.panels[], (.panels[].panels[]?) | select(.type != "row" and .title == $t)] | length' "$dashboard")
   [ "$n" = 1 ] || { echo "--may-be-empty: $n panels are titled \"$mayempty\" in $dashboard, expected 1" >&2; exit 2; }
 fi
+for t in ${need[@]+"${need[@]}"}; do
+  n=$(jq --arg t "$t" '[.panels[], (.panels[].panels[]?) | select(.type != "row" and .title == $t)] | length' "$dashboard")
+  [ "$n" = 1 ] || { echo "--need-rows: $n panels are titled \"$t\" in $dashboard, expected 1" >&2; exit 2; }
+done
+needjson=$(jq -n -c '$ARGS.positional' --args ${need[@]+"${need[@]}"})
 # curl --config reads the value in double quotes with backslash escapes (curl man page, --config)
 cfgpw=${pw//\\/\\\\}; cfgpw=${cfgpw//\"/\\\"}
 
@@ -49,7 +59,7 @@ for i in $(seq 0 $((n - 1))); do
         | walk(if type == "string" then gsub("\\$__rate_interval"; "1m") | (if $inst != "" then gsub("\\$instance"; $inst) else . end) | (if $clus != "" then gsub("\\$cluster"; $clus) else . end) | (if $ns != "" then gsub("\\$namespace"; $ns) else . end) else . end)],
      from: "now-1h", to: "now"}' "$flat")
   resp=$(curl -sS --connect-timeout 5 --max-time 60 -K <(printf 'user = "admin:%s"\n' "$cfgpw") -H 'Content-Type: application/json' -d "$body" "$grafana/api/ds/query") || resp=""
-  lines=$(printf '%s' "$resp" | jq -r --argjson i "$i" --argjson strict "$strict" --arg may "$mayempty" --slurpfile d "$flat" '
+  lines=$(printf '%s' "$resp" | jq -r --argjson i "$i" --argjson strict "$strict" --arg may "$mayempty" --argjson need "$needjson" --slurpfile d "$flat" '
     ($d[0][$i]) as $p
     | ($p.description // "" | startswith("Data only during a scenario")) as $scen
     | ((($p.rowTitle // "") | contains("(labs with")) and ($strict | not)) as $optrow
@@ -60,6 +70,7 @@ for i in $(seq 0 $((n - 1))); do
       elif $v.error then "FAIL \($id): ERROR \($v.error)"
       else (($v.frames // []) | map((.data.values[0] // []) | length) | add // 0) as $n
         | if $n > 0 then "ok \($id): \($n) rows"
+          elif ($need | index($p.title)) != null then "FAIL \($id): 0 rows, needed"
           elif $t == "victoriametrics-logs-datasource" or $scen or $optrow or ($may != "" and $p.title == $may) then "empty (allowed) \($id): 0 rows"
           else "FAIL \($id): 0 rows" end
       end') || lines=""

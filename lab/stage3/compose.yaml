@@ -34,10 +34,12 @@ x-etcd: &etcd
 # leader key TTL and simply resume as leader, so no failover would happen.
 # Postgres connect_address is on the repl network, the REST API address on the
 # dcs network; both are fixed IPs so that the advertised addresses are stable.
+# Only pg-1 has a build section: with one per node, each `up --build` ran three
+# builds into the same tag and recreated all three nodes at once although
+# nothing had changed (2026-12-26, Compose 5.8.1, containerd image store).
 x-node: &node
-  build:
-    context: ./postgres
   image: obenhub-stage3-node:5.0.0
+  pull_policy: never
   restart: "no"
   shm_size: 128mb
   mem_limit: 768m
@@ -80,6 +82,8 @@ services:
 
   pg-1:
     <<: *node
+    build:
+      context: ./postgres
     container_name: obenhub-stage3-pg-1
     hostname: pg-1
     depends_on:
@@ -268,7 +272,8 @@ services:
     ports:
       - "127.0.0.1:23000:3000"
     volumes:
-      - ../../packs/patroni/dashboards:/var/lib/obenhub/dashboards:ro
+      - ../../packs/patroni/dashboards:/var/lib/obenhub/dashboards/patroni:ro
+      - ../../packs/postgresql/dashboards:/var/lib/obenhub/dashboards/postgresql:ro
 
 networks:
   # etcd and the Patroni REST API: a scenario that cuts a node here cuts it

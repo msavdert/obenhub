@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario control: no fault, the load client keeps running; pass = no alert but Watchdog, a synthetic alert delivered as firing and resolved (the Alertmanager sink is alive), PostgreSQL server log records in the window (the log path is alive), a db.server.top_query record of a marker statement from every instance and no ERROR/FATAL from otel_monitor in the PostgreSQL logs of any instance. The log fields are those of the k8s agent (lab/k8s/README.md): service.name postgresql, user_name, error_severity.
+# Scenario control: no fault, the load client keeps running; pass = no alert but Watchdog, a synthetic alert delivered as firing and resolved (the Alertmanager sink is alive), PostgreSQL server log records of every instance in the window (the log path is alive), a db.server.top_query record of a marker statement from every instance and no ERROR/FATAL from otel_monitor in the PostgreSQL logs of any instance. The log fields are those of the k8s agent (lab/k8s/README.md): service.name postgresql, user_name, error_severity.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -17,7 +17,7 @@ revert() { :; }
 extra_checks() {
   local out n
   sink_probe_check
-  pg_log_records_check
+  pg_log_records_check "${NODES[@]}"
   top_statements_check "${NODES[@]}"
   if ! out=$(vl "_time:>$T_START _time:<=$T_END service.name:=postgresql user_name:=otel_monitor error_severity:in(ERROR,FATAL,PANIC) | stats count() n"); then
     FAILS+=("ERROR/FATAL count: VictoriaLogs query failed")
