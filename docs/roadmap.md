@@ -23,8 +23,6 @@ and 7 come first and run side by side; the others follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
-- [ ] Top statements (`db.server.top_query`, enabled in slice1 only) in
-      every PostgreSQL lab, with a dashboard of the load.
 - [ ] Lock and sequence records in stage3, pgha and k8s (slice1 only now),
       with a dashboard of the blocking chain.
 
