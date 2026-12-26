@@ -145,6 +145,34 @@ receivers:
     collection_interval: 5m
     timeout: 60s
     queries: ${file:/etc/otelcol/packs/postgresql/queries-slow.yaml}
+  # Lock and sequence records (packs/postgresql/README.md), on every node: the
+  # leader moves. A standby reports no sequences.
+  sql_query/@NODE@-locks:
+    driver: postgres
+    host: @NODE@
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 30s
+    timeout: 10s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-locks.yaml}
+  sql_query/@NODE@-sequences:
+    driver: postgres
+    host: @NODE@
+    port: 5432
+    database: app
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-sequences.yaml}
 
 #@end
 processors:
@@ -224,6 +252,14 @@ service:
       exporters: [otlp_http/vm]
     logs/@NODE@:
       receivers: [file_log/@NODE@]
+      processors: [memory_limiter, resource/@NODE@, batch]
+      exporters: [otlp_http/vl]
+    logs/@NODE@-locks:
+      receivers: [sql_query/@NODE@-locks]
+      processors: [memory_limiter, resource/@NODE@, batch]
+      exporters: [otlp_http/vl]
+    logs/@NODE@-sequences:
+      receivers: [sql_query/@NODE@-sequences]
       processors: [memory_limiter, resource/@NODE@, batch]
       exporters: [otlp_http/vl]
     logs/@NODE@-topquery:

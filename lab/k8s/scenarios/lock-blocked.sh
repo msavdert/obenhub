@@ -1,0 +1,1 @@
+../../scenarios/postgresql/lock-blocked.sh

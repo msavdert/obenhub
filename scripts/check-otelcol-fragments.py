@@ -329,6 +329,12 @@ UNMAPPED_OK = [
     (
         "lab/k8s/otel/agent-lab-values.yaml",
         "receivers",
+        "receiver_creator/postgresql-records",
+        "the pack's lock and sequence receivers per pod; the cnpg fragment has no creator for them, the inner receivers are compared",
+    ),
+    (
+        "lab/k8s/otel/agent-lab-values.yaml",
+        "receivers",
         "receiver_creator/postgresql-topquery",
         "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
     ),
@@ -774,23 +780,13 @@ def check_lab(frags, label, path, used_allow, used_unmapped):
         for cid, cfg in (doc.get(kind) or {}).items():
             if cfg is None and kind == "receivers":
                 continue  # `jaeger: null` removes a chart default
-            targets = classify(kind, cid, cfg)
-            if targets is None:
-                if not unmapped_ok(label, kind, cid, used_unmapped):
-                    fail(f"{label}: {kind[:-1]} {cid} maps to no pack component: {hint(kind, cid, cfg)}")
-                continue
-            modes = modes_for(label, kind, cid, used_allow)
-            for pack, fid in targets:
-                f_cfg = lookup(frags, kind, pack, fid)
-                if f_cfg is None:
-                    fail(f"{label}: {kind[:-1]} {cid}: fragment component {fid} of pack {pack} does not exist")
-                    continue
-                compare(label, kind, cid, cfg, f_cfg, f"{pack}/{fid}", modes)
             # receiver_creator: the inner receivers are the PostgreSQL pack's
             if kind == "receivers" and cid.startswith("receiver_creator"):
                 for ik, ic in (cfg.get("receivers") or {}).items():
                     inner = (ic or {}).get("config", {})
                     tg = classify("receivers", ik, inner)
+                    if tg is None and classify(kind, cid, cfg) is None and not top_query_receiver(ik, inner):
+                        fail(f"{label}: receiver {cid} > {ik} maps to no pack component: {hint(kind, ik, inner)}")
                     if tg and tg[0][0] != "cnpg":
                         pack, fid = tg[0]
                         name = f"{cid} > {ik}"
@@ -803,6 +799,18 @@ def check_lab(frags, label, path, used_allow, used_unmapped):
                             f"{pack}/{fid}",
                             modes_for(label, kind, name, used_allow),
                         )
+            targets = classify(kind, cid, cfg)
+            if targets is None:
+                if not unmapped_ok(label, kind, cid, used_unmapped):
+                    fail(f"{label}: {kind[:-1]} {cid} maps to no pack component: {hint(kind, cid, cfg)}")
+                continue
+            modes = modes_for(label, kind, cid, used_allow)
+            for pack, fid in targets:
+                f_cfg = lookup(frags, kind, pack, fid)
+                if f_cfg is None:
+                    fail(f"{label}: {kind[:-1]} {cid}: fragment component {fid} of pack {pack} does not exist")
+                    continue
+                compare(label, kind, cid, cfg, f_cfg, f"{pack}/{fid}", modes)
     tele = (doc.get("service") or {}).get("telemetry")
     if tele is not None:
         modes = modes_for(label, "telemetry", "service.telemetry", used_allow)

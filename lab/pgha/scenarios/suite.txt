@@ -17,4 +17,6 @@ leader-killed
 switchover
 oom-kill
 failsafe-active
+lock-blocked
+sequence-near-exhaustion
 control

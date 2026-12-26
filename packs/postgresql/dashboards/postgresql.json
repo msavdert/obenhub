@@ -4047,6 +4047,48 @@
       "description": "The samples themselves, newest first. The statement of a query id is in the db.server.top_query records (postgresql.queryid), where the Collector collects them."
     },
     {
+      "id": 237,
+      "title": "Blocked sessions by blocker (lock records)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 123,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" postgresql.lock.role:=blocker | stats by (postgresql.pid, postgresql.application_name, user.name, db.namespace) max(postgresql.lock.blocked_session.count) sessions",
+          "step": "1m",
+          "refId": "A",
+          "queryType": "statsRange"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "description": "The head of each blocking chain: sessions that wait for nobody, with the number of sessions each blocks directly (packs/postgresql/queries-locks.yaml, every 30 s while a wait is over 10 s). The panel beside it has the chain: each waiter names the process ids it waits for. Empty when nothing waits, and where the Collector does not run the lock query."
+    },
+    {
       "id": 225,
       "title": "Blocking and waiting sessions (lock records)",
       "type": "logs",
@@ -4055,9 +4097,9 @@
         "uid": "vl"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 123,
-        "w": 24,
+        "w": 12,
         "h": 9
       },
       "targets": [
