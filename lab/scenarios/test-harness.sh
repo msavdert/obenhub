@@ -136,9 +136,13 @@ inject() { :; }
 revert() { :; }'
 mk ctl 'EXPECT=()
 ALLOW=(ObenhubSinkProbe:)
-inject() { sink_probe_start; if [ -n "${PG_REC:-}" ]; then sleep 1; jq -n -c --arg t "$(now_ts)" "{_time: \$t, \"service.name\": \"postgresql\"} + $PG_REC" >>"$RECORDS"; fi; }
+inject() { sink_probe_start; if [ -n "${PG_REC:-}" ]; then sleep 1; jq -n -c --arg t "$(now_ts)" "{_time: \$t, \"service.name\": \"postgresql\", \"service.instance.id\": \"a\"} + $PG_REC" >>"$RECORDS"; fi; }
 revert() { :; }
-extra_checks() { sink_probe_check; pg_log_records_check; }'
+extra_checks() { sink_probe_check; pg_log_records_check ${LOG_INST:-a}; }'
+mk ora 'EXPECT=()
+inject() { sleep 1; jq -n -c --arg t "$(now_ts)" "{_time: \$t, \"service.name\": \"oracledb\", \"service.instance.id\": \"P\"} + $ORA_REC" >>"$RECORDS"; }
+revert() { :; }
+extra_checks() { server_log_check oracledb "log.file.path:*" P; }'
 mk top 'EXPECT=()
 # psql_n INSTANCE -c SQL: one record per session, as the receiver would send it; TOP_OLD: the text of another run
 psql_n() {
@@ -262,7 +266,7 @@ echo "--- control proves the sinks"
 reset
 PG_REC='{error_severity: "LOG"}' AM=$AM_OK run ctl; rc=$?
 check "synthetic alert delivered and log records present: control passes" test "$rc" -eq 0
-check "the record says so" rec '.extra.sink_probe == true and .extra.postgresql_log_records > 0 and .unexpected_alerts == []'
+check "the record says so" rec '.extra.sink_probe == true and .extra.postgresql_log_records == {"a": 1} and .unexpected_alerts == []'
 reset
 PG_REC='{error_severity: "LOG"}' AM=$AM_DEAD run ctl; rc=$?
 check "a dead sink (the synthetic alert never comes back) fails control" test "$rc" -ne 0
@@ -276,6 +280,23 @@ reset
 PG_REC='{event_name: "db.server.top_query"}' AM=$AM_OK run ctl; rc=$?
 check "a top statement record is not a server log record: control fails" test "$rc" -ne 0
 check "the reason names the log records again" rec '.pass == false and (.failure_reasons | join(" ") | test("log path is not alive"))'
+
+reset
+PG_REC='{error_severity: "LOG"}' LOG_INST="a b" AM=$AM_OK run ctl; rc=$?
+check "one instance without a server log record: control fails" test "$rc" -ne 0
+check "the reason names that instance only" rec '.pass == false and (.failure_reasons == ["no postgresql log records of b in the window: the log path is not alive"])'
+reset
+PG_REC='{error_severity: "LOG"}' LOG_INST=" " AM=$AM_OK run ctl; rc=$?
+check "no instance named: control fails" rec '.pass == false and (.failure_reasons == ["postgresql log records: no instance to check"])'
+reset
+VL=http://127.0.0.1:1 AM=$AM_OK run ctl
+check "a failed query of the server log is a failure" rec '.pass == false and (.failure_reasons | join(" ") | test("postgresql log records of a: VictoriaLogs query failed"))'
+reset
+ORA_REC='{"log.file.path": "/diag/alert_P.log"}' run ora; rc=$?
+check "an alert log record: the Oracle check passes" test "$rc" -eq 0
+reset
+ORA_REC='{event_name: "db.server.top_query"}' run ora; rc=$?
+check "a top statement record is not an alert log record: the Oracle check fails" test "$rc" -ne 0
 
 echo "--- top statements of every instance"
 reset

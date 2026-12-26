@@ -239,12 +239,22 @@ run = "scripts/vmalert-unittest.sh packs/postgresql/tests"
 description = "run the panel queries of the slice 1 PostgreSQL dashboard against the running slice 1 Grafana (scripts/check-panels.sh); needs the lab, not part of check"
 # the rollback share has a point only above 1000 transactions in 5 minutes; the resting load is about 700
 run = '''
-scripts/check-panels.sh --strict-rows --may-be-empty "Share of transactions rolled back under load vs the day's median" packs/postgresql/dashboards/postgresql.json http://127.0.0.1:13000 lab/slice1/.env pg-primary slice1
+scripts/check-panels.sh --strict-rows --need-rows "Top statements: execution time per 5 minutes" --need-rows "Top statements (log records)" --may-be-empty "Share of transactions rolled back under load vs the day's median" packs/postgresql/dashboards/postgresql.json http://127.0.0.1:13000 lab/slice1/.env pg-primary slice1
 '''
 
 [tasks."lab:stage3:panels"]
-description = "run the panel queries of the Patroni dashboard against the running stage 3 Grafana (scripts/check-panels.sh); needs the lab, not part of check"
-run = "scripts/check-panels.sh packs/patroni/dashboards/patroni.json http://127.0.0.1:23000 lab/stage3/.env"
+description = "run the panel queries of the Patroni and PostgreSQL dashboards against the running stage 3 Grafana (scripts/check-panels.sh); needs the lab, not part of check"
+run = """
+set -e
+g=http://127.0.0.1:23000
+e=lab/stage3/.env
+env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/patroni/dashboards/patroni.json $g $e
+# on the Patroni leader, as in lab:pgha:panels
+leader=$(curl -fsS http://127.0.0.1:28428/api/v1/query --data-urlencode 'query=patroni_primary == 1' | jq -r '.data.result[0].metric["service.instance.id"] // empty')
+echo "PostgreSQL dashboard on the Patroni leader: ${leader:?no Patroni leader in VictoriaMetrics}"
+# the small database stays in cache: a quiet hour has no reads to time
+scripts/check-panels.sh --need-rows "Top statements: execution time per 5 minutes" --need-rows "Top statements (log records)" --may-be-empty "I/O: read latency" packs/postgresql/dashboards/postgresql.json $g $e "$leader" stage3
+"""
 
 [tasks."lab:pgha:panels"]
 description = "run the panel queries of the Patroni, host and PostgreSQL dashboards against the running pgha Grafana (scripts/check-panels.sh); needs the lab, not part of check"
@@ -252,13 +262,14 @@ run = """
 set -e
 g=http://127.0.0.1:33000
 e=lab/pgha/mon/.env
-scripts/check-panels.sh packs/patroni/dashboards/patroni.json $g $e
-scripts/check-panels.sh packs/host/dashboards/host.json $g $e
+env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/patroni/dashboards/patroni.json $g $e
+env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/host/dashboards/host.json $g $e
 # the PostgreSQL dashboard is checked on the current Patroni leader: primary-only series
 # (autovacuum, sequences, invalid indexes) exist there alone, and a suite can leave any node leading
 leader=$(curl -fsS http://127.0.0.1:38428/api/v1/query --data-urlencode 'query=patroni_primary == 1' | jq -r '.data.result[0].metric["service.instance.id"] // empty')
 echo "PostgreSQL dashboard on the Patroni leader: ${leader:?no Patroni leader in VictoriaMetrics}"
-scripts/check-panels.sh packs/postgresql/dashboards/postgresql.json $g $e "$leader" pgha
+# a quiet hour has no reads to time, as on stage3
+scripts/check-panels.sh --need-rows "Top statements: execution time per 5 minutes" --need-rows "Top statements (log records)" --may-be-empty "I/O: read latency" packs/postgresql/dashboards/postgresql.json $g $e "$leader" pgha
 """
 
 [tasks."lab:oracle:panels"]
@@ -271,13 +282,13 @@ run = """
 set -e
 g=http://127.0.0.1:43000
 e=lab/k8s/mon/.env
-scripts/check-panels.sh packs/cnpg/dashboards/cnpg.json $g $e "" "" obenhub
+env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/cnpg/dashboards/cnpg.json $g $e "" "" obenhub
 # the primary moves in the scenarios (switchover, primary-deleted); the slow
 # tier and the primary-only panels need its name
 . lab/k8s/versions.sh
 p=$(MISE_ENV=k8s mise exec -- kubectl --context "kind-${KIND_CLUSTER}" -n obenhub get cluster pg -o jsonpath='{.status.currentPrimary}')
 # a quiet hour has WAL reads only, which PostgreSQL does not time here
-scripts/check-panels.sh --may-be-empty "I/O: read latency" packs/postgresql/dashboards/postgresql.json $g $e "${p:?no currentPrimary for cluster pg}" pg
+scripts/check-panels.sh --need-rows "Top statements: execution time per 5 minutes" --need-rows "Top statements (log records)" --may-be-empty "I/O: read latency" packs/postgresql/dashboards/postgresql.json $g $e "${p:?no currentPrimary for cluster pg}" pg
 """
 
 [tasks."lint:pack-names"]

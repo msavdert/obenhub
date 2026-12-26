@@ -452,21 +452,25 @@ sink_probe_check() {
     FAILS+=("sink probe: no $([ "$f" = 1 ] || echo firing)$([ "$f$r" = 00 ] && echo ' and ')$([ "$r" = 1 ] || echo resolved) record in VictoriaLogs within ${SINK_PROBE_TIMEOUT}s")
   fi
 }
-# pg_log_records_check [SERVICE]: control proves the log path of the database
-# (default service.name postgresql): at least one record in the run's window
-pg_log_records_check() {
-  local svc=${1:-postgresql} n own=""
-  # a server log record has a severity; top statements and the records of sql_query carry the same service.name and
-  # would hide a dead log path
-  [ "$svc" = postgresql ] && own=" error_severity:*"
-  if ! n=$(vl_count "_time:>$T_START _time:<=$T_END service.name:=$svc$own"); then
-    FAILS+=("$svc log records: VictoriaLogs query failed or unparsable")
-    return 0
-  fi
-  log "$svc log records in the window: $n"
-  extra_set "${svc}_log_records" "$n"
-  [ "$n" -gt 0 ] || FAILS+=("no $svc log records in the window: the log path is not alive")
+# server_log_check SERVICE FILTER INSTANCE...: control proves the log path of the database on every instance: at least
+# one record of its server log in the run's window. FILTER names a field only a server log record has: top statements
+# and the records of sql_query carry the same service.name and would hide a dead log path.
+server_log_check() {
+  local svc=$1 own=$2 i n counts='{}'
+  shift 2
+  [ $# -gt 0 ] || { FAILS+=("$svc log records: no instance to check"); return 0; }
+  for i in "$@"; do
+    if ! n=$(vl_count "_time:>$T_START _time:<=$T_END service.name:=$svc service.instance.id:=\"$i\" $own"); then
+      FAILS+=("$svc log records of $i: VictoriaLogs query failed or unparsable")
+      return 0
+    fi
+    counts=$(jq -c --arg i "$i" --argjson n "$n" '.[$i] = $n' <<<"$counts")
+    [ "$n" -gt 0 ] || FAILS+=("no $svc log records of $i in the window: the log path is not alive")
+  done
+  log "$svc log records in the window: $counts"
+  extra_set "${svc}_log_records" "$counts"
 }
+pg_log_records_check() { server_log_check postgresql 'error_severity:*' "$@"; } # INSTANCE...
 # top_statements_mark INSTANCE...: run a statement of this run's own name on every instance (the lab's psql_n), for
 # top_statements_check to look for. Counting any record would not do: the receiver (v0.167.0, collectTopQuery) sends a
 # known statement only once its counters pass the last ones it saw, so after a crash empties pg_stat_statements the

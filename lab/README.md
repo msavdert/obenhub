@@ -26,7 +26,9 @@ lab. `mise run lab:evidence` reports, per
 lab, whether its latest full suite plus the later targeted suites (subsets of
 `suite.txt`) cover the code: `scripts/affected-scenarios.sh` maps each change
 to the scenarios it can affect (its header is the reference for the mapping; a
-Grafana change prints a `panels` line to run `mise run lab:<lab>:panels`), and
+Grafana change prints a `panels` line to run `mise run lab:<lab>:panels`; within an
+hour of `lock-blocked` run it with `PANELS_NEED_ROWS` set to the titles of the lock
+and, on slice1, the activity panels, which are otherwise allowed to be empty), and
 `mise run lab:affected <lab>` lists them
 (`mise run lab:scenarios:affected` and `lab:<lab>:scenarios:affected` run
 them). `scripts/check-evidence.sh --full` counts only a full suite with no change
