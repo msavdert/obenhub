@@ -83,7 +83,8 @@ two queries (F4).
    every scrape of a server without the extension.
 3. The bounded top-K is the receiver's `db.server.top_query` event, shipped
    as logs to VictoriaLogs, never converted to metrics. It is off in the
-   pack and on in slice1 at a 5 m interval with `top_n_query: 20`,
+   pack and on in the labs (slice1, and since 2026-12-26 every member of
+   stage3, pgha and k8s) at a 5 m interval with `top_n_query: 20`,
    `max_rows_per_query: 200` and `max_explain_each_interval: 0`, so that
    the monitoring user runs no `EXPLAIN` on the monitored server;
    `db.server.query_plan` stays off. That 0 disables `EXPLAIN` (the source

@@ -136,9 +136,18 @@ inject() { :; }
 revert() { :; }'
 mk ctl 'EXPECT=()
 ALLOW=(ObenhubSinkProbe:)
-inject() { sink_probe_start; if [ -n "${PG_REC:-}" ]; then sleep 1; jq -n -c --arg t "$(now_ts)" "{_time: \$t, \"service.name\": \"postgresql\"}" >>"$RECORDS"; fi; }
+inject() { sink_probe_start; if [ -n "${PG_REC:-}" ]; then sleep 1; jq -n -c --arg t "$(now_ts)" "{_time: \$t, \"service.name\": \"postgresql\"} + $PG_REC" >>"$RECORDS"; fi; }
 revert() { :; }
 extra_checks() { sink_probe_check; pg_log_records_check; }'
+mk top 'EXPECT=()
+# psql_n INSTANCE -c SQL: one record per session, as the receiver would send it; TOP_OLD: the text of another run
+psql_n() {
+  case " ${TOP_REC:-} " in *" $1 "*) ;; *) return 0 ;; esac
+  jq -n -c --arg t "$(now_ts)" --arg i "$1" --arg q "${TOP_OLD:-$3}" "{_time: \$t, event_name: \"db.server.top_query\", \"service.instance.id\": \$i, \"db.query.text\": \$q}" >>"$RECORDS"
+}
+inject() { sleep 1; top_statements_mark a b; }
+revert() { :; }
+extra_checks() { top_statements_check a b; }'
 mk early 'EXPECT=(Foo:x)
 inject() { sleep 1; emit firing Foo x; sleep 1; emit resolved Foo x; sleep 1; }
 revert() { :; }'
@@ -251,17 +260,36 @@ check "alerts that could not be read are not recorded as none" rec '.pass == fal
 
 echo "--- control proves the sinks"
 reset
-PG_REC=1 AM=$AM_OK run ctl; rc=$?
+PG_REC='{error_severity: "LOG"}' AM=$AM_OK run ctl; rc=$?
 check "synthetic alert delivered and log records present: control passes" test "$rc" -eq 0
 check "the record says so" rec '.extra.sink_probe == true and .extra.postgresql_log_records > 0 and .unexpected_alerts == []'
 reset
-PG_REC=1 AM=$AM_DEAD run ctl; rc=$?
+PG_REC='{error_severity: "LOG"}' AM=$AM_DEAD run ctl; rc=$?
 check "a dead sink (the synthetic alert never comes back) fails control" test "$rc" -ne 0
 check "the reason names the sink probe" rec '.pass == false and (.failure_reasons | join(" ") | test("sink probe"))'
 reset
 AM=$AM_OK run ctl; rc=$?
 check "no PostgreSQL log record in the window fails control" test "$rc" -ne 0
 check "the reason names the log records" rec '.pass == false and (.failure_reasons | join(" ") | test("postgresql log records"))'
+
+reset
+PG_REC='{event_name: "db.server.top_query"}' AM=$AM_OK run ctl; rc=$?
+check "a top statement record is not a server log record: control fails" test "$rc" -ne 0
+check "the reason names the log records again" rec '.pass == false and (.failure_reasons | join(" ") | test("log path is not alive"))'
+
+echo "--- top statements of every instance"
+reset
+TOP_REC="a b" run top; rc=$?
+check "records of every instance: the scenario passes" test "$rc" -eq 0
+check "the record counts them per instance" rec '.extra.top_statement_records == {"a": 1, "b": 1}'
+reset
+TOP_REC="a" run top; rc=$?
+check "an instance without a record fails the scenario" test "$rc" -ne 0
+check "the reason names that instance only" rec '.pass == false and (.failure_reasons | join(" ") | test("from b ") and (test("from a ") | not))'
+
+reset
+TOP_REC="a b" TOP_OLD="SELECT 1 AS obenhub_top_statements_1" run top; rc=$?
+check "records of other statements only: the scenario fails" test "$rc" -ne 0
 
 echo "--- resolution from detection"
 reset

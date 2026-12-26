@@ -86,6 +86,9 @@ bootstrap:
         # see lab/stage3/postgres/patroni.yml for why 768MB
         wal_keep_size: 768MB
         shared_buffers: 128MB
+        # the statement metrics and the top statements need it; a running lab
+        # needs more than this line, see "pg_stat_statements" in the lab README
+        shared_preload_libraries: pg_stat_statements
         timezone: UTC
         log_timezone: UTC
   initdb:

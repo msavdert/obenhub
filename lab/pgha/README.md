@@ -46,6 +46,20 @@ mise run lab:pgha:mon:ps
 mise run lab:pgha:mon:down      # also deletes the backend volumes
 ```
 
+`bootstrap.dcs` of `files/patroni.yml.tmpl` reaches only a new cluster. One
+bootstrapped before 2026-12-26 has no `pg_stat_statements`, and `control` then
+fails for want of `db.server.top_query` records of its marker statement. On one node, as `postgres`:
+
+```sh
+P="patronictl -c /etc/patroni/config.yml"
+$P edit-config --force -s postgresql.parameters.shared_preload_libraries=pg_stat_statements
+$P restart pgha --role replica --force
+$P restart pgha --role primary --force
+```
+
+on the leader: `psql -c 'CREATE EXTENSION pg_stat_statements'`, and then `mise run
+lab:pgha:provision` for the Collectors' `postgresql/topquery` receiver.
+
 The backend services extend `lab/mon/compose.base.yaml`; the Alertmanager
 config and Grafana provisioning are the shared ones in `lab/mon/`.
 
@@ -59,6 +73,8 @@ It scrapes only its own node (`files/otelcol.yaml.tmpl`):
 
 - PostgreSQL through the `postgresql` receiver and the shared `sql_query` pack
   (`packs/postgresql/queries.yaml`), over `hostssl` with the lab CA.
+- The top statements of the node as `db.server.top_query` log events
+  (`postgresql/topquery`, configured as in [slice1](../slice1/README.md)).
 - The Patroni REST API `/metrics` over https.
 - etcd `/metrics` on `http://127.0.0.1:2381` (`--listen-metrics-urls`), so the
   Collector needs no etcd client certificate.
