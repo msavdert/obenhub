@@ -9,6 +9,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | Alert | Series | Selector | Default | Unit | Fires when the value is |
 | --- | --- | --- | --- | --- | --- |
 | PostgresReplayBacklog | `obenhub.postgresql.replay_backlog.limit` |  | 268435456 | `By` | above the limit |
+| PostgresReplicationDelay | `obenhub.postgresql.replication_delay.limit` |  | 300 | `s` | above the limit |
 | PostgresSnapshotHeldTooLong | `obenhub.postgresql.snapshot_age.limit` |  | 1800 | `s` | above the limit |
 | PostgresXminHorizonHeld | `obenhub.postgresql.xmin_horizon_age.limit` |  | 50000000 | `{transaction}` | above the limit |
 | PostgresXminHorizonHeld | `obenhub.postgresql.snapshot_age.limit` |  | 1800 | `s` | above the limit |
@@ -139,6 +140,36 @@ A standby has received more WAL than the limit (256MiB unless the lab sets obenh
 )
   and on(obenhub.cluster.name, service.instance.id)
 postgresql.recovery.active == 1
+```
+
+## PostgresReplicationDelay
+
+A standby or subscriber is behind by more than the limit (300 s unless the lab sets obenhub.postgresql.replication_delay.limit) for a minute. With a postgresql.replication.application_name label the instance sends the WAL and the value is replay_lag of that client. Without one the instance is a standby that has not streamed for 5 minutes and the value is the age of the last transaction it replayed, which is more than the delay when the primary committed nothing since.
+
+**warning**, for 1m
+
+```text
+(
+  postgresql.replication.replay_age
+    > on() group_left()
+  (obenhub.postgresql.replication_delay.limit or on() vector(300))
+)
+  or
+(
+  (
+    postgresql.replay.transaction_age
+      > on() group_left()
+    (obenhub.postgresql.replication_delay.limit or on() vector(300))
+  )
+    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+  max_over_time(postgresql.wal_receiver.streaming[5m]) == 0
+    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+  postgresql.recovery.active offset 5m == 1
+    and on(obenhub.cluster.name)
+  count by (obenhub.cluster.name) (postgresql.recovery.active == 0) > 0
+    and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+  postgresql.recovery.active == 1
+)
 ```
 
 ## PostgresSnapshotHeldTooLong

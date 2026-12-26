@@ -23,6 +23,7 @@
 # share of PostgresLogicalSubscriptionNotStreaming). Units of the limit series,
 # read by scripts/gen-pack-alerts.py for docs/reference/postgresql-pack-alerts.md:
 # unit obenhub.postgresql.replay_backlog.limit By
+# unit obenhub.postgresql.replication_delay.limit s
 # unit obenhub.postgresql.snapshot_age.limit s
 # unit obenhub.postgresql.xmin_horizon_age.limit {transaction}
 # unit obenhub.postgresql.connection_saturation.limit 1
@@ -219,6 +220,52 @@ groups:
           summary: '{{ (index $labels "service.instance.id") }} replay backlog is {{ $value | humanize1024 }}B'
           description: "A standby has received more WAL than the limit ({{ with query \"obenhub.postgresql.replay_backlog.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}256MiB{{ end }}) that it has not replayed, for a minute. Check pg_get_wal_replay_pause_state() on the standby."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplaybacklog
+
+      # Two sources, because neither covers both cases (measured on 18.7,
+      # 2026-12-25). While the standby streams, the primary's replay_lag is the
+      # delay, also when replay is paused, but it counts from the connection: a
+      # standby that comes back with hours of WAL to replay starts near 0, so
+      # the alert resolves and returns once that passes the limit (measured on
+      # 15.20: 40 s shown, 208 s behind). Once the connection is gone the
+      # primary has no row, and the age of the last replayed transaction is what
+      # is left. That age is no delay while nothing is committed, so it counts
+      # only for a standby that has been one and has not streamed for 5 minutes
+      # (the default limit; structural, not a parameter). The joins of that part
+      # keep k8s.pod.uid: the last samples of a deleted pod must not speak for
+      # its successor. The offsets keep out a server that was a primary or away
+      # 5 minutes ago, the last line a standby promoted since.
+      # A logical subscriber has a replay_lag too and is covered by the first
+      # part; a standby with recovery_min_apply_delay above the limit fires.
+      - alert: PostgresReplicationDelay
+        expr: |
+          (
+            postgresql.replication.replay_age
+              > on() group_left()
+            (obenhub.postgresql.replication_delay.limit or on() vector(300))
+          )
+            or
+          (
+            (
+              postgresql.replay.transaction_age
+                > on() group_left()
+              (obenhub.postgresql.replication_delay.limit or on() vector(300))
+            )
+              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+            max_over_time(postgresql.wal_receiver.streaming[5m]) == 0
+              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+            postgresql.recovery.active offset 5m == 1
+              and on(obenhub.cluster.name)
+            count by (obenhub.cluster.name) (postgresql.recovery.active == 0) > 0
+              and on(obenhub.cluster.name, service.instance.id, k8s.pod.uid)
+            postgresql.recovery.active == 1
+          )
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Replication seen from {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} behind'
+          description: "A standby or subscriber is behind by more than the limit ({{ with query \"obenhub.postgresql.replication_delay.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for a minute. With a postgresql.replication.application_name label the instance sends the WAL and the value is replay_lag of that client. Without one the instance is a standby that has not streamed for 5 minutes and the value is the age of the last transaction it replayed, which is more than the delay when the primary committed nothing since."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationdelay
 
       - alert: PostgresSnapshotHeldTooLong
         expr: |

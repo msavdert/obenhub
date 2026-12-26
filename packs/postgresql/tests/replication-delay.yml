@@ -1,0 +1,242 @@
+# PostgresReplicationDelay at its default limit (300 s): the primary's replay_lag while a standby streams, the age of the
+# last replayed transaction once it has not streamed for 5 minutes.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: replay paused while streaming - the primary's replay_lag passes the limit
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication.replay_age{obenhub.cluster.name="c1",service.instance.id="p",postgresql.replication.application_name="s",postgresql.replication.client_address="10.0.0.2"}'
+        values: '0+15x40'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 6m   # over the limit since 5m15s, below the 1m hold
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 6m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresReplicationDelay", alertgroup="postgresql", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="p", postgresql.replication.application_name="s", postgresql.replication.client_address="10.0.0.2", severity="warning"}'
+            value: 1
+
+  - name: a bulk load or an idle primary - the age grows, the standby streams, nothing fires
+    interval: 15s
+    input_series:
+      - series: 'postgresql.replication.replay_age{obenhub.cluster.name="c1",service.instance.id="p",postgresql.replication.application_name="s",postgresql.replication.client_address="10.0.0.2"}'
+        values: '0.7x80'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x80'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x80'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x80'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '3600+15x80'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 20m
+        exp_samples: []
+
+  - name: the standby is cut off at 5m on an idle cluster - silent until it has not streamed for 5 minutes, silent again once it streams
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x100'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x19 0x40 1x40'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '3600+15x100'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 9m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 11m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresReplicationDelay", alertgroup="postgresql", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="s", severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 16m
+        exp_samples: []
+
+  - name: cut off for long but fresh, just started, and no writable member - each silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x60'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="fresh"}'
+        values: '1x60'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="fresh"}'
+        values: '0x60'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="fresh"}'
+        values: '20x60'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="started"}'
+        values: '_x48 1x12'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="started"}'
+        values: '_x48 0x12'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="started"}'
+        values: '_x48 9000x12'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c2",service.instance.id="alone"}'
+        values: '1x60'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c2",service.instance.id="alone"}'
+        values: '0x60'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c2",service.instance.id="alone"}'
+        values: '9000x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: a limit recorded by the lab replaces the default
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.replication_delay.limit'
+        values: '600x40'
+      - series: 'postgresql.replication.replay_age{obenhub.cluster.name="c1",service.instance.id="p",postgresql.replication.application_name="mid"}'
+        values: '500x40'
+      - series: 'postgresql.replication.replay_age{obenhub.cluster.name="c1",service.instance.id="p",postgresql.replication.application_name="top"}'
+        values: '700x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresReplicationDelay", alertgroup="postgresql", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="p", postgresql.replication.application_name="top", severity="warning"}'
+            value: 1
+
+  - name: a standby whose connection flaps, down at both ends of the window - silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x140'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x140'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '0x3 1x3 0x11 1x3 0x11 1x3 0x11 1x3 0x11 1x3 0x11 1x3 0x11 1x3 0x11 1x3 0x11'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '3600x140'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 20m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []
+
+  - name: a primary's pod is deleted and comes back as a streaming standby - its old samples do not count
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x140'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="old"}'
+        values: '0x40'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="old"}'
+        values: '0x40'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 1x60'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 0x1 1x58'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 3600x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 11m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 12m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 20m
+        exp_samples: []
+
+  - name: a standby's pod that did not stream is replaced by one that does - its old samples do not count
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x140'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="old"}'
+        values: '1x40'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="old"}'
+        values: '0x40'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 1x60'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 1x60'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s",k8s.pod.uid="new"}'
+        values: '_x42 3600x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 11m45s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 12m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 13m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay"}
+        eval_time: 20m
+        exp_samples: []
+
+  - name: a former primary returns as a standby that does not stream - only after 5 minutes as a standby
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="p"}'
+        values: '0x140'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '0x40 1x60'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '0x100'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '_x40 3600x60'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 16m45s
+        exp_samples:
+          - labels: 'ALERTS{alertname="PostgresReplicationDelay", alertgroup="postgresql", alertstate="firing", obenhub.cluster.name="c1", service.instance.id="s", severity="warning"}'
+            value: 1
+
+  - name: a standby cut off with no primary is promoted after 20 minutes - silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '1x80 0x40'
+      - series: 'postgresql.wal_receiver.streaming{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '0x120'
+      - series: 'postgresql.replay.transaction_age{obenhub.cluster.name="c1",service.instance.id="s"}'
+        values: '3600x80 _x40'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 19m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 21m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 23m
+        exp_samples: []
+      - expr: ALERTS{alertname="PostgresReplicationDelay", alertstate="firing"}
+        eval_time: 25m
+        exp_samples: []
