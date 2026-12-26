@@ -249,6 +249,7 @@ services:
       - ../../packs/postgresql/queries.yaml:/etc/otelcol/packs/postgresql/queries.yaml:ro
       - ../../packs/postgresql/queries-slow.yaml:/etc/otelcol/packs/postgresql/queries-slow.yaml:ro
       - ../../packs/postgresql/queries-locks.yaml:/etc/otelcol/packs/postgresql/queries-locks.yaml:ro
+      - ../../packs/postgresql/queries-activity.yaml:/etc/otelcol/packs/postgresql/queries-activity.yaml:ro
       - ../../packs/postgresql/queries-sequences.yaml:/etc/otelcol/packs/postgresql/queries-sequences.yaml:ro
       - ../../packs/pgbouncer/queries.yaml:/etc/otelcol/packs/pgbouncer/queries.yaml:ro
       - otelcol-data:/var/lib/otelcol

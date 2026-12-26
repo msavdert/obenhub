@@ -9,7 +9,7 @@ A query with `# pg-min: N` fails with an SQL error on majors below N (README of 
 every scrape. For each supported major M (packs/postgresql/tests/images.sh) below the highest pg-min of
 queries.yaml, the generated file is queries.yaml without the entries whose pg-min is above M, the entry and
 the comment block directly above it; the rest is byte-identical. Majors from the highest pg-min up use
-queries.yaml itself. queries-slow.yaml, queries-locks.yaml and queries-sequences.yaml have no variant: the generator fails
+queries.yaml itself. queries-slow.yaml, queries-locks.yaml, queries-sequences.yaml and queries-activity.yaml have no variant: the generator fails
 when one of their entries needs a major above the lowest supported one.
 """
 

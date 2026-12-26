@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions). after_detect also requires the lock records of the blocker and the waiter in VictoriaLogs and a diagnosis event that names the blocker.
+# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions). after_detect also requires the lock records of the blocker and the waiter and an activity sample of the waiter in VictoriaLogs and a diagnosis event that names the blocker.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -37,6 +37,11 @@ lock_records() {
 lock_records_seen() {
   [ "$(lock_records blocker "$BLOCKER")" -ge 1 ] && [ "$(lock_records waiter "$WAITER")" -ge 1 ]
 }
+# activity samples (queries-activity.yaml) of the waiter: active, waiting for a lock. No query id: the lock is taken before it is computed.
+activity_records() {
+  vl_count "_time:>$T_INJECT service.instance.id:=pg-primary postgresql.activity.session.count:=1 postgresql.state:=active postgresql.wait_event.type:=Lock postgresql.wait_event.name:=relation db.namespace:=postgres"
+}
+activity_records_seen() { [ "$(activity_records)" -ge 1 ]; }
 # the diagnosis event of PostgresBlockedSessions, built now, names the blocker
 event_names_blocker() {
   local at; at=$(jq -r '.["PostgresBlockedSessions:pg-primary"] // empty' <<<"$DETECTED_AT")
@@ -50,6 +55,9 @@ after_detect() {
     || { FAILS+=("VictoriaLogs has no blocker record of $BLOCKER and waiter record of $WAITER for pg-primary"); return 1; }
   extra_set lock_blocker_records "$(lock_records blocker "$BLOCKER")"
   extra_set lock_waiter_records "$(lock_records waiter "$WAITER")"
+  wait_until 60 "an activity sample of the waiter in VictoriaLogs" activity_records_seen \
+    || { FAILS+=("VictoriaLogs has no activity sample of one active session that waits for a relation lock"); return 1; }
+  extra_set activity_lock_records "$(activity_records)"
   event_names_blocker || { FAILS+=("the diagnosis event of PostgresBlockedSessions does not name $BLOCKER as blocker"); return 1; }
   extra_set event_names_blocker true
   wait_until 90 "sessions with wait event type Lock in postgresql.client_session.count" lock_wait_series_seen \

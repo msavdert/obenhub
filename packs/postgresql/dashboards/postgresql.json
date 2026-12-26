@@ -3889,6 +3889,85 @@
       "description": "jsonlog records read by filelog, for the selected instance."
     },
     {
+      "id": 232,
+      "title": "Activity samples: sessions by statement and wait event",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 114,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" postgresql.activity.session.count:* | stats by (postgresql.queryid, postgresql.state, postgresql.wait_event.type, postgresql.wait_event.name, db.namespace) max(postgresql.activity.session.count) sessions",
+          "step": "1m",
+          "refId": "A",
+          "queryType": "statsRange"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "description": "Largest number of sessions per minute that ran one statement (postgresql.queryid) in one database and state and waited for one event, from packs/postgresql/queries-activity.yaml (every 15 s, sessions that are not idle, the monitoring role's left out, at most 20 groups a sample). Wait event none: running. No query id: statements that wait for a table lock, or all of them where the server computes none (compute_query_id). The peaks of one minute need not fall in one sample, so a stack can be higher than any sample. Off in the pack: empty where the Collector does not run the query."
+    },
+    {
+      "id": 233,
+      "title": "Activity samples (log records)",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 114,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" postgresql.activity.session.count:*",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "description": "The samples themselves, newest first. The statement of a query id is in the db.server.top_query records (postgresql.queryid), where the Collector collects them."
+    },
+    {
       "id": 225,
       "title": "Blocking and waiting sessions (lock records)",
       "type": "logs",
@@ -3898,7 +3977,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 114,
+        "y": 123,
         "w": 24,
         "h": 9
       },
@@ -3935,7 +4014,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 123,
+        "y": 132,
         "w": 24,
         "h": 9
       },

@@ -228,6 +228,20 @@ receivers:
     collection_interval: 30s
     timeout: 10s
     queries: ${file:/etc/otelcol/packs/postgresql/queries-locks.yaml}
+  # Activity samples (queries-activity.yaml, ADR 0009 decision 10): on here, off in the pack.
+  sql_query/primary-activity:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 15s
+    timeout: 10s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-activity.yaml}
   # Sequence records (queries-sequences.yaml): database app, as the slow tier.
   sql_query/primary-sequences:
     driver: postgres
@@ -477,6 +491,10 @@ service:
       exporters: [otlp_http/vm]
     logs/primary:
       receivers: [file_log/primary, file_log/primary-stderr]
+      processors: [memory_limiter, resource/primary, batch]
+      exporters: [otlp_http/vl]
+    logs/primary-activity:
+      receivers: [sql_query/primary-activity]
       processors: [memory_limiter, resource/primary, batch]
       exporters: [otlp_http/vl]
     logs/primary-locks:
