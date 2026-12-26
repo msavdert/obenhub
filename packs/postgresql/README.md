@@ -101,7 +101,7 @@ new major or minor is pinned; a new query takes its `pg-min` from the test.
 
 `queries-locks.yaml` is read by `sql_query/obenhub-postgresql-locks` every 30 s in a logs pipeline of its own: while a
 session has waited more than 10 s, one log record per blocking and waiting session (at most 10 of each), with the attributes
-`postgresql.lock.role` and `postgresql.lock.truncated`. The file's header has the bounds, the cost, the attribute names and how to leave it out;
+`postgresql.lock.role`, `postgresql.lock.truncated` and `postgresql.lock.clause` (the row lock the statement ends with, which the cut of the text at 200 characters would hide). The file's header has the bounds, the cost, the attribute names and how to leave it out;
 `db.query.text` is raw statement text, which may hold personal data.
 
 ## Activity samples

@@ -259,6 +259,7 @@
               "user": {"type": ["string", "null"]},
               "application": {"type": ["string", "null"]},
               "state": {"type": ["string", "null"]},
+              "lock_clause": {"description": "The row lock the statement ends with, also when the statement is cut before it; null: none found. Absent in events built before 2026-12-27.", "enum": ["FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE", null]},
               "statement": {"type": ["string", "null"]}
             }
           }

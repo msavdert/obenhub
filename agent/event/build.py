@@ -1193,6 +1193,7 @@ def session_of(row, cuts):
         "user": text("user.name"),
         "application": text("postgresql.application_name"),
         "state": text("postgresql.state"),
+        "lock_clause": row.get("postgresql.lock.clause") or None,
         "statement": text("db.query.text"),
     }
 

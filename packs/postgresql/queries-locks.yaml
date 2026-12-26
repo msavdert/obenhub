@@ -14,6 +14,14 @@
 # sessions first, then oldest transaction) and at most 10 waiter rows (most
 # blocked sessions first, then longest wait), so neither kind pushes the other
 # out; the statement is cut at 200 characters, a list of blockers at 10 pids.
+# postgresql.lock.clause names the row lock a statement ends with ("FOR
+# UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE"; empty when none):
+# in a long statement the clause is behind the cut, and it says why a SELECT
+# blocks or waits. It is read from the end of the statement, so a clause inside
+# a subquery or a CTE, before a LIMIT or before a comment is not found, nor one
+# behind track_activity_query_size, nor any when the last line holds "--" (its
+# text may be a comment) or the text holds CREATE POLICY (its FOR UPDATE locks
+# no row).
 # postgresql.lock.truncated is "true" on every row of a run when any of this
 # left something out: a wait that was not asked about (a short one too), a row
 # or a pid of a list. blocking.pids is empty, not "{}", on a waiter that was
@@ -105,7 +113,8 @@
         coalesce(r.application_name, '') AS app,
         coalesce(r.datname, '') AS datname,
         coalesce(r.state, CASE WHEN r.pid = 0 THEN 'prepared transaction' ELSE '' END) AS state,
-        coalesce(left(r.query, 200), '') AS query
+        coalesce(left(r.query, 200), '') AS query,
+        CASE WHEN r.query ~ '--[^\n]*\s*$' OR r.query ~* '\mcreate\s+policy\M' THEN '' ELSE coalesce(upper(regexp_replace((regexp_match(r.query, '(?i)\mfor\s+(no\s+key\s+update|update|key\s+share|share)(\s+of\s+([\w.$]|"[^"]*")+(\s*,\s*([\w.$]|"[^"]*")+)*)?(\s+nowait|\s+skip\s+locked)?[\s;]*$'))[1], '\s+', ' ', 'g')), '') END AS clause
       FROM ranked r CROSS JOIN cut c
       WHERE r.place <= 10
     )
@@ -130,8 +139,9 @@
       app AS "postgresql.application_name",
       datname AS "db.namespace",
       state AS "postgresql.state",
+      CASE WHEN clause = '' THEN '' ELSE 'FOR ' || clause END AS "postgresql.lock.clause",
       query AS "db.query.text"
     FROM detail
     ORDER BY waits, place
   logs:
-    - {body_column: body, attribute_columns: ["postgresql.lock.role", "postgresql.pid", "postgresql.lock.blocked_session.count", "postgresql.blocking.pids", "postgresql.blocking.wait_duration", "postgresql.lock.transaction_age", "postgresql.lock.truncated", "user.name", "postgresql.application_name", "db.namespace", "postgresql.state", "db.query.text"]}
+    - {body_column: body, attribute_columns: ["postgresql.lock.role", "postgresql.pid", "postgresql.lock.blocked_session.count", "postgresql.blocking.pids", "postgresql.blocking.wait_duration", "postgresql.lock.transaction_age", "postgresql.lock.truncated", "user.name", "postgresql.application_name", "db.namespace", "postgresql.state", "postgresql.lock.clause", "db.query.text"]}

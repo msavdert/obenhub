@@ -363,7 +363,9 @@ def entry(time_, msg, severity="INFO", instance="CDB19", code=""):
     }
 
 
-def lock_row(time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", xact="", statement="", cut="false"):
+def lock_row(
+    time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", xact="", statement="", cut="false", clause=""
+):
     """A lock record as VictoriaLogs returns it (packs/postgresql/queries-locks.yaml): every value a string."""
     return {
         "_time": time_,
@@ -379,6 +381,7 @@ def lock_row(time_, instance, role, pid, blocks="0", blocked_by="{}", wait="", x
         "user.name": "postgres",
         "db.namespace": "postgres",
         "postgresql.state": "idle in transaction",
+        "postgresql.lock.clause": clause,
         "db.query.text": statement,
     }
 
@@ -908,7 +911,15 @@ class BuildTest(unittest.TestCase):
 
     def test_blocking_sessions_newest_run_of_every_instance(self):
         STATE["locks"] = [
-            lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 122, blocked_by="{113,0}", wait="17"),
+            lock_row(
+                "2026-12-11T11:31:20Z",
+                "pg-primary",
+                "waiter",
+                122,
+                blocked_by="{113,0}",
+                wait="17",
+                clause="FOR UPDATE",
+            ),
             lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", 113, blocks="3", xact="18"),
             lock_row("2026-12-11T11:30:50Z", "pg-primary", "blocker", 99, blocks="1"),  # an older run
             lock_row("2026-12-11T11:30:55.5Z", "pg-standby", "blocker", 7, blocks="1"),
@@ -927,6 +938,7 @@ class BuildTest(unittest.TestCase):
         )
         self.assertEqual((waiter["blocked_by"], waiter["wait_age"], waiter["statement"]), ([113, 0], 17, None))
         self.assertEqual(blocker["application"], "head")
+        self.assertEqual((waiter["lock_clause"], blocker["lock_clause"]), ("FOR UPDATE", None))
         # the whole cluster, 5 minutes before the first firing to 60 s after it
         self.assertEqual(
             b["query"],

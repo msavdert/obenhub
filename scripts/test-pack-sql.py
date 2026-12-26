@@ -404,6 +404,25 @@ PARALLEL = (
 )
 
 
+# statement, the row lock it ends with
+LOCK_CLAUSES = [
+    ("SELECT 1 FROM t FOR UPDATE", "UPDATE"),
+    ("select 1 from t for  no key\nupdate;", "NO KEY UPDATE"),
+    ("SELECT 1 FROM t FOR SHARE NOWAIT", "SHARE"),
+    ("SELECT 1 FROM t FOR KEY SHARE OF t, u SKIP LOCKED ; ", "KEY SHARE"),
+    ("SELECT 1 FROM t FOR SHARE OF t FOR UPDATE OF u", "UPDATE"),
+    ("SELECT * FROM t WHERE note = 'wait for update'", ""),
+    ('SELECT 1 FROM t FOR UPDATE OF "My T", "a-b" SKIP LOCKED;;', "UPDATE"),
+    ("SELECT 1 -- all rows\nFROM t FOR UPDATE", "UPDATE"),
+    ("UPDATE t SET a = 1", ""),
+    ("UPDATE t SET a = 1 -- reserved for update", ""),
+    ("SELECT 1 FROM t -- rows kept for share;\n", ""),
+    ("BEGIN; CREATE POLICY p ON t FOR UPDATE", ""),
+    ("CREATE TABLE u AS SELECT 1 FROM t FOR UPDATE SKIP LOCKED", "UPDATE"),
+    ("SELECT 1 FROM t WHERE platform = 1 AND x = 'for update' ORDER BY share", ""),
+]
+
+
 def check_lock_sessions(fleet, queries, majors):
     """The lock records query (queries-locks.yaml), on every major.
 
@@ -535,7 +554,8 @@ def check_lock_sessions(fleet, queries, majors):
         # plain
         procs.append(bg(major, "lr_head", lock("lr") + " SELECT pg_sleep(300);"))
         need("plain", held("lr"))
-        procs.append(bg(major, "lr_waiter", "SELECT count(*) FROM lr;"))
+        padding = "x" * 300
+        procs.append(bg(major, "lr_waiter", f"SELECT '{padding}' FROM lr for  update;"))
         need("plain", waiting(1))
         got, err = rows(major)
         # the wait is read after the query: when it is still short, the query saw a shorter one
@@ -551,6 +571,8 @@ def check_lock_sessions(fleet, queries, majors):
                 shape(got) == (["lr_head"], ["lr_waiter"], {"false"})
                 and b["postgresql.lock.blocked_session.count"] == "1"
                 and "pg_sleep" in b["db.query.text"]
+                and (b["postgresql.lock.clause"], w["postgresql.lock.clause"]) == ("", "FOR UPDATE")
+                and len(w["db.query.text"]) == 200
                 and edge(w, b)
                 and int(w["postgresql.blocking.wait_duration"]) >= 10
                 and f"blocked by {b['postgresql.pid']}" in w["body"]
@@ -560,6 +582,12 @@ def check_lock_sessions(fleet, queries, majors):
         got, err = rows(major, "lr_bare")
         if got is None or len(got) != 2:
             out.append(f"lock records on {major} without grants: want two rows and no error, got {got} {err}")
+        for statement, want in LOCK_CLAUSES:
+            quoted = "'" + statement.replace("'", "''") + "'"
+            expression = re.search(r"(CASE WHEN r\.query .*) AS clause\n", sql)[1].replace("r.query", quoted)
+            found = scalar(major, f"SELECT {expression}")
+            if found != want:
+                out.append(f"lock clause on {major} of {statement!r}: got {found!r}, want {want!r}")
         end()
 
         # chain
