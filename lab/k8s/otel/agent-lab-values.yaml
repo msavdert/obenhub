@@ -2,10 +2,10 @@
 # agent-values.yaml (`helm -f agent-values.yaml -f agent-lab-values.yaml`, lab/k8s/scripts/up.sh):
 # what the kind lab needs and another installation of the same Collector, such as
 # targets/homelab, must not have: container-log collection (root, hostPath), its
-# parser, the CloudNativePG log transform and the top statements. Split out of agent-values.yaml so
+# parser, the CloudNativePG log transform, the lock and sequence records and the top statements. Split out of agent-values.yaml so
 # that an overlay adds instead of nulling; the two files merged render exactly
-# what the single file did (helm template compared before and after; the top
-# statements came later).
+# what the single file did (helm template compared before and after; the records
+# and the top statements came later).
 presets:
   logsCollection:
     enabled: true
@@ -21,6 +21,44 @@ securityContext:
 
 config:
   receivers:
+    # Lock and sequence records (packs/postgresql/README.md), on every instance:
+    # the primary moves. A standby reports no sequences. Lab only: the lock
+    # records carry raw statement text.
+    receiver_creator/postgresql-records:
+      watch_observers: [k8s_observer]
+      receivers:
+        sql_query/locks:
+          rule: type == "pod" && labels["cnpg.io/cluster"] == "pg" && labels["cnpg.io/podRole"] == "instance"
+          config:
+            driver: postgres
+            host: '`endpoint`'
+            port: 5432
+            database: postgres
+            username: otel_monitor
+            password: ${env:OTEL_MONITOR_PASSWORD}
+            additional_params:
+              sslmode: verify-ca
+              sslrootcert: /etc/obenhub/pg-ca/ca.crt
+            max_open_conn: 1
+            collection_interval: 30s
+            timeout: 10s
+            queries: ${file:/etc/obenhub/packs/postgresql/queries-locks.yaml}
+        sql_query/sequences:
+          rule: type == "pod" && labels["cnpg.io/cluster"] == "pg" && labels["cnpg.io/podRole"] == "instance"
+          config:
+            driver: postgres
+            host: '`endpoint`'
+            port: 5432
+            database: app
+            username: otel_monitor
+            password: ${env:OTEL_MONITOR_PASSWORD}
+            additional_params:
+              sslmode: verify-ca
+              sslrootcert: /etc/obenhub/pg-ca/ca.crt
+            max_open_conn: 1
+            collection_interval: 5m
+            timeout: 60s
+            queries: ${file:/etc/obenhub/packs/postgresql/queries-sequences.yaml}
     # Top statements as db.server.top_query log events, configured as in
     # lab/slice1/otelcol/config.yaml (ADR 0009 decision 3), on every instance:
     # the primary moves and each server counts its own statements. A creator of
@@ -103,6 +141,10 @@ config:
       logs:
         receivers: []
         processors: [memory_limiter, k8s_attributes, transform/cnpg, batch]
+        exporters: [otlp_http/gateway]
+      logs/postgresql-records:
+        receivers: [receiver_creator/postgresql-records]
+        processors: [memory_limiter, k8s_attributes, resource/postgresql, batch]
         exporters: [otlp_http/gateway]
       logs/postgresql-topquery:
         receivers: [receiver_creator/postgresql-topquery]

@@ -90,6 +90,8 @@ kind cluster                                   box (Compose project obenhub-k8s)
   and carry the `k8s.*` attributes.
 - Top statements: `receiver_creator/postgresql-topquery` does the same for the
   `db.server.top_query` log events, configured as in [slice1](../slice1/README.md).
+- Lock and sequence records: `receiver_creator/postgresql-records`
+  ([pack](../../packs/postgresql/README.md#lock-records)).
 - CloudNativePG's exporter (container port `metrics`, 9187, plain HTTP):
   the same `k8s_observer` starts a `prometheus` receiver per instance pod,
   which keeps `cnpg_collector_*` and `cnpg_last_error`: operator state
@@ -149,6 +151,8 @@ lab/k8s/scenarios/replica-cut.sh         # NetworkPolicy cuts a replica from the
 lab/k8s/scenarios/slot-retaining-wal.sh  # the cut replica's slot retains bounded WAL
 lab/k8s/scenarios/worker-stopped.sh      # power cut of the primary's worker node
 lab/k8s/scenarios/container-crashloop.sh # a scratch pod whose container exits at once
+lab/k8s/scenarios/lock-blocked.sh        # one session blocks another on a scratch table
+lab/k8s/scenarios/sequence-near-exhaustion.sh # an identity column at 80 % of int
 ```
 
 The machinery is `lab/scenarios/lib-core.sh`, shared with slice 1, stage 3 and pgha;

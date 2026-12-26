@@ -99,6 +99,36 @@ receivers:
     collection_interval: 5m
     timeout: 60s
     queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-slow.yaml}
+  # Lock and sequence records (packs/postgresql/README.md), on every node: the
+  # leader moves. A standby reports no sequences.
+  sql_query/locks:
+    driver: postgres
+    host: @IP@
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: verify-full
+      sslrootcert: /etc/otelcol-contrib/tls/ca.crt
+    max_open_conn: 1
+    collection_interval: 30s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-locks.yaml}
+  sql_query/sequences:
+    driver: postgres
+    host: @IP@
+    port: 5432
+    database: app
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: verify-full
+      sslrootcert: /etc/otelcol-contrib/tls/ca.crt
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-sequences.yaml}
 
   # Patroni REST API /metrics over https, verified with the lab CA. Contrib has
   # no Patroni receiver, so this is the generic prometheusreceiver.
@@ -288,6 +318,14 @@ service:
       exporters: [otlp_http/gateway]
     logs/postgresql:
       receivers: [file_log/postgresql]
+      processors: [memory_limiter, resource/postgresql, batch]
+      exporters: [otlp_http/gateway]
+    logs/locks:
+      receivers: [sql_query/locks]
+      processors: [memory_limiter, resource/postgresql, batch]
+      exporters: [otlp_http/gateway]
+    logs/sequences:
+      receivers: [sql_query/sequences]
       processors: [memory_limiter, resource/postgresql, batch]
       exporters: [otlp_http/gateway]
     logs/topquery:

@@ -34,7 +34,8 @@ started before 2026-12-26; without them `control` fails for want of
   never by role, `prometheusreceiver` on each node's Patroni `/metrics`
   (contrib has no Patroni receiver) and on each etcd member. The top
   statements of every node as `db.server.top_query` log events
-  (`postgresql/<node>-topquery`, configured as in [slice1](../slice1/README.md)).
+  (`postgresql/<node>-topquery`, configured as in [slice1](../slice1/README.md)), and the
+  [lock and sequence records](../../packs/postgresql/README.md#lock-records) of the pack.
 - `mise run lab:stage3:panels` runs the Patroni dashboard's panel queries
   against the live Grafana.
 - The Collector config `otelcol/config.yaml` is rendered from

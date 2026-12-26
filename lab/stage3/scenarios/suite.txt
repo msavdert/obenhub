@@ -9,4 +9,6 @@ replay-paused
 cluster-paused
 pending-restart
 switchover
+lock-blocked
+sequence-near-exhaustion
 control

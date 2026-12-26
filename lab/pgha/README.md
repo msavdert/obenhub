@@ -74,7 +74,8 @@ It scrapes only its own node (`files/otelcol.yaml.tmpl`):
 - PostgreSQL through the `postgresql` receiver and the shared `sql_query` pack
   (`packs/postgresql/queries.yaml`), over `hostssl` with the lab CA.
 - The top statements of the node as `db.server.top_query` log events
-  (`postgresql/topquery`, configured as in [slice1](../slice1/README.md)).
+  (`postgresql/topquery`, configured as in [slice1](../slice1/README.md)), and the
+  [lock and sequence records](../../packs/postgresql/README.md#lock-records) of the pack.
 - The Patroni REST API `/metrics` over https.
 - etcd `/metrics` on `http://127.0.0.1:2381` (`--listen-metrics-urls`), so the
   Collector needs no etcd client certificate.
@@ -147,6 +148,8 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `synchronous-standby-cut` | `synchronous_mode` and strict on, then the synchronous standby is isolated, then the leader loses the other replica on tcp 5432 (see below) |
 | `leader-killed` | `kill -STOP` on the leader's Patroni main process (PostgreSQL keeps running); the hardware watchdog resets the VM |
 | `switchover` | `patronictl switchover` |
+| `lock-blocked` | one session blocks another on a scratch table of the leader |
+| `sequence-near-exhaustion` | an identity column at 80 % of the `int` range |
 | `control` | no fault, 10 minutes of load |
 
 In `failsafe-active` the hardware watchdog did not reset the leader (one run,
