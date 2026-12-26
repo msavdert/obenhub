@@ -94,7 +94,10 @@ Kubernetes attributes) are used as they arrive.
      match (arithmetic, comparison, `group_left`) also matches on
      `k8s.pod.uid`, so the last sample of a deleted pod never pairs with its
      recreated successor of the same name; where the label is absent on
-     both sides the match is unchanged. Patroni rules group by the cluster,
+     both sides the match is unchanged. Exception: a rule that compares an
+     instance with its own past (the statement and rollback baselines of the
+     PostgreSQL pack) aggregates the uid away, because the past belongs to
+     the instance, not to the pod. Patroni rules group by the cluster,
      not by Patroni's own `scope`.
    - A guard that asks about the rest of a cluster (a writable member, the
      member count) asks per cluster, never across the backend.

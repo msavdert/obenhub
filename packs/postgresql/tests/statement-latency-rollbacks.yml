@@ -232,3 +232,55 @@ tests:
               summary: 'Transactions in app on pg-errors roll back 33.33% more often than usual'
               description: "The share of transactions that rolled back over 5 minutes has been more than 20% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
+
+  - name: a pod recreated after two hours of load keeps the history of the instance; its series have another uid
+    interval: 15s
+    input_series:
+      # the new pod's counters start at 0; its statements are 20 times slower and 40 of 120 transactions fail
+      - series: 'postgresql.statement.call{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="a",k8s.pod.start_time="2026-12-26T01:00:00Z"}'
+        values: '0+100x480'
+      - series: 'postgresql.statement.call{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="b",k8s.pod.start_time="2026-12-26T03:00:00Z"}'
+        values: '_x480 0+100x159'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="a",k8s.pod.start_time="2026-12-26T01:00:00Z"}'
+        values: '0+0.2x480'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="b",k8s.pod.start_time="2026-12-26T03:00:00Z"}'
+        values: '_x480 0+4x159'
+      - series: 'postgresql.commits{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="a",k8s.pod.start_time="2026-12-26T01:00:00Z"}'
+        values: '0+120x480'
+      - series: 'postgresql.commits{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="b",k8s.pod.start_time="2026-12-26T03:00:00Z"}'
+        values: '_x480 0+80x159'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="a",k8s.pod.start_time="2026-12-26T01:00:00Z"}'
+        values: '0x480'
+      - series: 'postgresql.rollbacks{service.instance.id="pg-1",k8s.namespace.name="db",postgresql.database.name="app",k8s.pod.uid="b",k8s.pod.start_time="2026-12-26T03:00:00Z"}'
+        values: '_x480 0+40x159'
+    alert_rule_test:
+      - eval_time: 119m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts: []
+      - eval_time: 134m
+        groupname: postgresql
+        alertname: PostgresStatementLatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-1
+              k8s.namespace.name: db
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-1 take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+      - eval_time: 134m
+        groupname: postgresql
+        alertname: PostgresRollbackRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-1
+              k8s.namespace.name: db
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Transactions in app on pg-1 roll back 33.33% more often than usual'
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh

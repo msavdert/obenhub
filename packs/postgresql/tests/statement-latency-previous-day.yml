@@ -29,6 +29,15 @@ tests:
         values: '400+400x119 48400+400x29 60400+400x1409 624400+400x29 636400+400x59'
       - series: 'postgresql.statement.execution_time{service.instance.id="pg-nightly",postgresql.database.name="app"}'
         values: '0.8+0.8x119 112+16x29 576.8+0.8x1409 1720+16x29 2184.8+0.8x59'
+      # pod: nightly, on Kubernetes; ten hours after yesterday's job the pod was recreated and counts from 0
+      - series: 'postgresql.statement.call{service.instance.id="pg-pod",postgresql.database.name="app",k8s.pod.uid="a"}'
+        values: '400+400x119 48400+400x29 60400+400x569'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-pod",postgresql.database.name="app",k8s.pod.uid="a"}'
+        values: '0.8+0.8x119 112+16x29 576.8+0.8x569'
+      - series: 'postgresql.statement.call{service.instance.id="pg-pod",postgresql.database.name="app",k8s.pod.uid="b"}'
+        values: '_x720 400+400x839 336400+400x29 348400+400x59'
+      - series: 'postgresql.statement.execution_time{service.instance.id="pg-pod",postgresql.database.name="app",k8s.pod.uid="b"}'
+        values: '_x720 0.8+0.8x839 688+16x29 1152.8+0.8x59'
       # late: it comes 20 minutes later than yesterday
       - series: 'postgresql.statement.call{service.instance.id="pg-late",postgresql.database.name="app"}'
         values: '400+400x119 48400+400x29 60400+400x1429 632400+400x29 644400+400x59'
@@ -86,6 +95,14 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-nightly take 20 times their usual time'
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
+          - exp_labels:
+              severity: warning
+              service.instance.id: pg-pod
+              postgresql.database.name: app
+            exp_annotations:
+              summary: 'Statements in app on pg-pod take 20 times their usual time'
               description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:

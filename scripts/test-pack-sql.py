@@ -31,6 +31,34 @@ def data_rows(p):
     return max(len([ln for ln in p.stdout.split("\n") if ln]) - 1, 0)
 
 
+def check_own_statements(fleet, major, ext, errors, label):
+    """The database rows equal the view's sums of the other roles; a database with statements of the monitor only
+    (monitor_only, with a sort that spilled) keeps its row, at 0."""
+    view = (
+        "SELECT datname, coalesce(sum(total_exec_time) FILTER (WHERE NOT mine) / 1000, 0), "
+        "coalesce(sum(calls) FILTER (WHERE NOT mine), 0), coalesce(sum(temp_blks_written) FILTER (WHERE NOT mine), 0), "
+        "coalesce(sum(temp_blks_written) FILTER (WHERE mine), 0) "
+        "FROM pg_stat_statements JOIN pg_database d ON d.oid = dbid, "
+        "LATERAL (SELECT userid = (SELECT usesysid FROM pg_user WHERE usename = current_user)) m(mine) GROUP BY datname"
+    )
+    p = fleet.psql(major, view, tuples=True)
+    want = {ln.split("\t")[0]: ln.split("\t")[1:] for ln in p.stdout.split("\n") if ln}
+    own = want.get("monitor_only", ["", "", "", "0"])
+    if p.returncode != 0 or own[1:3] != ["0", "0"] or own[3] == "0" or int(want.get("postgres", ["", "0"])[1]) == 0:
+        errors.append(f"precondition of own statements, {label} on {major}: {p.stderr.strip()[-100:]} {want}")
+        return
+    for q in ext:
+        p = fleet.psql(major, q["sql"], header=True)
+        got = {ln.split("\t")[1]: ln.split("\t")[2:5] for ln in p.stdout.split("\n") if ln.startswith("database\t")}
+        if got.keys() != want.keys():
+            errors.append(f"own statements, {label} on {major}: databases {sorted(got)}, want {sorted(want)}")
+            continue
+        for db, (seconds, calls, blocks) in got.items():
+            w = want[db]
+            if calls != w[1] or blocks != w[2] or abs(float(seconds) - float(w[0])) > 1e-6:
+                errors.append(f"own statements, {label} on {major}, {db}: {seconds, calls, blocks}, want {w[:3]}")
+
+
 def check_extension_paths(fleet, fleet_np, queries, majors):
     """The guard of the pg_stat_statements query (ADR 0009, decision 2), in every case.
 
@@ -40,6 +68,8 @@ def check_extension_paths(fleet, fleet_np, queries, majors):
     - extension missing (library preloaded, before CREATE EXTENSION): no rows;
     - extension created: one 'instance' row and a 'database' row of database
     postgres (the happy path);
+    - at both extension versions the sums leave out the calling role's own
+    statements (check_own_statements);
     - extension created at SQL version 1.8, before pg_stat_statements_info
     (1.9): the database rows still come out, no instance row, no error;
     - a database that had statements and was dropped: no row with an empty
@@ -94,13 +124,22 @@ def check_extension_paths(fleet, fleet_np, queries, majors):
         p = fleet.psql(major, "SELECT to_regclass('pg_stat_statements_info') IS NULL", role="postgres", tuples=True)
         if p.stdout.strip() != "t":
             errors.append(f"precondition on {major}: version 1.8 has pg_stat_statements_info ({p.stdout.strip()})")
+        p = fleet.psql(major, "CREATE DATABASE monitor_only", role="postgres")
+        spill = (
+            "SET work_mem = '64kB'; SELECT count(*) FROM (SELECT g FROM generate_series(1, 50000) g ORDER BY g DESC) s"
+        )
+        p2 = fleet.psql(major, spill, extra=["-d", "monitor_only"])
+        if p.returncode or p2.returncode:
+            errors.append(f"monitor's own database on {major}: {(p.stderr + p2.stderr).strip()[-200:]}")
         run_guard(fleet, major, "otel_monitor", "totals", "extension at version 1.8")
+        check_own_statements(fleet, major, ext, errors, "version 1.8")
         p = fleet.psql(major, "ALTER EXTENSION pg_stat_statements UPDATE", role="postgres")
         if p.returncode != 0:
             errors.append(f"ALTER EXTENSION UPDATE on {major}: {p.stderr.strip()[-200:]}")
             continue
         fleet.psql(major, "SELECT 1")
         run_guard(fleet, major, "otel_monitor", "rows", "extension created")
+        check_own_statements(fleet, major, ext, errors, "latest version")
         p = fleet.psql(major, "CREATE DATABASE guard_gone", role="postgres")
         p2 = fleet.psql(major, "SELECT 1 AS in_gone", role="postgres", extra=["-d", "guard_gone"])
         p3 = fleet.psql(major, "DROP DATABASE guard_gone", role="postgres")
@@ -142,7 +181,7 @@ def check_extension_paths(fleet, fleet_np, queries, majors):
         run_guard(fleet_np, major, "postgres", "none", "not preloaded")
     print(
         f"extension guard: {len(ext)} queries, {len(majors)} majors: extension missing, created, "
-        "version 1.8, dropped database, no pg_read_all_settings (no grants, pg_read_all_stats only), not preloaded"
+        "own statements left out, version 1.8, dropped database, no pg_read_all_settings (no grants, pg_read_all_stats only), not preloaded"
     )
     return errors
 
