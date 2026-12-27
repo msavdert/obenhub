@@ -18,6 +18,7 @@
 # docs/reference/host-pack-alerts.md:
 # unit obenhub.host.disk_queue_depth.limit {request}
 # unit obenhub.host.filesystem_free_ratio.limit 1
+# unit obenhub.host.filesystem_critical_ratio.limit 1
 # unit obenhub.host.memory_available_ratio.limit 1
 # The rules keep service.instance.id (the lab's Alertmanager groups by it) by
 # aggregating on it next to host.name; they need no other lab label.
@@ -49,6 +50,56 @@ groups:
           summary: 'Filesystem {{ (index $labels "mountpoint") }} is low on free space on {{ (index $labels "host.name") }}'
           description: "Under {{ with query \"obenhub.host.filesystem_free_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of a mounted ext4, xfs or btrfs filesystem is free for 2 minutes (system.filesystem.usage). Find what grows under the mount point named in the alert, for a PostgreSQL host start with the data and WAL directories."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemspacelow
+
+      # The critical tier of HostFilesystemSpaceLow: the same share under 5 %,
+      # at once. A PostgreSQL primary crashed within a minute of the last free
+      # block (scenario filesystem-full, 2026-12-17), so there is no time to
+      # wait. The labs fill either to 7 % or to 0, so 5 % itself is untested.
+      # Scenario: filesystem-full (lab/pgha).
+      - alert: HostFilesystemNearlyFull
+        expr: |
+          sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"})
+            /
+          sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state=~"free|used", type=~"ext4|xfs|btrfs"})
+            < on() group_left()
+          (obenhub.host.filesystem_critical_ratio.limit or on() vector(0.05))
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} is nearly full on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} free'
+          description: "Under {{ with query \"obenhub.host.filesystem_critical_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} of a mounted ext4, xfs or btrfs filesystem is free (system.filesystem.usage). A database whose data or WAL is on it stops when the last block is gone. Free space now, then find what grows."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemnearlyfull
+
+      # Time to full, however much is free now: the line through the free
+      # space of the last 30 minutes and the line through the last 5 both
+      # reach 0 within 4 hours, for 10 minutes. The 5 minute window ends the
+      # condition 5 minutes after the growth does, so a file or a load that is
+      # written in 5 minutes or less never fires; one of 10 minutes fires only
+      # when its first minutes already pointed to a full disk. A longer load
+      # is reported although it may end in time. The third condition asks for
+      # a sample at least 30 minutes old, so that the installation of a new
+      # host is not read as a trend.
+      # Not seen: growth in steps 5 minutes or more apart (a dump every
+      # quarter of an hour) and growth that needs longer than 4 hours; both
+      # meet HostFilesystemSpaceLow.
+      # Backtest on the stored series of the pgha and oracle hosts, 10 days to
+      # 2026-12-27: silent, also for the fills of filesystem-filling and
+      # filesystem-full, which jump.
+      # Scenario: filesystem-growing (lab/pgha).
+      - alert: HostFilesystemFillingUp
+        expr: |
+          min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[30m], 4 * 3600)) < 0
+            and
+          min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m], 4 * 3600)) < 0
+            and
+          min by (host.name, service.instance.id, mountpoint) (present_over_time(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m] offset 30m))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} will be full within 4 hours'
+          description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemfillingup
 
       # MemAvailable (the kernel's estimate of memory a new workload can get
       # without swapping) as a share of MemTotal, per host. Not based on

@@ -135,7 +135,8 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `etcd-leader-changes` | `etcdctl move-leader` four times, 15 s apart |
 | `patroni-down` | nftables drops the Collector's scrape of Patroni `:8008` on one replica |
 | `filesystem-filling` | `fallocate` on one replica until 7 % of `/` is available (`HostFilesystemSpaceLow`) |
-| `filesystem-full` | a root-owned file on the leader takes all of `/` that is available to other users, and what becomes available again, until Patroni hands over (at most 15 minutes), with the client writer running (`HostFilesystemSpaceLow`, `EtcdMemberAbsent`, `PatroniPrimaryNotRunning` while the leader keeps its key, `PatroniFailoverHappened`; see below) |
+| `filesystem-growing` | one file on one replica grows by 12 MiB/s, to at most 80 % of `/` in use (`HostFilesystemFillingUp`) |
+| `filesystem-full` | a root-owned file on the leader takes all of `/` that is available to other users, and what becomes available again, until Patroni hands over (at most 15 minutes), with the client writer running (`HostFilesystemSpaceLow`, `HostFilesystemNearlyFull`, `EtcdMemberAbsent`, `PatroniPrimaryNotRunning` while the leader keeps its key, `PatroniFailoverHappened`; see below) |
 | `memory-pressure` | a resident memory hog (`obenhub-memhog`, OOM score 1000) on one replica until MemAvailable is about 6 % of MemTotal (`HostMemoryAvailableLow`) |
 | `disk-saturated` | 64 parallel `dd bs=1M oflag=direct` loops (`obenhub-disksat`, one 256 MiB file in `/var/tmp`) on one replica keep about 62 requests in flight on its disk (measured on pgha-2, 2026-11-28; inject waits for at least 20) (`HostDiskIOSaturation`, which needs 30 minutes above 10) |
 | `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |

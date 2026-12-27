@@ -25,7 +25,7 @@ UNITS=(patroni etcd otelcol-contrib obenhub-load)
 WTABLE=obenhub_fault.filesystem_full_writes
 
 # EXPECT is set in inject() from what Patroni does (trials full-1 to full-5 of 2026-12-17, alerts read from vmalert's ALERTS series):
-# - always HostFilesystemSpaceLow:<victim>, and EtcdMemberAbsent:<victim> (fired in all five trials): etcd is on the same filesystem and exits when a write to its database needs a block.
+# - always HostFilesystemSpaceLow:<victim> and HostFilesystemNearlyFull:<victim>, and EtcdMemberAbsent:<victim> (fired in all five trials): etcd is on the same filesystem and exits when a write to its database needs a block.
 # - PatroniPrimaryNotRunning:<victim> when KEPT_MAX reached KEPT_SECONDS, in any course: the victim held the leader key while its PostgreSQL was down (full-5: 306 s, then the handover). Otherwise allowed only: it may fire before a failover or between the flaps.
 # - handed-over: PatroniFailoverHappened.
 # Allowed, not expected, because they follow from how long each server survives:
@@ -59,7 +59,7 @@ done'
 # shellcheck disable=SC2016
 fs_facts() { rn "$1" sh -c 'set -- $(stat -f -c "%a %f %S" /var/tmp) $(stat -c %s "$1" 2>/dev/null || echo 0); echo $(($1 * $3)) $(($2 * $3)) $4' sh "$FILL"; }
 # fill_remove NODE: stop the unit, remove its file; status 0 only when the unit is not active and the files are gone
-fill_remove() { rn "$1" sh -c "systemctl stop $UNIT 2>/dev/null; systemctl reset-failed $UNIT 2>/dev/null; rm -f $FILL $PROBE; ! systemctl is-active --quiet $UNIT && ! test -e $FILL"; }
+fill_remove() { rn "$1" sh -c "systemctl stop $UNIT obenhub-fsgrow 2>/dev/null; systemctl reset-failed $UNIT 2>/dev/null; rm -f $FILL $PROBE; ! systemctl is-active --quiet $UNIT && ! test -e $FILL"; }
 # full_for_postgres NODE: the user postgres cannot write 1 MiB; an ssh failure is not "full"
 full_for_postgres() { [ "$(rn "$1" -u postgres sh -c "if head -c 1048576 /dev/zero >$PROBE 2>/dev/null; then echo space; else echo full; fi; rm -f $PROBE")" = full ]; }
 # client_error_seen: an attempt that started after the fault failed
@@ -122,7 +122,7 @@ inject() {
   fi
   DECIDED_S=$(awk -v a="$FAULT_EPOCH" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b - a}')
   client_error_seen || { FAILS+=("no client write failed during the fault: it did not reach PostgreSQL"); return 1; }
-  EXPECT=("HostFilesystemSpaceLow:$VICTIM" "EtcdMemberAbsent:$VICTIM")
+  EXPECT=("HostFilesystemSpaceLow:$VICTIM" "HostFilesystemNearlyFull:$VICTIM" "EtcdMemberAbsent:$VICTIM")
   ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM" "PostgresRestarted:$VICTIM")
   for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresStandbyNotStreaming:$n"); done
   local kept=0

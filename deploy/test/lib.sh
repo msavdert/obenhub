@@ -329,6 +329,7 @@ assert_panels() {
     ["Replication slots: projected time to loss"]="a plain server has no replication slot"
     ["I/O: read latency"]="track_io_timing is off by default (and PostgreSQL 15 has no pg_stat_io)"
     ["I/O: write, extend and fsync latency"]="track_io_timing is off by default (and PostgreSQL 15 has no pg_stat_io)"
+    ["Time to full at the present rate (log scale)"]="no point while no filesystem shrinks"
   )
   local -A category=()
   local panels_out="$tmp/panels.txt" envf="$cdir/.env" line status title t c d i n accounted

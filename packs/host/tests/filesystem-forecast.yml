@@ -1,0 +1,98 @@
+# HostFilesystemFillingUp and HostFilesystemNearlyFull. In the first test 24 GB are free, as on the pgha nodes.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: steady growth fires long before the space is low; a single file, a stop, slow growth and a new host do not
+    interval: 1m
+    input_series:
+      # 12 MB/s from 60m on: 0.72 GB a minute
+      - series: 'system.filesystem.usage{host.name="grow",service.instance.id="grow",mountpoint="/",type="ext4",state="free"}'
+        values: '24000x60 23280-720x30'
+      # one file of 16 GB at 60m
+      - series: 'system.filesystem.usage{host.name="step",service.instance.id="step",mountpoint="/",type="ext4",state="free"}'
+        values: '24000x60 8000x40'
+      # the same growth, over after 8 minutes
+      - series: 'system.filesystem.usage{host.name="stopped",service.instance.id="stopped",mountpoint="/",type="ext4",state="free"}'
+        values: '24000x60 23280-720x7 18240x32'
+      # 20 minutes at a rate that would need 3.3 hours: the 5 minute line says full, the 30 minute line does not yet
+      - series: 'system.filesystem.usage{host.name="moderate",service.instance.id="moderate",mountpoint="/",type="ext4",state="free"}'
+        values: '24000x60 23880-120x15 22080x24'
+      # full in about 9 hours
+      - series: 'system.filesystem.usage{host.name="slow",service.instance.id="slow",mountpoint="/",type="ext4",state="free"}'
+        values: '24000-40x100'
+      # first sample at 65m, growing from the start
+      - series: 'system.filesystem.usage{host.name="new",service.instance.id="new",mountpoint="/",type="ext4",state="free"}'
+        values: '_x65 24000-720x30'
+      - series: 'system.filesystem.usage{host.name="tmpfs",service.instance.id="tmpfs",mountpoint="/run",type="tmpfs",state="free"}'
+        values: '24000x60 23280-720x30'
+    alert_rule_test:
+      - eval_time: 70m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 74m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: grow, service.instance.id: grow, mountpoint: /}
+            exp_annotations:
+              summary: 'Filesystem / on grow will be full within 4 hours'
+              description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemfillingup
+
+  - name: a load of 10 GB in 10 minutes does not fire, also not after its end
+    interval: 1m
+    input_series:
+      # a load of 1 GB a minute for 10 minutes
+      - series: 'system.filesystem.usage{host.name="load",service.instance.id="load",mountpoint="/",type="ext4",state="free"}'
+        values: '24000x60 23000-1000x9 14000x30'
+    alert_rule_test:
+      - eval_time: 72m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 74m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 76m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 78m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: host
+        alertname: HostFilesystemFillingUp
+        exp_alerts: []
+
+  - name: under 5 % is critical at once, 5 % is not; a recorded limit replaces the default
+    interval: 15s
+    input_series:
+      - series: 'system.filesystem.usage{host.name="h-49",service.instance.id="h-49",mountpoint="/",type="ext4",state="free"}'
+        values: '500x4 49x20'
+      - series: 'system.filesystem.usage{host.name="h-49",service.instance.id="h-49",mountpoint="/",type="ext4",state="used"}'
+        values: '500x4 951x20'
+      - series: 'system.filesystem.usage{host.name="h-50",service.instance.id="h-50",mountpoint="/",type="ext4",state="free"}'
+        values: '50x24'
+      - series: 'system.filesystem.usage{host.name="h-50",service.instance.id="h-50",mountpoint="/",type="ext4",state="used"}'
+        values: '950x24'
+      - series: 'obenhub.host.filesystem_critical_ratio.limit'
+        values: '_x12 0.04x12'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="HostFilesystemNearlyFull", alertstate="firing"}
+        eval_time: 1m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFilesystemNearlyFull", alertgroup="host", alertstate="firing", host.name="h-49", service.instance.id="h-49", mountpoint="/", severity="critical"}'
+            value: 1
+      - expr: ALERTS{alertname="HostFilesystemNearlyFull", alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
