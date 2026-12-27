@@ -166,6 +166,7 @@ LIB
   DECIDE=900 LEADER=n3 run
   is "full: another leader with acknowledged writes is a failover, and its alert is expected" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened:"
   if grep -q '^LOG outcome .* course handed-over ' <<<"$out" && grep -q '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out"; then ok "full: that course is handed-over and only allows PatroniPrimaryNotRunning"; else bad "full: handed-over: $(grep -E '^(LOG outcome|ALLOW=)' <<<"$out")"; fi
+  if grep -q '^ALLOW=.*PostgresPhysicalSlotInactive:n3 PostgresReplicationSlotNearLoss:n3 ' <<<"$out"; then ok "full: that course allows both slot alerts on the new leader"; else bad "full: handed-over slots: $(grep '^ALLOW=' <<<"$out")"; fi
   is "full: missing rows are only recorded then, the old leader is reverted" "$(sed -n 's/^ACCOUNT //p' <<<"$out") $(removed_after '^INJECT')" "n3 n2  n2"
   DECIDE=900 KEPT=1 VSTATE=starting FLIP_AFTER=5 run
   is "full: a failover after the leader was kept for KEPT_SECONDS expects both" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened: PatroniPrimaryNotRunning:n2"
@@ -173,7 +174,7 @@ LIB
   DECIDE=2 KEPT=1 VSTATE=starting run
   is "full: the leader kept with PostgreSQL down for KEPT_SECONDS expects PatroniPrimaryNotRunning" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniPrimaryNotRunning:n2"
   if grep -q '^LOG outcome .* course leader-kept ' <<<"$out"; then ok "full: that course is leader-kept"; else bad "full: course: $(grep '^LOG outcome' <<<"$out")"; fi
-  if grep -q '^ALLOW=.*PatroniFailoverHappened: .*PostgresPhysicalSlotInactive:n1 PostgresPhysicalSlotInactive:n3' <<<"$out" && grep -q '^ALLOW=.*PostgresStandbyNotStreaming:n2 PatroniReplicaNotEligible:n2' <<<"$out"; then ok "full: without a handover a late one is still allowed"; else bad "full: late handover: $(grep '^ALLOW=' <<<"$out")"; fi
+  if grep -q '^ALLOW=.*PatroniFailoverHappened: .*PostgresPhysicalSlotInactive:n1 PostgresReplicationSlotNearLoss:n1 PostgresPhysicalSlotInactive:n3 PostgresReplicationSlotNearLoss:n3' <<<"$out" && grep -q '^ALLOW=.*PostgresStandbyNotStreaming:n2 PatroniReplicaNotEligible:n2' <<<"$out"; then ok "full: without a handover a late one is still allowed"; else bad "full: late handover: $(grep '^ALLOW=' <<<"$out")"; fi
   KEPT=1 VSTATE=starting run
   is "full: a shorter time (one poll) only allows it" "$(sed -n 's/^EXPECT=//p' <<<"$out") $(grep -c '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 1"
   if grep -q '^LOG outcome .* course leader-kept-flapping ' <<<"$out"; then ok "full: that course is leader-kept-flapping"; else bad "full: course: $(grep '^LOG outcome' <<<"$out")"; fi
