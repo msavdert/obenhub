@@ -77,6 +77,29 @@ if [ "${#labs[@]}" -eq 0 ]; then
   done
 fi
 
+# Several labs are independent of each other: one process each, their output in the order of the
+# labs. Exit 1 when any of them fails.
+if [ "${#labs[@]}" -gt 1 ] && [ "$shaonly" = 0 ]; then
+  flags=()
+  [ "$strict" = 0 ] || flags+=(--strict)
+  [ "$fullmode" = 0 ] || flags+=(--full)
+  out=$(mktemp -d)
+  trap 'rm -rf -- "${out:?}"' EXIT
+  pids=()
+  trap 'kill "${pids[@]}" 2>/dev/null || :; exit 130' INT # background jobs of a script ignore Ctrl-C
+  for i in "${!labs[@]}"; do
+    bash "$here/check-evidence.sh" "${flags[@]}" "${labs[i]}" >"$out/$i.out" 2>"$out/$i.err" &
+    pids+=("$!")
+  done
+  rc=0
+  for i in "${!labs[@]}"; do
+    wait "${pids[i]}" || rc=1
+    cat "$out/$i.out"
+    cat "$out/$i.err" >&2
+  done
+  exit "$rc"
+fi
+
 if [ "$shaonly" = 1 ]; then
   exec 3>&1 >/dev/null
 fi

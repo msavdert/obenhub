@@ -340,6 +340,7 @@ git commit -q -m "versions"
 pair s1 "$p0" $t1 | fixture_pgha
 expect "versions.sh-only change is current by default" 0 "suite s1 ($p0) is current" --strict pgha
 expect "versions.sh-only change is stale with --full" 1 "predates changes in 1 files, needs a full suite" --strict --full pgha
+expect "several labs: --full reaches each lab" 1 "predates changes in 1 files, needs a full suite" --strict --full pgha pgha
 git reset -q --hard "$p0"
 
 # a targeted suite on main that is not a descendant of the evidence commit
@@ -491,6 +492,9 @@ fixture_w() { cat >lab/w/results/runs.jsonl; }
 wrow() { row s1 "${3:-3}" "$w0" false true "$1" "$2"; }
 { wrow $t1 a; wrow $t2 b; wrow $t3 control; } | fixture_w
 expect "control last counts" 0 "suite s1 ($w0) is current" --strict w
+expect "several labs: one that fails first fails the run, the others are still reported" 1 "suite s1 ($w0) is current" --strict y w
+expect "several labs: one that fails last fails the run" 1 "no lab/y/results/runs.jsonl" --strict w y
+expect "several labs, all current" 0 "suite s1 ($w0) is current" --strict w w
 { wrow $t1 a; wrow $t2 control; wrow $t3 b; } | fixture_w
 expect "control not last is not counted" 1 "s1: not counted, control did not run last" --strict w
 { wrow $t1 a; wrow $t2 b; wrow $t2 control; } | fixture_w
