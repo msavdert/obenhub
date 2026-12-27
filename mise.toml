@@ -122,6 +122,10 @@ run = "python3 -I scripts/detection-times.py"
 description = "fail when a critical alert took longer than 300 s in the newest recorded run of its scenario (exceptions with their reason in scripts/detection-times.py)"
 run = "python3 -I scripts/detection-times.py --check"
 
+[tasks."lab:acme:rate-test"]
+description = "test order-api.sh rate, the rhythm of Acme's load; no docker"
+run = "scripts/test-order-api-rate.sh"
+
 [tasks."lab:detection-times-test"]
 description = "test detection-times.py on fixture packs and records; no docker"
 run = "python3 -I scripts/test-detection-times.py"
@@ -377,6 +381,7 @@ depends = [
   "lab:evidence",
   "lab:detection-times-test",
   "lab:detection-times-check",
+  "lab:acme:rate-test",
   "lint:pack-names",
   "packs:sql-test",
   "packs:queries-gen-check",
@@ -439,9 +444,10 @@ lab/scripts/compose-up.sh obenhub-slice1 lab/slice1/compose.yaml
 
 [tasks."lab:down"]
 description = "stop the slice 1 lab and delete its volumes"
-# the change Collector of lab/acme is on the lab's network and not in its Compose project
+# the containers of lab/acme are on the lab's network and not in its Compose project
 run = [
-  "docker rm -f obenhub-acme-otelcol",
+  "docker rm -f obenhub-acme-otelcol obenhub-acme-order-api",
+  "docker volume rm -f obenhub-acme-requests",
   "docker compose -p obenhub-slice1 -f lab/slice1/compose.yaml down -v",
 ]
 

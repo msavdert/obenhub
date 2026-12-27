@@ -18,8 +18,13 @@ DB=orders_prod
 SYNC_ROLE=inventory_sync
 HOLDER_SLEEP=604803 # a week: keeps the input of an open transaction open; also how incident-stop finds that process
 INCIDENT_GAP=${INCIDENT_GAP:-180}
-DIR=/tmp/acme       # in pg-primary: the scripts and logs of the load and of the stock sync
-# the Collector that sends ops.change_log as log records (otelcol.yaml), on the network of slice 1
+DIR=/tmp/acme       # in pg-primary: the script and log of the stock sync
+# the load: a container of its own that stands in for the order application (order-api.sh), and the volume of its
+# request log, which the Collector below reads
+APP_C=obenhub-acme-order-api
+APP_VOL=obenhub-acme-requests
+# the Collector that sends ops.change_log as log records and the request log as a metric (otelcol.yaml), on the
+# network of slice 1
 CHANGES_C=obenhub-acme-otelcol
 CHANGES_NET=${PROJECT}_mon
 
@@ -28,10 +33,9 @@ sql() { psql_quiet -d "$DB" "$@"; }
 sql_admin() { psql_quiet -d postgres "$@"; }
 db_exists() { [ "$(sql_admin -c "SELECT count(*) FROM pg_database WHERE datname = '$DB'")" = 1 ]; }
 running() { docker exec "$1" pgrep -f "$2" >/dev/null; } # CONTAINER PATTERN
-load_running() { running "$PRIMARY" " acme-load $DIR"; }
+load_running() { [ "$(docker inspect -f '{{.State.Status}}' "$APP_C" 2>/dev/null)" = running ]; }
 sync_running() { running "$PRIMARY" " acme-sync $DIR"; }
-pgbench_running() { running "$PRIMARY" "^[^ ]*pgbench .*$DB"; }
-load_gone() { ! load_running && ! pgbench_running; }
+pgbench_running() { running "$APP_C" "^[^ ]*pgbench .*$DB"; }
 sync_gone() { ! sync_running; }
 sync_sessions() { sql_admin -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$DB' AND application_name = '$SYNC_ROLE' AND ${1:-true}"; }
 holder_idle() { [ "$(sync_sessions "state = 'idle in transaction'")" = 1 ]; }
@@ -68,31 +72,37 @@ load_start() {
   seeded || die "the history in $DB is incomplete: acme.sh up"
   served || die "PgBouncer does not serve $DB: acme.sh up"
   if ! load_running; then
-    local f newest
+    local newest
     newest=$(newest_order) || return 1
-    for f in "$ACME_DIR"/load/*.sql; do put "$f" || return 1; done
-    docker exec "$PRIMARY" rm -f "$DIR/load.stop" || return 1
-    # pgbench is in the server image, not in the PgBouncer one: it runs in pg-primary and connects to PgBouncer over
-    # the network. The password is read from stdin, not argv; pgbench is restarted every 5 minutes with the rate of
-    # the hour (UTC).
-    printf '%s\n' "$APP_PASSWORD" | setsid -f docker exec -i "$PRIMARY" sh -c '
-      IFS= read -r PGPASSWORD; export PGPASSWORD PGAPPNAME=order_api
-      cd "$1" || exit 1
-      while [ ! -e load.stop ]; do
-        case $(date -u +%H) in
-          0[0-5]) rate=5 ;; 06) rate=10 ;; 07) rate=15 ;; 08) rate=22 ;; 09 | 10 | 11) rate=30 ;; 12) rate=25 ;;
-          13 | 14 | 15 | 16) rate=28 ;; 17) rate=24 ;; 18 | 19) rate=18 ;; 20 | 21) rate=12 ;; *) rate=7 ;;
-        esac
-        echo "$(date -u +%FT%TZ) rate $rate/s" >>load.log
-        pgbench -n -h pgbouncer -p 6432 -U app -c 8 -j 1 -T 300 -R "$rate" -L 2000 -P 10 \
-          -f place-order.sql@40 -f read-order.sql@30 -f stock-lookup.sql@28 -f report.sql@2 "$2" >>load.log 2>&1
-        sleep 1
-      done' acme-load "$DIR" "$DB" >/dev/null 2>&1 9>&-
+    app_start || return 1
     # with a transaction of an incident still open no order can be placed, so only the client is checked then
     if holder_idle || count_idle; then wait_until 30 "pgbench running" pgbench_running; else wait_until 60 "the first order placed" order_after "$newest"; fi \
-      || { docker exec "$PRIMARY" tail -n 5 "$DIR/load.log" >&2; load_stop; return 1; }
+      || { docker logs --tail 5 "$APP_C" >&2; load_stop; return 1; }
   fi
   sync_start
+}
+
+# (re)creates the load container, with this checkout's scripts. pgbench is in the server image, not in the PgBouncer
+# one. -e takes the name only: the password is not on the command line and not in a log
+app_start() {
+  local image
+  image=$(dc config --format json | jq -r '.services["pg-primary"].image // empty') || return 1
+  [ -n "$image" ] || { log "no pg-primary image in compose.yaml"; return 1; }
+  app_remove || return 1
+  PGPASSWORD="$APP_PASSWORD" docker create --name "$APP_C" --network "$CHANGES_NET" --memory 128m \
+    --log-opt max-size=1m --log-opt max-file=2 -e PGPASSWORD -e PGAPPNAME=order_api \
+    -v "$APP_VOL:/var/log/order-api" --entrypoint bash "$image" /order-api.sh run "$DB" >/dev/null || return 1
+  if ! { docker cp "$ACME_DIR/load" "$APP_C:/load" >/dev/null \
+    && docker cp "$ACME_DIR/order-api.sh" "$APP_C:/order-api.sh" >/dev/null \
+    && docker start "$APP_C" >/dev/null; }; then
+    app_remove
+    return 1
+  fi
+}
+# pgbench ends on the signal and its connections close, so that PgBouncer sees them go
+app_remove() {
+  docker container inspect "$APP_C" >/dev/null 2>&1 || return 0
+  docker stop -t 30 "$APP_C" >/dev/null && docker rm "$APP_C" >/dev/null
 }
 
 # starts the version of inventory-sync that the change log names, over the container's socket
@@ -148,9 +158,7 @@ sync_stop() {
 
 load_stop() {
   local rc=0
-  docker exec "$PRIMARY" sh -c 'mkdir -p "$1" && touch "$1/load.stop"' sh "$DIR" || rc=1
-  docker exec "$PRIMARY" pkill -f "^[^ ]*pgbench .*$DB"
-  wait_until 60 "the load stopped" load_gone || rc=1
+  app_remove || rc=1
   holder_end || rc=1 # before the sync: the job may wait for it. Also without the database: the process may be left
   sync_stop || rc=1
   return "$rc"
@@ -255,6 +263,11 @@ interrupted() {
 changes_running() { [ "$(docker inspect -f '{{.State.Status}}' "$CHANGES_C" 2>/dev/null)" = running ]; }
 # a heartbeat that VictoriaLogs received since SINCE (a change record is sent only for a change of the last 48 hours)
 changes_arrived() { [ "$(vl_count "_time:>$1 obenhub.cluster.name:=slice1 obenhub.change.heartbeat:*")" -ge 1 ]; }
+# a series of the request metric with a sample after SINCE_EPOCH
+requests_arrived() {
+  local n
+  n=$(vm_query "count(tlast_over_time({\"http.server.request.duration_count\",\"obenhub.cluster.name\"=\"slice1\"}[2m]) > $1)") && [ "${n:-0}" -ge 1 ]
+}
 changes_interrupted() {
   trap '' INT TERM HUP
   changes_remove
@@ -263,17 +276,20 @@ changes_interrupted() {
 }
 # (re)created on every up, so that it runs this checkout's configuration; the image is slice 1's Collector's
 changes_start() {
-  local image since
+  local image since sent
   image=$(dc config --format json | jq -r '.services.otelcol.image // empty') || return 1
   [ -n "$image" ] || { log "no otelcol image in compose.yaml"; return 1; }
   changes_remove || return 1
   since=$(now_ts)
+  sent=$(date +%s)
   trap changes_interrupted INT TERM HUP
+  # no request series is asked for while an incident holds rows: all requests may hang by then
   # -e takes the name only: the password is not on the command line
   OTEL_MONITOR_PASSWORD="$OTEL_MONITOR_PASSWORD" docker run -d --name "$CHANGES_C" --network "$CHANGES_NET" \
-    --restart unless-stopped --memory 128m -e OTEL_MONITOR_PASSWORD \
+    --restart unless-stopped --memory 192m -e OTEL_MONITOR_PASSWORD -v "$APP_VOL:/var/log/order-api:ro" \
     -v "$ACME_DIR/otelcol.yaml:/etc/otelcol/config.yaml:ro" "$image" --config=/etc/otelcol/config.yaml >/dev/null \
-    && wait_until 90 "a heartbeat of $CHANGES_C in VictoriaLogs" changes_arrived "$since"
+    && wait_until 90 "a heartbeat of $CHANGES_C in VictoriaLogs" changes_arrived "$since" \
+    && { holder_idle || count_idle || wait_until 90 "a request series of $CHANGES_C in VictoriaMetrics" requests_arrived "$sent"; }
   local rc=$?
   if [ "$rc" != 0 ]; then
     docker logs --tail 20 "$CHANGES_C" >&2
@@ -312,13 +328,15 @@ up() {
     trap - INT TERM HUP
   fi
   load_start || return 1
-  changes_start || { log "the change records are not collected"; return 1; }
-  log "up: database $DB, load running, change records collected"
+  changes_start || { log "the change records and the request metric are not collected"; return 1; }
+  log "up: database $DB, load running, change records and request metric collected"
 }
 
 down() {
   local rc=0 oid
-  changes_remove || rc=1 # first: it needs neither the lab nor the database
+  changes_remove || rc=1 # first: these need neither the lab nor the database
+  app_remove || rc=1
+  docker volume rm -f "$APP_VOL" >/dev/null || rc=1
   need_lab
   load_stop || rc=1
   oid=$(sql_admin -c "SELECT oid FROM pg_database WHERE datname = '$DB'") || rc=1
@@ -338,7 +356,7 @@ status() {
   echo "database $DB: $(sql -c "SELECT pg_size_pretty(pg_database_size(current_database()))")"
   if ! load_running; then echo "load: stopped"; else
     if pgbench_running; then echo "load: running"; else echo "load: failing, pgbench is not running"; fi
-    docker exec "$PRIMARY" tail -n 3 "$DIR/load.log"
+    docker logs --tail 3 "$APP_C" 2>&1
   fi
   if sync_running; then echo "inventory-sync 1.4: running every minute"; else echo "inventory-sync 1.4: stopped"; fi
   echo "inventory_sync sessions idle in a transaction: $(sync_sessions "state = 'idle in transaction'")"
