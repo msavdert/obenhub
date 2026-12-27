@@ -584,17 +584,20 @@ groups:
       # that nobody notices out.
       # The mean moves with the mix of statements: a database whose loaded
       # hours differ this much from each other (a night job of many slower
-      # statements) would fire every day without a fault. So usual is the
-      # larger of the median and of what the time was a day ago, within half
-      # an hour of the same time of day: the 0.9 quantile of the minutes of
-      # that hour, a minute without load as 0. A job that kept the time above
+      # statements) would fire every day without a fault, and one with office
+      # hours every Monday. So usual is the largest of the median and of what
+      # the time was a day and a week ago, within half an hour of the same time
+      # of day: the 0.9 quantile of the minutes of that hour, a minute without
+      # load as 0 (the store must keep eight days of series for the week). A job that kept the time above
       # the limit for the 7 minutes an alert needs reaches it, a burst of a
       # minute or two does not (unless most samples of that hour are missing:
-      # a minute without samples does not count). Without load in that hour a
-      # day ago the median decides alone. So a job fires on its first day, and
-      # when it comes at another time or not daily; a fault that comes back at
-      # the same time a day later, or lasts a day, is silent then, and the
-      # alert of a fault that runs into the hour of yesterday's job resolves
+      # a minute without samples does not count). Without load in those
+      # hours the median decides alone. So a job fires on its first day, and
+      # when it comes at another time or is neither daily nor weekly; office
+      # hours fire on the first Monday in the store, on the Monday after a
+      # free one, and for less than an hour when the clocks have changed. A fault that comes back at the same time a day or a week
+      # later, or lasts a day, is silent then, and the
+      # alert of a fault that runs into the hour of yesterday's or last week's job resolves
       # for that time and fires again after it. When faults fill more than
       # half of the loaded minutes of the last day, one long fault or a second
       # one after it, the median is that of the fault: the alert resolves, or
@@ -614,25 +617,12 @@ groups:
       - alert: PostgresStatementLatencyRegression
         expr: |
           (
-            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-              / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-              / (
-                  (
-                    quantile_over_time(0.9, (
-                        max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                          / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-                        or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m]))
-                      )[1h:1m] offset 23h30m)
-                      > quantile_over_time(0.5, (
-                          max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                            / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-                        )[1d:1m])
-                  )
-                  or quantile_over_time(0.5, (
-                      max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m]))
-                        / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
-                    )[1d:1m])
-                )
+            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000)
+              / max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (union(
+                label_set(quantile_over_time(0.5, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000))[1d:1m]), "usual", "median"),
+                label_set(quantile_over_time(0.9, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000) or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])))[1h:1m] offset 23h30m), "usual", "day"),
+                label_set(quantile_over_time(0.9, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.execution_time[5m]) - first_over_time(postgresql.statement.execution_time[5m])) / (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])) > 1000) or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.statement.call[5m]) - first_over_time(postgresql.statement.call[5m])))[1h:1m] offset 167h30m), "usual", "week")
+              ))
                 > on() group_left()
               (obenhub.postgresql.statement_slowdown.limit or on() vector(5))
           )
@@ -647,17 +637,16 @@ groups:
           severity: warning
         annotations:
           summary: 'Statements in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} take {{ $value | printf "%.0f" }} times their usual time'
-          description: "The mean execution time of the statements of a database over 5 minutes has been more than {{ with query \"obenhub.postgresql.statement_slowdown.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+          description: "The mean execution time of the statements of a database over 5 minutes has been more than {{ with query \"obenhub.postgresql.statement_slowdown.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
 
-      # The share of transactions that roll back, against its own median of the
-      # last day: a failed statement outside a transaction block and a failed or
+      # The share of transactions that roll back, against its own usual value: a failed statement outside a transaction block and a failed or
       # abandoned transaction both count in pg_stat_database.xact_rollback
       # (postgresql.rollbacks; commits: xact_commit), and so does a ROLLBACK the
       # application sends on purpose. Some drivers and pools end every read with
       # one, so a fixed share would fire there for ever; the rule asks for a
-      # rise of 5 points above the usual share. Windows under load only, as in
-      # PostgresStatementLatencyRegression, here more than 1000 transactions in
+      # rise of 5 points above the usual share, which is found as in
+      # PostgresStatementLatencyRegression. Windows under load only, here more than 1000 transactions in
       # 5 minutes, with the same history condition, "for" and blind spots.
       # pg_stat_database does not tell roles apart: monitoring alone made 580 to
       # 700 in the databases the Collector connects to, and with CloudNativePG's
@@ -674,20 +663,17 @@ groups:
       - alert: PostgresRollbackRatioHigh
         expr: |
           (
-            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-              / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-                + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
-              - quantile_over_time(0.5, (
-                  max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-                    / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-                      + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
-                )[1d:1m])
+            max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)
+              - max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (union(
+                label_set(quantile_over_time(0.5, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000))[1d:1m]), "usual", "median"),
+                label_set(quantile_over_time(0.9, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000) or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])))[1h:1m] offset 23h30m), "usual", "day"),
+                label_set(quantile_over_time(0.9, (max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) / ((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000) or 0 * max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])))[1h:1m] offset 167h30m), "usual", "week")
+              ))
                 > on() group_left()
               (obenhub.postgresql.rollback_ratio_rise.limit or on() vector(0.05))
           )
             and (
-              60 * count_over_time(((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m]))
-                + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
+              60 * count_over_time(((max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.rollbacks[5m]) - first_over_time(postgresql.rollbacks[5m])) + max by (service.instance.id, k8s.namespace.name, obenhub.cluster.name, postgresql.database.name) (last_over_time(postgresql.commits[5m]) - first_over_time(postgresql.commits[5m]))) > 1000)[1d:1m])
                 >= on() group_left()
               (obenhub.postgresql.load_history.limit or on() vector(3600))
             )
@@ -696,7 +682,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Transactions in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} roll back {{ $value | humanizePercentage }} more often than usual'
-          description: "The share of transactions that rolled back over 5 minutes has been more than {{ with query \"obenhub.postgresql.rollback_ratio_rise.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+          description: "The share of transactions that rolled back over 5 minutes has been more than {{ with query \"obenhub.postgresql.rollback_ratio_rise.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} (of all transactions) above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
 
       # Sorts, hashes and materialised results that do not fit work_mem write
@@ -762,10 +748,10 @@ groups:
 
       # A cluster writes several times its usual WAL: its rate over 5
       # minutes against the median of the same value over the last day, or
-      # against the time around this hour a day ago when that was more (the 0.9
-      # quantile of that hour, as in PostgresStatementLatencyRegression, with
-      # the same consequences: a daily job fires on its first day, a fault that
-      # returns at the same time a day later is silent). WAL fills the archive,
+      # against the time around this hour a day or a week ago when that was more
+      # (the 0.9 quantile of that hour, as in PostgresStatementLatencyRegression,
+      # with the same consequences: a daily or weekly job fires the first time,
+      # a fault that returns at the same time a day or a week later is silent). WAL fills the archive,
       # the slots and the link to the standbys, whose own alerts come when that
       # has happened; this one says that the cause has begun.
       # Usual is per cluster, the value per instance: only the primary has the
@@ -774,7 +760,8 @@ groups:
       # the history must be an hour long (obenhub.postgresql.load_history.limit).
       # Limits are choices. Replayed over the 7 days to 2026-12-26: pgha and
       # k8s (usual 56 kB/s to 300 kB/s) never hold the condition for 6 minutes,
-      # slice1 10 times, 8 of them a planned bulk import of up to 9.9 MiB/s.
+      # slice1 10 times, all in hours of bulk loads. No lab has office hours:
+      # those are unit tests only (tests/baseline-week-*.yml).
       # rate() as in PostgresReplicationSlotNearLoss: the LSN does not start
       # from zero, and rate() does not count a new series from zero.
       - alert: PostgresWalSpike
@@ -786,11 +773,11 @@ groups:
           )
             and on(k8s.namespace.name, obenhub.cluster.name) (
               max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m]))
-                / (
-                  quantile_over_time(0.9, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1h:1m] offset 23h30m)
-                    > quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
-                  or quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m])
-                )
+                / max by (k8s.namespace.name, obenhub.cluster.name) (union(
+                  label_set(quantile_over_time(0.5, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1d:1m]), "usual", "median"),
+                  label_set(quantile_over_time(0.9, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1h:1m] offset 23h30m), "usual", "day"),
+                  label_set(quantile_over_time(0.9, (max by (k8s.namespace.name, obenhub.cluster.name) (rate(postgresql.wal.written[5m])))[1h:1m] offset 167h30m), "usual", "week")
+                ))
                 > on() group_left()
               (obenhub.postgresql.wal_rise.limit or on() vector(5))
             )
@@ -804,7 +791,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} writes {{ $value | humanize1024 }}B/s of WAL, more than {{ with query "obenhub.postgresql.wal_rise.limit" }}{{ . | first | value | printf "%.10g" }}{{ else }}5{{ end }} times the usual rate'
-          description: "The WAL a primary wrote over 5 minutes has been more than {{ with query \"obenhub.postgresql.wal_rise.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times the usual rate of its cluster and above {{ with query \"obenhub.postgresql.wal_rate.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}1MiB{{ end }} a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+          description: "The WAL a primary wrote over 5 minutes has been more than {{ with query \"obenhub.postgresql.wal_rise.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}5{{ end }} times the usual rate of its cluster and above {{ with query \"obenhub.postgresql.wal_rate.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}1MiB{{ end }} a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day or a week ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
 
       # A physical slot without a consumer keeps WAL until

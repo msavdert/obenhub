@@ -270,7 +270,7 @@ Seen in the lab:
 
 ## PostgresStatementLatencyRegression
 
-The statements of one database have taken several times their usual mean execution time for 6 minutes; usual is the median of the last day, over the minutes in which the database had load, or the time around the same hour a day ago when that was longer. A nightly job therefore fires on its first day only, and a fault that returns at the same time the next day, or lasts a day, is silent then. While a fault goes on, the alert can resolve around the time of yesterday's job and fire again after it: a resolved notification alone does not say that the statements are fast again. Reference: [PostgresStatementLatencyRegression](../reference/postgresql-pack-alerts.md#postgresstatementlatencyregression).
+The statements of one database have taken several times their usual mean execution time for 6 minutes; usual is the median of the last day, over the minutes in which the database had load, or the time around the same hour a day or a week ago when that was longer. A nightly or weekly job therefore fires the first time only, and a fault that returns at the same time the next day or a week later, or lasts a day, is silent then. A server with office hours fires with nothing broken on the first Monday after the installation, on the Monday after a free one, and, for less than an hour, at the start or end of the office hours when the clocks have changed. The metrics store must keep eight days of series, or every Monday is a first one. While a fault goes on, the alert can resolve around the time of the job of yesterday or of last week and fire again after it: a resolved notification alone does not say that the statements are fast again. Reference: [PostgresStatementLatencyRegression](../reference/postgresql-pack-alerts.md#postgresstatementlatencyregression).
 
 Look first: On the instance named in the alert, in the database that has the extension.
 
@@ -289,7 +289,7 @@ Seen in the lab:
 
 ## PostgresRollbackRatioHigh
 
-The share of transactions that roll back in one database has been well above its median under load of the last day for 6 minutes. Reference: [PostgresRollbackRatioHigh](../reference/postgresql-pack-alerts.md#postgresrollbackratiohigh).
+The share of transactions that roll back in one database has been well above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher, with the same false alarms on a server with office hours as for [PostgresStatementLatencyRegression](#postgresstatementlatencyregression). Reference: [PostgresRollbackRatioHigh](../reference/postgresql-pack-alerts.md#postgresrollbackratiohigh).
 
 Look first: in the PostgreSQL log, the ERROR lines of that database; each names the statement and the reason. In VictoriaLogs:
 
@@ -490,7 +490,7 @@ Seen in the lab:
 
 ## PostgresWalSpike
 
-The primary has written more than five times the usual WAL of its cluster, and more than 1 MiB/s, for 6 minutes (`obenhub.postgresql.wal_rise.limit`, `obenhub.postgresql.wal_rate.limit`). Usual is the median of the last day, or the time around this hour a day ago when that was more. A bulk load, a job that rewrites rows without changing them, or a new index does this. Reference: [PostgresWalSpike](../reference/postgresql-pack-alerts.md#postgreswalspike).
+The primary has written more than five times the usual WAL of its cluster, and more than 1 MiB/s, for 6 minutes (`obenhub.postgresql.wal_rise.limit`, `obenhub.postgresql.wal_rate.limit`). Usual is the median of the last day, or the time around this hour a day or a week ago when that was more. A bulk load, a job that rewrites rows without changing them, or a new index does this. Reference: [PostgresWalSpike](../reference/postgresql-pack-alerts.md#postgreswalspike).
 
 Look first: which statement writes it. The totals run since the last reset, so read them twice a minute apart.
 
@@ -501,7 +501,7 @@ FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 10;
 
 For INSERT, UPDATE and DELETE, many `wal_fpi` (full page images) for few records mean that checkpoints come too often for the load (building an index writes full pages anyway): see [PostgresCheckpointsRequested](#postgrescheckpointsrequested). VACUUM and COPY are in the view as well; autovacuum is not.
 
-A planned load ends by itself. Until then watch what the WAL fills: [PostgresArchiveBacklog](#postgresarchivebacklog), [PostgresReplicationSlotNearLoss](#postgresreplicationslotnearloss) and [PostgresReplayBacklog](#postgresreplaybacklog). A load that comes every day at the same hour fires on its first day only.
+A planned load ends by itself. Until then watch what the WAL fills: [PostgresArchiveBacklog](#postgresarchivebacklog), [PostgresReplicationSlotNearLoss](#postgresreplicationslotnearloss) and [PostgresReplayBacklog](#postgresreplaybacklog). A load that comes every day or every week at the same hour fires the first time only; for the false alarms on a server with office hours see [PostgresStatementLatencyRegression](#postgresstatementlatencyregression).
 
 Seen in the lab:
 
