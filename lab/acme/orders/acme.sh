@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Acme Corp (a fictional company): the orders system on the running slice 1 lab.
-#   acme.sh up|down|load-start|load-stop|status|incident-start|incident-stop
+#   acme.sh up|down|load-start|load-stop|status|incident-start [VARIANT]|incident-stop|incident-forget
 # up creates database orders_prod and role inventory_sync, seeds them and starts the load; down removes
 # everything again. Needs the slice 1 lab (mise run lab:up) and lab/slice1/.env, or the same variables in the
 # environment. The helpers (psql_quiet, forget_statements, pgb_console, wait_until, the suite lock) are those
 # of the slice 1 scenarios.
+# VARIANT of incident-start is full (default), terse, decoy or innocent (README.md). Its name is written into
+# nothing that the lab's logs, sessions or tables show. INCIDENT_GAP (seconds, 180) separates the two steps of decoy
+# and innocent.
 # shellcheck disable=SC1091
 set -uo pipefail
 
@@ -13,7 +16,8 @@ ACME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DB=orders_prod
 SYNC_ROLE=inventory_sync
-HOLDER_SLEEP=604803 # a week: keeps the input of inventory-sync 2.0 open; also how incident-stop finds that process
+HOLDER_SLEEP=604803 # a week: keeps the input of an open transaction open; also how incident-stop finds that process
+INCIDENT_GAP=${INCIDENT_GAP:-180}
 DIR=/tmp/acme       # in pg-primary: the scripts and logs of the load and of the stock sync
 # the Collector that sends ops.change_log as log records (otelcol.yaml), on the network of slice 1
 CHANGES_C=obenhub-acme-otelcol
@@ -31,6 +35,16 @@ load_gone() { ! load_running && ! pgbench_running; }
 sync_gone() { ! sync_running; }
 sync_sessions() { sql_admin -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$DB' AND application_name = '$SYNC_ROLE' AND ${1:-true}"; }
 holder_idle() { [ "$(sync_sessions "state = 'idle in transaction'")" = 1 ]; }
+holder_running() { running "$PRIMARY" "^sleep $HOLDER_SLEEP\$"; }
+# a person's psql as superuser that sits in a transaction
+count_idle() {
+  [ "$(sql_admin -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$DB' AND usename = 'postgres' AND application_name = 'psql' AND state = 'idle in transaction'")" = 1 ]
+}
+# the sessions that an incident may hold a transaction open with: inventory-sync's, a person's psql in a
+# transaction, and whoever else has been idle in one for 10 seconds
+HELD="application_name = '$SYNC_ROLE' OR application_name = 'psql' AND xact_start IS NOT NULL
+  OR state LIKE 'idle in transaction%' AND state_change < now() - interval '10 seconds'"
+no_held_session() { [ "$(sql_admin -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$DB' AND ($HELD)")" = 0 ]; }
 seeded() { [ "$(sql -c "SELECT count(*) FROM ops.history_import")" = 1 ]; }
 newest_order() { sql -c "SELECT coalesce(max(id), 0) FROM orders"; }
 order_after() { local n; n=$(newest_order) && [ "${n:-0}" -gt "$1" ]; }
@@ -74,8 +88,8 @@ load_start() {
           -f place-order.sql@40 -f read-order.sql@30 -f stock-lookup.sql@28 -f report.sql@2 "$2" >>load.log 2>&1
         sleep 1
       done' acme-load "$DIR" "$DB" >/dev/null 2>&1 9>&-
-    # with inventory-sync 2.0 still open no order can be placed, so only the client is checked then
-    if holder_idle; then wait_until 30 "pgbench running" pgbench_running; else wait_until 60 "the first order placed" order_after "$newest"; fi \
+    # with a transaction of an incident still open no order can be placed, so only the client is checked then
+    if holder_idle || count_idle; then wait_until 30 "pgbench running" pgbench_running; else wait_until 60 "the first order placed" order_after "$newest"; fi \
       || { docker exec "$PRIMARY" tail -n 5 "$DIR/load.log" >&2; load_stop; return 1; }
   fi
   sync_start
@@ -86,7 +100,7 @@ sync_start() {
   local v
   v=$(last_version) || return 1
   case "$v" in
-    1.4) sync_start_14 ;;
+    1.4 | 1.5) sync_start_14 ;; # 1.5 changed what the job writes to its log: its statements are those of 1.4
     2.0) sync_start_20 ;;
     *) log "unknown inventory-sync version in the change log: '$v'"; return 1 ;;
   esac
@@ -118,6 +132,14 @@ sync_start_20() {
   wait_until 30 "inventory-sync 2.0 idle in its transaction" holder_idle
 }
 
+# a person's stock count in psql that is never committed
+stock_count_start() {
+  setsid -f sh -c '
+    docker exec -i "$1" sh -c "{ cat; exec sleep $3; } | psql -U postgres -d $2 -X -q -v ON_ERROR_STOP=1" <"$4"
+  ' acme "$PRIMARY" "$DB" "$HOLDER_SLEEP" "$ACME_DIR/stock-count.sql" >/dev/null 2>&1 9>&-
+  wait_until 30 "the stock count idle in its transaction" count_idle
+}
+
 # stops the 1.4 loop; load_stop also ends 2.0
 sync_stop() {
   docker exec "$PRIMARY" sh -c 'mkdir -p "$1" && touch "$1/sync.stop"' sh "$DIR" || return 1
@@ -129,34 +151,67 @@ load_stop() {
   docker exec "$PRIMARY" sh -c 'mkdir -p "$1" && touch "$1/load.stop"' sh "$DIR" || rc=1
   docker exec "$PRIMARY" pkill -f "^[^ ]*pgbench .*$DB"
   wait_until 60 "the load stopped" load_gone || rc=1
+  holder_end || rc=1 # before the sync: the job may wait for it. Also without the database: the process may be left
   sync_stop || rc=1
-  holder_end || rc=1 # also without the database: the process that holds the input open may be left
   return "$rc"
 }
 
-# ends the input of inventory-sync 2.0: psql disconnects and the transaction rolls back by itself. Terminating
-# the session is the fallback.
+# ends the input of the open transaction: psql disconnects and it rolls back by itself. Terminating the sessions
+# is the fallback.
 holder_end() {
   docker exec "$PRIMARY" pkill -f "^sleep $HOLDER_SLEEP\$"
-  wait_until 30 "the $SYNC_ROLE session gone" no_sync_session && return 0
-  sql_admin -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB' AND application_name = '$SYNC_ROLE'" >/dev/null || return 1
-  wait_until 30 "the $SYNC_ROLE session terminated" no_sync_session
+  wait_until 30 "no session holding a transaction" no_held_session && return 0
+  sql_admin -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB' AND ($HELD)" >/dev/null || return 1
+  wait_until 30 "the sessions holding a transaction terminated" no_held_session
 }
 
-change_log() { # VERSION SUMMARY AUTHOR LINK
-  sql -v v="$1" -v s="$2" -v a="$3" -v l="$4" <<'SQL' >/dev/null
-INSERT INTO ops.change_log (component, version, summary, author, link) VALUES ('inventory-sync', :'v', :'s', :'a', :'l');
+change_log() { # COMPONENT VERSION SUMMARY AUTHOR LINK
+  sql -v c="$1" -v v="$2" -v s="$3" -v a="$4" -v l="$5" <<'SQL' >/dev/null
+INSERT INTO ops.change_log (component, version, summary, author, link) VALUES (:'c', :'v', :'s', :'a', :'l');
 SQL
 }
 last_version() { sql -c "SELECT version FROM ops.change_log WHERE component = 'inventory-sync' ORDER BY applied_at DESC, id DESC LIMIT 1"; }
 
-incident_start() {
+# marks, in the container, that an incident has begun and was not stopped: also between its two steps
+incident_mark() { docker exec "$PRIMARY" sh -c 'mkdir -p "$1" && touch "$1/open"' sh "$DIR"; }
+incident_open() { docker exec "$PRIMARY" test -e "$DIR/open"; }
+
+deploy_20() { # SUMMARY
+  change_log inventory-sync 2.0 "$1" "mira.kaya (warehouse team)" "changes/inventory-sync-2.0.sql"
+}
+
+incident_start() { # VARIANT
+  local variant=$1 version summary
+  summary="Stock sync applies the whole update in one transaction and confirms it with the supplier before committing."
+  case "$variant" in
+    full | innocent) ;;
+    terse | decoy) summary="Version 2.0." ;;
+    *) die "VARIANT is full, terse, decoy or innocent, not $variant" ;;
+  esac
   db_exists || die "database $DB does not exist: acme.sh up"
-  if [ "$(last_version)" = 2.0 ]; then
-    ! holder_idle || die "inventory-sync 2.0 is already running"
-  else
-    change_log 2.0 "Stock sync applies the whole update in one transaction and confirms it with the supplier before committing." \
-      "mira.kaya (warehouse team)" "changes/inventory-sync-2.0.sql" || return 1
+  version=$(last_version) || return 1
+  if incident_open || holder_running || holder_idle || count_idle; then
+    die "an incident is already running, or was not stopped: acme.sh incident-stop"
+  fi
+  if [ "$variant" = innocent ]; then
+    # a change that has nothing to do with what follows, then a person's session holds the rows
+    [ "$version" != 2.0 ] || die "the change log is at inventory-sync 2.0: acme.sh incident-stop first"
+    incident_mark || return 1
+    change_log inventory-sync 1.5 "Writes its log in the new JSON format." "mira.kaya (warehouse team)" \
+      "changes/inventory-sync-1.5.sql" || return 1
+    sync_stop && sync_start || return 1
+    sleep "$INCIDENT_GAP" || return 1
+    stock_count_start
+    return
+  fi
+  incident_mark || return 1
+  if [ "$version" != 2.0 ]; then
+    if [ "$variant" = decoy ]; then
+      change_log order-api 3.7.1 "Order placement locks the stock rows of the order before it checks them." \
+        "jonas.weber (checkout team)" "releases/order-api-3.7.1" || return 1
+      sleep "$INCIDENT_GAP" || return 1
+    fi
+    deploy_20 "$summary" || return 1
   fi
   sync_stop || return 1
   sync_start
@@ -166,9 +221,25 @@ incident_stop() {
   db_exists || die "database $DB does not exist: acme.sh up"
   holder_end || return 1
   if [ "$(last_version)" = 2.0 ]; then
-    change_log 1.4 "Rolled back from 2.0 to 1.4." "deniz.aydin (warehouse team)" "changes/inventory-sync-1.4.sql" || return 1
+    change_log inventory-sync 1.4 "Rolled back from 2.0 to 1.4." "deniz.aydin (warehouse team)" \
+      "changes/inventory-sync-1.4.sql" || return 1
   fi
-  sync_start
+  sync_start || return 1
+  docker exec "$PRIMARY" rm -f "$DIR/open"
+}
+
+# Removes the change records of the incidents: the change table is made anew with its first row only. Not a DELETE:
+# pg_stat_all_tables, which any role reads, would count the rows, and a reset of its counters leaves the time of the
+# reset there (PostgreSQL 19). VictoriaLogs keeps the copies the change Collector sent.
+incident_forget() {
+  local table
+  db_exists || die "database $DB does not exist: acme.sh up"
+  if incident_open || holder_running || holder_idle || count_idle || [ "$(last_version)" = 2.0 ]; then
+    die "an incident is running: acme.sh incident-stop first"
+  fi
+  table=$(<"$ACME_DIR/change-log.sql") && [ -n "$table" ] || return 1 # read first: no COMMIT of the DROP alone
+  printf '%s\n' 'BEGIN; DROP TABLE ops.change_log;' "$table" 'COMMIT;' | sql >/dev/null || return 1
+  log "forgotten: the change records of the incidents are removed from ops.change_log"
 }
 
 # Ctrl-C ends docker exec, not the psql it started in the container
@@ -229,7 +300,7 @@ up() {
   [ "$(sql_admin -c "SELECT count(*) FROM pg_roles WHERE rolname = '$SYNC_ROLE'")" = 1 ] \
     || sql_admin -c "CREATE ROLE $SYNC_ROLE LOGIN" >/dev/null || return 1
   db_exists || sql_admin -c "CREATE DATABASE $DB" >/dev/null || return 1
-  sql <"$ACME_DIR/schema.sql" >/dev/null || return 1
+  sql <"$ACME_DIR/schema.sql" >/dev/null && sql <"$ACME_DIR/change-log.sql" >/dev/null || return 1
   if ! seeded; then
     log "seeding $DB"
     trap interrupted INT TERM HUP
@@ -282,7 +353,8 @@ case "${1:-}" in
   load-start) need_lab; load_start ;;
   load-stop) need_lab; load_stop ;;
   status) status ;;
-  incident-start) need_lab; incident_start ;;
+  incident-start) need_lab; incident_start "${2:-full}" ;;
   incident-stop) need_lab; incident_stop ;;
-  *) echo "usage: $0 up|down|load-start|load-stop|status|incident-start|incident-stop" >&2; exit 2 ;;
+  incident-forget) need_lab; incident_forget ;;
+  *) echo "usage: $0 up|down|load-start|load-stop|status|incident-start [full|terse|decoy|innocent]|incident-stop|incident-forget" >&2; exit 2 ;;
 esac

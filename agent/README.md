@@ -170,6 +170,8 @@ and 25 when only two have entries. `recent_changes_coverage` gives for each sour
 before the first firing on. The statement gives the time of that line or heartbeat, and says when the newest heartbeat
 reports a cut period or more changes than were stored with it, or a period that starts after the one searched (an alert
 that has fired for over a day); `recent_changes_truncated` is then true as well. An alert with no cluster and no instance searches nothing.
+`--history-from TIME` starts the search of every source at TIME when that is later than the 24 hours, and the coverage
+names that start; no other section changes, and a TIME after the first firing is refused (a lab run uses it to leave out earlier runs).
 
 ## DDL log
 

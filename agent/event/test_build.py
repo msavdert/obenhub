@@ -6,8 +6,10 @@ No docker, no lab. Every event the tests build is validated against schema-v1.js
 (the tool of mise.toml; run through `mise run agent:event-test`).
 """
 
+import contextlib
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1048,6 +1050,97 @@ class BuildTest(unittest.TestCase):
         ):
             self.assertIn(part, e["related_alerts_statement"])
         self.assertEqual(e["logs"]["counts"]["state_code"], {"57P01": 1, "none": 2})
+
+    def history(self, since):
+        ep = build.Endpoints(self.env)
+        since = build.parse_time(since)
+        return build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", AT, NOW, since)
+
+    def test_history_from_starts_the_change_search_of_every_source(self):
+        STATE["changes"] = 1
+        plain = self.event()
+        QUERIES.clear()
+        first = plain["alerts"][0]["starts_at"]
+        since = "2026-12-11T11:00:00Z"
+        self.assertLess(since, first)
+        limited = self.history(since)
+        searched = {s["searched_from"] for s in limited["recent_changes_coverage"]["sources"]}
+        self.assertEqual(searched, {since})
+        self.assertEqual(len(limited["recent_changes_coverage"]["sources"]), 3)
+        ddl = next(s for s in limited["recent_changes_coverage"]["sources"] if s["source"] == build.DDL)
+        self.assertIn(f"is stored from {since} to", ddl["statement"])
+        queries = [f.get("query", "") for _, f in QUERIES]
+        change = [q for q in queries if "received SIGHUP" in q]
+        ddl_reads = [q for q in queries if "^(statement: |execute )" in q]
+        records = [q for q in queries if build.APPLIED + ":*" in q and "max(_time) collected" in q]
+        self.assertEqual((len(change), len(ddl_reads), len(records)), (1, 2, 1))
+        self.assertIn(f"_time:[{since},", change[0])
+        self.assertIn("_time:[2026-12-11T11:00:00.000Z,", ddl_reads[0])
+        # 5 minutes of clock difference for the collection time; applied_at itself is compared in the builder
+        self.assertIn("_time:[2026-12-11T10:55:00Z,", records[0])
+        for key in ("window", "series", "logs", "related_alerts", "alerts", "blocking_sessions"):
+            self.assertEqual(limited[key], plain[key], key)
+
+    def test_history_from_leaves_out_change_records_applied_before_it(self):
+        def record(version, applied):
+            return {
+                "_time": "2026-12-11T11:30:00Z",
+                "_msg": f"inventory-sync changed to version {version}",
+                "obenhub.cluster.name": "slice1",
+                "obenhub.change.applied_at": applied,
+                "obenhub.change.version": version,
+            }
+
+        STATE["deployments"] = [record("1.0", "2026-12-11T10:00:00Z"), record("2.0", "2026-12-11T11:10:00Z")]
+        versions = lambda e: [c["version"] for c in e["recent_changes"] if c["source"] == build.DEPLOYMENT]  # noqa: E731
+        self.assertEqual(versions(self.event()), ["2.0", "1.0"])
+        self.assertEqual(versions(self.history("2026-12-11T11:00:00Z")), ["2.0"])
+
+    def test_history_from_within_the_hour_bounds_the_server_log_too(self):
+        since = "2026-12-11T11:20:00Z"  # less than LOGGED_BEFORE before the first firing
+        QUERIES.clear()
+        self.history(since)
+        logged = [
+            f.get("query", "") for _, f in QUERIES if "error_severity:* | stats max(_time) v" in f.get("query", "")
+        ]
+        # the section `logs` asks too, for the hour before the first firing as without the option
+        self.assertEqual(sum(f"_time:[{since}," in q for q in logged), 1, logged)
+
+    def test_history_from_bounds_the_oracle_alert_log_too(self):
+        first, end = build.parse_time("2026-12-11T12:00:00Z"), build.parse_time("2026-12-11T12:10:00Z")
+        for since, start in (
+            ("2026-12-11T11:30:00Z", "2026-12-11T11:30:00Z"),
+            ("2026-12-10T12:00:00Z", "2026-12-11T11:00:00Z"),
+        ):
+            ep = mock.Mock()
+            ep.vl_rows.return_value = []
+            _, statement = build.oracle_coverage(ep, "x:y", "db", first, build.parse_time(since), end)
+            self.assertIn(f"_time:[{start},", ep.vl_rows.call_args.args[0])
+            self.assertIn(f"from {start} to", statement)
+
+    def test_history_from_older_than_the_day_changes_nothing(self):
+        plain = self.event()
+        older = self.history("2026-12-01T00:00:00Z")
+        self.assertEqual(older["recent_changes_coverage"], plain["recent_changes_coverage"])
+
+    def test_history_from_after_the_first_firing_is_refused(self):
+        first = self.event()["alerts"][0]["starts_at"]
+        self.history(first)  # the first firing itself is allowed
+        later = build.fmt_time(build.parse_time(first) + dt.timedelta(seconds=1))
+        with self.assertRaisesRegex(build.BuildError, "after the first firing"):
+            self.history(later)
+
+    def test_history_from_on_the_command_line(self):
+        out = Path(self.tmp.name) / "history.json"
+        argv = ["--lab", "slice1", "--alertname", STATE["alertname"], "--instance", "pg-primary"]
+        argv += ["--at", build.fmt_time(AT), "--out", str(out)]
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(build.main([*argv, "--history-from", "2026-12-11T11:00:00Z"], NOW), 0)
+            sources = json.loads(out.read_text(encoding="utf-8"))["recent_changes_coverage"]["sources"]
+            self.assertEqual({s["searched_from"] for s in sources}, {"2026-12-11T11:00:00Z"})
+            for bad in ("yesterday", "", "2026-12-12T00:00:00Z"):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(build.main([*argv, "--history-from", bad], NOW), 2, bad)
 
     def test_firing_alert_has_no_end(self):
         STATE["resolved"] = False

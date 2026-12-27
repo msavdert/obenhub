@@ -145,7 +145,7 @@
       }
     },
     "recent_changes": {
-      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target and the DDL statements its cluster logged (Oracle: the alert log statements of the cluster) and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
+      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target and the DDL statements its cluster logged (Oracle: the alert log statements of the cluster) and the change records of the cluster, each from 24 hours before the first firing, or from a later time given to the builder (searched_from), to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
       "type": "array",
       "maxItems": 50,
       "items": {

@@ -53,17 +53,6 @@ CREATE TABLE IF NOT EXISTS shipments (
 );
 CREATE INDEX IF NOT EXISTS shipments_order_id_idx ON shipments (order_id);
 
-CREATE TABLE IF NOT EXISTS ops.change_log (
-  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  applied_at timestamptz NOT NULL DEFAULT now(),
-  component  text NOT NULL,
-  version    text NOT NULL,
-  summary    text NOT NULL,
-  author     text NOT NULL,
-  link       text NOT NULL
-);
-CREATE INDEX IF NOT EXISTS change_log_applied_at_idx ON ops.change_log (applied_at);
-
 -- one row when the history is complete, written last by seed.sql
 CREATE TABLE IF NOT EXISTS ops.history_import (
   only_row    boolean PRIMARY KEY DEFAULT true CHECK (only_row),
@@ -75,12 +64,5 @@ GRANT INSERT, UPDATE ON orders TO app;
 GRANT INSERT ON order_lines TO app;
 GRANT UPDATE ON stock_levels TO app;
 GRANT SELECT, UPDATE ON stock_levels TO inventory_sync;
--- the change records (otelcol.yaml): the monitoring role reads the change table
+-- the change records (otelcol.yaml): the monitoring role reads the change table (change-log.sql)
 GRANT USAGE ON SCHEMA ops TO otel_monitor;
-GRANT SELECT ON ops.change_log TO otel_monitor;
-
-INSERT INTO ops.change_log (applied_at, component, version, summary, author, link)
-SELECT now() - interval '41 days', 'inventory-sync', '1.4',
-       'Stock sync runs every minute and commits in small batches.',
-       'deniz.aydin (warehouse team)', 'changes/inventory-sync-1.4.sql'
-WHERE NOT EXISTS (SELECT 1 FROM ops.change_log);
