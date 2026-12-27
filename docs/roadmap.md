@@ -137,8 +137,6 @@ was not there adds a row to sections 1 to 6.
       runs each from a quiet window with a clean change history, each
       answer judged three times. Done: one table of root-cause grades per
       variant.
-- [ ] Before the standing loop: change records carry the previous version.
-      Done: a unit test.
 - [ ] DDL as change records: the cause of `database-renamed` is in no event.
 - [ ] Acme's order system reports its request and error rate (the fact
       `impact` of the incident has no source).

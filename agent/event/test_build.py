@@ -239,6 +239,8 @@ class Fake(BaseHTTPRequestHandler):
                 rows = [{"n": str(len(rows))}]
             if "sort by (obenhub.change.applied_at desc)" in query:
                 rows = sorted(rows, key=lambda r: r["obenhub.change.applied_at"], reverse=True)
+            if "max(_time) collected" in query:
+                rows = [{**r, "collected": r["_time"]} for r in rows]
             limit = re.search(r"\| limit (\d+)", query)
             rows = rows[: int(limit.group(1))] if limit else rows
         elif "postgresql.sequence.name:*" in query:
@@ -404,6 +406,7 @@ def change_row(
     cluster="slice1",
     author="mira.kaya",
     collected="2026-12-11T11:31:00Z",
+    previous="",
 ):
     """A change record as VictoriaLogs returns it (agent/README.md, "Change records")."""
     return {
@@ -414,6 +417,7 @@ def change_row(
         "obenhub.change.applied_at": applied,
         "obenhub.change.component": "inventory-sync",
         "obenhub.change.version": version,
+        **({"obenhub.change.previous_version": previous} if previous else {}),
         "obenhub.change.author": author,
         "obenhub.change.link": f"changes/inventory-sync-{version}.sql",
     }
@@ -1599,12 +1603,17 @@ class BuildTest(unittest.TestCase):
         return next(s for s in event["recent_changes_coverage"]["sources"] if s["source"] == source)
 
     def test_change_records_newest_first_structured_without_duplicates_or_old_ones(self):
-        new, old = change_row("2026-12-11T11:20:00Z"), change_row("2026-12-10T12:00:00Z", "1.4")
+        new = change_row("2026-12-11T11:20:00Z", previous="1.4")
+        old = change_row("2026-12-10T12:00:00Z", "1.4")
         STATE["beats"] = [beat("2026-12-11T11:30:30Z")]
         STATE["deployments"] = [
             old,
+            # sent with a wrong previous version before a late commit
+            change_row("2026-12-11T11:20:00Z", collected="2026-12-11T11:30:30Z", previous="1.3"),
             new,
             dict(new),  # sent again by a restarted Collector
+            # sent before the source knew the previous version
+            change_row("2026-12-11T11:20:00Z", collected="2026-12-11T11:30:00Z"),
             change_row("2026-12-10T11:00:00Z", "1.3"),  # over 24 h before the first firing
             change_row("2026-12-11T11:55:00Z", "2.1"),  # after the window
             change_row("2026-12-11T11:25:00Z", "9.9", cluster="pgha"),  # another cluster
@@ -1620,10 +1629,12 @@ class BuildTest(unittest.TestCase):
                 "message": "inventory-sync changed to version 2.0 (mira.kaya): one transaction",
                 "component": "inventory-sync",
                 "version": "2.0",
+                "previous_version": "1.4",
                 "author": "mira.kaya",
                 "link": "changes/inventory-sync-2.0.sql",
             },
         )
+        self.assertIsNone(got[1]["previous_version"])
         times = [c["time"] for c in e["recent_changes"]]
         self.assertEqual(times, sorted(times, reverse=True))
         self.assertIn("postgresql_configuration", [c["source"] for c in e["recent_changes"]])

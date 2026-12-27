@@ -45,11 +45,12 @@ SYMPTOM_MARGIN = 10  # seconds; wait ages are rounded and a change record is tim
 # changes of both sources: logged or applied up to this long before the first firing
 CHANGE_BEFORE = 24 * 3600
 APPLIED = "obenhub.change.applied_at"  # every change record has it: ISO 8601 with an offset or Z
+PREVIOUS = "obenhub.change.previous_version"
 HEARTBEAT = "obenhub.change.heartbeat"  # a record that says the change source was read; it is not a change
 HEARTBEAT_BEFORE = 2 * 60  # a heartbeat this long before the first firing or later: the source was working
 LOGGED_BEFORE = 60 * 60  # a PostgreSQL log line this long before the first firing or later: configuration is logged
 MAX_CHANGE_ROWS = 1000  # distinct change records fetched, older than the period included
-CHANGE_FIELDS = ("component", "version", "author", "link")
+CHANGE_FIELDS = ("component", "version", "previous_version", "author", "link")
 CONFIGURATION, DEPLOYMENT = "postgresql_configuration", "deployment_records"
 SEQUENCE_ALERT = "PostgresSequenceNearExhaustion"
 SEQUENCE_BEFORE = 15 * 60  # three 5-minute readings of queries-sequences.yaml
@@ -870,7 +871,7 @@ def build_deployments(ep, target, first_firing, end, cuts, notes, now):
     # because its text can differ in offset and form
     query = (
         f"_time:[{fmt_time(lo - dt.timedelta(minutes=5))}, {fmt_time(ceil_second(now))}] {tf} {APPLIED}:* "
-        f"| stats by ({', '.join(fields)}) count() n | sort by ({APPLIED} desc) | limit {MAX_CHANGE_ROWS}"
+        f"| stats by ({', '.join(fields)}) max(_time) collected | sort by ({APPLIED} desc) | limit {MAX_CHANGE_ROWS}"
     )
     rows = ep.vl_rows(query)
     limited = len(rows) >= MAX_CHANGE_ROWS
@@ -884,7 +885,12 @@ def build_deployments(ep, target, first_firing, end, cuts, notes, now):
             unreadable.add(key)
             continue
         if lo <= applied <= hi:
-            found[(applied, *key[:2], *key[3:])] = (applied, r)  # the key without the text of applied_at
+            # one entry per change: the key leaves out the text of applied_at and the previous version, which a source
+            # may send later than the record or correct after a late commit; the record collected last decides
+            same = (applied, *(r.get(f, "") for f in fields if f not in (APPLIED, PREVIOUS)))
+            collected = parse_time(r["collected"])
+            if same not in found or collected > found[same][2]:
+                found[same] = (applied, r, collected)
     if unreadable:
         notes.append(f"{len(unreadable)} change record(s) without a readable {APPLIED} are left out")
     entries = [
@@ -897,7 +903,7 @@ def build_deployments(ep, target, first_firing, end, cuts, notes, now):
                 for f in CHANGE_FIELDS
             },
         }
-        for applied, r in sorted(found.values(), key=lambda v: v[0], reverse=True)
+        for applied, r, _ in sorted(found.values(), key=lambda v: v[0], reverse=True)
     ]
     return entries[:MAX_CHANGES], limited or len(entries) > MAX_CHANGES
 

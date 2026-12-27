@@ -29,9 +29,12 @@ receivers:
     timeout: 10s
     queries:
       - sql: |
-          WITH period AS MATERIALIZED (
-            SELECT id, applied_at, component, version, summary, author, link
+          WITH history AS (
+            SELECT *, lag(version) OVER (PARTITION BY component ORDER BY applied_at, id) AS previous_version
             FROM ops.change_log
+          ), period AS MATERIALIZED (
+            SELECT id, applied_at, component, version, previous_version, summary, author, link
+            FROM history
             WHERE applied_at > now() - interval '48 hours' AND applied_at <= now()
           ), newest AS (
             SELECT * FROM period ORDER BY applied_at DESC, id DESC LIMIT 100
@@ -41,6 +44,7 @@ receivers:
             id::text AS "deployment.id",
             component AS "obenhub.change.component",
             version AS "obenhub.change.version",
+            coalesce(previous_version, '') AS "obenhub.change.previous_version",
             author AS "obenhub.change.author",
             link AS "obenhub.change.link",
             to_char(applied_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "obenhub.change.applied_at",
@@ -52,7 +56,7 @@ receivers:
           UNION ALL
           SELECT
             concat('change table read: ', count(*), ' change(s) applied in the last 48 hours'),
-            '', '', '', '', '', '',
+            '', '', '', '', '', '', '',
             'true',
             to_char((now() - interval '48 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
             count(*)::text,
@@ -60,7 +64,7 @@ receivers:
           FROM period
         logs:
           - body_column: body
-            attribute_columns: ["deployment.id", "obenhub.change.component", "obenhub.change.version", "obenhub.change.author", "obenhub.change.link", "obenhub.change.applied_at", "obenhub.change.heartbeat", "obenhub.change.period_start", "obenhub.change.period_count", "obenhub.change.period_truncated"]
+            attribute_columns: ["deployment.id", "obenhub.change.component", "obenhub.change.version", "obenhub.change.previous_version", "obenhub.change.author", "obenhub.change.link", "obenhub.change.applied_at", "obenhub.change.heartbeat", "obenhub.change.period_start", "obenhub.change.period_count", "obenhub.change.period_truncated"]
 
 processors:
   memory_limiter:

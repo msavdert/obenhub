@@ -659,7 +659,7 @@ Seen in the lab:
 
 ## PostgresDataCorruption
 
-PostgreSQL found damaged data. Two rules share the name: a rise of `pg_stat_database.checksum_failures` and server log lines with SQLSTATE XX001 or XX002 (a failed page verification is logged with XX001). Reference: [PostgresDataCorruption](../reference/postgresql-pack-alerts.md#postgresdatacorruption).
+PostgreSQL found damaged data. Two rules share the name: a rise of `pg_stat_database.checksum_failures` and server log lines with SQLSTATE XX001 or XX002 (a failed page verification is logged with XX001). It resolves by itself once 10 minutes pass without a new report, which means only that none arrived, not that the damage is repaired. Reference: [PostgresDataCorruption](../reference/postgresql-pack-alerts.md#postgresdatacorruption).
 
 Look first: Which relation and database.
 
