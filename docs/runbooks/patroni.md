@@ -51,7 +51,7 @@ The data directory and the Patroni unit as in `lab/pgha/scenarios/filesystem-ful
 
 Seen in the lab:
 
-- pgha: `filesystem-full`, when the leader keeps its key (trial 2026-12-17, no suite yet)
+- pgha: `filesystem-full`, when the leader keeps its key (suite `pgha-20261227T085935Z-00895a0`)
 
 ## PatroniFailoverHappened
 
@@ -62,7 +62,7 @@ Look first: Leader and timeline, with `patronictl list` (see the top of this pag
 Seen in the lab:
 
 - pgha: `leader-killed`, `network-partition`, `switchover` (suite `pgha-20261118T225346Z-e47dc14`)
-- pgha: `filesystem-full`, when Patroni hands over (trial 2026-12-17, no suite yet)
+- pgha: `filesystem-full`, when Patroni hands over (suite `pgha-20261227T085935Z-00895a0`)
 - stage3: `leader-killed`, `switchover` (suite `stage3-20261118T214721Z-e47dc14`)
 
 ## PatroniFailsafeActive

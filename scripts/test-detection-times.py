@@ -47,8 +47,9 @@ class DetectionTimes(unittest.TestCase):
         (self.root / "lab/a/scenarios/suite.txt").write_text("stop\ncontrol\n")
         self.set_tables()
 
-    def set_tables(self, inject_end=(), free=()):
-        for name, value in (("FROM_INJECT_END", set(inject_end)), ("NO_BOUND", set(free))):
+    def set_tables(self, inject_end=(), free=(), victim_down=()):
+        tables = {"FROM_INJECT_END": inject_end, "NO_BOUND": free, "FROM_VICTIM_DOWN": victim_down}
+        for name, value in ((name, set(rows)) for name, rows in tables.items()):
             old = getattr(dt, name)
             self.addCleanup(setattr, dt, name, old)
             setattr(dt, name, value)
@@ -67,6 +68,32 @@ class DetectionTimes(unittest.TestCase):
         code, text = self.run_with(record("Down:x", 301))
         self.assertEqual(code, 1)
         self.assertIn("a stop: Down:x arrived 301 s after the fault, bound 300 s", text)
+
+    def test_counted_from_the_stop_of_the_victim(self):
+        self.set_tables(victim_down={("a", "stop", "Down:*")})
+        extra = {
+            "victim": "n1",
+            "fault_start": "2026-01-01T00:00:30Z",
+            "member_states": [
+                {"seconds": 1.0, "members": "n1 Leader running, n10 Replica start failed"},
+                {"seconds": 30.0, "members": "n1 Leader starting, n10 Replica streaming"},
+                {"seconds": 40.0, "members": "n1 Replica streaming, n10 Replica streaming"},
+                {"seconds": 270.0, "members": ""},
+                {"seconds": 280.0, "members": "n1 Leader starting, n10 Replica streaming"},
+                {"seconds": 400.0, "members": "n1 Replica start failed, n10 Leader running"},
+            ],
+        }
+        self.assertEqual(self.run_with(record("Down:x", 599, extra=extra))[0], 0)
+        code, text = self.run_with(record("Down:x", 601, extra=extra))
+        self.assertEqual(code, 1)
+        self.assertIn("arrived 301 s after the victim stopped", text)
+        # an alert before any stop counts from the fault, never below zero
+        self.assertIn(" 45 ", self.run_with(record("Down:x", 45, extra=extra), args=())[1])
+        # no state in which the victim is down: the whole time counts
+        extra["member_states"] = extra["member_states"][:1]
+        self.assertEqual(self.run_with(record("Down:x", 301, extra=extra))[0], 1)
+        # an outcome without the alert is not an error
+        self.assertEqual(self.run_with(record("Slow:x", 1))[0], 0)
 
     def test_warning_has_no_bound_and_two_tiers_have_one(self):
         self.assertEqual(self.run_with(record("Slow:x", 5000))[0], 0)
