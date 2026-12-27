@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario wal-spike: a job writes and empties a staging table of database postgres every second, half more WAL than five times the usual rate, at least 3.2 MB/s (usually the cluster writes 0.1). Expect PostgresWalSpike for pg-primary. after_detect runs the runbook's query: the statement with the most wal_bytes must be the job's.
+# Scenario wal-spike: a job writes and empties a staging table of database postgres every second, half more WAL than five times the usual rate, at least 3.2 MB/s (usually the cluster writes 0.1). Expect PostgresWalSpike for pg-primary. after_detect runs the runbook's query (the statement with the most wal_bytes must be the job's) and requires the job's INSERT as the first entry of wal_writers in the diagnosis event of the delivered alert (needs python3 on the host).
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -44,10 +44,22 @@ inject() {
   awk -v r="$WAL_RATE" -v l="$LIMIT" 'BEGIN { exit !(r > 1.2 * l && r > 1.2 * 1048576) }' \
     || { FAILS+=("the job writes only $WAL_RATE bytes of WAL per second, the alert needs more than $LIMIT"); return 1; }
 }
+# the diagnosis event of the alert, built now (it only reads): its wal_writers begin with the job's INSERT
+event_names_writer() {
+  local at section; at=$(jq -r '.["PostgresWalSpike:pg-primary"] // empty' <<<"$DETECTED_AT")
+  [ -n "$at" ] || return 1
+  section=$(VM=$VM VL=$VL VMALERT=$VMALERT VMALERT_LOGS=$VMALERT_LOGS python3 -I "$LAB_DIR/../../agent/event/build.py" \
+    --lab slice1 --alertname PostgresWalSpike --instance pg-primary --at "$at" | jq -c .wal_writers) || return 1
+  jq -e --arg s "INSERT INTO $TABLE " '.entries[0].statement // "" | startswith($s)' <<<"$section" >/dev/null \
+    || { log "wal_writers of the event: $section"; return 1; }
+  extra_set wal_writer_share "$(jq -c '.entries[0].share' <<<"$section")"
+}
 after_detect() {
   local top
   extra_set wal_bytes_per_second "$WAL_RATE"
   extra_set wal_limit_bytes_per_second "$LIMIT"
+  if event_names_writer; then extra_set event_names_writer true
+  else FAILS+=("the diagnosis event of PostgresWalSpike does not have the job's INSERT first in wal_writers"); fi
   top=$(psql_p -c "SELECT query FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 1") || return 1
   case $top in
     *"INSERT INTO $TABLE"*) extra_set top_wal_statement_is_job true ;;

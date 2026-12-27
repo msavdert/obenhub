@@ -221,6 +221,40 @@
         "truncated": {"type": "boolean"}
       }
     },
+    "wal_writers": {
+      "description": "Only in events of PostgresWalSpike: the statements that wrote WAL between two readings of the records of queries-wal.yaml, the newest up to the first firing and the newest up to the rule's `for:` before it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "statement", "from", "until", "server_wal_bytes", "entries", "truncated"],
+      "properties": {
+        "query": {"type": ["string", "null"]},
+        "statement": {"description": "What the entries cover and what they miss; says so when they cannot be told.", "type": "string"},
+        "from": {"description": "Time of the earlier reading; null when there is none.", "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+        "until": {"description": "Time of the later reading; null when there is none.", "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+        "server_wal_bytes": {"description": "WAL the server wrote from `from` to `until` (postgresql.wal.written); null when not known.", "type": ["integer", "null"]},
+        "entries": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["query_id", "database", "statement", "wal_bytes", "at_least", "at_most", "calls", "full_page_images", "share"],
+            "properties": {
+              "query_id": {"type": "string"},
+              "database": {"type": "string"},
+              "statement": {"type": ["string", "null"]},
+              "wal_bytes": {"description": "Bytes of WAL counted between `from` and `until`, summed over the statement's entries (roles, toplevel). A statement's WAL is counted when it ends, so this can hold WAL written before `from`.", "type": "integer"},
+              "at_least": {"description": "wal_bytes is a lower bound, and so are calls and full_page_images.", "type": "boolean"},
+              "at_most": {"description": "The most it can have written, when the statement is missing from a truncated earlier reading; null when wal_bytes is exact or no upper bound is known.", "type": ["integer", "null"]},
+              "calls": {"type": ["integer", "null"]},
+              "full_page_images": {"type": ["integer", "null"]},
+              "share": {"description": "wal_bytes over server_wal_bytes. Can be above 1: the two are not read at the same instant, and a statement's WAL is counted when it ends.", "type": ["number", "null"]}
+            }
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
     "first_symptom": {
       "description": "The earliest start of a lock wait in the runs blocking_sessions is made of (also of a session its cap cut), without runs over 60 s older than the first firing and waits from before the window. The wait may be unrelated to the alert. null when there is none. Absent in events built before 2026-12-25.",
       "type": ["object", "null"],

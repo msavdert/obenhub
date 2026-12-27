@@ -123,6 +123,24 @@ in a logs pipeline of its own: one log record per sequence above half of its usa
 (`postgresql.sequence.name`, `.schema`, `.column`, `.utilization`). It gives the names behind
 `postgresql.sequence.highest_utilization`, computed the same way.
 
+## WAL records
+
+`queries-wal.yaml` is off in the pack ([ADR 0009](../../docs/adr/0009-query-and-relation-cardinality.md), decision 11) and on
+for slice1's primary: every 60 s one log record per statement of `pg_stat_statements` (database and query id, summed
+over its entries) in two groups, at most 40: the 20 with the most WAL in total and the 20 with the most per second since
+their earliest entry began (`postgresql.queryid`, `db.query.text`, `postgresql.statement.wal.written`,
+`postgresql.statement.entries`). The second group needs `stats_since`, which the view has with `pg_stat_statements` 1.11
+or later: it comes with PostgreSQL 17, and an upgraded server has it after `ALTER EXTENSION pg_stat_statements UPDATE`.
+Without it the group is empty, so a new writer is missed while 20 older statements have written more in total. The
+diagnosis event of `PostgresWalSpike` subtracts two readings and names what each statement wrote, as a lower bound where
+the two sums are not over the same entries. The file's header has the bounds, the cost, the attribute names and what is
+not in the records. It needs `CREATE EXTENSION pg_stat_statements` in the database the
+receiver connects to, in a schema of its search path, the library in `shared_preload_libraries` and `pg_monitor`;
+without the extension every read fails. To use it, copy `sql_query/obenhub-postgresql-locks` and
+`logs/obenhub-postgresql-locks` of `otelcol.yaml` under another name, with this file and `collection_interval: 60s`. On
+Kubernetes also add the file to the ConfigMap of the pack; the Helm values have no block for it. `db.query.text` is
+statement text, cut after a password-like word, and may hold personal data.
+
 ## Series per table
 
 The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule or panel of the pack reads them. On a database with many relations, switch them off in the receiver block of the Collector configuration:

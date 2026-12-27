@@ -55,6 +55,12 @@ CONFIGURATION, DEPLOYMENT, DDL = "postgresql_configuration", "deployment_records
 SEQUENCE_ALERT = "PostgresSequenceNearExhaustion"
 SEQUENCE_BEFORE = 15 * 60  # three 5-minute readings of queries-sequences.yaml
 MAX_SEQUENCES = 10  # one reading of queries-sequences.yaml has at most as many
+WAL_ALERT = "PostgresWalSpike"
+WAL_PERIOD = 6 * 60  # the rule's `for:`, when vmalert does not give it
+WAL_AGE = 3 * 60  # a reading this much older than the time it is taken for is not used: three of queries-wal.yaml
+MAX_WAL_WRITERS = 10
+WAL_TOP = 20  # the size of each group of queries-wal.yaml: (a) most cumulative WAL, (b) most per second
+WAL_FLOOR = 60  # seconds: the least age in the rate of group (b), as in its SQL
 COVERAGE = (
     "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else "
     "is visible: not {}, data loads, host, network or manual changes that no source records. "
@@ -416,7 +422,7 @@ class Redactor:
                 value, n = self.CUT_URL.subn(r"\1***", value)
                 self.count += n
             value = self.text(value)
-            if ".".join(path) == "blocking_sessions.sessions.statement":
+            if ".".join(path) in STATEMENTS:
                 return self.literals(value, sqlmask.mask)
             if ".".join(path) in MESSAGES:
                 return self.literals(value, sqlmask.mask_message)
@@ -440,6 +446,8 @@ class Redactor:
         return value
 
 
+# the fields that are statement text
+STATEMENTS = frozenset({"blocking_sessions.sessions.statement", "wal_writers.entries.statement"})
 # the fields that can carry statement text among other text
 MESSAGES = frozenset({"logs.lines.message", "recent_changes.message"})
 RECORD_MESSAGE = "recent_changes.record_message"
@@ -467,6 +475,8 @@ UNREDACTED = frozenset(
         "recent_changes_coverage.sources.searched_to",
         "sequences.time",
         "sequences.readings.time",
+        "wal_writers.from",
+        "wal_writers.until",
         "related_alerts.first_seen",
     }
 )
@@ -1380,6 +1390,208 @@ def build_sequences(ep, target, databases, first_firing, end, cuts):
     }
 
 
+# ---- WAL writers ----------------------------------------------------------------------------------------------
+
+
+def wal_total(ep, target, since, until):
+    """The bytes of WAL the server wrote from `since` to `until`, by the metric postgresql.wal.written; None when the
+    metric has no value."""
+    selector = "".join(f',"{k}"={q(target[k])}' for k in ("service.instance.id", "obenhub.cluster.name") if target[k])
+    seconds = max(1, round((until - since).total_seconds()))
+    result = ep.query_range(f'sum(increase({{"postgresql.wal.written"{selector}}}[{seconds}s]))', until, until, 15)
+    try:
+        value = float(result[0]["values"][-1][1])
+    except (IndexError, KeyError, ValueError):
+        return None
+    return round(value) if math.isfinite(value) and value > 0 else None
+
+
+def wal_row(row, cuts):
+    """One record of queries-wal.yaml: one statement, summed over its entries of pg_stat_statements."""
+    try:
+        since = row.get("postgresql.statement.stats_since")
+        text = row.get("db.query.text")
+        return {
+            "query_id": row["postgresql.queryid"],
+            "database": row.get("db.namespace", ""),
+            "statement": cut_text(text, cuts) if text else None,
+            "written": int(row["postgresql.statement.wal.written"]),
+            "calls": int(row["postgresql.statement.calls"]),
+            "full_page_images": int(row["postgresql.statement.wal.full_page_images"]),
+            "entries": int(row["postgresql.statement.entries"]),
+            "since": parse_time(since) if since else None,  # the earliest of the entries
+            "latest": row.get("postgresql.statement.latest_stats_since"),
+            "own_since": row.get("postgresql.statement.own_stats_since") == "true",  # else the view's reset time
+            "truncated": row.get("postgresql.statement.wal.truncated") == "true",
+        }
+    except (KeyError, ValueError) as e:
+        raise BuildError(f"WAL record: {e!r}") from e
+
+
+def wal_age(row, at):
+    """The age the entry's rate has at `at`."""
+    return max((at - row["since"]).total_seconds(), WAL_FLOOR)
+
+
+def wal_bounds(earlier, start):
+    """(WAL_TOP-th largest cumulative value, WAL_TOP-th highest rate in bytes per second or None) of the reading
+    `earlier`, taken at `start`. Both groups of a truncated reading are in it, so what it does not list had at most
+    that much, and at most that rate."""
+    largest = sorted((r["written"] for r in earlier), reverse=True)[:WAL_TOP][-1]
+    rates = sorted((r["written"] / wal_age(r, start) for r in earlier if r["own_since"] and r["since"]), reverse=True)
+    return largest, rates[WAL_TOP - 1] if len(rates) >= WAL_TOP else None
+
+
+def wal_part(row, old, cut, bounds, start):
+    """(wal_bytes, at_least, at_most, calls, full_page_images) of one statement from the reading taken at `start`,
+    which has it as `old` or not at all (None) and was `cut` or not, to the reading that holds `row`."""
+    written, calls, images = row["written"], row["calls"], row["full_page_images"]
+    if old:
+        # over the same entries only when their number and their earliest and latest start are unchanged; else an
+        # entry that went away made the later sum smaller, so the difference is a lower bound
+        same = row["own_since"] and all(row[k] == old[k] for k in ("own_since", "entries", "since", "latest"))
+        calls, images = (
+            new - before if new >= before else None
+            for new, before in ((calls, old["calls"]), (images, old["full_page_images"]))
+        )
+        return max(written - old["written"], 0), not same, None, calls, images
+    if not cut or (row["since"] and row["since"] > start):  # it had written nothing by then
+        return written, not row["own_since"], None, calls, images
+    # what it had written by `start` is at most this; the rate can be too tight when its earliest entry went away
+    # since: the later reading does not show that, and without the rate a new writer has a lower bound of 0
+    bound, rate = bounds
+    if rate is not None and row["own_since"] and row["since"]:
+        bound = min(bound, rate * wal_age(row, start))
+    return max(math.floor(written - bound), 0), True, written, None, None
+
+
+def wal_written_between(earlier, later, start):
+    """What each statement of the reading `later` wrote since the reading `earlier`, taken at `start`: those that wrote,
+    and those of which that is not known. Sorted by the bytes, then by the upper bound."""
+    before = {(r["database"], r["query_id"]): r for r in earlier}
+    cut = any(r["truncated"] for r in earlier)
+    bounds = wal_bounds(earlier, start)
+    entries = []
+    for r in later:
+        written, at_least, at_most, calls, images = wal_part(
+            r, before.get((r["database"], r["query_id"])), cut, bounds, start
+        )
+        if written or at_least:
+            entries.append(
+                {
+                    "query_id": r["query_id"],
+                    "database": r["database"],
+                    "statement": r["statement"],
+                    "wal_bytes": written,
+                    "at_least": at_least,
+                    "at_most": at_most,
+                    "calls": calls,
+                    "full_page_images": images,
+                }
+            )
+    return sorted(
+        entries, key=lambda e: (-e["wal_bytes"], -(e["at_most"] or e["wal_bytes"]), e["database"], e["query_id"])
+    )
+
+
+def build_wal_writers(ep, target, first_firing, period, cuts):
+    """Which statements wrote the WAL: the difference of two readings of queries-wal.yaml of the alert's instance, the
+    newest up to the first firing and the newest up to `period` seconds before it."""
+    section = {
+        "query": None,
+        "statement": "The alert names no instance: no WAL record was searched.",
+        "from": None,
+        "until": None,
+        "server_wal_bytes": None,
+        "entries": [],
+        "truncated": False,
+    }
+    if not target["service.instance.id"]:
+        return section
+    then = first_firing - dt.timedelta(seconds=period)
+    lo = then - dt.timedelta(seconds=WAL_AGE)
+    section["query"] = (
+        f"_time:[{fmt_time(lo)}, {fmt_time(ceil_second(first_firing))}] {target_filter(target)} "
+        "postgresql.statement.wal.written:* | sort by (_time desc)"
+    )
+    readings = {}  # time -> rows; all rows of one reading share _time
+    try:
+        for row in ep.vl_rows(section["query"]):
+            readings.setdefault(parse_time(row["_time"]), []).append(row)
+    except (KeyError, ValueError) as e:
+        raise BuildError(f"WAL record: {e!r}") from e
+
+    def newest(at):
+        oldest = at - dt.timedelta(seconds=WAL_AGE)
+        return max((t for t in readings if oldest <= t <= at), default=None)
+
+    until, start = newest(first_firing), newest(then)
+    unknown = "which statement wrote the WAL cannot be told from this event."
+    if until is None:
+        section["statement"] = (
+            f"No WAL record was received in the {fmt_duration(WAL_AGE)} up to the first firing "
+            f"({fmt_time(first_firing)}): {unknown} It does not mean that no statement wrote WAL."
+        )
+        return section
+    section["until"] = fmt_precise(until)
+    if start is None or start == until:
+        section["statement"] = (
+            f"A reading of the WAL records was found at {fmt_time(until)}, but none for {fmt_time(then)}, "
+            f"{fmt_duration(period)} before the first firing. One reading cannot give a rate: {unknown}"
+        )
+        return section
+    earlier = [wal_row(r, cuts) for r in readings[start]]
+    later = [wal_row(r, cuts) for r in readings[until]]
+    entries = wal_written_between(earlier, later, start)
+    total = wal_total(ep, target, start, until)
+    statement = (
+        f"What statements wrote between the readings of {fmt_time(start)} and {fmt_time(until)}, from the counters of "
+        "pg_stat_statements, summed per database and query id. A reading holds the 20 statements with the most WAL "
+        "since their counting began and, with pg_stat_statements 1.11 or later (PostgreSQL 17), the 20 with the most "
+        "per second since their earliest entry began: one outside both, with an old entry that seldom writes, is not "
+        "seen, and without 1.11 a new one can be missed. Not in it either: autovacuum, checkpoints, replication, and "
+        "a statement that had not ended. A statement's WAL is counted when it ends, so a number can hold WAL written "
+        "before the first of the two readings and share can be above 1. at_least marks a lower bound, which can be "
+        "far too low when entries of a statement were reset or evicted (its calls and full_page_images too). at_most, "
+        "given for a statement that a truncated earlier reading does not have, is the most it can have written; both "
+        "bounds of such a statement can be wrong when one of its entries was reset or evicted between the readings. "
+    )
+    statement += (
+        f"The server wrote {total} bytes of WAL in that time (postgresql.wal.written); share is of that."
+        if total
+        else "How much WAL the server wrote in that time is not known, so there is no share."
+    )
+    listed = entries[:MAX_WAL_WRITERS]
+    # the statement after the first whose upper bound is highest: it stays listed when that is above the first's bytes
+    bounded = [e for e in entries[1:] if e["at_most"] is not None]
+    other = max(bounded, key=lambda e: e["at_most"], default=None)
+    if other and other["at_most"] > entries[0]["wal_bytes"]:
+        if other not in listed:
+            listed[-1] = other
+        statement += (
+            f" The statement with query id {other['query_id']} of database {other['database']} may have written more "
+            "than the first one."
+        )
+    if not entries:
+        known = {(r["database"], r["query_id"]) for r in later}
+        if any(r["truncated"] for r in earlier + later) or any(
+            (r["database"], r["query_id"]) not in known for r in earlier
+        ):
+            statement += " What the statements that are not in both readings wrote is not known."
+        else:
+            statement += " No statement of the readings wrote WAL in that time."
+    section.update(
+        {
+            "statement": statement,
+            "from": fmt_precise(start),
+            "server_wal_bytes": total,
+            "entries": [{**e, "share": round(e["wal_bytes"] / total, 3) if total else None} for e in listed],
+            "truncated": len(entries) > MAX_WAL_WRITERS or any(r["truncated"] for r in later),
+        }
+    )
+    return section
+
+
 RELATED = (
     "The alerts Alertmanager notified inside the window, of every target in the log store and not only of this one. Left "
     "out are Watchdog and every alert with the name and the instance of this one (or its name and no instance, when it "
@@ -1694,7 +1906,9 @@ def build_event(ep, lab, alertname, instance, at, now):
     )
     changes, changes_cut = merge_changes(configuration, ddl, deployments)
     coverage, incomplete = build_coverage(ep, scope, first_firing, end, ddl_seen, ddl_gaps)
-    sequences = symptom = None
+    sequences = symptom = wal_writers = None
+    if alertname == WAL_ALERT:
+        wal_writers = build_wal_writers(ep, target, first_firing, rule_for or WAL_PERIOD, cuts)
     if alertname == SEQUENCE_ALERT:
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
         sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
@@ -1746,6 +1960,8 @@ def build_event(ep, lab, alertname, instance, at, now):
     }
     if sequences is not None:
         event["sequences"] = sequences
+    if wal_writers is not None:
+        event["wal_writers"] = wal_writers
     # redaction, once, over the whole finished tree (every string and key; times and the schema version excepted)
     redactor = Redactor(oracle=is_oracle(scope))
     event = redactor.tree(event)
