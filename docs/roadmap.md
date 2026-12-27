@@ -126,10 +126,6 @@ was not there adds a row to sections 1 to 6.
       agent from it.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
-- [ ] The event of `PostgresWalSpike` names the statement that writes the WAL:
-      `pg_stat_statements.wal_bytes` is in no record, and the runbook's query
-      works only while the spike lasts. Done: `wal-spike` requires the job's
-      statement in the event.
 - [ ] Variants of the incident `orders-queueing`: a terse change record, a
       decoy change, and the same symptom with an innocent change; three
       runs each from a quiet window with a clean change history, each

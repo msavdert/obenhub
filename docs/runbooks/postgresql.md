@@ -544,7 +544,7 @@ A planned load ends by itself. Until then watch what the WAL fills: [PostgresArc
 
 Seen in the lab:
 
-- slice1: `wal-spike` (suite `slice1-20261227T001405Z-18baa2f`: delivered 618 s after the start of the load; the rule waits 6 minutes)
+- slice1: `wal-spike` (suite `slice1-20261227T162213Z-0883bfd`: delivered 498 s after the start of the load; the rule waits 6 minutes; its diagnosis event has the job's `INSERT` first, with 96.5 % of the WAL)
 
 ## PostgresPhysicalSlotInactive
 
