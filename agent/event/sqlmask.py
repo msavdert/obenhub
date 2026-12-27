@@ -53,8 +53,10 @@ def _block_comment(sql, i, oracle):
     return None
 
 
-def _tokens(sql, oracle):
-    """[(kind, text)]; "open" is what starts and never ends, and it is the last token. None: not readable."""
+def _tokens(sql, oracle, standard=False):
+    """[(kind, text)]; "open" is what starts and never ends, and it is the last token. None: not readable.
+    `standard`: a backslash in a plain '...' is an ordinary character (standard_conforming_strings on, the default);
+    otherwise a backslash before a quote there leaves the string open, which is what masking needs."""
     out, i, n = [], 0, len(sql)
     word = _ORACLE_WORD if oracle else _WORD
     while i < n:
@@ -77,7 +79,7 @@ def _tokens(sql, oracle):
             m = (_E_STRING if escaped else _STRING).match(sql, i)
             kind, end = ("string", m.end()) if m else ("open", None)
             # a backslash before a quote: with standard_conforming_strings off the string goes on
-            if m and not escaped and "\\'" in m.group():
+            if m and not escaped and not standard and "\\'" in m.group():
                 kind = "open"
         elif m := _QUOTED.match(sql, i):
             kind, end = "quoted", m.end()
@@ -190,6 +192,51 @@ def _mask(sql, oracle):
                 seen.append((kind, text, len(out)))
             out.append(new)
     return "".join(out), count, bool(tokens) and tokens[-1][0] == "open"
+
+
+def words(sql):
+    """The statements of PostgreSQL text, split at `;`: each a list of its lower-case words (quoted identifiers
+    without their quotes) and punctuation, without comments, literals and what parentheses hold (`()` stays).
+    Parentheses around a whole statement are dropped and the option list of EXPLAIN stays, with its values. The
+    body of a function written as BEGIN ATOMIC ... END belongs to its CREATE statement."""
+    tokens = _tokens(sql, False, standard=True)
+    if tokens is None:  # a character the lexer does not know: the words are still the words
+        tokens = [("word", w) if w != ";" else ("punct", w) for w in re.findall(r"[^\W\d][\w$]*|;", sql)]
+    out, current, depth = [], [], 0
+    options = False  # inside EXPLAIN (...)
+    atomic = 0  # open BEGIN ATOMIC and CASE of a function body
+    previous = None  # the token before, in lower case
+    for kind, text in tokens:
+        if kind in ("space", "comment"):
+            continue
+        word = text.lower() if kind == "word" else None
+        if atomic:
+            if previous not in (".", "as"):  # t.end and AS case are names
+                atomic += {"case": 1, "end": -1}.get(word, 0)
+        elif word == "atomic" and current[-1:] == ["begin"] and current[0] == "create":
+            atomic = 1
+        previous = text.lower()
+        if text == "(" and kind == "punct":
+            if not depth and current == ["explain"]:
+                options = True
+                current.append("(")
+            elif not depth and not current:
+                continue
+            elif not depth:
+                current.append("()")
+            depth += 1
+        elif text == ")" and kind == "punct":
+            depth = max(0, depth - 1)
+            if options and not depth:
+                options = False
+                current.append(")")
+        elif not depth and not atomic and kind == "punct" and text == ";":
+            out.append(current)
+            current = []
+        elif (not depth and kind in ("word", "quoted", "punct")) or options:
+            current.append(text.strip("'\"").lower())
+    out.append(current)
+    return [s for s in out if s]
 
 
 def mask(sql, oracle=False):

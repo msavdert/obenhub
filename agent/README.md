@@ -15,7 +15,7 @@ expression and its series over the window, PostgreSQL log lines of the same targ
 deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired`, `failed to acquire`,
 `avoided deadlock for`, `detected deadlock while waiting for`; for an Oracle target see
 [Oracle targets](#oracle-targets)), the
-changes (`recent_changes`: configuration-change log lines of the target and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
+changes (`recent_changes`: configuration-change log lines of the target, the DDL log and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
 of each instance of the lock records of `packs/postgresql/queries-locks.yaml` in the whole cluster, from 5 minutes
 before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
 sessions, blockers first; `truncated` when the records or this cap left something out), for
@@ -158,13 +158,51 @@ empty value included.
 
 The event takes changes from 24 hours before the first firing to the window's end: the change records of the whole
 cluster by `applied_at` (the newest 1000 distinct records are read; `recent_changes_truncated` when that or the cap
-cut something), configuration changes of the alert's instance. Both are newest first, at most 50 together (a burst of
-one source leaves the other at least 25). `recent_changes_coverage` gives for each source the period searched and
+cut something), configuration changes of the alert's instance, and the DDL log of the cluster (below). The list is
+newest first and holds at most 50 entries: the places go to the sources in turn, so each keeps at least its newest 16,
+and 25 when only two have entries. `recent_changes_coverage` gives for each source the period searched and
 `reports`, judged by the logs up to the window's end: for the configuration, a PostgreSQL log line of the target from
 1 hour before the first firing on (an idle server can read as not visible); for deployments, a heartbeat from 2 minutes
 before the first firing on. The statement gives the time of that line or heartbeat, and says when the newest heartbeat
 reports a cut period or more changes than were stored with it, or a period that starts after the one searched (an alert
 that has fired for over a day); `recent_changes_truncated` is then true as well. An alert with no cluster and no instance searches nothing.
+
+## DDL log
+
+Source `postgresql_ddl_log`, PostgreSQL targets only: the statements the servers of the cluster logged with
+`log_statement = ddl` or more (slice1 sets `ddl`), whole query strings, so one entry can hold several statements and a
+`SELECT` before the DDL one. Which commands count is `GetCommandLogLevel` in `src/backend/tcop/utility.c` (read at
+REL_19_0); `TRUNCATE`, `VACUUM`, `ANALYZE`, `REINDEX` and `DO` do not, and `EXPLAIN` only with `ANALYZE` on. Query
+strings whose DDL only creates temporary objects are left out. An entry says instance, database and user, and `author`
+is the database user; a name with other characters than letters, digits and `_.@-` reads `(name withheld)`. The time is
+that of the log line. The source was built on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`,
+`line_num`, `statement`); CloudNativePG names them differently, so there it finds nothing until they are mapped.
+
+The log is read twice, up to the first firing and after it, the newest 1000 lines each, so that later statements cannot
+push out the cause; lines that only create a temporary object or insert rows (no `;` before their end) are left out of
+the reads. A read that hits the limit sets `recent_changes_truncated` and the coverage says so.
+
+PostgreSQL logs the line before the statement runs, so one still running or waiting for a lock is listed already. An ERROR, FATAL or PANIC line of the same session with the same
+query string says that the newest such line before it failed, and that entry is left out: a failed rename did not
+change anything. An error with SQLSTATE `25P02` (transaction aborted before) counts only on the line right after the
+statement's (simple protocol: logged, then refused); the extended protocol refuses at parse and logs no statement. A query string with `COMMIT` or `END`, a `CONCURRENTLY` statement and a
+`CLUSTER` or `REPACK` of everything can leave a part behind: it stays and says that it ended in an error. A statement
+that the Collector cut before a secret (`***[cut]`) always stays, is never judged as failed, and sets `recent_changes_truncated`.
+A transaction rolled back later is not detected, and neither is DDL inside a function or a `DO` block. Entries up to
+the first firing go first into the 50 places. `reports` is true only when a DDL line of the cluster is stored in the
+period searched: `log_statement` is not collected, so without one the event says that it is not known whether it is on.
+
+The line holds the statement as written. The slice1 Collector (`transform/cut-secrets`) cuts the text of PostgreSQL
+records after the first word that holds `password`, `passwd` or `secret`, or after `://`, and writes `***[cut]`. It
+looks for the word in the SQL of `statement`, `execute` and `duration` lines (not in the statement name), in the value
+of a parameter-change line (the whole value of a custom setting such as `app.password`) and in the attributes
+`statement`, `internal_query`, `context`, `detail` and `hint`. DDL behind the cut is not seen, but the entry says that
+it was cut. Not caught: a secret in a statement with none of these words before it (an option of a foreign server with
+another name, a parameter in `detail`), a word written with escapes (`U&"p\0061ssword"`), the text of an error message
+in the body (a syntax error that quotes the literal) and the server's own log file. A log line longer than 1 MiB is split by
+the Collector, does not parse and becomes `unparsed log line ***[cut]`: it and its DDL are not seen. The cut covers the
+server log pipelines, not the statement text of the lock, activity and top-query records. The event's redaction and literal
+masking apply as to other log text.
 
 ## Redaction
 
@@ -242,6 +280,6 @@ can leave words of that statement readable. The raw text stays in the log store.
 
 ## Not in v1
 
-DDL changes, deployments that no change record holds (`recent_changes_coverage` says so in the event) and the live
+DDL inside functions and `DO` blocks and on servers that do not log it ([DDL log](#ddl-log)), deployments that no change record holds (`recent_changes_coverage` says so in the event) and the live
 webhook mode: the event is built on demand, not when Alertmanager notifies. Section 7 of
 [the roadmap](../docs/roadmap.md) has the item for the standing loop.

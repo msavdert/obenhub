@@ -173,6 +173,17 @@ collect slower, widen every window to at least twice the new interval first.
 
 The slow tier is collected every 5 minutes (`sql_query/obenhub-postgresql-slow`, `collection_interval: 5m`) and its rules, in group `postgresql-slow`, are sized for that: `[10m]` for the latest value (two collections), `[15m]` for presence (three), `[30m]` for the interval check (six), and a `for` that is a multiple of 5 minutes, so detection takes up to one interval plus the hold (`PostgresAutovacuumOff` and `PostgresSequenceNearExhaustion` 5 m, `PostgresAutovacuumBacklog` and `PostgresAutovacuumTableDisabled` 15 m). Every rule over a slow-tier series uses `last_over_time` over such a window and does not read the series directly or rely on staleness: how long VictoriaMetrics keeps a 5 minute series as the latest value is not confirmed here. `PostgresSlowCollectionIntervalTooLong` fires when the samples of `postgresql.collection.slow_heartbeat` are on average more than 450 s apart over 30 minutes, and `PostgresSlowTierStalled` when a database that reported it in the last hour has sent none for 15 minutes. `PostgresSeriesVanished` does not watch these series: its 2 minute window is shorter than their interval (`scripts/check-series-vanished.py` fails when one is added to it). To collect the slow tier slower, widen every window of that group to at least twice the new interval first.
 
+## DDL log (optional)
+
+With `log_statement = ddl` the server logs every query string that holds a DDL command; the fragment's log pipeline
+collects it, and the diagnosis event lists it as a change ([agent/README.md](../../agent/README.md#ddl-log)). The cost
+is one log line per such query string; a migration or an application that creates temporary tables writes many (not
+measured). The line is the raw statement, passwords included, and the fragment removes nothing: use `\password`, or
+cut in the Collector as `transform/cut-secrets` in [slice1's configuration](../../lab/slice1/otelcol/config.yaml)
+does, after a word that holds `password`, `passwd` or `secret` and after `://`. The event source was built
+on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`, `line_num`, `statement`); CloudNativePG's names
+differ, so there it finds nothing until they are mapped.
+
 ## Thresholds
 
 Every policy threshold is a production default in the rule that a lab can override with a recorded series; the series, defaults and units are in the generated table [postgresql-pack-alerts.md#thresholds](../../docs/reference/postgresql-pack-alerts.md#thresholds).

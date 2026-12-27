@@ -35,7 +35,7 @@ inject() {
   if [ "$(psql_p -c "SELECT count(*) FROM pg_roles WHERE rolname = 'app'")" = 0 ]; then
     psql_p -c "CREATE ROLE app LOGIN" >/dev/null || return 1
   fi
-  printf "SET pg_stat_statements.track = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = panic;\nALTER ROLE app PASSWORD '%s';\n" "$APP_PASSWORD" | psql_p >/dev/null || return 1
+  printf "SET pg_stat_statements.track = 'none';\nSET log_min_duration_statement = -1;\nSET log_statement = \047none\047;\nSET log_min_error_statement = panic;\nALTER ROLE app PASSWORD '%s';\n" "$APP_PASSWORD" | psql_p >/dev/null || return 1
   RAMP_TOKEN="$$-$(date +%s%N)"
   docker exec "$PRIMARY" sh -c 'rm -f /tmp/ramp.done /tmp/ramp-opened.log /tmp/ramp-errors.ts /tmp/ramp.*.err; echo "$1" >/tmp/ramp.run' _ "$RAMP_TOKEN"
   # Each client writes "index start-time" when it starts, and the time of a

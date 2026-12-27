@@ -735,9 +735,15 @@ _time:15m service.name:=postgresql service.instance.id:=<instance> error_severit
 
 The codes left out are normal, such as a shutdown, or have an alert of their own. On CloudNativePG the fields are `sql_state_code`, `user_name` and `database_name`; its `connection_from` holds the client's port as well, so group without it and read it from single lines.
 
-- 3D000, "database ... does not exist": the client passed authentication, so its credential is right and the name is wrong. `SELECT datname FROM pg_database` lists the names that exist: look for a typing error or a new name of the same database. Whether it was renamed, dropped or never created here is in the server log only where DDL is logged (`log_statement`). Give it its name back or correct the client's connection string; PgBouncer has the name in its `[databases]` section as well.
+- 3D000, "database ... does not exist": the client passed authentication, so its credential is right and the name is wrong. `SELECT datname FROM pg_database` lists the names that exist: look for a typing error or a new name of the same database. Whether it was renamed, dropped or never created here is in the server log only where DDL is logged (`log_statement = ddl`, set on slice1): the query below lists the DDL of the cluster. A line is written before the statement runs, so look for an ERROR of the same `session_id` before you take one as done. Give it its name back or correct the client's connection string; PgBouncer has the name in its `[databases]` section as well.
 - 53100 or 53200: the disk is full or memory ran out. Look at the host first.
 - 58P01, 58030 and XX000: a missing file, an I/O error or an internal error. Read the lines around it before restarting anything.
+
+DDL of the cluster in the last day (VictoriaLogs):
+
+```text
+_time:24h obenhub.cluster.name:=<cluster> error_severity:=LOG _msg:~"^(statement: |execute )" _msg:~"(?i)\\b(create|alter|drop|grant|revoke|comment|security|import|cluster|repack|refresh|reassign|into)\\b|\\*\\*\\*\\[cut\\]" | fields _time, service.instance.id, user, dbname, session_id, _msg | sort by (_time desc) | limit 30
+```
 
 Seen in the lab:
 

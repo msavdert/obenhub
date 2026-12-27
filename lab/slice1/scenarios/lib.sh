@@ -68,10 +68,14 @@ psql_s() { docker exec -i "$STANDBY" psql -U postgres -X -v ON_ERROR_STOP=1 -At 
 psql_pa() { docker exec -i "$PRIMARY" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"; }
 psql_sa() { docker exec -i "$SUBSCRIBER" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"; }
 
+QUIET_OPTIONS='-c pg_stat_statements.track=none -c log_min_duration_statement=-1 -c log_lock_waits=off -c log_min_error_statement=panic -c client_min_messages=warning'
 # psql_p in database app, for statements that must leave no trace of the harness in pg_stat_statements or the server log
 psql_quiet() {
-  docker exec -i -e PGOPTIONS='-c pg_stat_statements.track=none -c log_min_duration_statement=-1 -c log_lock_waits=off -c log_min_error_statement=panic -c client_min_messages=warning' "$PRIMARY" \
-    psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"
+  docker exec -i -e PGOPTIONS="$QUIET_OPTIONS -c log_statement=none" "$PRIMARY" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"
+}
+# psql_quiet for a fault that is DDL: the server's log_statement stays, so that the change is in the log as anyone's
+psql_fault() {
+  docker exec -i -e PGOPTIONS="$QUIET_OPTIONS" "$PRIMARY" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d app "$@"
 }
 # forget_statements REGEX: drop the matching entries of pg_stat_statements (the extension is in database postgres)
 forget_statements() {

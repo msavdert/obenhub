@@ -7,6 +7,7 @@
 # The new database keeps the slow minutes of an earlier run out of the median the first rule compares with; the second
 # has its rollbacks in app because the Collector reads pg_stat_database of the listed databases only.
 # A run at the same hour a day or a week earlier would make its rollbacks usual: the scenario waits until that is over.
+# after_detect requires the DROP INDEX lines in VictoriaLogs.
 # Revert stops the loads, drops the tables and the database and forgets the statements.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
@@ -141,7 +142,7 @@ inject() {
   [ -n "$BASE_MS" ] || { FAILS+=("no statement totals of database $CATALOG in VictoriaMetrics"); return 1; }
   quiet_so_far || return 1
   for db in "$CATALOG" app; do
-    psql_quiet -d "$db" -c "SET lock_timeout = '10s'" -c "DROP INDEX order_lines_product_id_idx" >/dev/null || return 1
+    psql_fault -d "$db" -c "SET lock_timeout = '10s'" -c "DROP INDEX order_lines_product_id_idx" >/dev/null || return 1
   done
   T_DROP=$(now_ts)
   extra_set dropped_at "\"$T_DROP\"" # here, so that a run that fails below has it too
@@ -150,7 +151,11 @@ inject() {
   log "mean execution time $SLOW_MS ms"
 }
 after_detect() {
-  local plan cpu
+  local plan cpu drops
+  # the diagnosis event reads the drop from the DDL log (log_statement=ddl): one line per database
+  drops=$(vl "_time:>$T_INJECT service.instance.id:=pg-primary error_severity:=LOG _msg:=\"statement: DROP INDEX order_lines_product_id_idx\" | stats count() n" | jq -r '.n // 0') || drops=""
+  log "DDL lines of the drop in VictoriaLogs: ${drops:-unreadable}"
+  [ -n "$drops" ] && [ "$drops" -ge 2 ] 2>/dev/null || FAILS+=("VictoriaLogs holds ${drops:-no} DROP INDEX lines, 2 expected")
   plan=$(psql_quiet -d "$CATALOG" -c "EXPLAIN SELECT $COLUMNS_SQL FROM order_lines WHERE product_id = 1") || plan=""
   grep -q 'Seq Scan on order_lines' <<<"$plan" || FAILS+=("the select does not read the table sequentially")
   load_running || FAILS+=("a read load is not running at detection")
