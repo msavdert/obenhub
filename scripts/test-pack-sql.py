@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml, queries-sequences.yaml and queries-activity.yaml on every supported major.
+"""Run every query of packs/postgresql/queries.yaml, queries-slow.yaml, queries-locks.yaml, queries-sequences.yaml, queries-activity.yaml and queries-wal.yaml on every supported major.
 
 One throwaway container per major (packs/postgresql/tests/images.sh), the
 monitoring role applied as postgres, each query run as otel_monitor. A query
@@ -12,6 +12,8 @@ the result. Leftover containers with the test's label are removed at start. Prin
 any mismatch. A generated packs/postgresql/queries-pg<M>.yaml must run without error on major M. Containers are removed by label on exit, also on a signal.
 """
 
+import csv
+import io
 import re
 import signal
 import subprocess
@@ -86,7 +88,8 @@ def check_extension_paths(fleet, fleet_np, queries, majors):
 
     Returns the list of mismatch lines.
     """
-    ext = [q for q in queries if "pg_stat_statements" in q["sql"]]
+    # queries-wal.yaml reads the view without a guard (off in the pack); check_wal_writers has its cases
+    ext = [q for q in queries if q["file"] == packsql.QUERIES.name and "pg_stat_statements" in q["sql"]]
     errors = []
     setting = "SELECT current_setting('shared_preload_libraries')"
     pw = ["-c", r"\getenv pw PGPASSWORD"]
@@ -865,6 +868,187 @@ def check_activity(fleet, queries, majors):
     return errors
 
 
+def check_wal_writers(fleet, queries, majors):
+    """The WAL records query (queries-wal.yaml), on every major.
+
+    In a database of its own with pg_stat_statements, after a reset: one INSERT by two roles is one row of 2 entries and
+    2 calls; a write of the monitoring role has no row; the text of CREATE ROLE ... PASSWORD and of a
+    statement with a URL is cut, a password on a later line with the lines after it; a long statement keeps its line
+    breaks and at most 1000 characters; every row has the time it counts since, its own one from 17 (not with the
+    extension at 1.10); a role without pg_read_all_stats gets no row; a standby none. Then a new statement run by 30
+    roles after 21 statements that wrote more, their entries 68 s old: from 17 it is one row of 30 entries (the group by
+    bytes per second; more than 20 rows, at most 40), before 17 it is not (the documented gap: the 20 by total only). A
+    small old statement is in neither, and all rows are marked.
+    Takes over a minute per major.
+    """
+    sql = next(q["sql"] for q in queries if q["file"] == packsql.QUERIES_WAL.name)
+    db = ["-d", "walw"]
+    pw = ["-c", r"\getenv pw PGPASSWORD"]
+
+    def one(major):
+        out = []
+
+        def adm(statement):
+            p = fleet.psql(major, statement, role="postgres", extra=db)
+            if p.returncode != 0:
+                out.append(f"wal setup on {major}: {p.stderr.strip()[-200:]}")
+
+        def rows(role="otel_monitor", extra=db):
+            p = fleet.psql(major, sql, role=role, extra=[*extra, "--csv"])  # statement texts have line breaks
+            if p.returncode != 0:
+                out.append(f"wal query on {major} as {role}: {p.stderr.strip()[-200:]}")
+                return []
+            return list(csv.DictReader(io.StringIO(p.stdout)))
+
+        def of(got, start):
+            return [r for r in got if r["db.query.text"].startswith(start)]
+
+        p = fleet.psql(major, "CREATE DATABASE walw", role="postgres")
+        if p.returncode != 0:
+            return [f"wal setup on {major}: {p.stderr.strip()[-200:]}"]
+        adm("CREATE EXTENSION pg_stat_statements")
+        p = fleet.psql(
+            major,
+            "SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', r, :'pw') "
+            "FROM unnest(ARRAY['wal_writer', 'wal_plain']) r \\gexec\n"
+            "CREATE TABLE ww (i bigint, note text); GRANT INSERT ON ww TO wal_writer, otel_monitor;\n"
+            "SELECT pg_stat_statements_reset();",
+            role="postgres",
+            extra=[*db, *pw],
+        )
+        if p.returncode != 0:
+            return [f"wal setup on {major}: {p.stderr.strip()[-200:]}"]
+        insert = "INSERT INTO ww (i) SELECT g FROM generate_series(1, 2000) g"
+        adm(insert)
+        p = fleet.psql(major, insert, role="wal_writer", extra=db)
+        p2 = fleet.psql(
+            major, "SET default_transaction_read_only = off; INSERT INTO ww (note) VALUES ('monitor')", extra=db
+        )
+        if p.returncode or p2.returncode:
+            out.append(f"wal setup on {major}: {(p.stderr + p2.stderr).strip()[-200:]}")
+        adm("CREATE ROLE wal_login PASSWORD 'PLANTED-1'")
+        adm("COMMENT ON TABLE ww IS 'postgresql://u:PLANTED-2@h/d'")
+        adm("COMMENT ON COLUMN ww.i IS 'first line\npassword PLANTED-3\nPLANTED-4'")
+        adm("INSERT INTO ww (i)\n\n   SELECT g FROM generate_series(1, 100) g\n WHERE g > 0" + " AND g > 0" * 150)
+        got = rows()
+        two = of(got, "INSERT INTO ww (i) SELECT g FROM generate_series($1, $2) g")
+        two = [r for r in two if " WHERE " not in r["db.query.text"]]
+        facts = [(r["postgresql.statement.calls"], r["postgresql.statement.entries"], r["db.namespace"]) for r in two]
+        if facts != [("2", "2", "walw")] or not int(two[0]["postgresql.statement.wal.written"]) > 0:
+            out.append(f"wal on {major}: want one row of 2 entries for the INSERT of two roles, got {two}")
+        else:
+            first, latest = (
+                two[0]["postgresql.statement.stats_since"],
+                two[0]["postgresql.statement.latest_stats_since"],
+            )
+            if not first <= latest or (first < latest) != (major >= 17):
+                out.append(f"wal on {major}: earliest and latest start of two entries: {first}, {latest}")
+        if of(got, "INSERT INTO ww (note)"):
+            out.append(f"wal on {major}: the monitoring role's write is listed")
+        for start, want in (
+            ("CREATE ROLE wal_login", "CREATE ROLE wal_login PASSWORD***[cut]"),
+            ("COMMENT ON TABLE ww", "COMMENT ON TABLE ww IS 'postgresql://***[cut]"),
+            ("COMMENT ON COLUMN ww.i", "COMMENT ON COLUMN ww.i IS 'first line\npassword***[cut]"),
+        ):
+            texts = [r["db.query.text"] for r in of(got, start)]
+            if texts != [want]:
+                out.append(f"wal on {major}: want {want!r}, got {texts}")
+        if any("PLANTED" in v for r in got for v in r.values()):
+            out.append(f"wal on {major}: a planted secret is in the records")
+        long = [r["db.query.text"] for r in got if " WHERE " in r["db.query.text"]]
+        # psql drops the blank line of the statement before it sends it
+        if len(long) != 1 or not 900 < len(long[0]) <= 1000 or "\n   SELECT" not in long[0]:
+            out.append(f"wal on {major}: long statement {[(len(x), x[:120]) for x in long]}")
+        if not all(
+            re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", r[f"postgresql.statement.{key}"])
+            for r in got
+            for key in ("stats_since", "latest_stats_since")
+        ):
+            out.append(f"wal on {major}: stats_since {[r['postgresql.statement.stats_since'] for r in got]}")
+        # 17 and later: each entry's own time, so not all equal; below: the reset time of the whole view
+        since = {r["postgresql.statement.stats_since"] for r in got}
+        own = {r["postgresql.statement.own_stats_since"] for r in got}
+        if (len(since) == 1) != (major < 17) or own != {"false" if major < 17 else "true"}:
+            out.append(f"wal on {major}: {len(since)} different stats_since among {len(got)} rows, own {own}")
+        if major >= 17:  # the view follows the extension's version, not the server's
+            p = fleet.psql(major, "CREATE DATABASE walw110", role="postgres")
+            p2 = fleet.psql(
+                major, "CREATE EXTENSION pg_stat_statements VERSION '1.10'", role="postgres", extra=["-d", "walw110"]
+            )
+            older = rows(extra=["-d", "walw110"])
+            if p.returncode or p2.returncode or {r["postgresql.statement.own_stats_since"] for r in older} != {"false"}:
+                out.append(f"wal on {major}: extension 1.10: {(p.stderr + p2.stderr).strip()[-200:]} {older[:1]}")
+        if {r["postgresql.statement.wal.truncated"] for r in got} != {"false"}:
+            out.append(f"wal on {major}: marked truncated with {len(got)} rows")
+        if rows(role="wal_plain"):
+            out.append(f"wal on {major}: a role without pg_read_all_stats gets rows")
+        standby = (
+            "pg_basebackup -U postgres -c fast -D /tmp/walstandby -R -X stream "
+            "&& pg_ctl -D /tmp/walstandby -w -l /tmp/walstandby.log -o '-p 5434 -c shared_preload_libraries=pg_stat_statements' start"
+        )
+        p = packsql.run(["docker", "exec", "-u", "postgres", fleet.name(major), "sh", "-c", standby], check=False)
+        if p.returncode != 0:
+            out.append(f"wal on {major}: standby: {p.stderr.strip()[-200:]}")
+        else:
+            on_standby = [*db, "-p", "5434"]
+            p = fleet.psql(major, "SELECT pg_is_in_recovery()", extra=on_standby, tuples=True)
+            if p.stdout.strip() != "t" or rows(extra=on_standby):
+                out.append(f"wal on {major}: standby: rows, or not in recovery: {p.stdout!r}")
+            packsql.run(
+                ["docker", "exec", "-u", "postgres", fleet.name(major), "pg_ctl", "-D", "/tmp/walstandby", "stop"],
+                check=False,
+            )
+        adm("DROP ROLE wal_login")
+        fill = "INSERT INTO {} SELECT g, repeat('x', 40) FROM generate_series(1, {}) g"
+        adm(
+            "".join(f"CREATE TABLE ww_old_{n} (i int, t text);" for n in range(21))
+            + "".join(f"CREATE ROLE wal_t{n};" for n in range(30))
+            + "CREATE TABLE ww_new (i int, t text); GRANT INSERT ON ww_new TO PUBLIC"
+        )
+        adm("SELECT pg_stat_statements_reset()")
+        adm(";".join(fill.format(f"ww_old_{n}", 2100) for n in range(21)))
+        adm("INSERT INTO ww_new (i) VALUES (1)")  # old, seldom used and small: outside both groups, so rows are marked
+        time.sleep(68)  # over 60 * 2100 / 2000 s: then the new statement's bytes per second are the larger ones
+        adm("".join(f"SET ROLE wal_t{n}; {fill.format('ww_new', 66)};\n" for n in range(30)))  # 1980 rows in all
+        got = rows()
+        new = of(got, "INSERT INTO ww_new")
+        old = of(got, "INSERT INTO ww_old_")
+        if of(got, "INSERT INTO ww_new (i)"):
+            out.append(f"wal on {major}: the small old statement is listed")
+        marks = {r["postgresql.statement.wal.truncated"] for r in got}
+        sizes = [int(r["postgresql.statement.wal.written"]) for r in got]
+        if marks != {"true"} or sizes != sorted(sizes, reverse=True):
+            out.append(f"wal on {major}: want all rows marked, largest first, got {marks} {sizes}")
+        if len(old) < 20 or (new and not int(new[0]["postgresql.statement.wal.written"]) < sizes[19]):
+            out.append(f"wal on {major}: setup: {len(old)} old statements, the new one is not below them: {sizes}")
+        many = [(r["postgresql.statement.entries"], r["postgresql.statement.calls"]) for r in new]
+        if major >= 17 and not (many == [("30", "30")] and 20 < len(got) <= 40):
+            out.append(
+                f"wal on {major}: want the new writer of 30 roles as one of 21 to 40 rows, got {many} of {len(got)}"
+            )
+        if major < 17 and (new or len(got) != 20):
+            out.append(f"wal on {major}: want 20 rows without the new writer, got {len(new)} of {len(got)}")
+        # later checks drop otel_monitor, which a grant in one of these databases would prevent
+        for name in ("walw", "walw110") if major >= 17 else ("walw",):
+            p = fleet.psql(major, f"DROP DATABASE {name} WITH (FORCE)", role="postgres")
+            if p.returncode != 0:
+                out.append(f"wal cleanup on {major}: {p.stderr.strip()[-200:]}")
+        roles = ", ".join(["wal_writer", "wal_plain", *(f"wal_t{n}" for n in range(30))])
+        p = fleet.psql(major, f"DROP ROLE {roles}", role="postgres")
+        if p.returncode != 0:
+            out.append(f"wal cleanup on {major}: {p.stderr.strip()[-200:]}")
+        return out
+
+    errors = []
+    with ThreadPoolExecutor(len(majors)) as ex:
+        for res in ex.map(one, majors):
+            errors += res
+    print(
+        f"WAL records: {len(majors)} majors, a row per statement, monitoring role left out, text cut, bounds, standby none"
+    )
+    return errors
+
+
 def check_locks_indexes(fleet, queries, majors):
     """The lock-table, invalid-index and unvalidated-constraint queries (F5c), on every major.
 
@@ -1606,7 +1790,9 @@ def main():
 
         def work(job):
             q, major = job
-            p = fleet.psql(major, q["sql"], header=True)
+            # queries-wal.yaml needs the extension in its database, the guard cases need it missing in postgres
+            extra = ["-d", "walmatrix"] if q["file"] == packsql.QUERIES_WAL.name else []
+            p = fleet.psql(major, q["sql"], header=True, extra=extra)
             if p.returncode == 0:
                 got = set(p.stdout.split("\n", 1)[0].split("\t"))
                 missing = [c for c in q["columns"] if c not in got]
@@ -1617,10 +1803,20 @@ def main():
             lines = p.stderr.strip().splitlines()
             return job, "fail:" + (lines[0][:120] if lines else f"exit {p.returncode}")
 
+        for m in majors:
+            for db, sql in (
+                ("postgres", "CREATE DATABASE walmatrix"),
+                ("walmatrix", "CREATE EXTENSION pg_stat_statements"),
+            ):
+                p = fleet.psql(m, sql, role="postgres", extra=["-d", db])
+                if p.returncode != 0:
+                    raise RuntimeError(f"walmatrix on {m}: {p.stderr.strip()[-200:]}")
         jobs = [(q, m) for q in queries for m in majors]
         with ThreadPoolExecutor(8) as ex:
             for (q, major), res in ex.map(work, jobs):
                 results[(q["n"], major)] = res
+        for m in majors:
+            fleet.psql(m, "DROP DATABASE walmatrix", role="postgres")
         ext_errors = (
             check_extension_paths(fleet, fleet_np, queries, majors)
             + check_slow_values(fleet, queries, majors)
@@ -1629,6 +1825,7 @@ def main():
             + check_locks_indexes(fleet, queries, majors)
             + check_lock_sessions(fleet, queries, majors)
             + check_activity(fleet, queries, majors)
+            + check_wal_writers(fleet, queries, majors)
             + check_sequences_non_owner(fleet, majors)
             + check_role_scripts(fleet, majors)
             + check_generated_files(fleet, majors)

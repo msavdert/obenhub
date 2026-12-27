@@ -21,7 +21,11 @@ before the first firing to 60 s after it, without runs more than 60 s older than
 sessions, blockers first; `truncated` when the records or this cap left something out), for
 `PostgresSequenceNearExhaustion` only the names of the sequences (`sequences`: the newest reading of
 `packs/postgresql/queries-sequences.yaml` of the instance, per database of the alerts, from 15 minutes before the
-first firing to 60 s after it, with its time; `statement` says so when there is no record), the other alerts of the window, the runbook section of the alert
+first firing to 60 s after it, with its time; `statement` says so when there is no record), for `PostgresWalSpike`
+only the statements that wrote the WAL (`wal_writers`: the difference between two readings of
+`packs/postgresql/queries-wal.yaml` of the instance, at the first firing and the rule's `for:` before it, exact only
+over the same entries of `pg_stat_statements` and else a lower bound, at most 10,
+each with its share of `postgresql.wal.written`; `statement` says what the readings miss and when they cannot tell), the other alerts of the window, the runbook section of the alert
 and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
@@ -201,14 +205,15 @@ it was cut. Not caught: a secret in a statement with none of these words before 
 another name, a parameter in `detail`), a word written with escapes (`U&"p\0061ssword"`), the text of an error message
 in the body (a syntax error that quotes the literal) and the server's own log file. A log line longer than 1 MiB is split by
 the Collector, does not parse and becomes `unparsed log line ***[cut]`: it and its DDL are not seen. The cut covers the
-server log pipelines, not the statement text of the lock, activity and top-query records. The event's redaction and literal
+server log pipelines, not the statement text of the lock, activity, WAL and top-query records (the WAL records cut
+their own in SQL). The event's redaction and literal
 masking apply as to other log text.
 
 ## Redaction
 
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
-interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `blocking_sessions`,
+interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `wal_writers`, `blocking_sessions`,
 `related_alerts`, the statements of `series` and `related_alerts`, and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
@@ -250,7 +255,7 @@ over-masking, because the trigger matches ordinary text: `Token "abc" is invalid
 After those rules, `event/sqlmask.py` replaces string literals, numbers and comments with `?` (PostgreSQL and Oracle
 quoting; identifiers, `$1` and, in Oracle events, `:name` stay). The length or precision of a simple cast
 (`::numeric(10,2)`, `CAST(x AS varchar(20))`) stays; in other forms it is masked too. It reads the whole of
-`blocking_sessions[].statement`, and in `logs.lines[].message` and `recent_changes[].message` the statement regions it
+`blocking_sessions[].statement` and `wal_writers.entries[].statement`, and in `logs.lines[].message` and `recent_changes[].message` the statement regions it
 finds by pattern:
 
 - A region starts after `statement:`, `query:`, `query text:`, `parameters:`, `SQL statement "`,

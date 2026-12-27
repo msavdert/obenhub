@@ -38,7 +38,12 @@ access to `apt.postgresql.org`.
   lists as changes ([agent](../../agent/README.md#ddl-log)); the Collector cuts
   server log text after a word that holds `password`, `passwd` or `secret` and
   after `://`, which is not every secret (the same section says what it misses)
-  and not the statement text of the lock, activity and top-query records.
+  and not the statement text of the lock, activity, WAL and top-query records.
+- The statements of the primary with the most WAL, in total and per second, as
+  log records every 60 s, at most 40 (`sql_query/primary-wal`,
+  [queries-wal.yaml](../../packs/postgresql/queries-wal.yaml));
+  `wal-spike` requires the job's `INSERT` first in `wal_writers` of the diagnosis
+  event (needs `python3` on the host).
 - The top statements of the primary as `db.server.top_query` log events in
   VictoriaLogs (ADR 0009 decision 3): receiver `postgresql/primary-topquery`,
   every 5 minutes, the 20 statements with the largest execution-time delta

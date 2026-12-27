@@ -374,6 +374,12 @@ UNMAPPED_OK = [
     (
         "lab/slice1/otelcol/config.yaml",
         "receivers",
+        "sql_query/primary-wal",
+        "WAL records (queries-wal.yaml), on in slice1 only and off in the pack (ADR 0009 decision 11)",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "receivers",
         "file_log/primary-stderr",
         "WARN and ERROR entries of archive_command from the server's standard error file; the pack reads jsonlog only",
     ),

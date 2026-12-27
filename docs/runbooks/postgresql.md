@@ -527,6 +527,17 @@ SELECT queryid, calls, wal_records, wal_fpi, pg_size_pretty(wal_bytes) AS wal, l
 FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 10;
 ```
 
+After the spike, where [WAL records](https://github.com/msavdert/obenhub/blob/main/packs/postgresql/README.md#wal-records) are collected, the records answer: in VictoriaLogs, the largest counter of each statement in the time range minus its smallest (set the range to the spike; `service.instance.id` is the alert's).
+
+```text
+service.instance.id:="pg-primary" postgresql.statement.wal.written:*
+| stats by (db.namespace, postgresql.queryid, db.query.text) min(postgresql.statement.wal.written) lowest, max(postgresql.statement.wal.written) highest
+| math highest - lowest as written
+| sort by (written desc) | limit 10
+```
+
+A statement that the earlier readings do not have shows too little here, and a counter reset misleads it. The diagnosis event of the alert handles both (`wal_writers`).
+
 For INSERT, UPDATE and DELETE, many `wal_fpi` (full page images) for few records mean that checkpoints come too often for the load (building an index writes full pages anyway): see [PostgresCheckpointsRequested](#postgrescheckpointsrequested). VACUUM and COPY are in the view as well; autovacuum is not.
 
 A planned load ends by itself. Until then watch what the WAL fills: [PostgresArchiveBacklog](#postgresarchivebacklog), [PostgresReplicationSlotNearLoss](#postgresreplicationslotnearloss) and [PostgresReplayBacklog](#postgresreplaybacklog). A load that comes every day or every week at the same hour fires the first time only; for the false alarms on a server with office hours see [PostgresStatementLatencyRegression](#postgresstatementlatencyregression).

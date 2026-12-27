@@ -53,6 +53,8 @@ STATE = {
     "generators": [],  # group ids of the vmalerts whose rule delivered an alert
     "deployments": [],
     "sequences": [],
+    "wal": [],  # records of queries-wal.yaml, as VictoriaLogs returns them
+    "wal_total": 1_000_000,  # increase of postgresql.wal.written; None: no series
     "logged": True,  # or the time of the target's one PostgreSQL log line
     "unlabelled": False,
     "beats": [],
@@ -204,6 +206,10 @@ class Fake(BaseHTTPRequestHandler):
         query = form.get("query", "")
         if self.path == "/api/v1/query_range":
             start, step = int(form["start"]), int(form["step"])
+            if "increase(" in query and "postgresql.wal.written" in query:
+                total = STATE["wal_total"]
+                result = [] if total is None else [{"metric": {}, "values": [[start, str(total)]]}]
+                return self.reply(json.dumps({"status": "success", "data": {"result": result}}))
             result = []
             for i in range(STATE["series"]):
                 # series 0..n-1 belong to pg-primary, one more to another instance (must be filtered out)
@@ -261,6 +267,8 @@ class Fake(BaseHTTPRequestHandler):
             rows = selected(STATE["sequences"], query)
             if "sort by (_time desc)" in query:
                 rows = sorted(rows, key=lambda r: r["_time"], reverse=True)
+        elif "postgresql.statement.wal.written:*" in query:
+            rows = selected(STATE["wal"], query)
         elif "postgresql.lock.role:*" in query:
             rows = STATE["locks"]
         elif "stats by (commonLabels.alertname" in query:
@@ -448,6 +456,31 @@ def sequence_row(time_, name, share, database="app"):
         "postgresql.sequence.column": "t.id",
         "postgresql.sequence.utilization": str(share),
         "postgresql.sequence.truncated": "false",
+    }
+
+
+FROM_READING, UNTIL_READING = "2026-12-11T11:25:00Z", "2026-12-11T11:31:00Z"  # first firing 11:31:15, `for:` 6m
+JOB = "INSERT INTO obenhub_wal_scratch SELECT g, md5(g::text) FROM generate_series($1, $2) g"
+
+
+def wal_row(time_, query_id, written, statement=JOB, calls=1, images=0, since="2026-12-11T10:00:00.000000Z", **kw):
+    """A record of queries-wal.yaml as VictoriaLogs returns it: every value a string."""
+    return {
+        "_time": time_,
+        "obenhub.cluster.name": "slice1",
+        "service.instance.id": "pg-primary",
+        "db.namespace": "postgres",
+        "postgresql.queryid": query_id,
+        "db.query.text": statement,
+        "postgresql.statement.wal.written": str(written),
+        "postgresql.statement.wal.full_page_images": str(images),
+        "postgresql.statement.calls": str(calls),
+        "postgresql.statement.entries": "1",
+        "postgresql.statement.stats_since": since,
+        "postgresql.statement.latest_stats_since": since,
+        "postgresql.statement.own_stats_since": "true",
+        "postgresql.statement.wal.truncated": "false",
+        **kw,
     }
 
 
@@ -949,6 +982,8 @@ class BuildTest(unittest.TestCase):
             locks=[],
             deployments=[],
             sequences=[],
+            wal=[],
+            wal_total=1_000_000,
             logged=True,
             unlabelled=False,
             beats=[],
@@ -2446,6 +2481,342 @@ class BuildTest(unittest.TestCase):
         STATE["sequences"] = [sequence_row("2026-12-11T11:30:00Z", f"s{i}", 0.8) for i in range(11)]
         got = self.sequences()
         self.assertEqual((len(got["readings"]), got["truncated"]), (10, True))
+
+    def writers(self, *rows):
+        STATE.update(alertname="PostgresWalSpike", wal=list(rows))
+        return self.event()["wal_writers"]
+
+    def both(self, earlier, later):
+        """The entries of two readings, as {query id: (wal_bytes, at_least, calls)}."""
+        rows = [wal_row(FROM_READING, *r[:2], **r[2]) for r in earlier]
+        rows += [wal_row(UNTIL_READING, *r[:2], **r[2]) for r in later]
+        return {e["query_id"]: (e["wal_bytes"], e["at_least"], e["calls"]) for e in self.writers(*rows)["entries"]}
+
+    def test_wal_writers_only_for_that_alert(self):
+        rows = [wal_row(FROM_READING, "1", 100), wal_row(UNTIL_READING, "1", 600)]
+        STATE["wal"] = rows
+        self.assertNotIn("wal_writers", self.event())
+        self.assertEqual(self.writers(*rows)["entries"][0]["wal_bytes"], 500)
+
+    def test_wal_difference_of_two_readings(self):
+        got = self.writers(
+            wal_row(FROM_READING, "1", 100_000, calls=10, images=2),
+            wal_row(FROM_READING, "2", 5_000, "UPDATE t SET a = $1"),
+            wal_row(UNTIL_READING, "2", 25_000, "UPDATE t SET a = $1", calls=3),
+            wal_row(UNTIL_READING, "1", 700_000, calls=310, images=9),
+            wal_row(UNTIL_READING, "3", 400, "VACUUM t"),  # older than the period, as much then as now
+            wal_row(FROM_READING, "3", 400, "VACUUM t"),
+            wal_row("2026-12-11T11:24:00Z", "1", 1),  # not the newest reading up to 11:25:15
+        )
+        self.assertEqual(
+            got["entries"][0],
+            {
+                "query_id": "1",
+                "database": "postgres",
+                "statement": JOB,
+                "wal_bytes": 600_000,
+                "at_least": False,
+                "at_most": None,
+                "calls": 300,
+                "full_page_images": 7,
+                "share": 0.6,
+            },
+        )
+        self.assertEqual(
+            [(e["query_id"], e["wal_bytes"], e["share"]) for e in got["entries"][1:]], [("2", 20_000, 0.02)]
+        )
+        self.assertEqual((got["from"], got["until"]), ("2026-12-11T11:25:00.000Z", "2026-12-11T11:31:00.000Z"))
+        self.assertEqual((got["server_wal_bytes"], got["truncated"]), (1_000_000, False))
+        for part in ("The server wrote 1000000 bytes", "autovacuum", "had not ended", "outside both"):
+            self.assertIn(part, got["statement"])
+        increase = [f["query"] for p, f in QUERIES if p == "/api/v1/query_range" and "increase(" in f["query"]]
+        self.assertEqual(
+            increase,
+            [
+                'sum(increase({"postgresql.wal.written","service.instance.id"="pg-primary",'
+                '"obenhub.cluster.name"="slice1"}[360s]))'
+            ],
+        )
+
+    def test_wal_readings_are_taken_the_rules_for_before_the_first_firing(self):
+        rule = {"name": "PostgresWalSpike", "query": "x > 0", "duration": 600, "labels": {"severity": "warning"}}
+        STATE.update(alertname="PostgresWalSpike", wal=[wal_row("2026-12-11T11:21:00Z", "1", 100)])
+        STATE["wal"] += [wal_row(FROM_READING, "1", 500), wal_row(UNTIL_READING, "1", 600)]
+        with mock.patch.dict(GROUPS["/a"][0], rules=[rule]):
+            got = self.event()["wal_writers"]
+        self.assertEqual((got["from"], got["entries"][0]["wal_bytes"]), ("2026-12-11T11:21:00.000Z", 500))
+
+    def test_wal_statement_that_began_after_the_earlier_reading(self):
+        new = {"since": "2026-12-11T11:26:00.000001Z"}
+        got = self.both([("1", 9_000, {})], [("2", 7_000, new), ("1", 9_000, {})])
+        self.assertEqual(got, {"2": (7_000, False, 1)})
+
+    def test_wal_statement_the_earlier_reading_does_not_have(self):
+        earlier = [("1", 9_000, {}), ("2", 3_000, {})]
+        later = [("3", 10_000, {"calls": 5})]
+        self.assertEqual(self.both(earlier, later), {"3": (10_000, False, 5)})
+        cut = {"postgresql.statement.wal.truncated": "true"}
+        earlier = [("1", 9_000, cut), ("2", 3_000, cut)]
+        self.assertEqual(self.both(earlier, later), {"3": (7_000, True, None)})
+        self.assertEqual(self.both(earlier, [("3", 3_000, {})]), {"3": (0, True, None)})  # it may have written 3,000
+
+    def union_reading(self, time_):
+        """A truncated reading: 20 old statements of the most WAL (1,000,000 to 1,000,019 bytes) and one of the rate
+        group, with less."""
+        cut = {"postgresql.statement.wal.truncated": "true"}
+        rows = [wal_row(time_, f"old{i:02}", 1_000_000 + i, "UPDATE t SET a = $1", **cut) for i in range(20)]
+        return [*rows, wal_row(time_, "recent", 50, "DELETE FROM t", since="2026-12-11T11:00:00.000000Z", **cut)]
+
+    def missing(self, **kw):
+        """The entry of a later reading that the truncated earlier one does not have."""
+        later = [wal_row(UNTIL_READING, "missing", 1_000_700, **kw)]
+        got = self.writers(*self.union_reading(FROM_READING), *later)
+        return [(e["query_id"], e["wal_bytes"], e["at_least"], e["at_most"], e["calls"]) for e in got["entries"]]
+
+    def test_wal_bound_of_a_truncated_union_reading_is_its_20th_largest(self):
+        """An entry without a start of its own (before pg_stat_statements 1.11): only the cumulative bound."""
+        own = {"postgresql.statement.own_stats_since": "false"}
+        self.assertEqual(self.missing(**own), [("missing", 700, True, 1_000_700, None)])
+
+    def test_wal_bound_by_the_20th_rate_when_the_entry_has_its_own_start(self):
+        # began 5 s before the earlier reading, which counts as 60 s; the 20th rate is 1,000,000 bytes in 5,100 s
+        rate = 1_000_000 / 5_100
+        got = self.missing(since="2026-12-11T11:24:55.000000Z")
+        self.assertEqual(got, [("missing", int(1_000_700 - rate * 60), True, 1_000_700, None)])
+        # an entry older than the old ones: the cumulative bound is the smaller one
+        got = self.missing(since="2026-12-11T09:00:00.000000Z")
+        self.assertEqual(got, [("missing", 700, True, 1_000_700, None)])
+
+    def test_wal_statement_parsed_before_an_untruncated_earlier_reading_is_whole(self):
+        later = {"since": "2026-12-11T11:24:55.000000Z"}
+        self.assertEqual(self.both([("1", 9_000, {})], [("2", 1_500_000, later)]), {"2": (1_500_000, False, 1)})
+
+    def big_job(self, others, **kw):
+        """20 old statements of 5 GB, of which `others` wrote more since, and a job of 2 GB that the truncated earlier
+        reading does not have."""
+        old = {"since": "2026-12-04T00:00:00.000000Z", "postgresql.statement.wal.truncated": "true", **kw}
+        rows = [wal_row(FROM_READING, f"old{i:02}", 5_000_000_000, "UPDATE t SET a = $1", **old) for i in range(20)]
+        rows += [
+            wal_row(UNTIL_READING, f"old{i:02}", 5_000_000_000 + (1000 + i if i < others else 0), "UPDATE t", **old)
+            for i in range(20)
+        ]
+        job = {"since": "2026-12-11T11:24:00.000000Z", "postgresql.statement.wal.truncated": "true", **kw}
+        return self.writers(*rows, wal_row(UNTIL_READING, "job", 2_000_000_000, **job))
+
+    def test_wal_new_job_beside_old_statements_of_more_wal_is_first(self):
+        got = self.big_job(1)
+        first = got["entries"][0]
+        self.assertEqual((first["query_id"], first["at_least"], first["at_most"]), ("job", True, 2_000_000_000))
+        self.assertGreater(first["wal_bytes"], 1_999_000_000)
+        self.assertNotIn("may have written more", got["statement"])
+
+    def test_wal_job_of_unknown_size_is_listed_and_named(self):
+        own = {"postgresql.statement.own_stats_since": "false"}
+        got = self.big_job(11, **own)
+        self.assertEqual((len(got["entries"]), got["truncated"]), (10, True))
+        last = got["entries"][-1]
+        self.assertEqual(
+            (last["query_id"], last["wal_bytes"], last["at_least"], last["at_most"]),
+            ("job", 0, True, 2_000_000_000),
+        )
+        self.assertIn("query id job of database postgres may have written more than the first one", got["statement"])
+        got = self.big_job(0, **own)  # nothing else is known to have written: the job is first, no "none wrote"
+        self.assertEqual((got["entries"][0]["query_id"], got["entries"][0]["wal_bytes"]), ("job", 0))
+        self.assertNotIn("No statement", got["statement"])
+
+    def compare(self, earlier, later):
+        """(wal_bytes, at_least, at_most, calls) of a statement of 1,000 bytes and 8 calls that both readings have, with
+        `earlier` and `later` in its records; None when it is not listed."""
+        first = {"calls": 8, **earlier}
+        second = {"written": 1_500, "calls": 10, **later}
+        got = self.writers(wal_row(FROM_READING, "1", 1_000, **first), wal_row(UNTIL_READING, "1", **second))
+        return next(((e["wal_bytes"], e["at_least"], e["at_most"], e["calls"]) for e in got["entries"]), None)
+
+    def test_wal_difference_is_exact_only_over_the_same_entries(self):
+        self.assertEqual(self.compare({}, {}), (500, False, None, 2))
+        for name, value in (
+            ("postgresql.statement.entries", "2"),  # added, or one evicted
+            ("postgresql.statement.stats_since", "2026-12-11T10:00:00.000001Z"),  # the earliest began again
+            ("postgresql.statement.latest_stats_since", "2026-12-11T11:28:00.000000Z"),  # a later one did
+        ):
+            self.assertEqual(self.compare({}, {name: value}), (500, True, None, 2), name)
+        own = {"postgresql.statement.own_stats_since": "false"}
+        self.assertEqual(self.compare(own, own), (500, True, None, 2))
+        # an entry went away: the sums shrank, and nothing negative comes of it
+        fewer = {"postgresql.statement.entries": "1", "written": 400, "calls": 3}
+        self.assertEqual(self.compare({"postgresql.statement.entries": "2"}, fewer), (0, True, None, None))
+        self.assertIsNone(self.compare({}, {"written": 1_000}))  # the same entries, nothing written
+
+    def test_wal_full_page_images_are_never_negative(self):
+        for later, want in ((70, 20), (50, 0), (49, None)):
+            got = self.writers(
+                wal_row(FROM_READING, "1", 1_000, images=50), wal_row(UNTIL_READING, "1", 1_500, images=later)
+            )
+            self.assertEqual(got["entries"][0]["full_page_images"], want)
+
+    def test_wal_statement_without_own_starts_that_is_new_is_a_lower_bound(self):
+        own = {"postgresql.statement.own_stats_since": "false"}
+        got = self.writers(wal_row(FROM_READING, "1", 9_000, **own), wal_row(UNTIL_READING, "2", 700, **own))
+        self.assertEqual([(e["wal_bytes"], e["at_least"], e["at_most"]) for e in got["entries"]], [(700, True, None)])
+
+    def test_wal_statement_of_many_roles(self):
+        def entries(n, **more):
+            return {"postgresql.statement.entries": str(n), **more}
+
+        later = {"postgresql.statement.latest_stats_since": "2026-12-11T11:27:00.000000Z"}
+        # one role ran it before, 30 do now: a lower bound, never a part of it or a false exact number
+        got = self.both([("job", 500_000, entries(1))], [("job", 15_500_000, entries(30, **later))])
+        self.assertEqual(got, {"job": (15_000_000, True, 0)})
+        # the same 25 roles in both readings
+        got = self.both([("job", 12_000, entries(25, calls=25))], [("job", 24_000, entries(25, calls=50))])
+        self.assertEqual(got, {"job": (12_000, False, 25)})
+        # new after the earlier reading, truncated, by 30 roles: exact and first
+        new = entries(30, since="2026-12-11T11:26:00.000000Z", calls=30, **later)
+        olds = [wal_row(UNTIL_READING, f"old{i:02}", 1_000_100 + i, "UPDATE t SET a = $1") for i in range(20)]
+        got = self.writers(*self.union_reading(FROM_READING), *olds, wal_row(UNTIL_READING, "job", 900_000, **new))
+        first = got["entries"][0]
+        self.assertEqual(
+            [first[k] for k in ("query_id", "wal_bytes", "at_least", "at_most", "calls")],
+            ["job", 900_000, False, None, 30],
+        )
+
+    def test_wal_partly_reset_sum_is_not_first(self):
+        # two roles, the entry of one was reset and nothing was written
+        got = self.writers(
+            wal_row(FROM_READING, "1", 30_015_000, calls=9, **{"postgresql.statement.entries": "2"}),
+            wal_row(FROM_READING, "2", 100),
+            wal_row(UNTIL_READING, "1", 30_000_000, calls=4),
+            wal_row(UNTIL_READING, "2", 600),
+        )
+        self.assertEqual(
+            [(e["query_id"], e["wal_bytes"], e["at_least"], e["at_most"], e["calls"]) for e in got["entries"]],
+            [("2", 500, False, None, 0), ("1", 0, True, None, None)],
+        )
+        self.assertIn("far too low when entries of a statement were reset", got["statement"])
+
+    def test_wal_nothing_known_is_listed_only_if_there_is_room(self):
+        reset = {"postgresql.statement.latest_stats_since": "2026-12-11T11:28:00.000000Z"}
+        for others, listed in ((9, True), (10, False)):
+            rows = [wal_row(FROM_READING, "0", 100), wal_row(UNTIL_READING, "0", 100, **reset)]
+            for n in range(1, others + 1):
+                rows += [wal_row(FROM_READING, str(n), 100), wal_row(UNTIL_READING, str(n), 200)]
+            got = self.writers(*rows)["entries"]
+            self.assertEqual((len(got), "0" in [e["query_id"] for e in got]), (10, listed))
+
+    def test_wal_statement_of_two_databases(self):
+        shop = {"db.namespace": "shop"}
+        got = self.writers(
+            wal_row(FROM_READING, "1", 1_000),
+            wal_row(FROM_READING, "1", 4_000, **shop),
+            wal_row(UNTIL_READING, "1", 1_070),
+            wal_row(UNTIL_READING, "1", 4_005, **shop),
+        )["entries"]
+        self.assertEqual([(e["database"], e["wal_bytes"]) for e in got], [("postgres", 70), ("shop", 5)])
+
+    def test_wal_nothing_written_is_said_only_when_nothing_is_unknown(self):
+        same = [wal_row(FROM_READING, "1", 100), wal_row(UNTIL_READING, "1", 100)]
+        self.assertIn("No statement of the readings wrote WAL", self.writers(*same)["statement"])
+        gone = [wal_row(FROM_READING, "2", 100)]
+        cut = [same[0], wal_row(UNTIL_READING, "1", 100, **{"postgresql.statement.wal.truncated": "true"})]
+        for rows in (same + gone, cut):
+            got = self.writers(*rows)["statement"]
+            self.assertNotIn("No statement of the readings", got)
+            self.assertIn("is not known", got)
+
+    def test_wal_comment_in_a_statement_ends_at_its_line(self):
+        update = "UPDATE ww\nSET t = t  -- touch every row\nWHERE i < 2000"
+        load = "-- nightly load of the staging table\nINSERT INTO ww (i, t)\nSELECT g, 'CUSTOMER' FROM s"
+        rows = [wal_row(FROM_READING, "0", 1)]
+        rows += [wal_row(UNTIL_READING, "1", 900, update), wal_row(UNTIL_READING, "2", 800, load)]
+        texts = [e["statement"] for e in self.writers(*rows)["entries"]]
+        self.assertIn("WHERE i < ?", texts[0])
+        self.assertIn("INSERT INTO ww (i, t)", texts[1])
+        self.assertNotIn("CUSTOMER", texts[1])
+
+    def test_wal_record_with_a_bad_time_is_an_error(self):
+        class Endpoints:
+            def vl_rows(self, query, limit=None):
+                return [{k: v for k, v in wal_row(FROM_READING, "1", 100).items() if k != "_time"}]
+
+        target = {"service.instance.id": "pg-primary", "obenhub.cluster.name": "slice1"}
+        first_firing = build.parse_time(UNTIL_READING)
+        with self.assertRaisesRegex(build.BuildError, "WAL record"):
+            build.build_wal_writers(Endpoints(), target, first_firing, 360, [])
+
+    def test_wal_new_writer_on_a_server_of_larger_old_statements_is_first(self):
+        new = wal_row(UNTIL_READING, "new", 600_000, since="2026-12-11T11:26:00.000000Z")
+        later = [wal_row(UNTIL_READING, f"old{i:02}", 1_000_100 + i, "UPDATE t SET a = $1") for i in range(20)]
+        got = self.writers(*self.union_reading(FROM_READING), *later, new)
+        first = got["entries"][0]
+        self.assertEqual((first["query_id"], first["wal_bytes"], first["at_least"]), ("new", 600_000, False))
+        self.assertEqual(first["share"], 0.6)
+        self.assertEqual({e["wal_bytes"] for e in got["entries"][1:]}, {100})
+
+    def test_wal_no_reading(self):
+        for rows in ([], [wal_row("2026-12-11T11:28:14Z", "1", 100)]):  # the second is over 3 minutes old
+            got = self.writers(*rows)
+            self.assertEqual(
+                (got["from"], got["until"], got["entries"], got["server_wal_bytes"]), (None, None, [], None)
+            )
+            self.assertIn("No WAL record was received", got["statement"])
+            self.assertIn("cannot be told from this event", got["statement"])
+
+    def test_wal_one_reading_gives_no_rate(self):
+        only = [wal_row(UNTIL_READING, "1", 100)]
+        after = [wal_row("2026-12-11T11:31:16Z", "1", 900)]  # after the first firing: not read
+        too_old = [wal_row("2026-12-11T11:22:14Z", "1", 1)]
+        for rows in (only + after, only + too_old, [wal_row("2026-12-11T11:24:00Z", "1", 100)]):
+            got = self.writers(*rows)
+            self.assertEqual((got["from"], got["entries"]), (None, []), rows)
+        self.assertIn("No WAL record was received", got["statement"])
+        got = self.writers(*only)
+        self.assertEqual(got["until"], "2026-12-11T11:31:00.000Z")
+        self.assertIn("One reading cannot give a rate", got["statement"])
+
+    def test_wal_truncated_by_the_record_or_the_cap(self):
+        first = wal_row(FROM_READING, "0", 1)
+        got = self.writers(first, wal_row(UNTIL_READING, "1", 100, **{"postgresql.statement.wal.truncated": "true"}))
+        self.assertTrue(got["truncated"])
+        got = self.writers(first, *(wal_row(UNTIL_READING, str(i), 100 + i) for i in range(11)))
+        self.assertEqual((len(got["entries"]), got["truncated"]), (10, True))
+        self.assertEqual(got["entries"][0]["query_id"], "10")
+
+    def test_wal_share_unknown_without_the_metric(self):
+        STATE["wal_total"] = None
+        got = self.writers(wal_row(FROM_READING, "1", 100), wal_row(UNTIL_READING, "1", 600))
+        self.assertEqual((got["server_wal_bytes"], got["entries"][0]["share"]), (None, None))
+        self.assertIn("there is no share", got["statement"])
+
+    def test_wal_statement_text_is_redacted_and_masked(self):
+        secret = "ALTER ROLE r PASSWORD 'PLANTED'"
+        literal = "CREATE TABLE t (a text DEFAULT 'CUSTOMER-NAME')"
+        rows = [wal_row(FROM_READING, "0", 1)]
+        rows += [wal_row(UNTIL_READING, "1", 900, secret), wal_row(UNTIL_READING, "2", 800, literal)]
+        rows += [wal_row(UNTIL_READING, "3", 700, "x" * 5000)]
+        STATE.update(alertname="PostgresWalSpike", wal=rows)
+        event = self.event()
+        self.assertNotIn("PLANTED", json.dumps(event))
+        self.assertNotIn("CUSTOMER-NAME", json.dumps(event))
+        texts = [e["statement"] for e in event["wal_writers"]["entries"]]
+        self.assertEqual(texts[:2], ["ALTER ROLE r PASSWORD ***", "CREATE TABLE t (a text DEFAULT ?)"])
+        self.assertEqual(texts[2], "x" * build.MAX_TEXT + build.CUT_MARK)
+        self.assertEqual(event["redactions"], 2)
+        self.assertTrue(any("were cut at" in n for n in event["notes"]))
+
+    def test_wal_rows_of_another_instance_left_out(self):
+        other = {"service.instance.id": "pg-standby"}
+        got = self.writers(
+            wal_row(FROM_READING, "1", 100),
+            wal_row(UNTIL_READING, "1", 600),
+            wal_row("2026-12-11T11:31:10Z", "9", 10_000_000, **other),
+            wal_row(UNTIL_READING, "8", 10_000_000, **{"obenhub.cluster.name": "pgha"}),
+        )
+        self.assertEqual([e["query_id"] for e in got["entries"]], ["1"])
+        self.assertEqual(got["until"], "2026-12-11T11:31:00.000Z")
+
+    def test_wal_malformed_record_is_an_error(self):
+        with self.assertRaisesRegex(build.BuildError, "WAL record"):
+            self.writers(wal_row(FROM_READING, "1", 100), wal_row(UNTIL_READING, "1", "many"))
 
     def test_logsql_rule_has_no_series(self):
         STATE["alertname"] = "PostgresAuthenticationFailures"

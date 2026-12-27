@@ -1,0 +1,105 @@
+# PostgreSQL pack, WAL records: the statements with the most WAL in
+# pg_stat_statements, as log records, never as metrics (ADR 0009, decision 1:
+# a query id is not a metric attribute). Off in the pack: no fragment reads
+# this file; README.md, "WAL records", has the receiver and the pipeline to
+# add. Meant for a 60 s interval: the diagnosis event of PostgresWalSpike
+# subtracts two readings.
+# Selection: one row per database and query id, summed over the entries of the
+# view (roles, toplevel), without the entries of the monitoring role and of
+# dropped databases; of the statements with wal_bytes above 0 the union of two
+# groups, at most 40 rows: (a) the 20 with the largest sum, and (b), with
+# pg_stat_statements 1.11 or later, the 20 with the most wal_bytes per second
+# since their earliest entry began (stats_since; at least 60 s in the divisor,
+# so that an entry of one second does not win by it). (b) is how a new writer
+# gets in on a server whose old statements have written more in total. 1.11
+# comes with PostgreSQL 17; an upgraded server has it after ALTER EXTENSION
+# pg_stat_statements UPDATE. Before 1.11 the view has no start per entry, so
+# (b) is empty, a new writer is missed until it is among the 20 of (a), and an
+# entry that was evicted and came back can read too small. No row on a
+# standby. postgresql.statement.wal.truncated is "true" on every row when more
+# statements than the listed ones wrote WAL. A statement outside both groups
+# (an old one that seldom writes) is in no reading, however much it wrote in
+# the last minutes.
+# The values are cumulative. postgresql.statement.entries is the number of
+# entries behind the sum, postgresql.statement.stats_since and
+# .latest_stats_since the earliest and latest stats_since of them, where
+# .own_stats_since is "true"; else both are stats_reset of
+# pg_stat_statements_info, the whole view's. A reader needs the three to know
+# whether two sums are over the same entries.
+# Not in it: the WAL of autovacuum, checkpoints and replication, and of a
+# statement still running (its numbers are added when it ends). With
+# pg_stat_statements.track = all a function call and the statements inside it
+# each have a row, and the call's row holds their WAL too.
+# Statement text: PostgreSQL replaces the constants of SELECT, INSERT, UPDATE,
+# DELETE and MERGE with $n. Utility statements keep their literals, CREATE and
+# ALTER ROLE ... PASSWORD among them (the value of ALTER ROLE ... SET is kept
+# on 15.20 and $n on 19.0; lab runs). So db.query.text is cut here to 1000
+# characters, and after the first word that holds password, passwd or secret,
+# or after "://", the rest, later lines included, is ***[cut], as
+# transform/cut-secrets of the Collector does for log lines. Line breaks stay:
+# a -- comment ends at its line end. A secret with none of these before it
+# stays, and the text may hold personal data.
+# Cost: one read of pg_stat_statements per reading, its file of query texts
+# included: 38 to 58 ms with 4,502 statements of 71 characters on average on
+# 19.0 on a busy machine, 138 ms on the first run (lab run, one entry per
+# statement). At most 40 records a reading.
+# Privileges: pg_read_all_stats (in pg_monitor); without it the query ids of
+# other roles are hidden and there is no row. Needs CREATE EXTENSION
+# pg_stat_statements (SQL version 1.9 or later) in the database the receiver
+# connects to, in a schema of its search path, and the library preloaded;
+# every read fails otherwise.
+# Names (ADR 0006, decision 3): db.namespace, db.query.text and
+# postgresql.queryid as db.server.top_query has them; postgresql.statement.*
+# are this pack's. The upstream postgresql.calls is a delta, so the cumulative
+# count is postgresql.statement.calls.
+# No column is NULL and all are strings: see queries-locks.yaml. The text is ''
+# where the view has none.
+# pg-min: 15
+- sql: |
+    WITH entries AS (
+      -- stats_since exists from pg_stat_statements 1.11 only: the unqualified name is the view's column where there is
+      -- one, and the NULL of `older` where not, so the query parses on every major at no cost per row
+      SELECT e.*
+      FROM (SELECT NULL::timestamptz AS stats_since) older
+      CROSS JOIN LATERAL (
+        SELECT s.dbid, s.queryid, s.query, s.wal_bytes, s.wal_fpi, s.calls, stats_since AS since
+        FROM pg_stat_statements s
+        WHERE s.queryid IS NOT NULL AND NOT pg_is_in_recovery()
+          AND s.userid <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
+      ) e
+    ), statements AS (
+      SELECT d.datname, e.queryid, min(e.query COLLATE "C") AS query, sum(e.wal_bytes) AS written,
+        sum(e.wal_fpi) AS fpi, sum(e.calls) AS calls, count(*) AS entries, min(e.since) AS since,
+        max(e.since) AS latest
+      FROM entries e
+      JOIN pg_database d ON d.oid = e.dbid
+      GROUP BY d.datname, e.queryid
+      HAVING sum(e.wal_bytes) > 0
+    ), top AS (
+      (SELECT * FROM statements ORDER BY written DESC, queryid, datname LIMIT 20)
+      UNION
+      (SELECT * FROM statements WHERE since IS NOT NULL
+        ORDER BY written / greatest(extract(epoch FROM statement_timestamp() - since), 60) DESC, queryid, datname
+        LIMIT 20)
+    )
+    SELECT
+      concat('statement ', queryid, ' of database ', datname, ' has written ', written, ' bytes of WAL') AS body,
+      datname AS "db.namespace",
+      queryid::text AS "postgresql.queryid",
+      -- cut to 1000 characters first, then the secrets: what follows a keyword never survives the order
+      regexp_replace(coalesce(left(query, 1000), ''), '((passw(or)?d|secret)\w*|://).+', '\1***[cut]', 'i')
+        AS "db.query.text",
+      written::text AS "postgresql.statement.wal.written",
+      fpi::text AS "postgresql.statement.wal.full_page_images",
+      calls::text AS "postgresql.statement.calls",
+      entries::text AS "postgresql.statement.entries",
+      coalesce(to_char(coalesce(since, (SELECT stats_reset FROM pg_stat_statements_info)) AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '') AS "postgresql.statement.stats_since",
+      coalesce(to_char(coalesce(latest, (SELECT stats_reset FROM pg_stat_statements_info)) AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '') AS "postgresql.statement.latest_stats_since",
+      (since IS NOT NULL)::text AS "postgresql.statement.own_stats_since",
+      ((SELECT count(*) FROM statements) > count(*) OVER ())::text AS "postgresql.statement.wal.truncated"
+    FROM top
+    ORDER BY written DESC, queryid, datname
+  logs:
+    - {body_column: body, attribute_columns: ["db.namespace", "postgresql.queryid", "db.query.text", "postgresql.statement.wal.written", "postgresql.statement.wal.full_page_images", "postgresql.statement.calls", "postgresql.statement.entries", "postgresql.statement.stats_since", "postgresql.statement.latest_stats_since", "postgresql.statement.own_stats_since", "postgresql.statement.wal.truncated"]}

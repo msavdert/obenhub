@@ -262,6 +262,20 @@ receivers:
     collection_interval: 5m
     timeout: 60s
     queries: ${file:/etc/otelcol/packs/postgresql/queries-sequences.yaml}
+  # WAL records (queries-wal.yaml, ADR 0009 decision 11): on here, off in the pack.
+  sql_query/primary-wal:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 60s
+    timeout: 10s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-wal.yaml}
   sql_query/standby:
     driver: postgres
     host: pg-standby
@@ -544,6 +558,10 @@ service:
       exporters: [otlp_http/vl]
     logs/primary-sequences:
       receivers: [sql_query/primary-sequences]
+      processors: [memory_limiter, resource/primary, batch]
+      exporters: [otlp_http/vl]
+    logs/primary-wal:
+      receivers: [sql_query/primary-wal]
       processors: [memory_limiter, resource/primary, batch]
       exporters: [otlp_http/vl]
     logs/primary-topquery:

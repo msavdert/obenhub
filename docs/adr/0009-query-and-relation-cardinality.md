@@ -149,6 +149,16 @@ two queries (F4).
     | 301, none waiting for a lock | 16.1 ms | 2.3 ms |
     | 402, 100 waiting for one row | 50.4 ms | 3.4 ms |
 
+11. (2026-12-27) The statements that write the WAL are log records: every
+    60 s one per statement, summed over its entries of `pg_stat_statements`,
+    the 20 with the largest cumulative `wal_bytes` and, with
+    `pg_stat_statements` 1.11 or later, the 20 with the most per second since
+    their earliest entry began, so at most 40; a query id and statement text
+    are never metric attributes (`packs/postgresql/queries-wal.yaml`). Off in
+    the pack, like decision 3. A reader takes the difference of two readings,
+    exact only over the same entries (their number, earliest and latest
+    start); a statement outside both groups is not seen.
+
 ## Consequences
 
 - A database with any number of statements or relations adds a fixed,
