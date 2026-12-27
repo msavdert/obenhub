@@ -50,14 +50,14 @@ What was read before this decision (2026-12-20; secondary sources marked):
    - obenhub works without an agent and calls no model. It owns the
      telemetry, the labs and scenarios with their answer keys, and the
      diagnosis event (decision 4), which is deterministic code.
-   - A public agent repository, `obenhub-sre` (Apache-2.0), owns everything that calls a
+   - An agent repository, `obenhub-sre` (Apache-2.0; private until the owner
+     says otherwise, 2026-12-24), owns everything that calls a
      model: the runners, prompts, generic skills, the judge and the
-     evaluation results. It opens when phase 0 of the roadmap ends (since
-     2026-12-24 the item "The agent repository" in the roadmap's section 7);
-     until then that code stays in `agent/eval/`.
+     evaluation results. Until the move in the roadmap's section 7 is
+     done, that code is also in `agent/eval/`.
    - Each installation keeps its own memory repository for what is specific
      to it: systems, incidents, learned runbooks, decisions. Site data never
-     enters the two public repositories.
+     enters these two repositories.
 3. **The memory repository is a Git repository the agent maintains.**
    - Markdown with YAML front matter, one page per thing: a system, an
      incident, a runbook, a recommendation, a decision, a digest.

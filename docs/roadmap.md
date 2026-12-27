@@ -18,8 +18,8 @@ when each of its items is. The gaps in sections 1 to 6 were found on
 2026-12-23 by reading the packs, the rules and the series the labs had
 stored, so an item starts by reproducing its gap. A row closes in one of two
 ways: an alert that a scenario fires, or a signal that is stored and on a
-dashboard with the reason for no alert written next to its query. Sections 1
-and 7 come first and run side by side; the others follow in order.
+dashboard with the reason for no alert written next to its query. Section 7
+comes first and runs beside the others, which follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
@@ -27,7 +27,7 @@ Closed on 2026-12-26, with the two rows the review of that day added.
 
 ## 2. PostgreSQL: replication and standbys
 
-- [ ] WAL generation spikes: `PostgresWalSpike` waits for its slice1 suite.
+Closed on 2026-12-26.
 
 ## 3. PostgreSQL: forecasts
 
@@ -62,6 +62,13 @@ Only `PostgresReplicationSlotNearLoss` projects forward today; no pack uses
 
 ## 5. Detection time and the operating system
 
+- [ ] Two slow critical paths, read on 2026-12-26: a PostgreSQL instance down
+      (`PostgresTargetAbsent`, 227 s) and no writable primary
+      (`PatroniNoWritablePrimary`, 166 and 175 s). Done: both within 120 s in
+      the newest record of their scenarios, and
+      `lab:detection-times-check` holds these two to 120 s (today it has one
+      bound of 300 s for all). Connection exhaustion (118 s) is accepted
+      (owner, 2026-12-26).
 - [ ] Operating system. Five alerts today: filesystem space, available
       memory, disk queue, reboot, out-of-memory kill. Rules for CPU
       saturation, swap, inodes, I/O latency, network errors and a read-only
@@ -117,10 +124,14 @@ records will often say less. Key, event as the agent got it, answer and grade of
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
-- [ ] The agent repository, `obenhub-sre`, opened with Acme's first incident
-      report, and everything that calls a model moved there. Done: the
-      repository is public with its checks passing, and `agent/` here keeps
-      the event, `evidence.py`, `evidence.json`, `answers/` and their tests.
+- [ ] Everything that calls a model lives only in `obenhub-sre`, which stays
+      private (owner, 2026-12-24). Done: the copies under `agent/eval` are
+      deleted here, `agent/` keeps the event, `evidence.py`,
+      `evidence.json`, `answers/` and their tests, the pinned obenhub commit
+      there is refreshed, each run records both commits, and the result
+      tables of 2026-12-24 are committed there.
+- [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
+      run for a week (owner, 2026-12-26).
 - [ ] Variants of the incident `orders-queueing`: a terse change record, a
       decoy change, and the same symptom with an innocent change; three
       runs each from a quiet window with a clean change history, each
@@ -142,7 +153,10 @@ was not there adds a row to sections 1 to 6.
       read-only access, to a report file and a notification the owner
       reads; then the same on the homelab target. Done: seven consecutive
       days in which every delivered alert has a report with its cost
-      recorded, and the owner has graded them.
+      recorded, and the owner has graded them. In the labs the agent's
+      tools may read raw SQL text; on the homelab the first stage has no
+      tools, only the event, whose SQL literals are masked (owner,
+      2026-12-26).
 - [ ] The three drafted skills run once on slice1 under the agent's role.
       Done: the hard scenarios graded with and without them, in one table.
 - [ ] Later, in the order the owner set on 2026-12-21, each with the details

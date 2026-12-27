@@ -74,6 +74,12 @@ scenarios and alerting; `lab/README.md` lists them.
   other run there until the chain; an alert that only one of the three can
   fire still runs its scenario there. A lab that no change reached since its
   last `control` needs none that week.
+- No heavy work (a full check, `check:evidence`, an image build, an
+  evaluation) runs beside a suite or the chain on the machine that hosts the
+  labs, in any session (owner, 2026-12-26). Work for the time of a chain is
+  written, tested by single checks and audited; its full check and first
+  commit wait for the chain's end. A fix the chain itself needs is checked
+  and merged while no suite runs.
 - A review round runs once a week, or when a numbered roadmap section closes
   if that comes first (owner, 2026-12-24): the strongest model the owner has
   reads what changed since the last round (merged pull requests, evidence
@@ -96,7 +102,10 @@ scenarios and alerting; `lab/README.md` lists them.
   changed files (generated references, evidence and navigation checks included;
   new files `git add`ed first, the linters read `git ls-files`) and are
   committed only when those pass; CI's `check` runs the full set and must be
-  green before merge.
+  green before merge. A branch that changes nothing but result files
+  (`lab/*/results/`, `targets/*/results/`), `docs/runbooks/` and
+  `docs/roadmap.md` runs `mise run check:evidence` instead of the full check
+  (owner, 2026-12-26); such results may also go with the next pull request.
   `mise run eol` needs network and is run separately.
 - No emoji. English in repository files.
 - Never commit secrets. Credentials come from 1Password `op://` references

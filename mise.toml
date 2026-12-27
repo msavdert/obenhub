@@ -410,6 +410,22 @@ depends = [
   "docs:build",
 ]
 
+[tasks."check:evidence"]
+description = "the checks that read result files, runbooks and the roadmap, for a branch that changes nothing else (AGENTS.md); CI still runs check"
+depends = [
+  "lint:md",
+  "lint:spell",
+  "lint:links",
+  "lint:editorconfig",
+  "lint:alert-docs",
+  "lab:evidence",
+  "lab:detection-times-check",
+  "docs:reference-check",
+  "docs:nav-check",
+  "docs:build",
+  "agent:event-test",
+]
+
 [tasks.eol]
 description = "end-of-life check (needs network)"
 run = "python3 scripts/check-eol.py"
