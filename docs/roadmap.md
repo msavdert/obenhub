@@ -126,7 +126,6 @@ was not there adds a row to sections 1 to 6.
       agent from it.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
-- [ ] DDL as change records: the cause of `database-renamed` is in no event.
 - [ ] The event of `PostgresWalSpike` names the statement that writes the WAL:
       `pg_stat_statements.wal_bytes` is in no record, and the runbook's query
       works only while the spike lasts. Done: `wal-spike` requires the job's

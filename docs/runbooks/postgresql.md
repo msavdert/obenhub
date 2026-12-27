@@ -747,7 +747,7 @@ _time:24h obenhub.cluster.name:=<cluster> error_severity:=LOG _msg:~"^(statement
 
 Seen in the lab:
 
-- slice1: `database-renamed` (suite `slice1-20261226T052745Z-587639f`: delivered 76 s after the start)
+- slice1: `database-renamed` (suite `slice1-20261227T133208Z-677b2d5`: delivered 57 s after the start; its diagnosis event lists the `ALTER DATABASE ... RENAME`)
 
 ## PostgresAuthenticationFailures
 
