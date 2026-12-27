@@ -584,20 +584,12 @@ run = "python3 -I scripts/test-alert-limits.py"
 description = "build the diagnosis event of one alert group (agent/event/build.py, ADR 0012): --lab slice1 --alertname A --instance I --at TS, or --runs FILE --suite ID --out DIR; reads the lab's VictoriaMetrics, VictoriaLogs and vmalert over HTTP only"
 run = "python3 -I agent/event/build.py"
 
-[tasks."agent:eval"]
-description = "one scenario execution of the L2 evaluation (agent/eval/run.sh SCENARIO REPEAT): runs the slice1 scenario with a hold, six HolmesGPT runs, the judge, appends to agent/eval/results.jsonl; the Anthropic key comes from one `opwith obenhub-llm`; needs the read-only role and proxy of agent/README.md"
-run = "opwith obenhub-llm agent/eval/run.sh"
-
-[tasks."agent:eval-summary"]
-description = "print the model x arm summary table of agent/eval/results.jsonl"
-run = "python3 -I agent/eval/summary.py"
-
 [tasks."agent:eval-evidence"]
 description = "is the evidence for each fact of the answer keys in the slice1 backend (agent/eval/evidence.py, queries in evidence.json)? reads the newest run of each scenario within log retention; no model, no fault injected"
 run = "python3 -I agent/eval/evidence.py --runs lab/slice1/results/runs.jsonl"
 
 [tasks."agent:eval-test"]
-description = "test the L2 evaluation helpers (agent/eval/judge.py verdict parser, summary.py, evidence.py) with the standard library; no network, no lab, no API call"
+description = "test agent/eval/evidence.py, its queries and the answer keys with the standard library; no network, no lab, no model"
 run = "python3 -I agent/eval/test_eval.py"
 
 [tasks."agent:event-runbook-test"]

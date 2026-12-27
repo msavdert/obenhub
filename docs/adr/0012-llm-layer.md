@@ -53,8 +53,7 @@ What was read before this decision (2026-12-20; secondary sources marked):
    - An agent repository, `obenhub-sre` (Apache-2.0; private until the owner
      says otherwise, 2026-12-24), owns everything that calls a
      model: the runners, prompts, generic skills, the judge and the
-     evaluation results. Until the move in the roadmap's section 7 is
-     done, that code is also in `agent/eval/`.
+     evaluation results.
    - Each installation keeps its own memory repository for what is specific
      to it: systems, incidents, learned runbooks, decisions. Site data never
      enters these two repositories.

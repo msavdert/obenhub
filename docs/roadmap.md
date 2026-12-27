@@ -121,7 +121,7 @@ Repeated on 2026-12-24 with the change log in the event (#414), it was
 graded "root cause met" (score 0.8, one run; the fact `change` was still
 graded not met). Acme's change record all but describes the fault; real
 records will often say less. Key, event as the agent got it, answer and grade of that run:
-[agent/eval/incidents](https://github.com/msavdert/obenhub/tree/main/agent/eval/incidents/20261224T225159Z-orders-queueing).
+[agent/eval/incidents](https://github.com/msavdert/obenhub/tree/658ec488e931c3fb052da226f318473b10ccf442/agent/eval/incidents/20261224T225159Z-orders-queueing).
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 

@@ -1,2 +1,0 @@
-{"tool": "call_mcp_tool", "args": {"ServerName": "postgres", "ToolName": "query_database"}, "decision": "allow"}
-{"tool": "invoke_subagent", "args": {}, "decision": "deny"}
