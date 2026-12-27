@@ -50,7 +50,7 @@ Look first: On the host, what was written in the last half hour under the mount 
 find <mountpoint> -xdev -type f -mmin -30 -size +50M -printf '%s %TT %p\n' | sort -rn | head -20
 ```
 
-- Files under `pg_wal`: WAL is kept or written faster than it is recycled. Look for a slot, a failing archiver ([PostgresArchiverFailing](postgresql.md#postgresarchiverfailing)) or [PostgresWalSpike](postgresql.md#postgreswalspike).
+- Files under `pg_wal`: WAL is kept or written faster than it is recycled. Look for a slot, a failing archiver ([PostgresArchivingFailing](postgresql.md#postgresarchivingfailing)) or [PostgresWalSpike](postgresql.md#postgreswalspike).
 - Files under `pgsql_tmp`: a query that sorts or hashes on disk ([PostgresTempFileSpill](postgresql.md#postgrestempfilespill)); the space is back when it ends.
 - Files under `base`: a table or index that grows, or one being rebuilt.
 
