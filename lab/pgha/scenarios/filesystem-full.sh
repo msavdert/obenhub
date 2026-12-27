@@ -130,7 +130,10 @@ inject() {
   if [ "$OUTCOME" = failover ]; then
     COURSE="handed-over"
     EXPECT+=("PatroniFailoverHappened:")
-    ALLOW+=("PostgresPhysicalSlotInactive:$LEADER_NOW" "PostgresStandbyNotStreaming:$VICTIM" "PatroniReplicaNotEligible:$VICTIM")
+    # the slot of the stopped victim retains WAL on the new leader; its runway falls below an hour when the outage is long
+    # enough for the rule to evaluate the promoted node (5 minutes and for: 2m; run of 2026-12-27, 54 minutes left)
+    ALLOW+=("PostgresPhysicalSlotInactive:$LEADER_NOW" "PostgresReplicationSlotNearLoss:$LEADER_NOW"
+      "PostgresStandbyNotStreaming:$VICTIM" "PatroniReplicaNotEligible:$VICTIM")
   elif [ "$kept" = 1 ]; then
     COURSE="leader-kept"
   elif [ "$SEEN_DOWN" = 1 ]; then
@@ -142,7 +145,7 @@ inject() {
   if [ "$OUTCOME" != failover ]; then
     # a handover can still happen before the revert removes the file
     ALLOW+=("PatroniFailoverHappened:" "PostgresStandbyNotStreaming:$VICTIM" "PatroniReplicaNotEligible:$VICTIM")
-    for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresPhysicalSlotInactive:$n"); done
+    for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresPhysicalSlotInactive:$n" "PostgresReplicationSlotNearLoss:$n"); done
   fi
   log "member states: $TRACE_JSON"
   log "outcome after ${DECIDED_S}s: $OUTCOME (leader ${LEADER_NOW:-none}), course $COURSE (victim leader with PostgreSQL not running for ${KEPT_MAX}s at most); expecting ${EXPECT[*]}"
