@@ -126,6 +126,11 @@ records will often say less. Key, event as the agent got it, answer and grade of
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
+- [ ] Before the standing loop: one event file per notification with new alerts
+      on slice1, without a model, from what the webhook stores
+      ([watch.py](https://github.com/msavdert/obenhub/blob/main/agent/event/watch.py)).
+      Done: a week of files, their number, and a cost estimate for the
+      agent from it.
 - [ ] Everything that calls a model lives only in `obenhub-sre`, which stays
       private (owner, 2026-12-24). Done: the copies under `agent/eval` are
       deleted here, `agent/` keeps the event, `evidence.py`,
@@ -134,17 +139,20 @@ was not there adds a row to sections 1 to 6.
       tables of 2026-12-24 are committed there.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
+- [ ] DDL as change records: the cause of `database-renamed` is in no event.
+- [ ] The event of `PostgresWalSpike` names the statement that writes the WAL:
+      `pg_stat_statements.wal_bytes` is in no record, and the runbook's query
+      works only while the spike lasts. Done: `wal-spike` requires the job's
+      statement in the event.
 - [ ] Variants of the incident `orders-queueing`: a terse change record, a
       decoy change, and the same symptom with an innocent change; three
       runs each from a quiet window with a clean change history, each
       answer judged three times. Done: one table of root-cause grades per
       variant.
-- [ ] DDL as change records: the cause of `database-renamed` is in no event.
 - [ ] Acme's order system reports its request and error rate (the fact
-      `impact` of the incident has no source).
-- [ ] Before the standing loop: the webhook writes one event file per
-      delivered alert on slice1, without a model. Done: a week of files,
-      their number, and a cost estimate for the agent from it.
+      `impact` of the incident has no source). Its load has office hours, a
+      day and a week rhythm, so that `control` and the standing loop's week can
+      show a false alarm of the rules that compare with a usual value.
 - [ ] Before the standing loop: the data marker measured once. Done: a
       planted instruction in a FATAL line, answers with and without the
       marker in one table.
@@ -219,6 +227,9 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   `archive_command` goes to the server's standard error, and its format is
   that of the archiving tool; slice1 collects pgBackRest's
   (`file_log/primary-stderr`, `archiver-failing`). stage3 does not archive
+- A standby fed only by `restore_command`: `PostgresStandbyNotStreaming` fires
+  for as long as it exists, and once that is silenced no alert says how far
+  behind it is (`PostgresReplicationDelay` needs a WAL receiver since #447)
 - Split-brain alerts (`PatroniMultiplePrimaries`,
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
 - Dashboard metric names are checked only against a running lab

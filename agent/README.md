@@ -74,6 +74,21 @@ The window starts at the first firing time minus the larger of 30 minutes and th
 and ends 10 minutes after the resolution (the build time while the alert still fires). VictoriaLogs keeps about
 7 days, so a suite older than that finds no notifications and its events are reported as not built.
 
+### Events of the delivered alerts
+
+On slice1 the container `event-watch` ([watch.py](event/watch.py)) builds one event file per notification with new
+alerts, a minute after it and without a model. It reads the notifications that Alertmanager's webhook stores in
+VictoriaLogs. An alert is one fingerprint and start time, so repeats make no file, and new alerts of one group that
+arrive together share one (22 files for 36 alerts on 2026-12-26); `Watchdog` and the harness's
+`ObenhubSinkProbe` are left out. Its volume `events` holds the files and `deliveries.jsonl`, one line per event (alert name,
+instance, the alerts, time of the notification, size, build time, or the error when the build failed for about two and
+a half hours). `lab:down` deletes the volume: copy the files out first.
+
+```sh
+docker exec obenhub-slice1-event-watch cat /events/deliveries.jsonl | jq -r .alertname | sort | uniq -c | sort -rn
+docker cp obenhub-slice1-event-watch:/events/events /tmp/slice1-events
+```
+
 Tests: `mise run agent:event-test` (a fake VictoriaMetrics, VictoriaLogs and vmalert; no docker). Events are
 checked against the schema with `check-jsonschema`, which `mise.toml` pins.
 

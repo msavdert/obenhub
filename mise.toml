@@ -605,8 +605,8 @@ description = "the tests of agent/event/test_build.py that read docs/runbooks/ (
 run = "python3 -I agent/event/test_build.py -k runbook"
 
 [tasks."agent:event-test"]
-description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema; no docker, no lab"
-run = "python3 -I agent/event/test_build.py"
+description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema, and watch.py; no docker, no lab"
+run = ["python3 -I agent/event/test_watch.py", "python3 -I agent/event/test_build.py"]
 
 [tasks."lab:oracle:pki"]
 description = "create the Oracle lab CA, gateway certificate and the three VMs client certificates in lab/oracle/pki (gitignored; existing files are kept)"
