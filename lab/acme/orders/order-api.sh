@@ -33,7 +33,7 @@ BENCH='stty -onlcr
 rm -f /tmp/pgbench-log.*
 ln -s /dev/tty "/tmp/pgbench-log.$$"
 cd /load || exit 1
-exec pgbench -n -h "${PGHOST:-pgbouncer}" -p "${PGPORT:-6432}" -U app -c 8 -j 1 -T "${RUN_SECONDS:-300}" -R "$RATE" \
+exec pgbench -n -h "${PGHOST:-pgbouncer}" -p "${PGPORT:-6432}" -U app -c 8 -j 1 -T 300 -R "$RATE" \
   -L 2000 -P 10 --log --log-prefix=/tmp/pgbench-log \
   -f place-order.sql@40 -f read-order.sql@30 -f stock-lookup.sql@28 -f report.sql@2 "$DATABASE" \
   >>/proc/1/fd/1 2>>/proc/1/fd/2'
