@@ -65,6 +65,7 @@ STATE = {
     "service": "postgresql",
     "cluster": "slice1",  # read only when "service" is None
     "oracle": [],  # alert log entries, as VictoriaLogs returns them
+    "requests": [],  # series of http.server.request.duration_count, as VictoriaMetrics exports them
 }
 
 
@@ -184,6 +185,69 @@ def selected(rows, query):
     return out
 
 
+def epoch(text):
+    return int(build.parse_time(text).timestamp())
+
+
+def counted(
+    route="/orders/{id}",
+    rate=1.0,
+    method="GET",
+    status="200",
+    service="order-api",
+    instance="api-1",
+    start="2026-12-11T10:00:00Z",
+    end="2026-12-11T11:40:00Z",
+    cluster="slice1",
+    first=0,
+    every=10,
+    restart=None,
+    stop=None,
+):
+    """One series of the request counter, a sample every `every` seconds; `rate`: requests a second, or a function
+    of the sample's time; at `restart` the counter starts again at zero."""
+    labels = {
+        "__name__": "http.server.request.duration_count",
+        "obenhub.cluster.name": cluster,
+        "service.namespace": "obenhub-lab",
+        "service.name": service,
+        "service.instance.id": instance,
+        "http.request.method": method,
+        "http.route": route,
+        "http.response.status_code": status,
+    }
+    if int(status) >= 500:
+        labels["error.type"] = status
+    times, values, value = [], [], first
+    for t in range(epoch(start), epoch(end) + 1, every):
+        if t > epoch(start):
+            seconds = every if stop is None else max(0, min(t, epoch(stop)) - (t - every))
+            value += (rate(t) if callable(rate) else rate) * seconds
+        if restart and t - every < epoch(restart) <= t:
+            value = (rate(t) if callable(rate) else rate) * every
+        times.append(t * 1000)
+        values.append(value)
+    return {"metric": labels, "values": values, "timestamps": times}
+
+
+def until(moment, rate):
+    """`rate` requests a second up to `moment`, none after it: the counter stands still."""
+    return lambda t: rate if t <= epoch(moment) else 0
+
+
+def exported(rows, form):
+    """The lines of /api/v1/export: the series of the cluster of match[], their samples from start to end."""
+    cluster = re.search(r'"obenhub\.cluster\.name"="([^"]*)"', form["match[]"]).group(1)
+    lo, hi = int(form["start"]) * 1000, int(form["end"]) * 1000
+    out = []
+    for r in rows:
+        kept = [(t, v) for t, v in zip(r["timestamps"], r["values"], strict=True) if lo <= t <= hi]
+        if kept and r["metric"]["obenhub.cluster.name"] == cluster:
+            times, values = zip(*kept, strict=True)
+            out.append({"metric": r["metric"], "values": values, "timestamps": times})
+    return out
+
+
 class Fake(BaseHTTPRequestHandler):
     def log_message(self, *args):  # noqa: ARG002
         pass
@@ -222,6 +286,8 @@ class Fake(BaseHTTPRequestHandler):
                 result.append({"metric": labels, "values": values})
             result.append({"metric": {"service.instance.id": "pg-standby", "n": "x"}, "values": [[start, "1"]]})
             return self.reply(json.dumps({"status": "success", "data": {"result": result}}))
+        if self.path == "/api/v1/export":
+            return self.reply("".join(json.dumps(r) + "\n" for r in exported(STATE["requests"], form)))
         if self.path != "/select/logsql/query":
             return self.send_error(404)
         if "| fields _time, alerts" in query:
@@ -1001,6 +1067,7 @@ class BuildTest(unittest.TestCase):
             service="postgresql",
             cluster="slice1",
             oracle=[],
+            requests=[],
             ddl=[],
             ddl_errors=[],
         )
@@ -1020,6 +1087,371 @@ class BuildTest(unittest.TestCase):
         ok, out = validate(path)
         self.assertTrue(ok, out)
         return event
+
+    # `application`: the first firing is 11:31:15, the rule's `for:` 30 s, the event's time 11:31:22
+
+    def application(self, *series, **kw):
+        STATE["requests"] = list(series)
+        return self.event(**kw)["application"]
+
+    def test_application_rates_of_each_service_and_route(self):
+        got = self.application(counted("/orders", 2, "POST"), counted("/orders/{id}", 1))
+        self.assertEqual(got["query"], '{"http.server.request.duration_count","obenhub.cluster.name"="slice1"}')
+        self.assertEqual(got["windows"]["usual"], {"from": "2026-12-11T10:30:45Z", "to": "2026-12-11T11:30:45Z"})
+        self.assertEqual(got["windows"]["before_firing"]["from"], "2026-12-11T11:26:15Z")
+        (service,) = got["services"]
+        self.assertEqual((service["namespace"], service["name"]), ("obenhub-lab", "order-api"))
+        self.assertEqual(service["last"], {"requests_per_second": 3.0, "error_share": 0.0})
+        self.assertEqual(service["before_firing"], {"requests_per_second": 3.0, "error_share": 0.0})
+        self.assertEqual((service["usual_requests_per_second"], service["stopped"]), (3.0, False))
+        self.assertEqual(service["last_report"], "2026-12-11T11:31:20Z")  # nothing after the event's time
+        self.assertEqual(
+            [(r["method"], r["route"], r["last"]["requests_per_second"]) for r in service["routes"]],
+            [("POST", "/orders", 2.0), ("GET", "/orders/{id}", 1.0)],
+        )
+        self.assertEqual((got["truncated"], service["routes_truncated"]), (False, False))
+        self.assertIn("one that hangs is in no number here", got["statement"])
+        self.assertIn("can still hold requests from before they stopped", got["statement"])
+        self.assertEqual((service["no_request_since"], service["routes"][0]["no_request_since"]), (None, None))
+        self.assertNotIn("No request to", got["statement"])
+
+    def test_application_usual_rate_is_the_median_of_the_5_minute_rates(self):
+        def rate(t):  # 9 requests a second in two of the twelve intervals of the hour, 2 else
+            return 9 if epoch("2026-12-11T10:40:00Z") < t <= epoch("2026-12-11T10:50:00Z") else 2
+
+        (service,) = self.application(counted(rate=rate))["services"]
+        self.assertEqual(service["usual_requests_per_second"], 2.0)
+
+    def test_application_usual_rate_needs_three_intervals(self):
+        (service,) = self.application(counted(start="2026-12-11T11:21:00Z"))["services"]
+        self.assertEqual((service["usual_requests_per_second"], service["stopped"]), (None, False))
+        self.assertEqual(service["before_firing"]["requests_per_second"], 1.0)
+        (service,) = self.application(counted(start="2026-12-11T11:15:00Z"))["services"]
+        self.assertEqual(service["usual_requests_per_second"], 1.0)
+
+    def test_application_stopped_routes_are_zero_and_named(self):
+        got = self.application(
+            counted("/orders", until("2026-12-11T11:29:00Z", 2), "POST"), counted("/products/{id}", 1)
+        )
+        (service,) = got["services"]
+        stopped, other = service["routes"]
+        self.assertEqual((stopped["route"], stopped["stopped"]), ("/orders", True))
+        self.assertEqual(stopped["last"], {"requests_per_second": 0.0, "error_share": None})
+        self.assertEqual(stopped["usual_requests_per_second"], 2.0)
+        self.assertLess(stopped["before_firing"]["requests_per_second"], 2.0)
+        self.assertEqual((other["stopped"], service["stopped"]), (False, False))
+        self.assertEqual(stopped["no_request_since"], "2026-12-11T11:29:00Z")
+        self.assertIn(
+            "No request to POST /orders of order-api ended since 2026-12-11T11:29:00Z (140 s before the last "
+            "report); usual are 2.0 a second.",
+            got["statement"],
+        )
+        self.assertNotIn("No request to order-api ended", got["statement"])
+
+    def test_application_service_without_requests_is_stopped(self):
+        (service,) = self.application(counted(rate=until("2026-12-11T11:29:00Z", 2)))["services"]
+        self.assertEqual((service["stopped"], service["last"]["requests_per_second"]), (True, 0.0))
+
+    def test_application_error_share_and_an_error_series_that_appears(self):
+        # the first 503 of a route make a new series: its first value counts, the process was reporting before
+        got = self.application(
+            counted(rate=1),
+            counted(rate=0, status="503", start="2026-12-11T11:30:00Z", first=60),
+            at=build.parse_time("2026-12-11T11:31:20Z"),  # a report: the windows are covered to their ends
+        )
+        (service,) = got["services"]
+        (route,) = service["routes"]
+        self.assertEqual(service["last"]["error_share"], round(60 / 180, 4))
+        self.assertEqual(route["last"], service["last"])
+        self.assertEqual(route["last"]["requests_per_second"], 1.5)
+        self.assertEqual(service["before_firing"]["error_share"], round(60 / 360, 4))
+
+    def test_application_first_value_of_a_process_that_starts_is_not_counted(self):
+        # a counter seen for the first time holds what was counted before anyone looked
+        got = self.application(counted(rate=1, start="2026-12-11T11:20:00Z", first=100_000))
+        (service,) = got["services"]
+        self.assertEqual(service["last"]["requests_per_second"], 1.0)
+        self.assertEqual(service["before_firing"]["requests_per_second"], 1.0)
+
+    def test_application_counter_that_starts_again_is_no_rate(self):
+        got = self.application(counted(rate=2, first=50_000, restart="2026-12-11T11:30:00Z"))
+        (service,) = got["services"]
+        for window in ("last", "before_firing"):
+            self.assertEqual(service[window]["requests_per_second"], 2.0, window)
+        self.assertEqual(service["usual_requests_per_second"], 2.0)
+
+    def test_application_without_series_is_unknown_not_zero(self):
+        got = self.application()
+        self.assertEqual(
+            got["statement"],
+            "No application reports requests for this cluster: what users notice is not known.",
+        )
+        self.assertEqual((got["services"], got["truncated"]), ([], False))
+        self.assertEqual(self.application(counted(cluster="pgha"))["statement"], got["statement"])
+
+    def test_application_without_a_cluster_is_not_searched(self):
+        STATE.update(unlabelled=True)
+        got = self.application(counted(), instance="")
+        self.assertEqual((got["query"], got["services"]), (None, []))
+        self.assertIn("names no cluster", got["statement"])
+
+    def test_application_series_that_ended_before_the_window(self):
+        series = counted(rate=1, end="2026-12-11T11:20:00Z")
+        series["timestamps"] += [epoch("2026-12-11T11:20:10Z") * 1000]
+        series["values"] = [*series["values"], None]  # VictoriaMetrics' staleness marker
+        got = self.application(series)
+        (service,) = got["services"]
+        unknown = {"requests_per_second": None, "error_share": None}
+        self.assertEqual((service["last"], service["before_firing"], service["stopped"]), (unknown, unknown, None))
+        self.assertEqual(service["last_report"], "2026-12-11T11:20:00Z")
+        self.assertEqual(service["usual_requests_per_second"], 1.0)
+        self.assertEqual(service["routes"][0]["stopped"], None)
+        self.assertIn("order-api has not reported enough in the last 2 minutes", got["statement"])
+        self.assertIn("is not known", got["statement"])
+
+    def test_application_route_whose_series_ended_is_not_zero(self):
+        # also when its count stood still before the series ended: its process goes on reporting, so not known
+        for still in ("2026-12-11T11:20:00Z", "2026-12-11T11:10:00Z"):
+            ending = counted("/b", 1, stop=still, end="2026-12-11T11:20:00Z")
+            got = self.application(counted("/a", 1), ending)
+            ended = next(r for r in got["services"][0]["routes"] if r["route"] == "/b")
+            got = (ended["last"]["requests_per_second"], ended["stopped"], ended["no_request_since"])
+            self.assertEqual(got, (None, None, None), still)
+
+    def test_application_series_not_reported_for_90_s_has_no_rate(self):
+        # most of the 5 minutes before the first firing are reported, the end is not
+        (service,) = self.application(counted(end="2026-12-11T11:29:30Z"))["services"]
+        self.assertEqual(service["before_firing"]["requests_per_second"], None)
+        # and a route that ended inside the last window, while its service goes on
+        got = self.application(counted("/a", 1), counted("/b", 1, end="2026-12-11T11:29:40Z"))
+        ended = next(r for r in got["services"][0]["routes"] if r["route"] == "/b")
+        self.assertEqual((ended["last"]["requests_per_second"], ended["stopped"]), (None, None))
+
+    # completions ended 45 s before the first firing (11:30:30), the event is built 30 s after it (11:31:45)
+
+    def built(self, *series, at="2026-12-11T11:31:45Z"):
+        return self.application(*series, at=build.parse_time(at))
+
+    def test_application_requests_stopped_30_s_after_the_first_firing(self):
+        hang = "2026-12-11T11:30:30Z"
+        got = self.built(counted("/orders", 4, "POST", stop=hang), counted("/orders/{id}", 2, stop=hang))
+        (service,) = got["services"]
+        self.assertEqual((service["stopped"], service["no_request_since"]), (True, hang))
+        # the 2-minute window still holds the requests of before: 45 s of the 115 s it has reports for
+        self.assertEqual(service["last"]["requests_per_second"], round(6 * 45 / 115, 4))
+        self.assertEqual([(r["stopped"], r["no_request_since"]) for r in service["routes"]], [(True, hang)] * 2)
+        first = got["statement"].index("No request to order-api ended since 2026-12-11T11:30:30Z (70 s before")
+        self.assertIn("usual are 6.0 a second.", got["statement"])
+        self.assertGreater(got["statement"].index("No request to POST /orders of order-api"), first)
+
+    def test_application_requests_stopped_with_reports_of_60_s(self):
+        hang = "2026-12-11T11:30:30Z"
+        every = {"every": 60, "start": "2026-12-11T10:00:40Z", "stop": hang}  # reports at :40
+        got = self.built(counted("/orders", 4, "POST", **every), counted(rate=2, **every))
+        (service,) = got["services"]
+        # the report of 11:30:40 holds the last requests, that of 11:31:40 none
+        self.assertEqual((service["stopped"], service["no_request_since"]), (True, "2026-12-11T11:30:40Z"))
+        self.assertEqual([r["stopped"] for r in service["routes"]], [True, True])
+        self.assertGreater(service["last"]["requests_per_second"], 0)
+        # with reports at :00 there is no silent one yet: the count grew in the last report
+        (service,) = self.built(counted(rate=2, every=60, stop=hang))["services"]
+        self.assertEqual((service["stopped"], service["no_request_since"]), (False, None))
+
+    def test_application_instances_with_staggered_reports_add_up(self):
+        for n in (2, 10):
+            series = [
+                counted(instance=f"api-{i}", every=60, start=f"2026-12-11T10:00:{i * 60 // n + 2:02d}Z")
+                for i in range(n)
+            ]
+            (service,) = self.built(*series)["services"]
+            got = (service["last"], service["before_firing"], service["usual_requests_per_second"])
+            exact = {"requests_per_second": float(n), "error_share": 0.0}
+            self.assertEqual(got, (exact, exact, float(n)), n)
+            self.assertEqual(service["routes"][0]["last"], exact)
+            self.assertEqual((service["stopped"], service["no_request_since"]), (False, None), n)
+
+    def test_application_one_instance_still_served_is_not_stopped(self):
+        # its last report grew, though the other reports after it without growth
+        busy = counted(instance="a", every=60, start="2026-12-11T10:00:10Z")
+        idle = counted(instance="b", every=60, start="2026-12-11T10:00:40Z", rate=until("2026-12-11T11:00:00Z", 1))
+        (service,) = self.built(busy, idle)["services"]
+        self.assertEqual((service["stopped"], service["no_request_since"]), (False, None))
+
+    def test_application_a_replaced_instance_does_not_count_twice(self):
+        swap = "2026-12-11T11:30:20Z"  # in the middle of the last 2 minutes
+        old = counted(instance="old", end=swap)
+        new = counted(instance="new", start=swap)
+        (service,) = self.built(old, new, at="2026-12-11T11:31:22Z")["services"]
+        for window in ("last", "before_firing"):
+            self.assertAlmostEqual(service[window]["requests_per_second"], 1.0, delta=0.05, msg=window)
+        self.assertAlmostEqual(service["routes"][0]["last"]["requests_per_second"], 1.0, delta=0.05)
+        # reports of 60 s, replaced in the middle of the 5 minutes before the first firing
+        swap = "2026-12-11T11:28:00Z"
+        old = counted(instance="old", end=swap, every=60)
+        new = counted(instance="new", start=swap, every=60)
+        (service,) = self.built(old, new)["services"]
+        self.assertAlmostEqual(service["before_firing"]["requests_per_second"], 1.0, delta=0.05)
+
+    def test_application_a_quiet_route_is_not_stopped(self):
+        def seldom(t):  # one request every 10 minutes, the last at 11:22:00
+            return 0.1 if t % 600 == 120 and t <= epoch("2026-12-11T11:30:00Z") else 0
+
+        (service,) = self.built(counted("/a", 5), counted("/rare", seldom))["services"]
+        rare = next(r for r in service["routes"] if r["route"] == "/rare")
+        self.assertEqual((rare["stopped"], rare["no_request_since"]), (False, "2026-12-11T11:22:00Z"))
+        # 0.7 a second for 40 s: 28 expected. 0.05 a second for 40 s: 2
+        (service,) = self.built(counted(rate=until("2026-12-11T11:31:00Z", 0.7)))["services"]
+        self.assertEqual(service["stopped"], True)
+        (service,) = self.built(counted(rate=until("2026-12-11T11:31:00Z", 0.05)))["services"]
+        self.assertEqual((service["stopped"], service["no_request_since"]), (False, "2026-12-11T11:31:00Z"))
+
+    def test_application_requests_that_stopped_long_before_the_alert(self):
+        for stop in ("2026-12-11T10:51:00Z", "2026-12-11T10:35:00Z"):
+            with self.subTest(stop):
+                got = self.built(counted("/a", until(stop, 2)))
+                (service,) = got["services"]
+                self.assertEqual((service["stopped"], service["no_request_since"]), (True, stop))
+                self.assertEqual(service["routes"][0]["stopped"], True)
+                self.assertEqual(service["usual_requests_per_second"], 0.0)  # as it was in the hour before the alert
+                self.assertIn(f"No request to order-api ended since {stop}", got["statement"])
+                self.assertIn("before that there were 2.0 a second.", got["statement"])
+
+    def test_application_a_series_that_ended_beside_a_silent_instance_is_unknown(self):
+        hang = "2026-12-11T11:20:00Z"
+        got = self.built(
+            counted("/a", stop=hang, instance="one"),
+            counted("/a", instance="two", end=hang),
+            counted("/healthz", instance="two"),
+        )
+        a = next(r for r in got["services"][0]["routes"] if r["route"] == "/a")
+        self.assertEqual((a["stopped"], a["no_request_since"]), (None, None))
+
+    def test_application_a_route_without_any_request_has_no_time(self):
+        (service,) = self.built(counted("/a"), counted("/never", 0, first=7))["services"]
+        never = next(r for r in service["routes"] if r["route"] == "/never")
+        self.assertEqual((never["stopped"], never["no_request_since"]), (False, None))
+
+    def test_application_a_stop_before_an_alert_that_fired_for_hours_keeps_its_time(self):
+        STATE["resolved"] = False
+        every = {"every": 60, "start": "2026-12-11T10:00:40Z", "end": "2026-12-11T15:00:00Z"}
+        got = self.built(counted(stop="2026-12-11T11:30:50Z", **every), at="2026-12-11T15:00:00Z")
+        self.assertEqual(got["services"][0]["no_request_since"], "2026-12-11T11:31:40Z")
+
+    def test_application_a_series_new_after_a_long_gap_of_its_process_is_not_counted(self):
+        old = self.gap(counted("/a"), "2026-12-11T11:10:00Z", "2026-12-11T11:20:00Z")
+        new = counted("/b", 0, start="2026-12-11T11:20:00Z", first=9000)
+        (service,) = self.built(old, new)["services"]
+        self.assertLess(service["before_firing"]["requests_per_second"], 1.1)
+        self.assertIsNone(next(r for r in service["routes"] if r["route"] == "/b")["no_request_since"])
+
+    def test_application_a_route_that_only_a_replaced_instance_served(self):
+        swap = "2026-12-11T11:28:00Z"
+        got = self.built(
+            counted("/a", instance="old", end=swap),
+            counted("/b", instance="old", end=swap),
+            counted("/a", instance="new", start=swap),
+        )
+        (service,) = got["services"]
+        routes = {r["route"]: (r["stopped"], r["no_request_since"]) for r in service["routes"]}
+        self.assertEqual(routes, {"/a": (False, None), "/b": (True, swap)})
+        self.assertEqual((service["stopped"], service["no_request_since"]), (False, None))
+
+    def gap(self, series, lo, hi):
+        """`series` without the reports after lo and before hi."""
+        kept = [
+            (t, v)
+            for t, v in zip(series["timestamps"], series["values"], strict=True)
+            if not epoch(lo) * 1000 < t < epoch(hi) * 1000
+        ]
+        series["timestamps"], series["values"] = [t for t, _ in kept], [v for _, v in kept]
+        return series
+
+    def test_application_reports_missing_for_4_minutes(self):
+        series = self.gap(counted(), "2026-12-11T11:24:00Z", "2026-12-11T11:28:00Z")
+        (service,) = self.built(series)["services"]
+        for window in ("last", "before_firing"):
+            self.assertEqual(service[window]["requests_per_second"], 1.0, window)
+        self.assertEqual((service["usual_requests_per_second"], service["stopped"]), (1.0, False))
+        # requests until 11:26, inside the gap: what was counted then is spread over the gap
+        series = self.gap(
+            counted(rate=until("2026-12-11T11:26:00Z", 1)), "2026-12-11T11:24:00Z", "2026-12-11T11:28:00Z"
+        )
+        (service,) = self.built(series)["services"]
+        self.assertEqual((service["no_request_since"], service["stopped"]), ("2026-12-11T11:28:00Z", True))
+        # from 11:26:15: 105 of the 240 s of the gap, which holds 120 requests
+        self.assertEqual(service["before_firing"]["requests_per_second"], round(120 * 105 / 240 / 300, 4))
+
+    def test_application_reports_further_apart_than_5_minutes_are_not_joined(self):
+        series = self.gap(counted(), "2026-12-11T11:24:00Z", "2026-12-11T11:31:00Z")
+        (service,) = self.built(series)["services"]
+        self.assertEqual(service["before_firing"]["requests_per_second"], None)
+        # what was counted in a longer gap is in no window: 195 of the 300 s are reported
+        series = self.gap(counted(), "2026-12-11T11:22:00Z", "2026-12-11T11:28:00Z")
+        (service,) = self.built(series)["services"]
+        self.assertEqual(service["before_firing"]["requests_per_second"], 0.65)
+
+    def test_application_requests_that_ended_between_the_two_reads(self):
+        STATE["resolved"] = False
+        series = counted(rate=until("2026-12-11T12:00:00Z", 1), end="2026-12-11T15:00:00Z")
+        got = self.built(series, at="2026-12-11T15:00:00Z")
+        (service,) = got["services"]
+        self.assertEqual((service["no_request_since"], service["stopped"]), ("2026-12-11T14:48:00Z", True))
+        self.assertIn("No request to order-api ended, not since at least 2026-12-11T14:48:00Z", got["statement"])
+
+    def test_application_a_counter_that_never_grows_says_so(self):
+        # a delta sender with a steady rate looks like this, and so does an idle application
+        series = counted(rate=0, first=20)
+        got = self.built(series)
+        (service,) = got["services"]
+        self.assertEqual((service["stopped"], service["no_request_since"]), (None, None))
+        self.assertEqual((service["routes"][0]["stopped"], service["routes"][0]["no_request_since"]), (None, None))
+        self.assertIn(
+            "order-api reports but counted no request in what was read, from 2026-12-11T10:", got["statement"]
+        )
+        self.assertIn("idle, or its requests stopped before that, or its counter", got["statement"])
+        self.assertIn("delta temporality is not supported", got["statement"])
+
+    def test_application_requests_without_a_route(self):
+        # skipped requests: no route, and their series appears in the middle of the last 2 minutes
+        skipped = counted(route="", rate=0, method="_OTHER", status="503", start="2026-12-11T11:31:00Z", first=60)
+        del skipped["metric"]["http.route"]
+        got = self.built(counted(), skipped, at="2026-12-11T11:31:20Z")
+        other = next(r for r in got["services"][0]["routes"] if r["method"] == "_OTHER")
+        self.assertIsNone(other["route"])
+        self.assertEqual(other["last"], {"requests_per_second": 0.5, "error_share": 1.0})
+        self.assertEqual(other["stopped"], False)
+
+    def test_application_of_an_alert_that_has_fired_for_hours_is_read_twice(self):
+        STATE["resolved"] = False
+        at = build.parse_time("2026-12-11T15:00:00Z")
+        series = counted(rate=until("2026-12-11T11:00:00Z", 1), end="2026-12-11T15:00:00Z")
+        (service,) = self.application(series, at=at)["services"]
+        self.assertEqual((service["last"]["requests_per_second"], service["stopped"]), (0.0, True))
+        reads = [f for p, f in QUERIES if p == "/api/v1/export"]
+        self.assertEqual(
+            [(int(f["start"]), int(f["end"])) for f in reads],
+            [
+                (epoch("2026-12-11T10:20:45Z"), epoch("2026-12-11T11:36:15Z")),
+                (epoch("2026-12-11T14:48:00Z"), epoch("2026-12-11T15:00:00Z")),
+            ],
+        )
+
+    def test_application_caps_services_and_routes_and_lists_the_stopped_first(self):
+        series = [counted(f"/r{i:02}", i + 1, service="big") for i in range(12)]
+        series.append(counted("/stopped", until("2026-12-11T11:29:00Z", 0.1), service="big"))
+        series += [counted(rate=i + 1, service=f"s{i}", instance=f"s{i}") for i in range(6)]
+        series.append(counted(rate=until("2026-12-11T11:29:00Z", 0.1), service="quiet", instance="q"))
+        got = self.application(*series)
+        self.assertEqual([s["name"] for s in got["services"]], ["quiet", "big", "s5", "s4", "s3"])
+        big = got["services"][1]
+        self.assertEqual([r["route"] for r in big["routes"]], ["/stopped", *(f"/r{i:02}" for i in range(11, 2, -1))])
+        self.assertEqual((big["routes_truncated"], got["truncated"]), (True, True))
+        self.assertEqual(self.application(*reversed(series)), got)  # the order of the answer does not matter
+
+    def test_application_names_are_redacted(self):
+        got = self.application(counted("/login?password=hunter2", until("2026-12-11T11:29:00Z", 1)))
+        self.assertNotIn("hunter2", json.dumps(got))
+        self.assertEqual(got["services"][0]["routes"][0]["route"], "/login?password=***")
 
     def test_event_shape_and_label_conversion(self):
         e = self.event()

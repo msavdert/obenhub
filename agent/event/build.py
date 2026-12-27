@@ -14,13 +14,16 @@ Standard library only; the schema check of the summary line uses check-jsonschem
 """
 
 import argparse
+import bisect
 import datetime as dt
 import functools
+import itertools
 import json
 import math
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import urllib.error
@@ -63,6 +66,23 @@ WAL_AGE = 3 * 60  # a reading this much older than the time it is taken for is n
 MAX_WAL_WRITERS = 10
 WAL_TOP = 20  # the size of each group of queries-wal.yaml: (a) most cumulative WAL, (b) most per second
 WAL_FLOOR = 60  # seconds: the least age in the rate of group (b), as in its SQL
+# `application`: the windows of the request rate, in seconds
+APP_LAST, APP_BEFORE = 2 * 60, 5 * 60
+APP_USUAL_SPAN, APP_USUAL_STEP = 60 * 60, 5 * 60
+APP_USUAL_MIN = 3  # fewer of the 5-minute rates of the hour do not make a usual one
+APP_STALE = 90  # SDKs export every 60 s by default (OTEL_METRIC_EXPORT_INTERVAL, specification v1.50.0)
+APP_GAP = 5 * 60  # two samples further apart are not a series that went on
+APP_EDGE = 10  # seconds a report may be late and still hold its instance's rate to the edge of a window
+# requests expected and none seen: by chance under 1 % (e^-5) for requests that arrive independently
+APP_EXPECTED = 5
+MAX_APP_SERVICES, MAX_APP_ROUTES = 5, 10
+APPLICATION_UNKNOWN = "No application reports requests for this cluster: what users notice is not known."
+APPLICATION_COVERAGE = (
+    "Requests as the applications of this cluster report them (http.server.request.duration, cumulative): all of "
+    "them, not only those that use a database. A request with error.type is an error. A request is counted when it "
+    "ends, so one that hangs is in no number here. The last 2 minutes can still hold requests from before they "
+    "stopped (no_request_since). null: not reported or not enough to tell, not zero."
+)
 COVERAGE = (
     "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else "
     "is visible: not {}, data loads, host, network or manual changes that no source records. "
@@ -479,6 +499,10 @@ UNREDACTED = frozenset(
         "sequences.readings.time",
         "wal_writers.from",
         "wal_writers.until",
+        "application.windows",
+        "application.services.last_report",
+        "application.services.no_request_since",
+        "application.services.routes.no_request_since",
         "related_alerts.first_seen",
     }
 )
@@ -520,6 +544,18 @@ class Endpoints:
             return data["data"]["groups"]
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             raise BuildError(f"vmalert {base}: unexpected /api/v1/rules answer: {e}") from e
+
+    def export(self, selector, start, end):
+        """The raw samples of the series of `selector`."""
+        out = self._call(
+            self.vm,
+            "/api/v1/export",
+            {"match[]": selector, "start": str(int(start.timestamp())), "end": str(int(end.timestamp()))},
+        )
+        try:
+            return [json.loads(line) for line in out.splitlines() if line.strip()]
+        except json.JSONDecodeError as e:
+            raise BuildError(f"VictoriaMetrics {self.vm}: export is not JSON lines: {e}") from e
 
     def query_range(self, expr, start, end, step):
         out = self._call(
@@ -1622,6 +1658,351 @@ def build_related(ep, own, start, end):
     ]
 
 
+# ---- application ----------------------------------------------------------------------------------------------
+
+
+def request_series(rows):
+    """{(label, value) pairs: {time in seconds: value}} of the lines of VictoriaMetrics' export."""
+    out = {}
+    try:
+        for row in rows:
+            labels = tuple(sorted((k, v) for k, v in row["metric"].items() if k != "__name__"))
+            samples = out.setdefault(labels, {})
+            for t, v in zip(row["timestamps"], row["values"], strict=True):
+                if isinstance(v, (int, float)) and math.isfinite(v):  # a staleness marker is null
+                    samples[t / 1000] = v
+    except (KeyError, TypeError, ValueError) as e:
+        raise BuildError(f"request series: {e!r}") from e
+    return {k: v for k, v in out.items() if v}
+
+
+def app_instance(labels):
+    return tuple(labels.get(k) for k in ("service.namespace", "service.name", "service.instance.id"))
+
+
+def request_increases(series, start, known):
+    """{series: [(earlier time, later time, requests)]} of the cumulative counters read from `start` on, and
+    {instance: its report times}. A value below the one before it is a counter that started again: what it holds now
+    was counted since then. The first value of a series counts only when the series is new (not in `known`) in a
+    process that was already reporting."""
+    times = {}
+    for key, samples in series.items():
+        times.setdefault(app_instance(dict(key)), set()).update(samples)
+    times = {k: sorted(v) for k, v in times.items()}
+    out = {}
+    for key, samples in series.items():
+        points = sorted(samples.items())
+        first, value = points[0]
+        steps = out[key] = []
+        # a series that was there before shows within APP_GAP of `start`
+        if key not in known and first >= start + APP_GAP:
+            seen = times[app_instance(dict(key))]
+            n = bisect.bisect_left(seen, first)
+            if n and first - seen[n - 1] <= APP_GAP:
+                steps.append((seen[n - 1], first, value))
+        for (t0, v0), (t1, v1) in itertools.pairwise(points):
+            if t1 - t0 <= APP_GAP:
+                steps.append((t0, t1, v1 - v0 if v1 >= v0 else v1))
+    return out, times
+
+
+class Steps:
+    """(earlier time, later time, amount) in time order, none over another; an amount is spread evenly over its
+    time. Running sums, so that a window costs two searches, not a pass."""
+
+    def __init__(self, steps):
+        self.steps = steps
+        self.starts, self.ends = [a for a, _, _ in steps], [b for _, b, _ in steps]
+        self.sums = list(itertools.accumulate((n for _, _, n in steps), initial=0))
+
+    def within(self, lo, hi):
+        """(amount, first time, last time) of what lies in (lo, hi]; None when no step reaches into it."""
+        i, j = bisect.bisect_right(self.ends, lo), bisect.bisect_left(self.starts, hi)
+        if i >= j:
+            return None
+        total = self.sums[j] - self.sums[i]
+        (a, b, n), (c, d, m) = self.steps[i], self.steps[j - 1]
+        if a < lo:
+            total -= n * (lo - a) / (b - a)
+        if d > hi:
+            total -= m * (d - hi) / (d - c)
+        return total, max(lo, a), min(hi, d)
+
+
+def read_requests(ep, query, reads):
+    """({series: {steps, first, last, growth}}, {instance: covered seconds}) of the reads. growth: (the time of the
+    last report in which the count grew, True when it grew at an unknown time before it), or None."""
+    found, cover = {}, {}
+    for start, end in reads:
+        series = request_series(ep.export(query, start, ceil_second(end)))
+        series = {k: {t: v for t, v in x.items() if t <= end.timestamp()} for k, x in series.items()}
+        series = {k: x for k, x in series.items() if x}
+        increases, times = request_increases(series, start.timestamp(), found)
+        for instance, seen in times.items():
+            cover.setdefault(instance, []).extend(
+                (a, b, b - a) for a, b in itertools.pairwise(seen) if b - a <= APP_GAP
+            )
+        later = start != reads[0][0]
+        for key, samples in series.items():
+            points = sorted(samples)
+            item = found.get(key)
+            if item is None:
+                item = found[key] = {"steps": [], "first": points[0], "growth": None}
+                unseen = later and samples[points[0]] > 0
+            else:  # it grew between the two reads
+                unseen = samples[points[0]] != item["value"]
+            grown = [b for _, b, n in increases[key] if n > 0]
+            if grown:
+                item["growth"] = (max(grown), False)
+            elif unseen:
+                item["growth"] = (points[0], True)
+            item["steps"] += increases[key]
+            item["last"], item["value"] = points[-1], samples[points[-1]]
+    return found, cover
+
+
+def request_factors(instances, cover, limits, lo, hi):
+    """{instance: what one request of it in (lo, hi] adds to the requests a second of its service}, or None when the
+    reports are of less than half of the window. An instance's rate is its requests over the time it reported, held
+    to an edge of the window that it reported close to (within its report interval); over the rest of the window it
+    adds nothing, so that a replaced process does not count twice."""
+    factors, spans = {}, []
+    for instance in instances:
+        got = cover[instance].within(lo, hi)
+        if got:
+            seconds, first, last = got
+            held = seconds + sum(gap for gap in (first - lo, hi - last) if gap <= limits[instance])
+            factors[instance] = held / seconds / (hi - lo)
+            spans.append((first, last))
+    union, reached = 0, lo
+    for first, last in sorted(spans):
+        union += max(0, last - max(first, reached))
+        reached = max(reached, last)
+    if union < (hi - lo) / 2:
+        return None
+    return factors
+
+
+def request_window(series, factors, lo, hi):
+    """{rate, errors (share)} of `series` in (lo, hi], or None: unknown, also when none of them was reported in the
+    last APP_STALE seconds of the window."""
+    rate, errors, recent = 0, 0, False
+    for x in series if factors is not None else ():
+        got = x["steps"].within(lo, hi)
+        if got and x["instance"] in factors:
+            recent = recent or got[2] > hi - APP_STALE
+            rate += got[0] * factors[x["instance"]]
+            errors += got[0] * factors[x["instance"]] if x["error"] else 0
+    if not recent:
+        return None
+    return {"rate": max(rate, 0), "errors": errors / rate if rate > 0 else None}
+
+
+def request_silence(series, reporting):
+    """(since, True when it is "at least since", time of the service's last report) when no request of `series` ended
+    in the last report of any of its instances that still reports; None when one did or there is no later report to
+    say; False when it is not known, because the series ended in a process that goes on reporting. `reporting`:
+    {instance: last report} of the whole service, so that instances which replaced those of `series` count as later
+    reports."""
+    instances = {}
+    for x in series:
+        grew, seen = instances.get(x["instance"], (0, 0))
+        exact = x["growth"][0] if x["growth"] and not x["growth"][1] else 0
+        instances[x["instance"]] = (max(grew, exact), max(seen, x["last"]))
+    last = max(reporting.values())
+    alive = {k: v for k, v in instances.items() if reporting[k] >= last - APP_STALE}
+    ended = {k for k, (_, seen) in alive.items() if seen < reporting[k] - APP_STALE}
+    if any(grew >= seen for k, (grew, seen) in alive.items() if k not in ended):
+        return None
+    if ended:
+        return False
+    growth = [x["growth"] for x in series if x["growth"]]
+    since, at_least = max(growth) if growth else (min(x["first"] for x in series), True)
+    return (since, at_least, last) if since < last else None
+
+
+def request_numbers(series, factors, windows, at, counted, reporting, earlier):
+    """The numbers of a service or of one of its routes. `earlier`: (series, time) -> their window from the start of what
+    was read to that time. `quiet` is for the statement and not part of the event."""
+    last, before, *hour = [request_window(series, f, *w) for f, w in zip(factors, windows, strict=True)]
+    rates = [w["rate"] for w in hour if w]
+    usual = statistics.median(rates) if len(rates) >= APP_USUAL_MIN else None
+    baseline = usual if usual is not None else (before["rate"] if before else None)
+    normally = "usual are" if usual is not None else "before the first firing there were"
+    quiet = request_silence(series, reporting) if counted else None
+    if quiet and not baseline and not quiet[1]:
+        # they stopped so long before the alert that the hour before it says nothing
+        before_that = earlier(series, quiet[0])
+        baseline, normally = before_that["rate"] if before_that else None, "before that there were"
+    if quiet:
+        stopped = None if baseline is None else baseline * (quiet[2] - quiet[0]) >= APP_EXPECTED
+        if quiet[1] and not stopped:
+            quiet = None  # nothing was counted in what was read: no time to give
+    elif quiet is False:
+        stopped = None
+    else:
+        reporting = any(x["steps"].steps for x in series) and max(x["last"] for x in series) >= at - APP_STALE
+        stopped = False if counted and reporting else None
+
+    def shown(w):
+        return {
+            "requests_per_second": round(w["rate"], 4) if w else None,
+            "error_share": round(w["errors"], 4) if w and w["errors"] is not None else None,
+        }
+
+    return {
+        "last": shown(last),
+        "before_firing": shown(before),
+        "usual_requests_per_second": None if usual is None else round(usual, 4),
+        "no_request_since": fmt_time(dt.datetime.fromtimestamp(quiet[0], dt.UTC)) if quiet else None,
+        "stopped": stopped,
+        "quiet": (*quiet, normally, baseline) if quiet and stopped else None,
+    }
+
+
+def request_order(entry, *names):
+    """Stopped first, then the busiest, then by name."""
+    rate = entry["usual_requests_per_second"]
+    if rate is None:
+        rate = entry["before_firing"]["requests_per_second"] or entry["last"]["requests_per_second"] or 0
+    return (entry["stopped"] is not True, -rate, *((entry[n] or "") for n in names))
+
+
+def build_application(ep, target, first_firing, period, at, cuts):
+    """What the applications of the cluster report about their requests (http.server.request.duration): per service
+    and route the rate and the error share before `at` and before the first firing, the usual rate, taken in the hour
+    before the alert's condition began to hold (`period` seconds before the first firing), and since when no request
+    ended."""
+    usual_end = first_firing - dt.timedelta(seconds=period)
+    spans = {
+        "last": (at - dt.timedelta(seconds=APP_LAST), at),
+        "before_firing": (first_firing - dt.timedelta(seconds=APP_BEFORE), first_firing),
+        "usual": (usual_end - dt.timedelta(seconds=APP_USUAL_SPAN), usual_end),
+    }
+    section = {
+        "query": None,
+        "statement": "The alert names no cluster: no request series was searched, so what users notice is not known.",
+        "windows": {k: {"from": fmt_time(a), "to": fmt_time(b)} for k, (a, b) in spans.items()},
+        "services": [],
+        "truncated": False,
+    }
+    if not target["obenhub.cluster.name"]:
+        return section
+    section["query"] = (
+        f'{{"http.server.request.duration_count","obenhub.cluster.name"={q(target["obenhub.cluster.name"])}}}'
+    )
+    # two reads when the alert has fired for long: what lies between is not used
+    lead = dt.timedelta(seconds=2 * APP_GAP)
+    start = min(spans["usual"][0], spans["before_firing"][0]) - lead
+    if spans["last"][0] - lead <= first_firing + dt.timedelta(seconds=APP_GAP):
+        reads = [(min(start, spans["last"][0] - lead), at)]
+    else:
+        reads = [(start, first_firing + dt.timedelta(seconds=APP_GAP)), (spans["last"][0] - lead, at)]
+    found, cover = read_requests(ep, section["query"], reads)
+    if not found:
+        section["statement"] = APPLICATION_UNKNOWN
+        return section
+
+    # one pass: {service: {route: its series}}
+    services, instances = {}, {}
+    for key, x in found.items():
+        labels = dict(key)
+        x["instance"] = app_instance(labels)
+        x["error"] = bool(labels.get("error.type"))
+        x["steps"] = Steps(x["steps"])
+        service = x["instance"][:2]
+        route = (labels.get("http.request.method"), labels.get("http.route"))
+        services.setdefault(service, {}).setdefault(route, []).append(x)
+        instances.setdefault(service, set()).add(x["instance"])
+    # an instance reported close to an edge: within the time between two of its reports and APP_EDGE more
+    limits = {
+        k: min(APP_STALE, statistics.median(n for _, _, n in v) + APP_EDGE) if v else APP_STALE
+        for k, v in cover.items()
+    }
+    cover = {k: Steps(v) for k, v in cover.items()}
+    hour = int(spans["usual"][0].timestamp())
+    windows = [
+        tuple(t.timestamp() for t in spans["last"]),
+        tuple(t.timestamp() for t in spans["before_firing"]),
+        *((a, a + APP_USUAL_STEP) for a in range(hour, hour + APP_USUAL_SPAN, APP_USUAL_STEP)),
+    ]
+
+    listed, read_from = [], reads[0][0].timestamp()
+    for service in sorted(services, key=lambda k: tuple(v or "" for v in k)):
+        routes = services[service]
+        own = [x for part in routes.values() for x in part]
+        names = sorted(instances[service], key=str)
+        factors = [request_factors(names, cover, limits, *w) for w in windows]
+        counted = any(x["growth"] for x in own)
+        reporting = {}
+        for x in own:
+            reporting[x["instance"]] = max(x["last"], reporting.get(x["instance"], 0))
+
+        def earlier(part, until, names=names):
+            window = (read_from, until)
+            if until - read_from < APP_BEFORE:
+                return None
+            return request_window(part, request_factors(names, cover, limits, *window), *window)
+
+        entries = []
+        for route in sorted(routes, key=lambda r: tuple(v or "" for v in r)):
+            numbers = request_numbers(routes[route], factors, windows, at.timestamp(), counted, reporting, earlier)
+            entries.append({"method": route[0], "route": route[1], **numbers})
+        entries.sort(key=lambda r: request_order(r, "route", "method"))
+        entry = {
+            "namespace": service[0],
+            "name": service[1],
+            "last_report": fmt_time(dt.datetime.fromtimestamp(max(reporting.values()), dt.UTC)),
+            **request_numbers(own, factors, windows, at.timestamp(), counted, reporting, earlier),
+            "routes": entries[:MAX_APP_ROUTES],
+            "routes_truncated": len(entries) > MAX_APP_ROUTES,
+            "idle": not counted,
+        }
+        listed.append(entry)
+    listed.sort(key=lambda x: request_order(x, "name", "namespace"))
+    section["services"] = listed[:MAX_APP_SERVICES]
+    section["truncated"] = len(listed) > MAX_APP_SERVICES or any(x["routes_truncated"] for x in section["services"])
+    for entry in section["services"]:
+        for e, keys in [(entry, ("namespace", "name")), *((r, ("method", "route")) for r in entry["routes"])]:
+            e.update({k: cut_text(e[k], cuts) for k in keys if e[k] is not None})
+    section["statement"] = application_statement(section["services"], fmt_time(reads[0][0]))
+    return section
+
+
+def no_request_sentence(to, quiet):
+    since, at_least, last, normally, rate = quiet
+    moment = fmt_time(dt.datetime.fromtimestamp(since, dt.UTC))
+    ended = f"ended, not since at least {moment}" if at_least else f"ended since {moment}"
+    number = f"{rate:.1f}" if rate >= 1 else f"{rate:.2g}"
+    return f"No request to {to} {ended} ({round(last - since)} s before the last report); {normally} {number} a second."
+
+
+def application_statement(services, read_from):
+    """The sentences of `application`; takes `quiet` and `idle` out of the entries."""
+    text = [APPLICATION_COVERAGE]
+    for s in services:
+        name = s["name"] or "a service without a name"
+        quiet = s.pop("quiet")
+        if quiet:
+            text.append(no_request_sentence(name, quiet))
+        for r in s["routes"]:
+            quiet = r.pop("quiet")
+            if quiet:
+                route = " ".join(v for v in (r["method"], r["route"]) if v) or "a request without a route"
+                text.append(no_request_sentence(f"{route} of {name}", quiet))
+        if s.pop("idle"):
+            text.append(
+                f"{name} reports but counted no request in what was read, from {read_from} on: idle, or its requests "
+                "stopped before that, or its counter is not cumulative (delta temporality is not supported)."
+            )
+        if s["last"]["requests_per_second"] is None:
+            text.append(
+                f"{name} has not reported enough in the last 2 minutes (its last report: {s['last_report']}): what "
+                "its users notice now is not known."
+            )
+    return " ".join(text)
+
+
 # ---- blocking sessions ----------------------------------------------------------------------------------------
 
 
@@ -1932,6 +2313,7 @@ def build_event(ep, lab, alertname, instance, at, now, history_from=None):
     if symptom:
         changes = mark_changes(changes, symptom)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
+    application = build_application(ep, target, first_firing, rule_for, min(at, now), cuts)
     if cuts:
         notes.append(f"{len(cuts)} log message(s), change line(s) or statement(s) were cut at {MAX_TEXT} characters")
     url = first.get("annotations", {}).get("runbook_url")
@@ -1959,6 +2341,7 @@ def build_event(ep, lab, alertname, instance, at, now, history_from=None):
         "first_symptom": {"time": fmt_precise(symptom), "statement": SYMPTOM} if symptom else None,
         "related_alerts": related,
         "related_alerts_statement": RELATED,
+        "application": application,
         "runbook": runbook,
         "inventory": inventory,
         "redactions": 0,

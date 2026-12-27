@@ -1,6 +1,8 @@
-# Acme's change records: its change table (ops.change_log) as log records, the
-# contract of agent/README.md ("Change records"). A Collector of its own, started
-# and removed by acme.sh, because orders_prod exists only while Acme is up.
+# Acme's own Collector, started and removed by acme.sh, because orders_prod
+# exists only while Acme is up. Two things: the requests of the order API as a
+# metric (the end of this comment) and Acme's change records.
+# The change records: its change table (ops.change_log) as log records, the
+# contract of agent/README.md ("Change records").
 # Every 30 s one statement, and so one snapshot, returns the changes applied in
 # the last 48 hours (newest first, at most 100) and one heartbeat row, also when
 # there is no change. Every poll sends everything again: a batch that was lost
@@ -14,7 +16,57 @@
 # Names (ADR 0006): deployment.id is the semantic-conventions attribute
 # (model/deployment/registry.yaml at v1.46.0, development); obenhub.change.* are
 # this project's.
+#
+# The requests: order-api is a stand-in for an instrumented application (lab/acme/
+# README.md). Its requests are pgbench transactions, one line of pgbench's log
+# each (PostgreSQL 19, pgbench --log with --rate: client_id transaction_no time
+# script_no time_epoch time_us schedule_lag; time is the latency in microseconds,
+# from the scheduled start, or "skipped" or "failed"). The metric is
+# http.server.request.duration with the attributes of semantic conventions
+# v1.46.0 (model/http/metrics.yaml and docs/http/http-metrics.md, stable;
+# url.scheme is required there) and its advisory bucket boundaries.
+# Not measured, so set here: a skipped transaction (dropped as more than 2 s
+# late, -L 2000) is a 503 of 2 s, the least it had waited. pgbench 19 logs a
+# whole backlog under one script number of its choosing (pgbench.c,
+# CSTATE_PREPARE_THROTTLE does not choose a script), so its route is not known:
+# it was dropped before it was routed, has no http.route and the method _OTHER
+# (semantic conventions v1.46.0: a method the instrumentation does not know).
+# A failed one (deadlock or serialization failure; any other error ends the
+# pgbench client without a line) is a 500 of 0 s on its route. Requests that
+# hang are not counted until they end: a hang shows as routes that stop. 503s
+# come only if the hang ends within the 300 s (-T) of the pgbench run that was
+# active; a run whose time passes during the hang does not log its backlog.
+# Components at contrib v0.167.0:
+# - connector/signaltometricsconnector (signal_to_metrics, alpha for every
+#   signal pair): a delta histogram per batch of log records, nothing kept;
+# - processor/deltatocumulativeprocessor (alpha): adds the deltas up, but sends
+#   only the series of the batch;
+# - exporter/prometheusexporter and receiver/prometheusreceiver (both beta),
+#   on the loopback of this container: the exporter keeps every series and the
+#   receiver reads all of them every 10 s, so that a route without requests is a
+#   counter that stands still and not a series that ends. It also stands still
+#   when the application is gone. A restart of this Collector starts the
+#   counters at zero again.
 receivers:
+  file_log/order-api:
+    include: [/var/log/order-api/requests.*]
+    # a restarted Collector does not count the old lines again; a file that appears later is read from its beginning
+    start_at: end
+    include_file_name: false
+    operators:
+      - type: regex_parser
+        regex: '^\d+ \d+ (?P<result>\d+|skipped|failed) (?P<script>\d+) \d+ \d+( \d+)?\s*$'
+        on_error: drop_quiet
+  prometheus/order-api:
+    config:
+      scrape_configs:
+        - job_name: order-api
+          scrape_interval: 10s
+          # the names keep their dots
+          metric_name_validation_scheme: utf8
+          metric_name_escaping_scheme: allow-utf-8
+          static_configs:
+            - targets: ["127.0.0.1:9464"]
   sql_query/acme-changes:
     driver: postgres
     host: pg-primary
@@ -69,8 +121,47 @@ receivers:
 processors:
   memory_limiter:
     check_interval: 1s
-    limit_mib: 100
+    limit_mib: 150
   batch: {}
+  # the script numbers are the order of the -f options in order-api.sh
+  transform/order-api:
+    error_mode: ignore
+    log_statements:
+      - set(log.attributes["url.scheme"], "http")
+      - set(log.attributes["http.request.method"], "GET")
+      - set(log.attributes["http.request.method"], "POST") where log.attributes["script"] == "0"
+      - set(log.attributes["http.request.method"], "_OTHER") where log.attributes["result"] == "skipped"
+      - set(log.attributes["http.route"], "/orders") where log.attributes["script"] == "0" and log.attributes["result"] != "skipped"
+      - set(log.attributes["http.route"], "/orders/{id}") where log.attributes["script"] == "1" and log.attributes["result"] != "skipped"
+      - set(log.attributes["http.route"], "/products/{id}") where log.attributes["script"] == "2" and log.attributes["result"] != "skipped"
+      - set(log.attributes["http.route"], "/reports/daily") where log.attributes["script"] == "3" and log.attributes["result"] != "skipped"
+      - set(log.attributes["http.response.status_code"], 200)
+      - set(log.attributes["duration"], Double(log.attributes["result"]) / 1000000.0) where IsMatch(log.attributes["result"], "^[0-9]+$")
+      - set(log.attributes["http.response.status_code"], 503) where log.attributes["result"] == "skipped"
+      - set(log.attributes["error.type"], "503") where log.attributes["result"] == "skipped"
+      - set(log.attributes["duration"], 2.0) where log.attributes["result"] == "skipped"
+      - set(log.attributes["http.response.status_code"], 500) where log.attributes["result"] == "failed"
+      - set(log.attributes["error.type"], "500") where log.attributes["result"] == "failed"
+      - set(log.attributes["duration"], 0.0) where log.attributes["result"] == "failed"
+  # both longer than the longest incident (a week), so that no series is dropped while requests hang
+  delta_to_cumulative:
+    max_stale: 192h
+  # only the request metric: not the receiver's own up and scrape_* series
+  filter/order-api:
+    error_mode: ignore
+    metrics:
+      metric:
+        - metric.name != "http.server.request.duration"
+  resource/order-api:
+    attributes:
+      - {key: service.name, value: order-api, action: upsert}
+      - {key: service.namespace, value: obenhub-lab, action: upsert}
+      - {key: service.instance.id, value: obenhub-acme-order-api, action: upsert}
+      - {key: obenhub.cluster.name, value: slice1, action: upsert}
+      # of the scrape, not of the application
+      - {key: server.address, action: delete}
+      - {key: server.port, action: delete}
+      - {key: url.scheme, action: delete}
   # the attributes the event builder filters on, as slice1's Collector sets them
   resource:
     attributes:
@@ -78,7 +169,32 @@ processors:
       - {key: service.instance.id, value: pg-primary, action: upsert}
       - {key: obenhub.cluster.name, value: slice1, action: upsert}
 
+connectors:
+  signal_to_metrics/order-api:
+    logs:
+      - name: http.server.request.duration
+        description: Duration of HTTP server requests.
+        unit: s
+        attributes:
+          - key: http.request.method
+          - key: http.route
+            optional: true
+          - key: http.response.status_code
+          - key: url.scheme
+          - key: error.type
+            optional: true
+        histogram:
+          buckets: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
+          value: log.attributes["duration"]
+
 exporters:
+  prometheus/order-api:
+    endpoint: 127.0.0.1:9464
+    translation_strategy: NoTranslation
+    without_scope_info: true
+    metric_expiration: 192h
+  otlp_http/vm:
+    endpoint: http://victoriametrics:8428/opentelemetry
   otlp_http/vl:
     endpoint: http://victorialogs:9428/insert/opentelemetry
     headers:
@@ -93,3 +209,15 @@ service:
       receivers: [sql_query/acme-changes]
       processors: [memory_limiter, resource, batch]
       exporters: [otlp_http/vl]
+    logs/order-api:
+      receivers: [file_log/order-api]
+      processors: [memory_limiter, transform/order-api, batch]
+      exporters: [signal_to_metrics/order-api]
+    metrics/order-api-sums:
+      receivers: [signal_to_metrics/order-api]
+      processors: [memory_limiter, delta_to_cumulative]
+      exporters: [prometheus/order-api]
+    metrics/order-api:
+      receivers: [prometheus/order-api]
+      processors: [memory_limiter, filter/order-api, resource/order-api, batch]
+      exporters: [otlp_http/vm]

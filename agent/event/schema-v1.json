@@ -317,6 +317,104 @@
         }
       }
     },
+    "application": {
+      "description": "What the applications of the cluster report about their requests (http.server.request.duration): what users notice. A null is not zero. Absent in events built before 2026-12-28.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "statement", "windows", "services", "truncated"],
+      "properties": {
+        "query": {"type": ["string", "null"]},
+        "statement": {"description": "What the numbers are; says so when no application reports.", "type": "string"},
+        "windows": {
+          "description": "last: up to the event's time; before_firing: up to the first firing; usual: the hour whose 5-minute rates give the usual one by their median, up to the rule's `for:` before the first firing.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["last", "before_firing", "usual"],
+          "properties": {
+            "last": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {"from": {"$ref": "#/$defs/time"}, "to": {"$ref": "#/$defs/time"}}
+            },
+            "before_firing": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {"from": {"$ref": "#/$defs/time"}, "to": {"$ref": "#/$defs/time"}}
+            },
+            "usual": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {"from": {"$ref": "#/$defs/time"}, "to": {"$ref": "#/$defs/time"}}
+            }
+          }
+        },
+        "services": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "name",
+              "last_report",
+              "last",
+              "before_firing",
+              "usual_requests_per_second",
+              "no_request_since",
+              "stopped",
+              "routes",
+              "routes_truncated"
+            ],
+            "properties": {
+              "namespace": {"type": ["string", "null"]},
+              "name": {"type": ["string", "null"]},
+              "last_report": {"description": "Time of its newest sample up to the event's time.", "$ref": "#/$defs/time"},
+              "last": {"$ref": "#/$defs/requests"},
+              "before_firing": {"$ref": "#/$defs/requests"},
+              "usual_requests_per_second": {"type": ["number", "null"]},
+              "no_request_since": {
+                "description": "The last report in which its count grew, when the later ones show no growth; the statement says when this is only an \"at least\". null also when nothing was counted in what was read and nothing was to be expected.",
+                "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]
+              },
+              "stopped": {
+                "description": "true: no_request_since is set and 5 or more requests were to be expected since then; false: a request ended in the last report, or fewer were to be expected; null: not known.",
+                "type": ["boolean", "null"]
+              },
+              "routes": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["method", "route", "last", "before_firing", "usual_requests_per_second", "no_request_since", "stopped"],
+                  "properties": {
+                    "method": {"type": ["string", "null"]},
+                    "route": {"type": ["string", "null"]},
+                    "last": {"$ref": "#/$defs/requests"},
+                    "before_firing": {"$ref": "#/$defs/requests"},
+                    "usual_requests_per_second": {"type": ["number", "null"]},
+                    "no_request_since": {
+                      "description": "The last report in which its count grew, when the later ones show no growth; the statement says when this is only an \"at least\". null also when nothing was counted in what was read and nothing was to be expected.",
+                      "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]
+                    },
+                    "stopped": {
+                      "description": "true: no_request_since is set and 5 or more requests were to be expected since then; false: a request ended in the last report, or fewer were to be expected; null: not known.",
+                      "type": ["boolean", "null"]
+                    }
+                  }
+                }
+              },
+              "routes_truncated": {"type": "boolean"}
+            }
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
     "runbook": {
       "oneOf": [
         {"type": "null"},
@@ -342,6 +440,15 @@
   },
   "$defs": {
     "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"},
+    "requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests_per_second", "error_share"],
+      "properties": {
+        "requests_per_second": {"type": ["number", "null"]},
+        "error_share": {"description": "Of the requests, those with error.type.", "type": ["number", "null"]}
+      }
+    },
     "strings": {"type": "object", "additionalProperties": {"type": "string"}},
     "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}
   }

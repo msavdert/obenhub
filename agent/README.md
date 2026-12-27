@@ -25,8 +25,9 @@ first firing to 60 s after it, with its time; `statement` says so when there is 
 only the statements that wrote the WAL (`wal_writers`: the difference between two readings of
 `packs/postgresql/queries-wal.yaml` of the instance, at the first firing and the rule's `for:` before it, exact only
 over the same entries of `pg_stat_statements` and else a lower bound, at most 10,
-each with its share of `postgresql.wal.written`; `statement` says what the readings miss and when they cannot tell), the other alerts of the window, the runbook section of the alert
-and the matching inventory entry. Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
+each with its share of `postgresql.wal.written`; `statement` says what the readings miss and when they cannot tell), the other alerts of the window, the runbook section of the alert,
+the matching inventory entry and what the applications report about their requests (`application`,
+see [Requests](#requests)). Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
 `series_statement` and `related_alerts_statement` say what was searched for these two lists and what an empty one
@@ -173,6 +174,31 @@ that has fired for over a day); `recent_changes_truncated` is then true as well.
 `--history-from TIME` starts the search of every source at TIME when that is later than the 24 hours, and the coverage
 names that start; no other section changes, and a TIME after the first firing is refused (a lab run uses it to leave out earlier runs).
 
+## Requests
+
+What users notice, from any application that reports its HTTP server metrics the OpenTelemetry way, in the same
+VictoriaMetrics:
+
+- The histogram `http.server.request.duration` of semantic conventions v1.46.0 (stable); only its count is read.
+  Cumulative temporality, with every series sent at every export, at least every 90 s.
+- Resource attribute `obenhub.cluster.name`: the database cluster whose alerts it belongs to (the application's choice,
+  not part of the semantic conventions). `service.name`, `service.namespace` and `service.instance.id` name it; the
+  last is needed as soon as there are two processes: their counters would fall into one series, and its rates mean nothing.
+- Attributes `http.request.method` and `http.route`; a request with `error.type` is an error.
+
+`application` holds, per service (at most 5) and route (at most 10, stopped ones first): requests a second and the
+share of errors in the 2 minutes up to the event's time and in the 5 minutes up to the first firing, and the usual
+rate, the median of the 5-minute rates in the hour before the first firing minus the rule's `for:`. A service's rate
+is the sum over its instances. `no_request_since`: the last report in which the count grew, when every instance
+that still reports has a later one without growth. `stopped`: 5 or more requests were to be expected between then
+and the last report, by the usual rate or, when the hour before the alert had none, by the rate before they
+stopped. While a process is replaced a rate can read up to twice too high. A request is counted when it ends, so hanging requests are in no number, and the 2 minutes can
+still hold requests from before they stopped. A null is not zero: nothing or too little was reported, and
+`statement` says so.
+
+A series that appears in a process that was already reporting (the first 503) counts from zero; the first value of
+any other series is not counted, and a counter that starts again counts from zero.
+
 ## DDL log
 
 Source `postgresql_ddl_log`, PostgreSQL targets only: the statements the servers of the cluster logged with
@@ -216,7 +242,8 @@ masking apply as to other log text.
 ADR 0012, decision 9. One pass over the finished event, before it is written. Scanned (every string and every
 object key): `alerts` (labels, annotations), `target`, `series` labels, `logs` (lines, counts and `query`, which
 interpolates alert labels), `recent_changes`, `recent_changes_coverage`, `sequences`, `wal_writers`, `blocking_sessions`,
-`related_alerts`, the statements of `series` and `related_alerts`, and `notes`. Not scanned, because the text is the
+`related_alerts`, the statements of `series` and `related_alerts`, `application` (service and route names, query,
+statement) and `notes`. Not scanned, because the text is the
 repository's or a time: `rule`, `runbook`, `inventory`, the schema version, the lab name and the time fields. A log
 message or change line longer than 4096 characters is cut there (marker `…[cut]`, a note in `notes`) before it is
 scanned. Three rules:

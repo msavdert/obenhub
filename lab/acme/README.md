@@ -8,15 +8,29 @@ Its first system is an order database on the running slice 1 lab
 
 - Database `orders_prod` on `pg-primary`, about 300,000 orders and
   1,000,000 order lines, with a change log in `ops.change_log`.
-- Load: `pgbench` (in the `pg-primary` container) through PgBouncer, 8 clients
-  as role `app`, `application_name` `order_api`, 5 to 30 transactions a second
-  by hour (UTC).
+- Load: [`order-api.sh`](orders/order-api.sh) in a container of its own,
+  `obenhub-acme-order-api` (slice 1's server image): `pgbench` through
+  PgBouncer, 8 clients as role `app`, `application_name` `order_api`. On working
+  days 5 to 30 transactions a second by hour (UTC), on Saturday and Sunday a
+  third of that; 90 to 110 percent of it by the day, without randomness
+  (`order-api.sh rate EPOCH` prints it).
 - Stock sync: [inventory-sync 1.4](orders/changes/inventory-sync-1.4.sql),
   every minute, as role `inventory_sync` over the socket of `pg-primary`.
 
-- Change records: a Collector of its own, `obenhub-acme-otelcol`
-  ([configuration](orders/otelcol.yaml), the image of slice 1's Collector),
-  reads `ops.change_log` every 30 s as `otel_monitor` and sends the changes of
+- Requests: the order API reports them as an instrumented service does, the
+  metric `http.server.request.duration` of `service.name` `order-api` in
+  slice 1's VictoriaMetrics
+  ([requests](../../agent/README.md#requests)). This is a stand-in: there is no
+  HTTP server, each request is a pgbench transaction, its routes are
+  `POST /orders`, `GET /orders/{id}`, `GET /products/{id}` and
+  `GET /reports/daily`. A request is counted when it ends and has no timeout: in
+  the incident requests hang, and that shows as routes that stop. A transaction
+  that pgbench drops as more than 2 s late is a 503 without a route (method
+  `_OTHER`); these are counted only if the hang ends within the 300 s of the
+  pgbench run that was active, otherwise its backlog is not logged.
+- Change records: Acme's Collector, `obenhub-acme-otelcol`
+  ([configuration](orders/otelcol.yaml), the image of slice 1's Collector,
+  which also makes the metric of pgbench's log), reads `ops.change_log` every 30 s as `otel_monitor` and sends the changes of
   the last 48 hours (at most 100) and a heartbeat to slice 1's VictoriaLogs, where the diagnosis event finds it
   ([change records](../../agent/README.md#change-records)). The records stay
   there after `down`, as long as VictoriaLogs keeps logs.
@@ -35,7 +49,8 @@ mise run lab:acme:down                 # remove database, role and processes
 
 `load-stop` and `load-start` pause and resume the load and the stock sync, in
 the version that the change log names. After a restart of `pg-primary` run
-`load-start`: the restart ends both.
+`load-start`: the restart ends the stock sync, the load goes on. A restart of
+the machine ends both.
 
 [inventory-sync 2.0](orders/changes/inventory-sync-2.0.sql) writes all stock
 rows in one transaction and waits for the supplier before committing. The
@@ -65,8 +80,8 @@ refuses while an incident runs. The copies in VictoriaLogs stay.
 
 ## Not beside a lab run
 
-`lab:down` also removes the change Collector, which is on the lab's network and
-not part of its Compose project.
+`lab:down` also removes Acme's two containers, which are on the lab's network
+and not part of its Compose project.
 
 `up` refuses while the lab suite lock is held, and a slice 1 scenario refuses
 to start while `orders_prod` exists. Run `lab:acme:down` first.
