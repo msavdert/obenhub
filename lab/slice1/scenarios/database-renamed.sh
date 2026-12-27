@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario database-renamed: a client logs in to its own database on pg-primary over the network as the app role once a second; then the database is renamed (ALTER DATABASE ... RENAME) and the client keeps the old name. Every login passes authentication and ends with FATAL, SQLSTATE 3D000 (database does not exist). Expect PostgresFatalErrors for pg-primary (packs/postgresql/log-rules.yml: more than 5 FATAL lines in 5 minutes with a SQLSTATE that no other alert explains; vmalert-logs evaluates it every minute against VictoriaLogs). after_detect counts the 3D000 lines of the database in VictoriaLogs.
+# Scenario database-renamed: a client logs in to its own database on pg-primary over the network as the app role once a second; then the database is renamed (ALTER DATABASE ... RENAME) and the client keeps the old name. Every login passes authentication and ends with FATAL, SQLSTATE 3D000 (database does not exist). Expect PostgresFatalErrors for pg-primary (packs/postgresql/log-rules.yml: more than 5 FATAL lines in 5 minutes with a SQLSTATE that no other alert explains; vmalert-logs evaluates it every minute against VictoriaLogs). after_detect counts the 3D000 lines of the database in VictoriaLogs and requires the DDL line of the rename there (log_statement=ddl): the diagnosis event reads it as a change.
 # Revert: give the database its name back, see the client log in again, stop it and drop the database; the alert resolves once 5 minutes hold 5 such lines or fewer (about 5 minutes after the revert).
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
@@ -49,12 +49,23 @@ inject() {
   wait_until 60 "database $DB renamed" rename_db "$DB" "${DB}_old" || { FAILS+=("cannot rename database $DB"); return 1; }
   log "database $DB is now ${DB}_old; its client logs in once a second with the old name, for at most ${CLIENT_LIFETIME}s"
 }
+# logs ($1 LOG) and errors ($1 ERROR) of the rename statement; an attempt that fails while the client is connected
+# has both
+rename_lines() {
+  local field="_msg:=\"statement: ALTER DATABASE $DB RENAME TO ${DB}_old\""
+  [ "$1" = LOG ] || field="statement:=\"ALTER DATABASE $DB RENAME TO ${DB}_old\""
+  vl "_time:>$T_INJECT service.instance.id:=pg-primary error_severity:=$1 $field | stats count() n" | jq -r '.n // 0'
+}
 after_detect() {
-  local n
+  local n logged errors
   n=$(missing_lines) || n=""
   log "3D000 lines for $DB in VictoriaLogs since the injection: ${n:-unreadable}"
   [ -n "$n" ] && [ "$n" -gt 5 ] 2>/dev/null || { FAILS+=("VictoriaLogs holds ${n:-no} FATAL 3D000 lines for $DB, more than 5 expected"); return 1; }
-  EXTRA_JSON=$(jq -n -c --argjson n "$n" '{missing_database_lines_at_detect: $n}')
+  logged=$(rename_lines LOG) || logged=""
+  errors=$(rename_lines ERROR) || errors=""
+  log "DDL lines of the rename in VictoriaLogs: ${logged:-unreadable} logged, ${errors:-unreadable} failed"
+  [ -n "$logged" ] && [ -n "$errors" ] && [ "$logged" -gt "$errors" ] 2>/dev/null || { FAILS+=("VictoriaLogs holds no DDL line of a rename that did not fail (${logged:-?} logged, ${errors:-?} failed)"); return 1; }
+  EXTRA_JSON=$(jq -n -c --argjson n "$n" --argjson l "$logged" --argjson e "$errors" '{missing_database_lines_at_detect: $n, rename_ddl_lines: $l, rename_ddl_errors: $e}')
 }
 revert() {
   local rc=0 before

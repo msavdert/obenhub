@@ -49,6 +49,11 @@ x-postgres-command: &postgres-command
   - deadlock_timeout=1s
   - -c
   - log_min_duration_statement=1000
+  # DDL as change records (agent/README.md): one log line per DDL query, raw
+  # text; the Collector cuts it before a password or secret (otelcol/config.yaml
+  # says what it does not catch)
+  - -c
+  - log_statement=ddl
   - -c
   - track_io_timing=on
   # logical is needed on the publisher only; the command is shared by every

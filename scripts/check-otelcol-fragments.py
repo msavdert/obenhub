@@ -145,6 +145,27 @@ DSN_PASSWORD_ENV = re.compile(r"://[^:/@]*:\$\{env:[A-Za-z0-9_]+\}@")
 #   drop-processors:<t1,t2>  (pipelines) lab processors of these types are not compared
 ALLOW = [
     (
+        "lab/slice1/otelcol/config.yaml",
+        "pipelines",
+        "logs/primary",
+        "drop-processors:transform",
+        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "pipelines",
+        "logs/standby",
+        "drop-processors:transform",
+        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "pipelines",
+        "logs/subscriber",
+        "drop-processors:transform",
+        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
+    ),
+    (
         "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
         "processors",
         "resource/host",
@@ -308,6 +329,12 @@ ALLOW = [
 ]
 # (lab file glob, kind, component glob, reason): no pack component to compare.
 UNMAPPED_OK = [
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "processors",
+        "transform/cut-secrets",
+        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
+    ),
     (
         "lab/slice1/otelcol/config.yaml",
         "receivers",

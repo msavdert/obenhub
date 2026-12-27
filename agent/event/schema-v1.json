@@ -145,7 +145,7 @@
       }
     },
     "recent_changes": {
-      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target (Oracle: the alert log statements of the cluster) and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
+      "description": "Changes, newest first: PostgreSQL configuration-change log lines of the same target and the DDL statements its cluster logged (Oracle: the alert log statements of the cluster) and the change records of the cluster, each from 24 hours before the first firing to the window's end. recent_changes_coverage says what else is not visible. Events built before 2026-12-24 have only time and message, of configuration changes in the window.",
       "type": "array",
       "maxItems": 50,
       "items": {
@@ -155,7 +155,7 @@
         "properties": {
           "time": {"description": "When the change was logged or applied.", "$ref": "#/$defs/time"},
           "message": {"type": "string"},
-          "source": {"enum": ["postgresql_configuration", "oracle_alert_log", "deployment_records"]},
+          "source": {"enum": ["postgresql_configuration", "postgresql_ddl_log", "oracle_alert_log", "deployment_records"]},
           "instance": {"description": "Only of oracle_alert_log: the database whose alert log has the statement.", "type": ["string", "null"]},
           "component": {"type": ["string", "null"]},
           "version": {"type": ["string", "null"]},
@@ -182,10 +182,10 @@
             "additionalProperties": false,
             "required": ["source", "searched_from", "searched_to", "reports", "statement"],
             "properties": {
-              "source": {"enum": ["postgresql_configuration", "oracle_alert_log", "deployment_records"]},
+              "source": {"enum": ["postgresql_configuration", "postgresql_ddl_log", "oracle_alert_log", "deployment_records"]},
               "searched_from": {"$ref": "#/$defs/time"},
               "searched_to": {"$ref": "#/$defs/time"},
-              "reports": {"description": "Whether the source is known to have reported for this target around the alert: for deployment records a heartbeat from 2 minutes before the first firing to the window's end, for the configuration a PostgreSQL log line from 1 hour before the first firing to the window's end, for oracle_alert_log an alert log line of the alert's database in that period. It does not say that the list is complete: recent_changes_truncated and the statement do.", "type": "boolean"},
+              "reports": {"description": "Whether the source is known to have reported for this target around the alert: for deployment records a heartbeat from 2 minutes before the first firing to the window's end, for the configuration a PostgreSQL log line from 1 hour before the first firing to the window's end, for oracle_alert_log an alert log line of the alert's database in that period, for postgresql_ddl_log a DDL line of the cluster in the searched period (log_statement is not collected). It does not say that the list is complete: recent_changes_truncated and the statement do.", "type": "boolean"},
               "statement": {"type": "string"}
             }
           }

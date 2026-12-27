@@ -51,14 +51,46 @@ HEARTBEAT_BEFORE = 2 * 60  # a heartbeat this long before the first firing or la
 LOGGED_BEFORE = 60 * 60  # a PostgreSQL log line this long before the first firing or later: configuration is logged
 MAX_CHANGE_ROWS = 1000  # distinct change records fetched, older than the period included
 CHANGE_FIELDS = ("component", "version", "previous_version", "author", "link")
-CONFIGURATION, DEPLOYMENT = "postgresql_configuration", "deployment_records"
+CONFIGURATION, DEPLOYMENT, DDL = "postgresql_configuration", "deployment_records", "postgresql_ddl_log"
 SEQUENCE_ALERT = "PostgresSequenceNearExhaustion"
 SEQUENCE_BEFORE = 15 * 60  # three 5-minute readings of queries-sequences.yaml
 MAX_SEQUENCES = 10  # one reading of queries-sequences.yaml has at most as many
 COVERAGE = (
     "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else "
-    "is visible: not schema changes (DDL), data loads, host, network or manual changes that no source records. "
+    "is visible: not {}, data loads, host, network or manual changes that no source records. "
     "An empty list does not mean that nothing changed."
+)
+POSTGRESQL_UNSEEN = (
+    "schema changes (DDL) that the DDL log does not show (the statement of postgresql_ddl_log says which)"
+)
+# A statement line of log_statement: exec_simple_query logs "statement: <query string>", exec_execute_message
+# "execute <name>[/<portal>]: <query>" or "execute fetch from ..." (src/backend/tcop/postgres.c, REL_19_0). A line of
+# log_min_duration_statement begins with "duration:" and is not one.
+STATEMENT_LINE = re.compile(r"(?s)^(?:statement|execute(?: fetch from)? .*?): (.*)$")
+# what narrows the search before ddl_statements() decides: a word every DDL command has
+DDL_WORDS = (
+    r"(?i)\b(create|alter|drop|grant|revoke|comment|security|import|cluster|repack|refresh|reassign|into)\b"
+    r"|\*\*\*\[cut\]"
+)
+# Lines left out of the reads so that they do not fill the limit: a temporary object or a plain INSERT, and nothing
+# after it (no `;` but at the end). A line that the Collector cut is never noise: what is gone may hold anything.
+DDL_NOISE = (
+    r"(?is)^(statement|execute [^:\n]*): \s*(create\s+(or\s+replace\s+)?((global|local)\s+)?(temp|temporary)\s"
+    r"|insert\s+into\s)[^;]*;?\s*$"
+)
+CUT_SECRETS = "***[cut]"  # transform/cut-secrets (lab/slice1/otelcol/config.yaml) cut the rest of the text here
+PLAIN_NAME = re.compile(r"[A-Za-z0-9_.@-]+")  # a database or user name that may stand in a message
+# The first words of the commands for which GetCommandLogLevel returns LOGSTMT_DDL (src/backend/tcop/utility.c,
+# REL_19_0; log_statement = ddl in the PostgreSQL 19 documentation, runtime-config-logging). Also from it: SELECT INTO,
+# and what EXPLAIN ANALYZE contains. TRUNCATE is LOGSTMT_MOD; VACUUM, ANALYZE, REINDEX and DO are LOGSTMT_ALL.
+DDL_COMMANDS = frozenset("create alter drop grant revoke comment security cluster repack reassign".split())
+DDL_UNSEEN = (
+    "Not visible: DDL inside functions and DO blocks, DDL on a server without the setting, the creation of temporary "
+    "tables (ALTER or DROP of one reads like any other), and statements that change data, TRUNCATE among them. "
+    "PostgreSQL logs a statement before it runs, so one still running or waiting for a lock is listed already; "
+    "one that failed is left out when its ERROR line is stored "
+    "(log_min_error_statement), also one refused because its transaction was aborted; a transaction rolled back "
+    "later is not detected. A log line longer than 1 MiB may be stored without its text."
 )
 STATEMENT_CUT = 200  # characters: left(query, 200) of queries-locks.yaml
 MIN_PAD, EXTRA_PAD, END_PAD = 30 * 60, 15 * 60, 10 * 60
@@ -182,7 +214,7 @@ ORACLE_PID = re.compile(r"\[Process Id: [0-9]+\]")  # of a switchover statement:
 ORACLE_ADVICE = "Use the following SQL commands on the standby database"
 ORACLE_ADVISED = re.compile(r"(?i)^(?:\S+\([0-9]+\):)?ALTER +DATABASE +ADD +STANDBY +LOGFILE\b")
 ORACLE_REMARK = re.compile(r"^(?:\S+\([0-9]+\):)?ALTER DATABASE FORCE LOGGING command is waiting\b")
-ORACLE_COVERAGE = COVERAGE.replace("schema changes (DDL)", "changes of tables, indexes and other objects (DDL)")
+ORACLE_COVERAGE = COVERAGE.format("changes of tables, indexes and other objects (DDL)")
 ORACLE_NO_SESSIONS = (
     "No records of blocking or waiting sessions exist for Oracle: none were searched. An empty list does not mean "
     "that no session was blocked."
@@ -832,6 +864,218 @@ def build_changes(ep, target, first_firing, end, cuts, others=0):
     return changes[:MAX_CHANGES], len(changes) > MAX_CHANGES
 
 
+# the words that can stand between a command and the name of its object
+BEFORE_NAME = frozenset(
+    "or replace global local unlogged foreign materialized recursive table view index sequence function procedure "
+    "routine type domain aggregate unique concurrently if not exists only on column".split()
+)
+
+
+def ddl_kind(words):
+    """ "ddl" for a statement that log_statement = ddl logs, "temp" when it creates or names a temporary object,
+    None otherwise. `words`: the lower-case words and punctuation of one statement, without what parentheses hold."""
+    if words[:1] == ["explain"]:
+        # EXPLAIN [ANALYZE] [VERBOSE] | EXPLAIN (options): only ANALYZE runs the statement; the last value counts
+        rest, analyze = words[1:], False
+        if rest[:1] == ["("] and ")" in rest:
+            close = rest.index(")")
+            option = []
+            for w in [*rest[1:close], ","]:
+                if w != ",":
+                    option.append(w)
+                    continue
+                if option[:1] in (["analyze"], ["analyse"]):
+                    analyze = option[1:2] not in (["false"], ["off"], ["0"])
+                option = []
+            rest = rest[close + 1 :]
+        while rest and rest[0] in ("analyze", "analyse", "verbose"):
+            analyze = analyze or rest[0] != "verbose"
+            rest = rest[1:]
+        return ddl_kind(rest) if analyze else None
+    if not words:
+        return None
+    into = (
+        next((i for i, w in enumerate(words) if w == "into" and words[i - 1] not in ("insert", "merge")), None)
+        if words[0] in ("select", "with")
+        else None
+    )
+    if not (
+        words[0] in DDL_COMMANDS
+        or words[:2] == ["refresh", "materialized"]
+        or words[:2] == ["import", "foreign"]
+        or into
+    ):
+        return None
+    after = words[into + 1 :] if into else words[1:]
+    if into or words[0] == "create":
+        while after[:1] in (["or"], ["replace"], ["global"], ["local"]):
+            after = after[1:]
+        if after[:1] in (["temp"], ["temporary"]):
+            return "temp"
+    return "temp" if temp_target(words, into) else "ddl"
+
+
+def temp_target(words, into):
+    """Whether what the command creates, alters or drops is in pg_temp and it names no other object there. In doubt
+    no: a temporary object listed is one entry too many, a permanent one left out is a change that is lost."""
+    i = into + 1 if into else 1
+    if words[0] == "create" and "index" in words[1:3] and "on" in words:
+        i = words.index("on") + 1
+    while i < len(words) and words[i] in BEFORE_NAME:
+        i += 1
+    if words[i : i + 2] != ["pg_temp", "."]:
+        return False
+    rest = set(words[i + 3 :])
+    if words[0] == "drop":
+        return rest <= {"()", "cascade", "restrict"}
+    if words[0] == "alter":  # what moves it away or ties it to another object
+        return not rest & {"schema", "attach", "detach", "inherit", "references"}
+    return True
+
+
+def ddl_statements(query):
+    """(the kinds of ddl_kind() in `query`, whether a failure can leave a part of it applied). A query string
+    of the simple protocol can hold several statements and is logged whole when any of them is DDL."""
+    statements = sqlmask.words(query)
+    kinds = {ddl_kind(s) for s in statements} - {None}
+    partly = any(
+        s[:1] in (["commit"], ["end"])
+        or "concurrently" in s
+        # CLUSTER and REPACK of every table commit one table at a time
+        or (s[0] in ("cluster", "repack") and set(s[1:]) <= {"()", "verbose", "analyze", "using", "index"})
+        for s in statements
+    )
+    return kinds, partly
+
+
+def plain_name(value):
+    """A database or user name as the message may carry it: any other one could hold what the masks must see."""
+    return value if PLAIN_NAME.fullmatch(value) else "(name withheld)"
+
+
+def build_ddl(ep, target, first_firing, end, cuts, now):
+    """(entries, truncated, seen, gaps) of the DDL that the servers of the cluster logged (log_statement), those up
+    to the first firing first. `seen`: {instance: time of its newest DDL line}. `gaps`: what is known to be missing
+    or unsure, as sentences for the coverage. A statement is logged before it runs: an ERROR line of the same session
+    with the same query string says that the newest such line before it failed. Such an entry is left out; one that
+    may be partly applied, or whose text the Collector cut before a secret, is kept."""
+    tf = cluster_filter(target)
+    if not tf:
+        return [], False, {}, []
+    start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
+    rows, limited = [], False
+    # two reads, so that what was logged after the first firing cannot push out what was logged before it
+    for lo, hi in ((start, first_firing), (first_firing, end)):
+        part = ep.vl_rows(
+            f"_time:[{fmt_precise(lo)}, {fmt_precise(hi)}] {tf} error_severity:=LOG "
+            f"_msg:~{q('^(statement: |execute )')} _msg:~{q(DDL_WORDS)} "
+            f"(-_msg:~{q(DDL_NOISE)} or _msg:~{q(re.escape(CUT_SECRETS))}) | sort by (_time desc) "
+            "| fields _time, _msg, service.instance.id, user, dbname, session_id, line_num",
+            limit=MAX_CHANGE_ROWS + 1,
+        )
+        limited = limited or len(part) > MAX_CHANGE_ROWS
+        rows += part[:MAX_CHANGE_ROWS]
+    found, seen = {}, {}
+    for r in rows:
+        message = r.get("_msg", "")
+        m, masked = STATEMENT_LINE.match(message), CUT_SECRETS in message
+        if not m and not masked:
+            continue
+        # a cut line without a recognisable statement is shown as it is
+        query, label = (m.group(1), "statement") if m else (message, "line")
+        kinds, partly = ddl_statements(query)
+        if not kinds and not masked:
+            continue
+        instance = r.get("service.instance.id", "")
+        seen[instance] = max(seen.get(instance, ""), r["_time"])
+        if "ddl" in kinds or masked:  # a temporary table alone shows the setting, and is no change
+            line = int(r.get("line_num") or 0)
+            found[(instance, r.get("session_id", ""), line)] = (r, query, partly, masked, label)
+    failed = {}
+    sessions = sorted({session for _, session, _ in found if session})
+    if sessions:
+        errors = ep.vl_rows(
+            f"_time:[{fmt_time(start)}, {fmt_time(ceil_second(now))}] {tf} error_severity:in(ERROR, FATAL, PANIC) "
+            f"session_id:in({', '.join(q(s) for s in sessions)}) statement:* "
+            "| fields statement, session_id, line_num, state_code, service.instance.id"
+        )
+        for e in errors:
+            line = int(e.get("line_num") or 0)
+            earlier = [
+                key
+                for key, (_, query, _, _, _) in found.items()
+                if key[:2] == (e.get("service.instance.id", ""), e.get("session_id", ""))
+                and key[2] < line
+                and query == e.get("statement")
+            ]
+            if not earlier:
+                continue
+            latest, code = max(earlier, key=lambda k: k[2]), e.get("state_code", "")
+            # 25P02 (the transaction was aborted already): the simple protocol logs the statement and refuses it on the
+            # next line. The extended one refuses at parse and logs none; the error that aborted the transaction then
+            # stands between an earlier success and this line, and says nothing about that success
+            if code != "25P02" or latest[2] == line - 1:
+                failed[latest] = code
+    entries, unsure = [], False
+    for key, (r, query, partly, masked, label) in found.items():
+        note = ""
+        if masked:
+            unsure = True
+            note = " [cut by the Collector: the part that is gone may hold DDL, and whether it failed is not known]"
+        elif key in failed:
+            if not partly or failed[key] == "25P02":  # refused whole: nothing of it ran
+                continue
+            note = f" [ended in ERROR {failed[key]}: what it had committed before may remain]"
+        when = parse_time(r["_time"])
+        user = r.get("user", "")
+        entries.append(
+            (
+                when > first_firing,
+                -when.timestamp(),
+                {
+                    "time": fmt_precise(when),
+                    "source": DDL,
+                    "message": cut_text(
+                        # names without quotes and without a colon after them: the redactor would take
+                        # "app-password" or "app_password": for a key and blank the rest
+                        f"on {key[0]}, database {plain_name(r.get('dbname', ''))}, user {plain_name(user)}{note}, "
+                        f"{label}: {query}",
+                        cuts,
+                    ),
+                    **dict.fromkeys(CHANGE_FIELDS),
+                    "author": (user if PLAIN_NAME.fullmatch(user) else "(name withheld)") if user else None,
+                },
+            )
+        )
+    entries = [e for _, _, e in sorted(entries, key=lambda v: v[:2])]
+    gaps = []
+    if limited:
+        gaps.append(f"A read of the log hit its limit of {MAX_CHANGE_ROWS} lines: DDL may be missing.")
+    if unsure:
+        gaps.append("The Collector cut a statement short: what followed in it is not visible.")
+    return entries[:MAX_CHANGES], bool(gaps) or len(entries) > MAX_CHANGES, seen, gaps
+
+
+def ddl_coverage(seen, first_firing, end, gaps=()):
+    """(reports, statement) of the DDL log. log_statement is not collected, so only a DDL line in the searched period
+    shows that the setting was on; `seen` as build_ddl returns it."""
+    what = "DDL statements that the servers of this cluster logged (log_statement = ddl or more). "
+    missing = "".join(f"{gap} " for gap in gaps)
+    if seen:
+        last = ", ".join(f"{name} at {fmt_time(parse_time(t))}" for name, t in sorted(seen.items()))
+        return True, (
+            f"{what}The last DDL line: {last}. Whether the setting stayed on since then, and whether other servers of "
+            f"the cluster have it, is not known. {missing}{DDL_UNSEEN}"
+        )
+    searched = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+    if gaps:
+        return False, f"{what}It is not known whether log_statement is on. {missing}{DDL_UNSEEN}"
+    return False, (
+        f"{what}No DDL line of the cluster is stored from {searched} to {fmt_time(end)}: it is not known whether "
+        f"log_statement is on, so DDL may NOT be visible here. An empty list does not mean nothing changed. {DDL_UNSEEN}"
+    )
+
+
 def cluster_filter(target):
     """The whole cluster (an alert on PgBouncer or a standby must see it too); the instance when there is none."""
     if target["obenhub.cluster.name"]:
@@ -908,11 +1152,17 @@ def build_deployments(ep, target, first_firing, end, cuts, notes, now):
     return entries[:MAX_CHANGES], limited or len(entries) > MAX_CHANGES
 
 
-def merge_changes(configuration, deployments):
-    """One list, newest first, of at most MAX_CHANGES: a burst of one source leaves the other at least half."""
-    keep = deployments[: max(MAX_CHANGES // 2, MAX_CHANGES - len(configuration))]
-    merged = sorted(configuration[: MAX_CHANGES - len(keep)] + keep, key=lambda c: c["time"], reverse=True)
-    return merged, len(configuration) + len(deployments) > MAX_CHANGES
+def merge_changes(*sources):
+    """One list, newest first, of at most MAX_CHANGES. The places go to the sources in turn, one entry each in the
+    order of the source's list, so a burst of one leaves every other its share."""
+    taken, free = [0] * len(sources), MAX_CHANGES
+    while free and any(n < len(s) for n, s in zip(taken, sources, strict=True)):
+        for i, source in enumerate(sources):
+            if free and taken[i] < len(source):
+                taken[i] += 1
+                free -= 1
+    kept = [c for n, s in zip(taken, sources, strict=True) for c in s[:n]]
+    return sorted(kept, key=lambda c: c["time"], reverse=True), sum(map(len, sources)) > MAX_CHANGES
 
 
 def incompleteness(ep, cf, beat, searched_from):
@@ -1037,7 +1287,7 @@ def oracle_coverage(ep, cf, instance, first_firing, end):
     )
 
 
-def build_coverage(ep, target, first_firing, end):
+def build_coverage(ep, target, first_firing, end, ddl_seen=None, ddl_gaps=()):
     """(recent_changes_coverage, whether deployment records are known to be, or may be, missing from the list)"""
     tf, cf = target_filter(target), cluster_filter(target)
     nothing = (False, "The alert names no cluster and no instance: nothing was searched. An empty list says nothing.")
@@ -1050,8 +1300,12 @@ def build_coverage(ep, target, first_firing, end):
         logged = configuration_coverage(ep, tf, first_firing, end)
     *deployed, incomplete = deployment_coverage(ep, cf, first_firing, end) if cf else (*nothing, False)
     searched_from = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+    sources = [(ORACLE_CHANGES if oracle else CONFIGURATION, logged)]
+    if not oracle:
+        sources.append((DDL, ddl_coverage(ddl_seen or {}, first_firing, end, ddl_gaps) if cf else nothing))
+    sources.append((DEPLOYMENT, deployed))
     return {
-        "statement": ORACLE_COVERAGE if oracle else COVERAGE,
+        "statement": ORACLE_COVERAGE if oracle else COVERAGE.format(POSTGRESQL_UNSEEN),
         "sources": [
             {
                 "source": source,
@@ -1060,10 +1314,7 @@ def build_coverage(ep, target, first_firing, end):
                 "reports": reports,
                 "statement": statement,
             }
-            for source, (reports, statement) in (
-                (ORACLE_CHANGES if oracle else CONFIGURATION, logged),
-                (DEPLOYMENT, deployed),
-            )
+            for source, (reports, statement) in sources
         ],
     }, incomplete
 
@@ -1438,8 +1689,11 @@ def build_event(ep, lab, alertname, instance, at, now):
         notes.append(note)
     deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
     configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts, len(deployments))
-    changes, changes_cut = merge_changes(configuration, deployments)
-    coverage, incomplete = build_coverage(ep, scope, first_firing, end)
+    ddl, ddl_cut, ddl_seen, ddl_gaps = (
+        ([], False, {}, []) if is_oracle(scope) else build_ddl(ep, target, first_firing, end, cuts, now)
+    )
+    changes, changes_cut = merge_changes(configuration, ddl, deployments)
+    coverage, incomplete = build_coverage(ep, scope, first_firing, end, ddl_seen, ddl_gaps)
     sequences = symptom = None
     if alertname == SEQUENCE_ALERT:
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
@@ -1479,7 +1733,7 @@ def build_event(ep, lab, alertname, instance, at, now):
         "series_statement": series_covers,
         "logs": logs,
         "recent_changes": changes,
-        "recent_changes_truncated": configuration_cut or deployments_cut or changes_cut or incomplete,
+        "recent_changes_truncated": configuration_cut or ddl_cut or deployments_cut or changes_cut or incomplete,
         "recent_changes_coverage": coverage,
         "blocking_sessions": blocking,
         "first_symptom": {"time": fmt_precise(symptom), "statement": SYMPTOM} if symptom else None,

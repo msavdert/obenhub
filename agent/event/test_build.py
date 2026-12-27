@@ -218,6 +218,20 @@ class Fake(BaseHTTPRequestHandler):
             return self.send_error(404)
         if "| fields _time, alerts" in query:
             rows = notifications()
+        elif "^(statement: |execute )" in query:
+            rows = sorted(selected(STATE["ddl"], query), key=lambda r: r["_time"], reverse=True)
+            string = r'("(?:\\.|[^"\\])*")'
+            either = re.search(rf"\(-_msg:~{string} or _msg:~{string}\)", query)
+            if either:
+                noise, cut = (json.loads(p) for p in either.groups())
+                rows = [r for r in rows if not re.search(noise, r["_msg"]) or re.search(cut, r["_msg"])]
+                query = query.replace(either.group(0), "")
+            for negated, pattern in re.findall(r'(-?)_msg:~("(?:\\.|[^"\\])*")', query):
+                rows = [r for r in rows if bool(re.search(json.loads(pattern), r["_msg"])) != bool(negated)]
+            rows = rows[: int(form.get("limit", "100000"))]
+        elif "session_id:in(" in query:
+            wanted = json.loads("[" + re.search(r"session_id:in\(([^)]*)\)", query).group(1) + "]")
+            rows = [r for r in selected(STATE["ddl_errors"], query) if r["session_id"] in wanted]
         elif "/filelogreceiver$" in query:
             rows = oracle_rows(query, int(form.get("limit", "100000")))
         elif "stats max(_time) v" in query:
@@ -435,6 +449,36 @@ def sequence_row(time_, name, share, database="app"):
         "postgresql.sequence.utilization": str(share),
         "postgresql.sequence.truncated": "false",
     }
+
+
+def ddl_row(second, query, line=1, session="6b30.1", instance="pg-primary", prefix="statement", minute=30):
+    """A log_statement line as VictoriaLogs returns it (field names read from slice1, 2026-12-27)."""
+    return {
+        "_time": f"2026-12-11T11:{minute:02d}:{second:02d}.000Z",
+        "_msg": f"{prefix}: {query}",
+        "obenhub.cluster.name": "slice1",
+        "service.instance.id": instance,
+        "user": "postgres",
+        "dbname": "postgres",
+        "application_name": "psql",
+        "session_id": session,
+        "line_num": str(line),
+    }
+
+
+def ddl_error(second, query, line, session="6b30.1", instance="pg-primary", code="55006", minute=30):
+    return {
+        "_time": f"2026-12-11T11:{minute:02d}:{second:02d}.000Z",
+        "statement": query,
+        "obenhub.cluster.name": "slice1",
+        "service.instance.id": instance,
+        "session_id": session,
+        "line_num": str(line),
+        "state_code": code,
+    }
+
+
+RENAME = "ALTER DATABASE invoices_1211113000 RENAME TO invoices_1211113000_old"
 
 
 def validate(path):
@@ -741,6 +785,147 @@ class AuditTest(unittest.TestCase):
         self.assertNotIn("50", self.red(prose[0], self.LINE))
 
 
+class CollectorMaskTest(unittest.TestCase):
+    """transform/cut-secrets of lab/slice1: its statements as they stand in config.yaml, applied in order. The
+    regexes use RE2 syntax that Python reads the same way but for `$`, the end of the text."""
+
+    def setUp(self):
+        self.config = (build.ROOT / "lab" / "slice1" / "otelcol" / "config.yaml").read_text(encoding="utf-8")
+        string = r'("(?:\\.|[^"\\])*")'
+        statement = re.compile(
+            rf'^replace_pattern\(log\.(body|attributes\["\w+"\]), {string}, {string}\)(?: where IsString\(log\.body\))?$'
+        )
+        lines = re.findall(r"^          - \|-\n            (.*)$", self.config, re.MULTILINE)
+        unparsed = 'set(log.body, "unparsed log line ***[cut]") where log.attributes["error_severity"] == nil'
+        self.assertEqual(lines[0], unparsed)  # first: the cut rules below see its text only
+        del lines[0]
+
+        def regex(quoted):
+            # the Collector reads $$ as $; OTTL reads the string
+            text = re.sub(r"(?<!\\)\$(?=[)|]|$)", r"\\Z", json.loads(quoted).replace("$$", "$"))
+            return text.replace("(?is)", "(?ais)")
+
+        self.body, self.attributes = [], {}
+        for line in lines:
+            field, pattern, replacement = statement.match(line).groups()
+            rule = (regex(pattern), json.loads(replacement).replace("$$", "$").replace("${1}", r"\g<1>"))
+            if field == "body":
+                self.body.append(rule)
+            else:
+                self.attributes[field.split('"')[1]] = rule
+
+    def masked(self, field, value):
+        rules = self.body if field == "body" else [self.attributes[field]] if field in self.attributes else []
+        for pattern, replacement in rules:
+            value = re.sub(pattern, replacement, value)
+        return value
+
+    def test_text_is_cut_after_a_secret_word_and_nothing_else(self):
+        # (statement, what leaves the Collector); every secret holds SECRET
+        cut = "***[cut]"
+        cases = [
+            (
+                "ALTER ROLE r PASSWORD ''; DROP TABLE keepme1; CREATE TABLE t(a text DEFAULT '');",
+                "ALTER ROLE r PASSWORD",
+            ),
+            ("UPDATE users SET password = '' WHERE id = 1; DROP TABLE keepme2;", "UPDATE users SET password"),
+            (
+                "CREATE SUBSCRIPTION s CONNECTION 'password=''ab SECRET'' host=h' PUBLICATION p",
+                "CREATE SUBSCRIPTION s CONNECTION 'password",
+            ),
+            (
+                "ALTER SYSTEM SET primary_conninfo = 'password=''SECRET'''",
+                "ALTER SYSTEM SET primary_conninfo = 'password",
+            ),
+            (
+                "CREATE SUBSCRIPTION s CONNECTION 'postgresql://repl:pa''ss?#SECRET@h/db' PUBLICATION p",
+                "CREATE SUBSCRIPTION s CONNECTION 'postgresql://",
+            ),
+            ("ALTER ROLE r PASSWORD 'abc'\n'SECRET'", "ALTER ROLE r PASSWORD"),
+            ("CONNECTION 'host=h password=ab''SECRET'", "CONNECTION 'host=h password"),
+            ("CONNECTION 'host=h password=ab\\ SECRET'", "CONNECTION 'host=h password"),
+            ("CONNECTION 'host=h password=***SECRET'", "CONNECTION 'host=h password"),
+            ("ALTER ROLE r PASSWORD /* a /* b */ c */ 'SECRET'", "ALTER ROLE r PASSWORD"),
+            (
+                "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'ALTER ROLE r PASSWORD E''SECRET'''",
+                "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'ALTER ROLE r PASSWORD",
+            ),
+            ("ALTER ROLE r PASSWORD 'a\\'; ALTER ROLE r PASSWORD 'SECRET'", "ALTER ROLE r PASSWORD"),
+            ("ALTER ROLE r PASSWORD $$SECRET$$", "ALTER ROLE r PASSWORD"),
+            ("OPTIONS (user 'u', password 'SECRET')", "OPTIONS (user 'u', password"),
+            (
+                "CREATE USER MAPPING FOR u SERVER s OPTIONS (sslpassword 'SECRET')",
+                "CREATE USER MAPPING FOR u SERVER s OPTIONS (sslpassword",
+            ),
+            ("CREATE ROLE r ENCRYPTED/**/PASSWD'SECRET'", "CREATE ROLE r ENCRYPTED/**/PASSWD"),
+            ("SELECT set_config('app.client_secret', 'SECRET', false)", "SELECT set_config('app.client_secret"),
+            ("ALTER TABLE users ADD COLUMN password text; DROP TABLE x", "ALTER TABLE users ADD COLUMN password"),
+        ]
+        whole = [
+            "ALTER DATABASE a RENAME TO b",
+            "ALTER TABLE users DROP COLUMN password",  # ends at the word: nothing to cut
+            "ALTER TABLE t DROP COLUMN old_passwords",
+        ]
+        heads = ("statement: ", "execute s1: ", "duration: 3.1 ms  statement: ", "execute fetch from c/p: ")
+        for statement, kept in [*((s, k + cut) for s, k in cases), *((w, w) for w in whole)]:
+            for head in heads:
+                got = self.masked("body", head + statement)
+                self.assertEqual(got, head + kept)
+                self.assertEqual(self.masked("body", got), got)  # a cut text does not change again
+            for key in ("statement", "internal_query", "context", "detail", "hint"):
+                self.assertEqual(self.masked(key, statement), kept)
+                self.assertEqual(self.masked(key, kept), kept)
+        # the word is looked for in the statement or the value, not in the text around it
+        for text, expected in [
+            ("execute reset_password: DROP TABLE orders", "execute reset_password: DROP TABLE orders"),
+            (
+                "execute reset_password: ALTER ROLE r PASSWORD 'SECRET'",
+                "execute reset_password: ALTER ROLE r PASSWORD***[cut]",
+            ),
+            ("execute s:1: ALTER ROLE r PASSWORD 'SECRET'", "execute s:1: ALTER ROLE r PASSWORD***[cut]"),
+            ("execute a\nb: ALTER ROLE r PASSWORD\n'SECRET'", "execute a\nb: ALTER ROLE r PASSWORD***[cut]"),
+            (
+                "duration: 3.1 ms  execute reset_password: ALTER ROLE r PASSWORD 'SECRET'",
+                "duration: 3.1 ms  execute reset_password: ALTER ROLE r PASSWORD***[cut]",
+            ),
+            ('parameter "password_encryption" changed to "md5"', 'parameter "password_encryption" changed to "md5"'),
+            (
+                'parameter "primary_conninfo" changed to "host=h password=SECRET"',
+                'parameter "primary_conninfo" changed to "host=h password***[cut]',
+            ),
+            ('parameter "app.password" changed to "SECRET"', 'parameter "app.password" changed to "***[cut]'),
+            ('parameter "secrets.api" changed to "SECRET"', 'parameter "secrets.api" changed to "***[cut]'),
+            ('parameter "app.name" changed to "kept"', 'parameter "app.name" changed to "kept"'),
+        ]:
+            got = self.masked("body", text)
+            self.assertEqual(got, expected)
+            self.assertEqual(self.masked("body", got), got)
+        for key in ("user", "dbname", "application_name"):
+            self.assertEqual(self.masked(key, "secret-app"), "secret-app")
+        for message in ('password authentication failed for user "x"', 'connection to "postgres://u:x@h" failed'):
+            self.assertEqual(self.masked("body", message), message)
+
+    def test_slice1_logs_ddl_and_its_scripts_keep_secrets_and_harness_statements_out(self):
+        slice1 = build.ROOT / "lab" / "slice1"
+        self.assertIn("  - log_statement=ddl\n", (slice1 / "compose.yaml").read_text(encoding="utf-8"))
+        for script in [*slice1.glob("scenarios/**/*.sh"), *slice1.glob("postgres/*.sh")]:
+            text = script.read_text(encoding="utf-8")
+            sends = re.findall(r"(?:CREATE|ALTER) (?:ROLE|SUBSCRIPTION)[^\n]*(?:PASSWORD|CONNECTION) ['%:]", text)
+            if sends:
+                self.assertRegex(text, r"SET log_statement = (?:'none'|\\047none\\047)", script.name)
+        quiet = (slice1 / "scenarios" / "lib.sh").read_text(encoding="utf-8").split("psql_quiet() {")[1].split("\n}")[0]
+        self.assertIn("-c log_statement=none", quiet)
+        fault = (slice1 / "scenarios" / "lib.sh").read_text(encoding="utf-8").split("psql_fault() {")[1].split("\n}")[0]
+        self.assertNotIn("log_statement", fault)
+        dropped = (slice1 / "scenarios" / "dropped-index.sh").read_text(encoding="utf-8")
+        self.assertRegex(dropped, r'psql_fault [^\n]*"DROP INDEX order_lines_product_id_idx"')
+        self.assertIn('_msg:=\\"statement: DROP INDEX order_lines_product_id_idx\\"', dropped)
+
+    def test_every_postgresql_log_pipeline_masks(self):
+        for name in ("primary", "standby", "subscriber"):
+            self.assertIn(f"processors: [memory_limiter, transform/cut-secrets, resource/{name}, batch]", self.config)
+
+
 class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -779,6 +964,8 @@ class BuildTest(unittest.TestCase):
             service="postgresql",
             cluster="slice1",
             oracle=[],
+            ddl=[],
+            ddl_errors=[],
         )
 
     def event(self, **kw):
@@ -1583,6 +1770,389 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("filelogreceiver", json.dumps(QUERIES))
         self.assertFalse(e["blocking_sessions"]["reports"])
         self.assertNotIn("instance", e["recent_changes"][0])
+
+    def ddl(self, event):
+        return [c for c in event["recent_changes"] if c["source"] == "postgresql_ddl_log"]
+
+    def test_ddl_rename_after_failed_attempts_is_one_change(self):
+        # database-renamed: the rename is refused while the client is connected, then succeeds (another session)
+        STATE["ddl"] = [
+            ddl_row(1, RENAME, session="a.1"),
+            ddl_row(3, RENAME, session="a.2"),
+            ddl_row(5, RENAME, session="a.3"),
+        ]
+        STATE["ddl_errors"] = [
+            ddl_error(1, RENAME, 2, session="a.1"),
+            ddl_error(3, RENAME, 2, session="a.2"),
+            ddl_error(9, "DROP TABLE x", 9, session="a.3"),  # another statement of that session
+            ddl_error(9, RENAME, 2, session="a.3", instance="pg-standby"),  # the same session id elsewhere
+        ]
+        e = self.event()
+        self.assertEqual(
+            self.ddl(e),
+            [
+                {
+                    "time": "2026-12-11T11:30:05.000Z",
+                    "source": "postgresql_ddl_log",
+                    "message": f"on pg-primary, database postgres, user postgres, statement: {RENAME}",
+                    "component": None,
+                    "version": None,
+                    "previous_version": None,
+                    "author": "postgres",
+                    "link": None,
+                }
+            ],
+        )
+        self.assertFalse(e["recent_changes_truncated"])
+        errors = next(f["query"] for _, f in QUERIES if "session_id:in(" in f.get("query", ""))
+        self.assertIn("error_severity:in(ERROR, FATAL, PANIC)", errors)
+
+    def test_ddl_failure_marks_the_latest_attempt_of_one_session(self):
+        STATE["ddl"] = [ddl_row(1, "DROP TABLE a", line=1), ddl_row(2, "DROP TABLE a", line=3)]
+        STATE["ddl_errors"] = [ddl_error(2, "DROP TABLE a", 4)]
+        self.assertEqual([c["time"] for c in self.ddl(self.event())], ["2026-12-11T11:30:01.000Z"])
+
+    def test_ddl_failure_that_leaves_a_part_is_kept_and_says_so(self):
+        cic = "CREATE UNIQUE INDEX CONCURRENTLY uix ON u(a);"
+        commit = "CREATE TABLE w(a int) ; COMMIT ; SELECT 1/0;"
+        STATE["ddl"] = [ddl_row(1, cic, line=1), ddl_row(2, commit, line=3)]
+        STATE["ddl_errors"] = [ddl_error(1, cic, 2, code="23505"), ddl_error(2, commit, 4, code="22012")]
+        got = [c["message"] for c in self.ddl(self.event())]
+        self.assertEqual(len(got), 2)
+        self.assertIn("[ended in ERROR 22012: what it had committed before may remain], statement: CREATE", got[0])
+        self.assertIn("[ended in ERROR 23505:", got[1])
+
+    def test_ddl_of_the_extended_protocol_and_not_of_duration_lines(self):
+        STATE["ddl"] = [
+            ddl_row(1, "CREATE TABLE ext1(a int) ", prefix="execute <unnamed>"),
+            ddl_row(2, "ALTER TABLE t DROP COLUMN d ", prefix="execute s2/c1", line=2),
+            ddl_row(3, "CREATE TABLE slow(a int)", prefix="duration: 1113.187 ms  statement", line=3),
+        ]
+        STATE["ddl_errors"] = [ddl_error(2, "ALTER TABLE t DROP COLUMN d ", 3, code="42703")]
+        got = [c["message"].split(", statement: ")[1] for c in self.ddl(self.event())]
+        self.assertEqual(got, ["CREATE TABLE ext1(a int) "])
+
+    def test_ddl_commands_are_those_log_statement_ddl_logs(self):
+        ddl = [
+            RENAME,
+            "SELECT 1 ; DROP TABLE nosuch;",  # the whole query string is logged
+            "SELECT pg_sleep(1.1) ; CREATE TABLE slow1(a int);",
+            "/* lead */ -- another\nALTER TABLE t ADD b text DEFAULT 'x';",
+            "alter table t add c int ; select 1;",
+            "SELECT * INTO newt FROM pg_class LIMIT 1;",
+            "WITH x AS (SELECT 1) SELECT * INTO newt FROM x",
+            "EXPLAIN ANALYZE CREATE TABLE ctas2 AS SELECT 1;",
+            "EXPLAIN (ANALYZE, BUFFERS) CREATE TABLE ctas2 AS SELECT 1;",
+            "GRANT SELECT ON t TO r1;",
+            "REVOKE r1 FROM r2",
+            "COMMENT ON TABLE t IS 'x'",
+            "CLUSTER t USING ix;",
+            "REPACK t;",
+            "REFRESH MATERIALIZED VIEW m",
+            "IMPORT FOREIGN SCHEMA s FROM SERVER x INTO y",
+            "REASSIGN OWNED BY a TO b",
+            "SECURITY LABEL ON TABLE t IS 'x'",
+            "ALTER SYSTEM SET work_mem = '8MB'",
+            "CREATE VIEW temp AS SELECT 1",
+        ]
+        for query in ddl:
+            self.assertIn("ddl", build.ddl_statements(query)[0], query)
+        other = [
+            "SELECT 'DROP TABLE t'",
+            "SELECT 1 -- ; DROP TABLE t",
+            "INSERT INTO t VALUES (1)",
+            "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+            "TRUNCATE t;",
+            "VACUUM t; ANALYZE t; REINDEX TABLE t",
+            "DO $$ BEGIN EXECUTE 'CREATE TABLE in_do(a int)'; END $$;",
+            "EXPLAIN CREATE TABLE c AS SELECT 1",
+            "SET ROLE r; LOCK TABLE t",
+            "CREATE TEMP TABLE tmp1(a int);",
+            "create or replace temporary view v as select 1",
+            "CREATE GLOBAL TEMPORARY TABLE g(a int)",
+            "CREATE TABLE pg_temp.x(a int)",
+            "DROP TABLE pg_temp.x",
+            "SELECT 1 INTO TEMP x",
+        ]
+        for query in other:
+            self.assertNotIn("ddl", build.ddl_statements(query)[0], query)
+
+    def test_ddl_is_searched_in_the_whole_cluster_and_temporary_tables_are_left_out(self):
+        STATE["ddl"] = [ddl_row(1, RENAME), ddl_row(2, "CREATE TEMP TABLE t(a int)", line=2)]
+        STATE["instance"] = "pg-standby"
+        e = self.event(instance="pg-standby")
+        self.assertEqual(len(self.ddl(e)), 1)
+        query = next(f["query"] for _, f in QUERIES if "^(statement: |execute )" in f.get("query", ""))
+        self.assertTrue(query.startswith("_time:[2026-12-10T11:31:15.000Z, "), query)
+        self.assertIn('obenhub.cluster.name:="slice1" error_severity:=LOG', query)
+        self.assertNotIn("service.instance.id:=", query)
+
+    def test_ddl_coverage_reports_only_after_a_ddl_line(self):
+        cover = self.coverage(self.event(), "postgresql_ddl_log")
+        self.assertFalse(cover["reports"])
+        self.assertIn("it is not known whether log_statement is on", cover["statement"])
+        for text in ("functions and DO blocks", "rolled back", "temporary tables", "without the setting"):
+            self.assertIn(text, cover["statement"])
+        STATE["ddl"] = [ddl_row(2, "DROP TABLE pg_temp.t")]  # not a change, but the setting is on
+        e = self.event()
+        self.assertEqual(self.ddl(e), [])
+        cover = self.coverage(e, "postgresql_ddl_log")
+        self.assertTrue(cover["reports"])
+        self.assertIn("pg-primary at 2026-12-11T11:30:02Z", cover["statement"])
+        self.assertIn("rolled back", cover["statement"])
+        self.assertIn("schema changes (DDL) that the DDL log does not show", e["recent_changes_coverage"]["statement"])
+        self.assertNotIn("not schema changes (DDL),", e["recent_changes_coverage"]["statement"])
+        self.assertIn("changes of tables, indexes and other objects (DDL),", build.ORACLE_COVERAGE)
+
+    def test_ddl_up_to_the_first_firing_comes_first_over_the_cap(self):
+        before = [ddl_row(i % 60, f"CREATE TABLE a{i}(a int)", line=i, minute=20) for i in range(3)]
+        after = [ddl_row(i % 60, f"CREATE TABLE b{i}(a int)", line=i + 10, minute=40) for i in range(60)]
+        STATE["ddl"] = before + after
+        STATE["deployments"] = [change_row(f"2026-12-11T10:{i:02d}:00Z", f"1.{i}") for i in range(30)]
+        e = self.event()
+        messages = " ".join(c["message"] for c in self.ddl(e))
+        for name in ("a0", "a1", "a2"):
+            self.assertIn(f"CREATE TABLE {name}(", messages)
+        self.assertEqual(len(e["recent_changes"]), 50)
+        self.assertGreaterEqual(len(self.deployments(e)), 16)
+        self.assertTrue(e["recent_changes_truncated"])
+
+    def test_ddl_error_before_the_line_marks_nothing(self):
+        STATE["ddl"] = [ddl_row(1, "DROP TABLE a", line=5)]
+        STATE["ddl_errors"] = [ddl_error(1, "DROP TABLE a", 4)]
+        self.assertEqual(len(self.ddl(self.event())), 1)
+
+    def test_ddl_aborted_transaction_of_the_simple_protocol_never_ran(self):
+        # jsonlog lines 19 and 20 of one session, PostgreSQL 19.0, 2026-12-27
+        STATE["ddl"] = [ddl_row(1, "DROP TABLE c0;", line=19)]
+        STATE["ddl_errors"] = [ddl_error(1, "DROP TABLE c0;", 20, code="25P02")]
+        self.assertEqual(self.ddl(self.event()), [])
+        # a COMMIT in the refused string changes nothing: none of it ran
+        STATE["ddl"] = [ddl_row(1, "DROP TABLE c0; COMMIT;", line=19)]
+        STATE["ddl_errors"] = [ddl_error(1, "DROP TABLE c0; COMMIT;", 20, code="25P02")]
+        self.assertEqual(self.ddl(self.event()), [])
+
+    def test_ddl_aborted_transaction_of_the_extended_protocol_leaves_the_earlier_success(self):
+        # jsonlog lines 45 to 47 of one session, PostgreSQL 19.0: line 46 is the failed SELECT that aborted the
+        # transaction, line 47 refuses the same text at parse, with no statement line of its own
+        query = "ALTER TABLE c0 ADD COLUMN IF NOT EXISTS ok1 int "
+        STATE["ddl"] = [ddl_row(1, query, line=45, prefix="execute <unnamed>")]
+        STATE["ddl_errors"] = [
+            ddl_error(2, "SELECT nosuch;", 46, code="42703"),
+            ddl_error(3, query, 47, code="25P02"),
+        ]
+        self.assertEqual(len(self.ddl(self.event())), 1)
+
+    def test_ddl_failure_after_the_window_still_counts(self):
+        STATE["ddl"] = [ddl_row(1, "DROP TABLE a")]
+        STATE["ddl_errors"] = [ddl_error(1, "DROP TABLE a", 2, minute=59)]
+        e = self.event()
+        self.assertLess(e["window"]["end"], "2026-12-11T11:59:00Z")
+        self.assertEqual(self.ddl(e), [])
+
+    def test_ddl_read_limit_keeps_the_cause_and_says_so(self):
+        cause = ddl_row(1, "DROP INDEX i", minute=20)
+        later = [ddl_row(i, f"CREATE TABLE r{i}(a int)", line=i + 2, minute=40) for i in range(10)]
+        noise = [ddl_row(i, "CREATE TEMP TABLE t(a int)", line=i + 20, minute=25) for i in range(10)]
+        noise += [ddl_row(i, "insert into t values (1);", line=i + 40, minute=26) for i in range(10)]
+        STATE["ddl"] = [cause, *later, *noise]
+        with mock.patch.object(build, "MAX_CHANGE_ROWS", 3):
+            e = self.event()
+            self.assertIn("DROP INDEX i", " ".join(c["message"] for c in self.ddl(e)))
+            self.assertTrue(e["recent_changes_truncated"])
+            self.assertIn("hit its limit of 3 lines", self.coverage(e, "postgresql_ddl_log")["statement"])
+            # nothing but lines that are no DDL: the limit, not the absence, is what is said
+            STATE["ddl"] = [ddl_row(i, "SELECT 'drop'", line=i) for i in range(10)]
+            e = self.event()
+            cover = self.coverage(e, "postgresql_ddl_log")
+            self.assertFalse(cover["reports"])
+            self.assertNotIn("No DDL line", cover["statement"])
+            self.assertIn("hit its limit", cover["statement"])
+            self.assertTrue(e["recent_changes_truncated"])
+
+    def test_ddl_behind_a_temporary_table_or_insert_is_read(self):
+        STATE["ddl"] = [ddl_row(1, "CREATE TEMP TABLE t(a int); DROP TABLE x;")]
+        STATE["ddl"] += [ddl_row(2, "INSERT INTO t VALUES (1); DROP TABLE y", line=2)]
+        self.assertEqual(len(self.ddl(self.event())), 2)
+
+    def test_ddl_cut_before_a_secret_is_kept_and_never_judged(self):
+        cut = "CREATE ROLE r PASSWORD ***[cut]"
+        lost = "SELECT set_config('x.password', ***[cut]"  # the DDL was in the part that is gone
+        STATE["ddl"] = [ddl_row(1, cut), ddl_row(2, lost, line=3)]
+        STATE["ddl_errors"] = [ddl_error(1, cut, 2), ddl_error(2, lost, 4)]
+        e = self.event()
+        got = [c["message"] for c in self.ddl(e)]
+        self.assertEqual(len(got), 2)
+        for message in got:  # the second line shows no DDL word: its note says why it is listed
+            self.assertIn("[cut by the Collector: the part that is gone may hold DDL", message)
+        self.assertTrue(e["recent_changes_truncated"])
+        self.assertIn("The Collector cut a statement short", self.coverage(e, "postgresql_ddl_log")["statement"])
+
+    def test_ddl_messages_hold_no_application_name_and_only_plain_names(self):
+        row = ddl_row(1, "DROP TABLE a")
+        row.update(application_name="statement: 'SEKRET", user="o'brien", dbname="a b")
+        STATE["ddl"] = [row]
+        got = self.ddl(self.event())[0]
+        self.assertEqual(
+            got["message"], "on pg-primary, database (name withheld), user (name withheld), statement: DROP TABLE a"
+        )
+        self.assertEqual(got["author"], "(name withheld)")
+        query = next(f["query"] for _, f in QUERIES if "^(statement: |execute )" in f.get("query", ""))
+        self.assertNotIn("application_name", query)
+
+    def test_ddl_forms_the_first_version_missed(self):
+        STATE["ddl"] = [ddl_row(1, "CREATE TABLE t(a int)", prefix='execute "ns:1"')]
+        self.assertEqual(len(self.ddl(self.event())), 1)
+        atomic = (
+            "CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN x > 0 THEN "
+            "CASE x WHEN 1 THEN 2 END ELSE 0 END; SELECT 'begin atomic'; /* begin atomic */ END; COMMIT"
+        )
+        self.assertEqual([s[0] for s in build.sqlmask.words(atomic)], ["create", "commit"], build.sqlmask.words(atomic))
+        self.assertEqual(len(build.sqlmask.words("SELECT 'BEGIN ATOMIC'; DROP TABLE a; -- begin atomic\n;")), 2)
+        for query in (
+            "(SELECT 1 AS a INTO p);",
+            "((SELECT 1 AS a INTO p))  ;",
+            "EXPLAIN (ANALYZE) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN (ANALYZE true, VERBOSE) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN (ANALYZE off, ANALYZE) CREATE TABLE c AS SELECT 1",
+        ):
+            self.assertIn("ddl", build.ddl_statements(query)[0], query)
+        for query in (
+            "EXPLAIN (VERBOSE) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN (ANALYZE false) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN (ANALYZE 'off', COSTS) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN (ANALYZE 0) CREATE TABLE c AS SELECT 1",
+            "EXPLAIN VERBOSE CREATE TABLE c AS SELECT 1",
+        ):
+            self.assertNotIn("ddl", build.ddl_statements(query)[0], query)
+        for query in ("CLUSTER", "CLUSTER VERBOSE", "CLUSTER (VERBOSE);", "REPACK (ANALYZE)", "REPACK USING INDEX"):
+            self.assertTrue(build.ddl_statements(query)[1], query)
+        for query in ("CLUSTER t USING i", "REPACK (VERBOSE) t"):
+            self.assertFalse(build.ddl_statements(query)[1], query)
+
+    def test_ddl_noise_filter_stops_at_the_first_colon(self):
+        kept = [
+            "execute <unnamed>: DROP TABLE orders /* cleanup: insert into x */",
+            "statement: COMMENT ON TABLE t IS 'usage: insert into t values'",
+            "execute a:b: insert into t values (1)",  # a name with a colon: the line stays in the reads
+        ]
+        noise = ["execute s1: insert into t values (1)", "statement: CREATE TEMP TABLE t(a int)"]
+        for message in kept:
+            self.assertIsNone(re.search(build.DDL_NOISE, message), message)
+        for message in noise:
+            self.assertIsNotNone(re.search(build.DDL_NOISE, message), message)
+
+    def test_ddl_atomic_body_names_called_end_or_case(self):
+        for column in ("SELECT t.end FROM t", "SELECT 1 AS end", "SELECT t.case FROM t", "SELECT 1 AS case"):
+            sql = f"CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC {column}; SELECT 2; END; DROP TABLE x"
+            self.assertEqual([s[0] for s in build.sqlmask.words(sql)], ["create", "drop"], sql)
+
+    def test_ddl_select_into_a_temporary_schema_far_in(self):
+        for head in ("SELECT a, b, c, d", "WITH q AS (SELECT 1) SELECT a, b, c, d"):
+            self.assertEqual(build.ddl_statements(f"{head} INTO pg_temp.tmp FROM q")[0], {"temp"}, head)
+            self.assertEqual(build.ddl_statements(f"{head} INTO TABLE pg_temp.tmp FROM q")[0], {"temp"}, head)
+            self.assertEqual(build.ddl_statements(f"{head} INTO public.tmp FROM pg_temp.q")[0], {"ddl"}, head)
+
+    def test_ddl_noise_never_takes_a_cut_line(self):
+        cut = [  # as the Collector leaves them
+            "statement: INSERT INTO accounts(name, password***[cut]",
+            "statement: INSERT INTO links(url) VALUES ('http://***[cut]",
+            "statement: CREATE TEMP TABLE staging(secret***[cut]",
+        ]
+        STATE["ddl"] = [ddl_row(i + 1, q.removeprefix("statement: "), line=i + 1) for i, q in enumerate(cut)]
+        got = [c["message"] for c in self.ddl(self.event())]
+        self.assertEqual(len(got), 3, got)
+
+    def test_ddl_backslash_in_a_plain_string_does_not_hide_ddl(self):
+        for sql in (
+            "UPDATE t SET sep = '\\' WHERE id = 1; ALTER TABLE t DROP COLUMN c;",
+            "INSERT INTO paths VALUES ('C:\\'); DROP TABLE orders;",
+        ):
+            self.assertEqual(build.ddl_statements(sql)[0], {"ddl"}, sql)
+        self.assertEqual(build.ddl_statements("SELECT E'a\\'; DROP TABLE x'")[0], set())
+        # the masker still treats it as maybe an escape: nothing after it is shown
+        self.assertEqual(build.sqlmask.mask("SELECT 'a\\' , 'PLANTED'")[0], "SELECT ?")
+
+    def test_ddl_message_with_a_user_named_like_a_secret_keeps_the_statement(self):
+        names = "app_password my_secret db_token app-password vault-token svc.secret db@token ci-pwd password".split()
+        for name in names:
+            row = ddl_row(1, "ALTER ROLE r SET work_mem = '1MB'; SELECT 'password=PLANTED'")
+            cut = ddl_row(2, "ALTER ROLE r PASSWORD***[cut]", line=2)
+            for r in (row, cut):
+                r.update(user=name, dbname=name)
+            STATE["ddl"] = [row, cut]
+            got = sorted(c["message"] for c in self.ddl(self.event()))
+            head = f"on pg-primary, database {name}, user {name}"
+            self.assertEqual(len(got), 2, got)
+            self.assertTrue(any(m.startswith(f"{head}, statement: ALTER ROLE r SET work_mem") for m in got), got)
+            self.assertTrue(any(m.startswith(f"{head} [cut by the Collector: ") for m in got), got)
+            self.assertTrue(any("statement: ALTER ROLE r PASSWORD" in m for m in got), got)
+            self.assertNotIn("PLANTED", " ".join(got))
+
+    def test_ddl_cut_line_without_a_statement_and_a_name_with_a_newline(self):
+        lost = "execute a:reset_password***[cut]"
+        named = ddl_row(2, "DROP TABLE t", line=2, prefix="execute a\nb")
+        STATE["ddl"] = [ddl_row(1, "x", line=1), named]
+        STATE["ddl"][0]["_msg"] = lost
+        got = [c["message"] for c in self.ddl(self.event())]
+        self.assertEqual(len(got), 2, got)
+        self.assertTrue(any(m.endswith(", line: " + lost) for m in got), got)
+        self.assertTrue(any(m.endswith(", statement: DROP TABLE t") for m in got), got)
+
+    def test_ddl_temporary_only_when_the_object_itself_is(self):
+        permanent = [
+            "DROP TABLE public.orders, pg_temp.a",
+            "DROP TABLE pg_temp.a, public.orders",
+            "CREATE TABLE keep AS TABLE pg_temp.staging",
+            "CREATE VIEW v AS SELECT a FROM pg_temp.s",
+            "ALTER TABLE pg_temp.a SET SCHEMA public",
+            "ALTER TABLE public.p ATTACH PARTITION pg_temp.a DEFAULT",
+        ]
+        temporary = [
+            "CREATE TABLE pg_temp.x (a int)",
+            "CREATE TABLE IF NOT EXISTS pg_temp.x AS SELECT 1",
+            "CREATE UNIQUE INDEX i ON pg_temp.x (a)",
+            "CREATE OR REPLACE FUNCTION pg_temp.f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "ALTER TABLE pg_temp.x ADD COLUMN b int, DROP COLUMN a",
+            "DROP TABLE IF EXISTS pg_temp.x CASCADE",
+        ]
+        for sql in permanent:
+            self.assertEqual(build.ddl_statements(sql)[0], {"ddl"}, sql)
+        for sql in temporary:
+            self.assertEqual(build.ddl_statements(sql)[0], {"temp"}, sql)
+
+    def test_three_sources_share_the_change_cap(self):
+        def some(source, n):
+            return [{"source": source, "time": f"{source}{1000 - i:04d}"} for i in range(n)]
+
+        def shares(*counts):
+            got, cut = build.merge_changes(*(some(name, n) for name, n in zip("abc", counts, strict=False)))
+            return [sum(c["source"] == name for c in got) for name in "abc"], cut
+
+        self.assertEqual(shares(10, 500, 10), ([10, 30, 10], True))
+        self.assertEqual(shares(100, 100, 100), ([17, 17, 16], True))
+        self.assertEqual(shares(5, 100, 100), ([5, 23, 22], True))
+        self.assertEqual(shares(10, 60), ([10, 40, 0], True))
+        self.assertEqual(shares(10, 20, 20), ([10, 20, 20], False))
+
+    def test_ddl_secrets_and_literals_are_masked_identifiers_stay(self):
+        cases = [
+            ("CREATE ROLE app_rw LOGIN PASSWORD 'hunter2secret'", "CREATE ROLE app_rw LOGIN PASSWORD ***"),
+            (
+                "ALTER USER MAPPING FOR bob SERVER remote_db OPTIONS (SET user 'svc_bob', SET password 'hunter2secret')",
+                "ALTER USER MAPPING FOR bob SERVER remote_db OPTIONS (SET user ?, SET password ***",
+            ),
+            (
+                "CREATE USER MAPPING FOR bob SERVER s OPTIONS (user 'svc_bob')",
+                "CREATE USER MAPPING FOR bob SERVER s OPTIONS (user ?)",
+            ),
+            ("COMMENT ON TABLE orders IS 'customer ssn 123'", "COMMENT ON TABLE orders IS ?"),
+            ("ALTER TABLE orders ADD note_1 text DEFAULT 'x'", "ALTER TABLE orders ADD note_1 text DEFAULT ?"),
+            (RENAME, RENAME),
+        ]
+        STATE["ddl"] = [ddl_row(i, query, line=i) for i, (query, _) in enumerate(cases)]
+        got = [c["message"].split(", statement: ")[1] for c in reversed(self.ddl(self.event()))]
+        self.assertEqual(got, [masked for _, masked in cases])
 
     def test_recent_changes_only_configuration_lines(self):
         e = self.event()

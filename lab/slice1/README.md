@@ -34,6 +34,11 @@ access to `apt.postgresql.org`.
   `postgresqlreceiver` v0.164.0 has no replication slot or subscription
   metrics, so the pack queries `pg_replication_slots`, `pg_subscription`,
   `pg_stat_subscription`, `pg_stat_subscription_stats` and `pg_stat_archiver`.
+- Every server logs DDL (`log_statement = ddl`), which the diagnosis event
+  lists as changes ([agent](../../agent/README.md#ddl-log)); the Collector cuts
+  server log text after a word that holds `password`, `passwd` or `secret` and
+  after `://`, which is not every secret (the same section says what it misses)
+  and not the statement text of the lock, activity and top-query records.
 - The top statements of the primary as `db.server.top_query` log events in
   VictoriaLogs (ADR 0009 decision 3): receiver `postgresql/primary-topquery`,
   every 5 minutes, the 20 statements with the largest execution-time delta
