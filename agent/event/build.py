@@ -3,6 +3,8 @@
 """Build the obenhub.diagnosis/v1 event of one alert group (ADR 0012, decision 4).
 
 Single mode:        build.py --lab slice1 --alertname A --instance I --at TS [--out FILE]
+--history-from TIME starts the search for recent_changes at TIME when that is later than 24 hours before the first
+firing; a TIME after the first firing is an error.
 Retrospective mode: build.py --lab slice1 --runs lab/slice1/results/runs.jsonl --suite ID --out DIR
 
 Read-only: VictoriaMetrics (query_range), VictoriaLogs (logsql) and the vmalert rules API are only read.
@@ -842,7 +844,7 @@ def oracle_changes(rows, first_firing, room, cuts):
     return entries, len(found) > room
 
 
-def build_changes(ep, target, first_firing, end, cuts, others=0):
+def build_changes(ep, target, first_firing, since, end, cuts, others=0):
     """(entries, truncated) of the configuration changes in the log. PostgreSQL: of the alert's instance. Oracle: of
     every database of the cluster, because an alert of a standby often has its cause in a statement on the primary;
     the list leaves room for the `others`, the change records, as merge_changes shares it."""
@@ -853,8 +855,7 @@ def build_changes(ep, target, first_firing, end, cuts, others=0):
     pattern, source = (ORACLE_CHANGE, ORACLE_CHANGES) if oracle else (CHANGE, CONFIGURATION)
     if oracle:
         tf = f"{tf} {ORACLE_ALERT_LOG}"
-    start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
-    query = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} _msg:~{q(pattern.pattern)} | sort by (_time desc)"
+    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} _msg:~{q(pattern.pattern)} | sort by (_time desc)"
     if oracle:
         rows = ep.vl_rows(query + " | fields _time, _msg, service.instance.id", limit=MAX_ORACLE_ROWS + 1)
         room = max(MAX_CHANGES // 2, MAX_CHANGES - others)
@@ -963,7 +964,7 @@ def plain_name(value):
     return value if PLAIN_NAME.fullmatch(value) else "(name withheld)"
 
 
-def build_ddl(ep, target, first_firing, end, cuts, now):
+def build_ddl(ep, target, first_firing, since, end, cuts, now):
     """(entries, truncated, seen, gaps) of the DDL that the servers of the cluster logged (log_statement), those up
     to the first firing first. `seen`: {instance: time of its newest DDL line}. `gaps`: what is known to be missing
     or unsure, as sentences for the coverage. A statement is logged before it runs: an ERROR line of the same session
@@ -972,10 +973,9 @@ def build_ddl(ep, target, first_firing, end, cuts, now):
     tf = cluster_filter(target)
     if not tf:
         return [], False, {}, []
-    start = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
     rows, limited = [], False
     # two reads, so that what was logged after the first firing cannot push out what was logged before it
-    for lo, hi in ((start, first_firing), (first_firing, end)):
+    for lo, hi in ((since, first_firing), (first_firing, end)):
         part = ep.vl_rows(
             f"_time:[{fmt_precise(lo)}, {fmt_precise(hi)}] {tf} error_severity:=LOG "
             f"_msg:~{q('^(statement: |execute )')} _msg:~{q(DDL_WORDS)} "
@@ -1005,7 +1005,7 @@ def build_ddl(ep, target, first_firing, end, cuts, now):
     sessions = sorted({session for _, session, _ in found if session})
     if sessions:
         errors = ep.vl_rows(
-            f"_time:[{fmt_time(start)}, {fmt_time(ceil_second(now))}] {tf} error_severity:in(ERROR, FATAL, PANIC) "
+            f"_time:[{fmt_time(since)}, {fmt_time(ceil_second(now))}] {tf} error_severity:in(ERROR, FATAL, PANIC) "
             f"session_id:in({', '.join(q(s) for s in sessions)}) statement:* "
             "| fields statement, session_id, line_num, state_code, service.instance.id"
         )
@@ -1066,7 +1066,7 @@ def build_ddl(ep, target, first_firing, end, cuts, now):
     return entries[:MAX_CHANGES], bool(gaps) or len(entries) > MAX_CHANGES, seen, gaps
 
 
-def ddl_coverage(seen, first_firing, end, gaps=()):
+def ddl_coverage(seen, since, end, gaps=()):
     """(reports, statement) of the DDL log. log_statement is not collected, so only a DDL line in the searched period
     shows that the setting was on; `seen` as build_ddl returns it."""
     what = "DDL statements that the servers of this cluster logged (log_statement = ddl or more). "
@@ -1077,7 +1077,7 @@ def ddl_coverage(seen, first_firing, end, gaps=()):
             f"{what}The last DDL line: {last}. Whether the setting stayed on since then, and whether other servers of "
             f"the cluster have it, is not known. {missing}{DDL_UNSEEN}"
         )
-    searched = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+    searched = fmt_time(since)
     if gaps:
         return False, f"{what}It is not known whether log_statement is on. {missing}{DDL_UNSEEN}"
     return False, (
@@ -1112,14 +1112,14 @@ def applied_time(text):
     return t.astimezone(dt.UTC) if t.tzinfo else None
 
 
-def build_deployments(ep, target, first_firing, end, cuts, notes, now):
-    """(entries, truncated): the change records (agent/README.md) applied from CHANGE_BEFORE before the first firing
+def build_deployments(ep, target, since, end, cuts, notes, now):
+    """(entries, truncated): the change records (agent/README.md) applied from `since`, the start of the search,
     to the window's end, newest first. A record's _time is the time it was collected, at or after applied_at and
     possibly long after it (a source sends a period again at every poll); the same change sent again is one entry."""
     tf = cluster_filter(target)
     if not tf:
         return [], False
-    lo, hi = first_firing - dt.timedelta(seconds=CHANGE_BEFORE), end
+    lo, hi = since, end
     fields = ["_msg", "deployment.id", APPLIED, *(f"obenhub.change.{f}" for f in CHANGE_FIELDS)]
     # collected after applied (5 minutes of clock difference allowed); applied_at is compared here, not in LogsQL,
     # because its text can differ in offset and form
@@ -1202,16 +1202,16 @@ def incompleteness(ep, cf, beat, searched_from):
     return ""
 
 
-def deployment_coverage(ep, cf, first_firing, end):
+def deployment_coverage(ep, cf, first_firing, searched_from, end):
     """(reports, statement, incomplete) of the change records, judged by what was stored up to the window's end. Only
     a heartbeat near the alert shows that the source was working: records alone do not. `incomplete` sets
     recent_changes_truncated, so that a reader of the flags alone is not misled."""
     empty = "An empty list does not mean nothing changed."
-    since = first_firing - dt.timedelta(seconds=HEARTBEAT_BEFORE)
-    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {cf} {HEARTBEAT}:* | sort by (_time desc)"
+    heard_since = first_firing - dt.timedelta(seconds=HEARTBEAT_BEFORE)
+    query = f"_time:[{fmt_time(heard_since)}, {fmt_time(end)}] {cf} {HEARTBEAT}:* | sort by (_time desc)"
     beats = ep.vl_rows(query, limit=1)
     if beats:
-        missing = incompleteness(ep, cf, beats[0], first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+        missing = incompleteness(ep, cf, beats[0], searched_from)
         statement = (
             "Application deployments that the team's change log recorded for this cluster. The change log was last "
             f"read at {fmt_time(parse_time(beats[0]['_time']))} (heartbeat): changes recorded after that may be "
@@ -1250,9 +1250,9 @@ def deployment_coverage(ep, cf, first_firing, end):
     )
 
 
-def configuration_coverage(ep, tf, first_firing, end):
+def configuration_coverage(ep, tf, first_firing, searched_from, end):
     """(reports, statement) of the configuration changes: they are seen only while the target's log arrives."""
-    since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
+    since = max(first_firing - dt.timedelta(seconds=LOGGED_BEFORE), searched_from)
     query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} error_severity:* | stats max(_time) v"
     rows = ep.vl_rows(query)
     last = rows[0].get("v") if rows else None
@@ -1268,9 +1268,9 @@ def configuration_coverage(ep, tf, first_firing, end):
     )
 
 
-def oracle_coverage(ep, cf, instance, first_firing, end):
+def oracle_coverage(ep, cf, instance, first_firing, searched_from, end):
     """(reports, statement) of the alert log: its statements are seen only while the log arrives."""
-    since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
+    since = max(first_firing - dt.timedelta(seconds=LOGGED_BEFORE), searched_from)
     query = (
         f"_time:[{fmt_time(since)}, {fmt_time(end)}] {cf} {ORACLE_ALERT_LOG} "
         "| stats by (service.instance.id) max(_time) v"
@@ -1297,7 +1297,7 @@ def oracle_coverage(ep, cf, instance, first_firing, end):
     )
 
 
-def build_coverage(ep, target, first_firing, end, ddl_seen=None, ddl_gaps=()):
+def build_coverage(ep, target, first_firing, since, end, ddl_seen=None, ddl_gaps=()):
     """(recent_changes_coverage, whether deployment records are known to be, or may be, missing from the list)"""
     tf, cf = target_filter(target), cluster_filter(target)
     nothing = (False, "The alert names no cluster and no instance: nothing was searched. An empty list says nothing.")
@@ -1305,14 +1305,14 @@ def build_coverage(ep, target, first_firing, end, ddl_seen=None, ddl_gaps=()):
     if not tf:
         logged = nothing
     elif oracle:
-        logged = oracle_coverage(ep, cf, target["service.instance.id"], first_firing, end)
+        logged = oracle_coverage(ep, cf, target["service.instance.id"], first_firing, since, end)
     else:
-        logged = configuration_coverage(ep, tf, first_firing, end)
-    *deployed, incomplete = deployment_coverage(ep, cf, first_firing, end) if cf else (*nothing, False)
-    searched_from = fmt_time(first_firing - dt.timedelta(seconds=CHANGE_BEFORE))
+        logged = configuration_coverage(ep, tf, first_firing, since, end)
+    *deployed, incomplete = deployment_coverage(ep, cf, first_firing, since, end) if cf else (*nothing, False)
+    searched_from = fmt_time(since)
     sources = [(ORACLE_CHANGES if oracle else CONFIGURATION, logged)]
     if not oracle:
-        sources.append((DDL, ddl_coverage(ddl_seen or {}, first_firing, end, ddl_gaps) if cf else nothing))
+        sources.append((DDL, ddl_coverage(ddl_seen or {}, since, end, ddl_gaps) if cf else nothing))
     sources.append((DEPLOYMENT, deployed))
     return {
         "statement": ORACLE_COVERAGE if oracle else COVERAGE.format(POSTGRESQL_UNSEEN),
@@ -1866,7 +1866,7 @@ def window_of(first_firing, resolved, rule_for_seconds, now):
     return start, ceil_second(end)
 
 
-def build_event(ep, lab, alertname, instance, at, now):
+def build_event(ep, lab, alertname, instance, at, now, history_from=None):
     items = episodes(ep, alertname, instance, at, now)
     alerts = [alert_record(i) for i in items]
     first = items[0]["a"]
@@ -1881,6 +1881,12 @@ def build_event(ep, lab, alertname, instance, at, now):
     resolved = max(i["ends"] for i in items) if all(i["ends"] for i in items) else None
     first_firing = min(i["starts"] for i in items)
     start, end = window_of(first_firing, resolved, rule_for, now)
+    # where the search for recent_changes starts
+    since = first_firing - dt.timedelta(seconds=CHANGE_BEFORE)
+    if history_from:
+        if history_from > first_firing:
+            raise BuildError(f"--history-from is after the first firing at {fmt_time(first_firing)}")
+        since = max(since, history_from)
 
     series, series_truncated, series_covers = [], False, NO_SERIES.format("the rule of the alert was not found")
     if rule and rule_type == "vlogs":
@@ -1899,13 +1905,13 @@ def build_event(ep, lab, alertname, instance, at, now):
     logs, note = build_logs(ep, scope, first_firing, start, end, cuts)
     if note:
         notes.append(note)
-    deployments, deployments_cut = build_deployments(ep, target, first_firing, end, cuts, notes, now)
-    configuration, configuration_cut = build_changes(ep, scope, first_firing, end, cuts, len(deployments))
+    deployments, deployments_cut = build_deployments(ep, target, since, end, cuts, notes, now)
+    configuration, configuration_cut = build_changes(ep, scope, first_firing, since, end, cuts, len(deployments))
     ddl, ddl_cut, ddl_seen, ddl_gaps = (
-        ([], False, {}, []) if is_oracle(scope) else build_ddl(ep, target, first_firing, end, cuts, now)
+        ([], False, {}, []) if is_oracle(scope) else build_ddl(ep, target, first_firing, since, end, cuts, now)
     )
     changes, changes_cut = merge_changes(configuration, ddl, deployments)
-    coverage, incomplete = build_coverage(ep, scope, first_firing, end, ddl_seen, ddl_gaps)
+    coverage, incomplete = build_coverage(ep, scope, first_firing, since, end, ddl_seen, ddl_gaps)
     sequences = symptom = wal_writers = None
     if alertname == WAL_ALERT:
         wal_writers = build_wal_writers(ep, target, first_firing, rule_for or WAL_PERIOD, cuts)
@@ -2029,7 +2035,7 @@ def run_suite(ep, args, now):
         try:
             if not when:
                 raise NotFound(f"{scenario}: {name} was never detected")
-            event = build_event(ep, args.lab, name, instance, parse_time(when), now)
+            event = build_event(ep, args.lab, name, instance, parse_time(when), now, args.history_from)
         except NotFound as e:
             summary["error"] = str(e)
             failed += 1
@@ -2057,6 +2063,9 @@ def main(argv=None, now=None):
     p.add_argument("--alertname")
     p.add_argument("--instance", default="", help="service.instance.id of the alert; empty = any")
     p.add_argument("--at", help="RFC 3339 time at which the alert group was firing")
+    p.add_argument(
+        "--history-from", help="RFC 3339 time: recent_changes holds nothing older; not after the first firing"
+    )
     p.add_argument("--runs", help="runs.jsonl of the lab (retrospective mode)")
     p.add_argument("--suite", help="suite id (retrospective mode)")
     p.add_argument(
@@ -2073,9 +2082,10 @@ def main(argv=None, now=None):
     now = now or dt.datetime.now(dt.UTC)
     ep = Endpoints()
     try:
+        args.history_from = parse_time(args.history_from) if args.history_from is not None else None
         if retro:
             return run_suite(ep, args, now)
-        event = build_event(ep, args.lab, args.alertname, args.instance, parse_time(args.at), now)
+        event = build_event(ep, args.lab, args.alertname, args.instance, parse_time(args.at), now, args.history_from)
     except BuildError as e:
         print(f"build.py: {e}", file=sys.stderr)
         return 2
