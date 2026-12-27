@@ -74,6 +74,31 @@ groups:
           description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
+      # The server started less than 5 minutes ago, or one of its processes
+      # crashed and the postmaster started the others again (queries.yaml: the
+      # age of the checkpointer covers both, the age of the postmaster only the
+      # first). Either way every session was cut. 300 s has to outlast an
+      # outage that PostgresTargetAbsent does not see, which takes 3 minutes
+      # (2m window, for: 1m), plus one collection; a crash recovery that takes
+      # longer is that alert. The 1m window bridges missed collections, not an
+      # outage. Only a server that was collected in the hour before it started
+      # counts (offset 5m: older than the oldest start that fires), so a new
+      # instance, and monitoring set up right after a restart, stay silent. A
+      # planned restart and a failover that starts the old primary as a standby
+      # fire it: a warning that resolves by itself.
+      # Scenario: backend-killed (lab/slice1).
+      - alert: PostgresRestarted
+        expr: |
+          last_over_time(postgresql.server_processes.age[1m]) < 300
+            and on(obenhub.cluster.name, service.instance.id)
+          present_over_time(postgresql.server_processes.age[1h] offset 5m)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PostgreSQL on {{ (index $labels "service.instance.id") }} started its processes {{ $value | humanizeDuration }} ago'
+          description: "PostgreSQL was restarted or recovered from the crash of one of its processes less than 5 minutes ago, and every session was cut. If nobody planned it, find the reason in the server log. It resolves by itself 5 minutes after the start."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrestarted
+
       # Targets whose names change, expected by count (obenhub.expected_instances,
       # one record per database cluster, value = number of instances). Pod
       # names are generated (a CloudNativePG cluster that grows gets a new
@@ -1024,9 +1049,9 @@ groups:
       # alerts for up to an hour; that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
             unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector

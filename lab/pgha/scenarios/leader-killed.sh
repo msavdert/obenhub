@@ -82,7 +82,7 @@ inject() {
   fi
   REB_SEEN=1
   EXPECT=("PatroniFailoverHappened:" "HostRebooted:$OLD")
-  ALLOW+=("PatroniPrimaryNotRunning:$OLD")
+  ALLOW+=("PatroniPrimaryNotRunning:$OLD" "PostgresRestarted:$OLD")
   log "old leader $OLD was reset; expecting ${EXPECT[*]}"
 }
 

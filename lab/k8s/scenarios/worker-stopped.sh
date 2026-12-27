@@ -41,6 +41,7 @@ lab_precondition() {
   [ -n "$target" ] || { PRE_ERR="no instance runs on a worker free of the operator and the load client"; return 1; }
   if [ "$target" != "$p" ]; then
     log "primary $p is not on a free worker; switching over to $target first"
+    ALLOW+=("PostgresRestarted:$p")
     promote_to "$target" || { PRE_ERR="promote_to $target failed"; return 1; }
     wait_until 300 "cluster healthy on $target" cluster_healthy || { PRE_ERR="no healthy cluster after the switchover"; return 1; }
     [ "$(leader_name)" = "$target" ] || { PRE_ERR="primary is not $target after the switchover"; return 1; }
@@ -58,6 +59,8 @@ lab_precondition() {
 inject() {
   OLD=$(leader_name) && [ -n "$OLD" ] || return 1
   NODE=$(pod_node "$OLD") && [ -n "$NODE" ] || return 1
+  # the old leader starts again as a replica
+  ALLOW+=("PostgresRestarted:$OLD")
   TL0=$(timeline)
   EXPECT=("CNPGPrimaryChanged:" "KubernetesNodeNotReady:$NODE" "CollectorAbsent:otelcol-agent-$NODE")
   log "power cut of kind node $NODE (primary $OLD, timeline $TL0): docker kill"

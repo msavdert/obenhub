@@ -8,6 +8,8 @@ EXPECT=("CNPGPrimaryChanged:")
 OLD="" TL0="" T0=""
 inject() {
   OLD=$(leader_name) && [ -n "$OLD" ] || return 1
+  # the old leader starts again as a replica
+  ALLOW=("PostgresRestarted:$OLD")
   TL0=$(timeline)
   log "deleting pod $OLD (primary, timeline $TL0)"
   T0=$(date +%s.%N)

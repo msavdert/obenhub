@@ -231,12 +231,13 @@ lab_precondition() {
 }
 
 # a scenario must not crash a PostgreSQL server: its postmaster logs this line
-# when a child dies abnormally (an orphan killed by a revert, for example)
+# when a child dies abnormally (an orphan killed by a revert, for example);
+# the scenario that causes one sets CRASH_RESTARTS_EXPECTED
 lab_final_checks() {
   local crash
   if crash=$(vl "_time:>$T_START _time:<=$T_END service.name:=postgresql _msg:=\"all server processes terminated; reinitializing\" | stats count() n" | jq -r '.n // 0'); then
     CRASH_RESTARTS=$crash
-    if [ "$crash" != 0 ]; then FAILS+=("PostgreSQL crash restart logged $crash time(s) during the run"); fi
+    if [ "$crash" != "${CRASH_RESTARTS_EXPECTED:-0}" ]; then FAILS+=("PostgreSQL crash restart logged $crash time(s) during the run, expected ${CRASH_RESTARTS_EXPECTED:-0}"); fi
   else
     FAILS+=("crash restart query against VictoriaLogs failed")
   fi

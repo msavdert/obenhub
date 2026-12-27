@@ -80,7 +80,7 @@ DETECT_TIMEOUT=${DETECT_TIMEOUT:-600}
 # optional cap in seconds from the injection for the whole detection phase (all EXPECT entries together); empty = only the per-alert DETECT_TIMEOUT
 DETECT_DEADLINE=${DETECT_DEADLINE:-}
 RESOLVE_TIMEOUT=${RESOLVE_TIMEOUT:-600}
-SETTLE_TIMEOUT=${SETTLE_TIMEOUT:-300}
+SETTLE_TIMEOUT=${SETTLE_TIMEOUT:-420}   # PostgresRestarted is active for up to 6 minutes after a restart
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 now_ts() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }

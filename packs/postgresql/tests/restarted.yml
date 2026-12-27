@@ -1,0 +1,67 @@
+# PostgresRestarted: the age of the checkpointer, so that a crash the postmaster survives counts as well.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a crash that leaves the postmaster running fires for the rest of 5 minutes; a new server does not
+    interval: 15s
+    input_series:
+      # recovered at 12m: no sample for 30 s, then an age of 0 s; 300 s at 17m30s, no longer below the limit
+      - series: 'postgresql.server_processes.age{obenhub.cluster.name="c",service.instance.id="crashed"}'
+        values: '90000+15x48 _x1 0+15x100'
+      - series: 'postgresql.postmaster.age{obenhub.cluster.name="c",service.instance.id="crashed"}'
+        values: '90000+15x150'
+      # collected for the first time at 12m, just started: a new instance
+      - series: 'postgresql.server_processes.age{obenhub.cluster.name="c",service.instance.id="new"}'
+        values: '_x49 10+15x100'
+      # the same instance name in another cluster was collected before
+      - series: 'postgresql.server_processes.age{obenhub.cluster.name="other",service.instance.id="new"}'
+        values: '90000+15x150'
+      # not collected any more: its last age is young, but older than the window
+      - series: 'postgresql.server_processes.age{obenhub.cluster.name="c",service.instance.id="gone"}'
+        values: '90000+15x40 100 115 _x100'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: gone}
+            exp_annotations:
+              summary: 'PostgreSQL on gone started its processes 1m 55s ago'
+              description: "PostgreSQL was restarted or recovered from the crash of one of its processes less than 5 minutes ago, and every session was cut. If nobody planned it, find the reason in the server log. It resolves by itself 5 minutes after the start."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrestarted
+      - eval_time: 11m30s
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts: []
+      - eval_time: 12m30s
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: crashed}
+            exp_annotations:
+              summary: 'PostgreSQL on crashed started its processes 0s ago'
+              description: "PostgreSQL was restarted or recovered from the crash of one of its processes less than 5 minutes ago, and every session was cut. If nobody planned it, find the reason in the server log. It resolves by itself 5 minutes after the start."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrestarted
+      - eval_time: 17m15s
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: crashed}
+            exp_annotations:
+              summary: 'PostgreSQL on crashed started its processes 4m 45s ago'
+              description: "PostgreSQL was restarted or recovered from the crash of one of its processes less than 5 minutes ago, and every session was cut. If nobody planned it, find the reason in the server log. It resolves by itself 5 minutes after the start."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrestarted
+      - eval_time: 17m30s
+        groupname: postgresql
+        alertname: PostgresRestarted
+        exp_alerts: []

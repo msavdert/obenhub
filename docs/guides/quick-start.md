@@ -136,7 +136,7 @@ mise run --skip-tools lab:scenario replay-paused
 
 Before it injects the fault the scenario runs a pre-flight: it reloads the
 alerting configuration, waits until Alertmanager holds nothing but `Watchdog`
-(up to 300 s), and waits for the lab's first pgBackRest backup (up to 300 s).
+(up to 420 s), and waits for the lab's first pgBackRest backup (up to 300 s).
 On the timed run, right after `lab:up`, it took about 15 s.
 
 ### What to expect

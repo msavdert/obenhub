@@ -42,4 +42,5 @@ top-query
 dropped-index
 auth-failures
 database-renamed
+backend-killed
 control
