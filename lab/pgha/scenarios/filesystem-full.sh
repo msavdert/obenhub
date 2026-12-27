@@ -123,7 +123,7 @@ inject() {
   DECIDED_S=$(awk -v a="$FAULT_EPOCH" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b - a}')
   client_error_seen || { FAILS+=("no client write failed during the fault: it did not reach PostgreSQL"); return 1; }
   EXPECT=("HostFilesystemSpaceLow:$VICTIM" "EtcdMemberAbsent:$VICTIM")
-  ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM")
+  ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM" "PostgresRestarted:$VICTIM")
   for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresStandbyNotStreaming:$n"); done
   local kept=0
   awk -v l="$KEPT_MAX" -v k="$KEPT_SECONDS" 'BEGIN{exit !(l >= k)}' && kept=1

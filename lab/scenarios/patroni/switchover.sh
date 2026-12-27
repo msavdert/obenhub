@@ -13,6 +13,8 @@ OLD="" NEW="" TL0="" T0="" FAULT=""
 inject() {
   OLD=$(leader_name) && [ -n "$OLD" ] || return 1
   NEW=$(first_replica) && [ -n "$NEW" ] || return 1
+  # the old leader starts again as a replica
+  ALLOW=("PostgresRestarted:$OLD")
   TL0=$(timeline)
   if declare -F writer_hook_start >/dev/null; then writer_hook_start "$OLD" || return 1; fi
   log "switchover $OLD -> $NEW on timeline $TL0"

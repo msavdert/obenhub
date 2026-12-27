@@ -11,6 +11,8 @@ OLD="" NEW="" TL0="" T0=""
 inject() {
   OLD=$(leader_name) && [ -n "$OLD" ] || return 1
   NEW=$(first_replica) && [ -n "$NEW" ] || return 1
+  # the old leader starts again as a replica
+  ALLOW=("PostgresRestarted:$OLD")
   TL0=$(timeline)
   log "switchover $OLD -> $NEW on timeline $TL0"
   T0=$(date +%s.%N)

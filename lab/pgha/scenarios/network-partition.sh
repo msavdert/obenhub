@@ -47,7 +47,7 @@ inject() {
   # the peers' tables keep the old leader isolated after its reset (or while it runs), so these may fire before the revert
   # (the replica scenario shows the order and times: EtcdNoLeader, PostgresStandbyNotStreaming,
   # PatroniReplicaNotEligible; PostgresPhysicalSlotInactive for the new leader is added in finalize)
-  ALLOW=("EtcdNoLeader:$OLD" "PostgresStandbyNotStreaming:$OLD" "PatroniReplicaNotEligible:$OLD")
+  ALLOW=("EtcdNoLeader:$OLD" "PostgresStandbyNotStreaming:$OLD" "PatroniReplicaNotEligible:$OLD" "PostgresRestarted:$OLD")
   log "old leader $OLD: $STATE; expecting ${EXPECT[*]}"
 }
 

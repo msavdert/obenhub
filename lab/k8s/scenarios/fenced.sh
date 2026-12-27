@@ -11,6 +11,7 @@ inject() {
   REP=$(first_replica) && [ -n "$REP" ] || return 1
   PRIM=$(leader_name)
   EXPECT=("CNPGInstanceFenced:$REP" "PostgresPhysicalSlotInactive:$PRIM")
+  ALLOW=("PostgresRestarted:$REP")   # when the fence is lifted
   log "fencing $REP (primary $PRIM)"
   kc annotate cluster "$CLUSTER" "cnpg.io/fencedInstances=[\"$REP\"]" --overwrite >/dev/null
 }

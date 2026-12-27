@@ -18,6 +18,9 @@ all_in_recovery() {
   done
 }
 inject() {
+  local leader
+  leader=$(leader_name) && [ -n "$leader" ] || return 1
+  ALLOW+=("PostgresRestarted:$leader")   # Patroni demotes it by starting it again as a standby
   TL0=$(timeline)
   STOPPED=1
   etcd_stop "${ETCD_MEMBERS[1]}" "${ETCD_MEMBERS[2]}"

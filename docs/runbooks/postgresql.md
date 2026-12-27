@@ -37,6 +37,34 @@ Seen in the lab:
 
 - slice1: `standby-stopped` (suite `slice1-20261225T014831Z-376a357`)
 
+## PostgresRestarted
+
+A PostgreSQL server that was monitored before started its processes less than 5 minutes ago, and every session was cut. Reference: [PostgresRestarted](../reference/postgresql-pack-alerts.md#postgresrestarted).
+
+Look first: whether the whole server started or one process crashed.
+
+```sql
+SELECT pg_postmaster_start_time(), backend_start AS processes_start
+FROM pg_stat_activity WHERE backend_type = 'checkpointer';
+```
+
+- Both times are the same to within seconds: the server was started. Someone restarted it, a failover brought it back as a standby, or the host, container or postmaster was killed.
+- `processes_start` is later: one process died abnormally, and the postmaster ended the others and recovered from the WAL. The server log names it.
+
+```logsql
+service.name:=postgresql service.instance.id:="<instance>" _time:15m ("was terminated by signal" or "exited with exit code" or "shutdown request" or "was interrupted" or "not properly shut down" or "ready to accept") | sort by (_time) | fields _time,_msg,detail
+```
+
+- `terminated by signal 9`: usually the kernel's OOM killer; look for [HostOOMKill](host.md#hostoomkill) or the memory limit of the container.
+- `terminated by signal 11` or `6`: a bug in PostgreSQL or an extension; the DETAIL of the line has the statement the process ran.
+- `received fast shutdown request` and no `not properly shut down`: a clean, wanted stop.
+
+A crash also discards the cumulative statistics (`pg_stat_*` counters start at 0), so autovacuum has forgotten the dead rows it had counted: run `ANALYZE` on the busiest tables.
+
+Seen in the lab:
+
+- slice1: `backend-killed` (expected by the scenario, no suite record yet)
+
 ## PostgresStandbyNotStreaming
 
 A standby is in recovery without a streaming WAL receiver while another member is writable. Reference: [PostgresStandbyNotStreaming](../reference/postgresql-pack-alerts.md#postgresstandbynotstreaming).
