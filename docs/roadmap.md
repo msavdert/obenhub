@@ -43,9 +43,6 @@ The labs keep 15 days of series.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Crash and restart of the PostgreSQL process. The postmaster's start
-      time is not collected, so a crash that recovers within three minutes
-      is invisible.
 - [ ] Statistics resets, extension and minor-version drift between the
       members of a cluster, end of life of the major version (none is
       collected).
@@ -130,12 +127,6 @@ was not there adds a row to sections 1 to 6.
       ([watch.py](https://github.com/msavdert/obenhub/blob/main/agent/event/watch.py)).
       Done: a week of files, their number, and a cost estimate for the
       agent from it.
-- [ ] Everything that calls a model lives only in `obenhub-sre`, which stays
-      private (owner, 2026-12-24). Done: the copies under `agent/eval` are
-      deleted here, `agent/` keeps the event, `evidence.py`,
-      `evidence.json`, `answers/` and their tests, the pinned obenhub commit
-      there is refreshed, each run records both commits, and the result
-      tables of 2026-12-24 are committed there.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
 - [ ] DDL as change records: the cause of `database-renamed` is in no event.

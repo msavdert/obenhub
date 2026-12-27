@@ -63,7 +63,7 @@ A crash also discards the cumulative statistics (`pg_stat_*` counters start at 0
 
 Seen in the lab:
 
-- slice1: `backend-killed` (expected by the scenario, no suite record yet)
+- slice1: `backend-killed` (suite `slice1-20261227T054803Z-515af38`)
 
 ## PostgresStandbyNotStreaming
 
