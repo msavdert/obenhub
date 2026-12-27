@@ -9,6 +9,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | Alert | Series | Selector | Default | Unit | Fires when the value is |
 | --- | --- | --- | --- | --- | --- |
 | HostFilesystemSpaceLow | `obenhub.host.filesystem_free_ratio.limit` |  | 0.1 | `1` | below the limit |
+| HostFilesystemNearlyFull | `obenhub.host.filesystem_critical_ratio.limit` |  | 0.05 | `1` | below the limit |
 | HostMemoryAvailableLow | `obenhub.host.memory_available_ratio.limit` |  | 0.1 | `1` | below the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 
@@ -24,6 +25,34 @@ sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{sta
 sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state=~"free|used", type=~"ext4|xfs|btrfs"})
   < on() group_left()
 (obenhub.host.filesystem_free_ratio.limit or on() vector(0.1))
+```
+
+## HostFilesystemNearlyFull
+
+Under 5% (unless the lab sets obenhub.host.filesystem_critical_ratio.limit) of a mounted ext4, xfs or btrfs filesystem is free (system.filesystem.usage). A database whose data or WAL is on it stops when the last block is gone. Free space now, then find what grows.
+
+**critical**, no hold time
+
+```text
+sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"})
+  /
+sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state=~"free|used", type=~"ext4|xfs|btrfs"})
+  < on() group_left()
+(obenhub.host.filesystem_critical_ratio.limit or on() vector(0.05))
+```
+
+## HostFilesystemFillingUp
+
+At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log.
+
+**warning**, for 10m
+
+```text
+min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[30m], 4 * 3600)) < 0
+  and
+min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m], 4 * 3600)) < 0
+  and
+min by (host.name, service.instance.id, mountpoint) (present_over_time(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m] offset 30m))
 ```
 
 ## HostMemoryAvailableLow

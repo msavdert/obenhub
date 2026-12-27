@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1091,SC2016,SC2329
-# What two scenarios write on and remove from a lab node, with stubs; no docker, no lab, no root:
+# What three scenarios write on and remove from a lab node, with stubs; no docker, no lab, no root:
 #   lab/pgha/scenarios/filesystem-full.sh     the fill loop (its bounds), the refusals, the revert
+#   lab/pgha/scenarios/filesystem-growing.sh  the growth loop, the refusal, the revert
 #   lab/slice1/scenarios/xmin-horizon-held.sh the refusals, the revert after a failed inject
 # Each part then runs against mutated copies and must fail on every one; a mutation whose snippet
 # is not found exactly once is an error. Run it with `mise run lab:fault-reverts-test`.
@@ -10,6 +11,7 @@ src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 FULL=$src/../pgha/scenarios/filesystem-full.sh
+GROW=$src/../pgha/scenarios/filesystem-growing.sh
 XMIN=$src/../slice1/scenarios/xmin-horizon-held.sh
 fail=0 PART_FAIL=0
 ok() { echo "ok   $1"; }
@@ -50,6 +52,40 @@ EOF
   is "loop: it takes what becomes available again" "$(loop 1000 100 5000 50 30 7 0)" "1037 0"
   is "loop: it stops at the cap" "$(loop 1000 100 1040 50 30 30 0)" "1030 30"
   is "loop: it takes nothing when less than the minimum would stay free for root" "$(loop 1000 40 5000 50 0)" "0 1000"
+}
+
+part_grow() { # FILESYSTEM_GROWING
+  local d out
+  d=$(mktemp -d -p "$work")
+  cat >"$d/lib.sh" <<'LIB'
+NODES=(n1 n2) FAILS=()
+log() { echo "LOG $*"; }
+first_replica() { echo n2; }
+wait_until() { return 0; }
+cluster_healthy() { return 0; }
+# rn NODE COMMAND...: df answers AVAIL and USED, systemd-run runs its program with stubs, the rest is recorded
+rn() {
+  local n=$1; shift
+  case $1 in
+    df) printf 'Avail Used\n%s %s\n' "$AVAIL" "$USED" ;;
+    systemd-run)
+      echo "RUN $n $*"
+      while [ "$1" != bash ]; do shift; done
+      local prog=$3; shift 4
+      ( fallocate() { echo "FALLOCATE $2 $4 $5"; }; sleep() { [ "$1" != infinity ] || exit 0; }; eval "set -- \"\$@\"; $prog" ) | tail -n 1 ;;
+    *) echo "RN $n $*" ;;
+  esac
+}
+run_scenario() { inject && echo "INJECT=ok ${EXPECT[*]}" || echo INJECT=failed; revert; echo "REVERT=$?"; }
+LIB
+  cp "$1" "$d/grow.sh"
+  run() { bash "$d/grow.sh" 2>&1; }
+  out=$(AVAIL=25769803776 USED=6442450944 run)
+  is "grow: the file ends below the cap of 80 % in use" "$(grep '^FALLOCATE' <<<"$out")" "FALLOCATE 19251855360 62914560 /var/tmp/obenhub-fill"
+  is "grow: the alert is expected for the replica" "$(grep '^INJECT' <<<"$out")" "INJECT=ok HostFilesystemFillingUp:n2"
+  is "grow: the unit cleans up after itself" "$(grep -c '^RUN n2 .*--expand-environment=no .*RuntimeMaxSec=3600 .*ExecStopPost=/usr/bin/rm -f /var/tmp/obenhub-fill' <<<"$out")" 1
+  is "grow: every node is cleared first, the replica again at the end" "$(grep -c '^RN n[12] sh -c systemctl stop obenhub-fsgrow .*rm -f /var/tmp/obenhub-fill' <<<"$out")" 3
+  is "grow: too little space is refused, and nothing is started" "$(AVAIL=17179869184 USED=15032385536 run | grep -c '^RUN\|^INJECT=ok')" 0
 }
 
 part_full() { # FILESYSTEM_FULL
@@ -122,24 +158,24 @@ LIB
   is "full: the leftover file is removed on every node first" "$(sed '/^RUN/q' <<<"$out" | sed -n 's/^REMOVE \(n[0-9]\) .*/\1/p' | paste -sd' ')" "n1 n2 n3"
   if grep -q '^RUN .*--expand-environment=no .*-p RuntimeMaxSec=[0-9]* -p ExecStopPost=/usr/bin/rm -f /var/tmp/obenhub-fill bash -c ' <<<"$out"; then ok "full: the unit is bounded and removes the file when it ends"; else bad "full: unit options: $(grep '^RUN' <<<"$out")"; fi
   is "full: the cap is the available space plus the top-up bound, with the reserve's minimum" "$(sed -n 's/^RUN .* fill \(.*[0-9]\) *$/\1/p' <<<"$out")" "/var/tmp/obenhub-fill $((1000000000 + 3 * 1024 * 1024 * 1024)) $((512 * 1024 * 1024))"
-  is "full: the alerts are expected for the leader" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 EtcdMemberAbsent:n2"
+  is "full: the alerts are expected for the leader" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2"
   if grep -q '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out"; then ok "full: a leader running PostgreSQL leaves PatroniPrimaryNotRunning allowed"; else bad "full: allow: $(grep '^ALLOW=' <<<"$out")"; fi
   is "full: the revert stops the unit and removes the file on the leader, then waits" "$(removed_after '^INJECT') $(grep -A99 '^INJECT' <<<"$out" | grep -E '^(REMOVE|WAITED)' | cut -d' ' -f1 | paste -sd' ')" "n2 REMOVE WAITED"
   is "full: missing rows are strict when the leader stayed" "$(sed -n 's/^ACCOUNT //p' <<<"$out")" "n2 n2 strict"
   if grep -q '^LOG outcome .*: same-leader' <<<"$out"; then ok "full: the outcome without another leader is same-leader"; else bad "full: outcome: $(grep '^LOG outcome' <<<"$out")"; fi
   DECIDE=900 LEADER=n3 run
-  is "full: another leader with acknowledged writes is a failover, and its alert is expected" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened:"
+  is "full: another leader with acknowledged writes is a failover, and its alert is expected" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened:"
   if grep -q '^LOG outcome .* course handed-over ' <<<"$out" && grep -q '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out"; then ok "full: that course is handed-over and only allows PatroniPrimaryNotRunning"; else bad "full: handed-over: $(grep -E '^(LOG outcome|ALLOW=)' <<<"$out")"; fi
   is "full: missing rows are only recorded then, the old leader is reverted" "$(sed -n 's/^ACCOUNT //p' <<<"$out") $(removed_after '^INJECT')" "n3 n2  n2"
   DECIDE=900 KEPT=1 VSTATE=starting FLIP_AFTER=5 run
-  is "full: a failover after the leader was kept for KEPT_SECONDS expects both" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened: PatroniPrimaryNotRunning:n2"
+  is "full: a failover after the leader was kept for KEPT_SECONDS expects both" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniFailoverHappened: PatroniPrimaryNotRunning:n2"
   if grep -q '^LOG outcome .*: failover .* course handed-over ' <<<"$out"; then ok "full: that course is handed-over"; else bad "full: course: $(grep '^LOG outcome' <<<"$out")"; fi
   DECIDE=2 KEPT=1 VSTATE=starting run
-  is "full: the leader kept with PostgreSQL down for KEPT_SECONDS expects PatroniPrimaryNotRunning" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 EtcdMemberAbsent:n2 PatroniPrimaryNotRunning:n2"
+  is "full: the leader kept with PostgreSQL down for KEPT_SECONDS expects PatroniPrimaryNotRunning" "$(sed -n 's/^EXPECT=//p' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 PatroniPrimaryNotRunning:n2"
   if grep -q '^LOG outcome .* course leader-kept ' <<<"$out"; then ok "full: that course is leader-kept"; else bad "full: course: $(grep '^LOG outcome' <<<"$out")"; fi
   if grep -q '^ALLOW=.*PatroniFailoverHappened: .*PostgresPhysicalSlotInactive:n1 PostgresPhysicalSlotInactive:n3' <<<"$out" && grep -q '^ALLOW=.*PostgresStandbyNotStreaming:n2 PatroniReplicaNotEligible:n2' <<<"$out"; then ok "full: without a handover a late one is still allowed"; else bad "full: late handover: $(grep '^ALLOW=' <<<"$out")"; fi
   KEPT=1 VSTATE=starting run
-  is "full: a shorter time (one poll) only allows it" "$(sed -n 's/^EXPECT=//p' <<<"$out") $(grep -c '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out")" "HostFilesystemSpaceLow:n2 EtcdMemberAbsent:n2 1"
+  is "full: a shorter time (one poll) only allows it" "$(sed -n 's/^EXPECT=//p' <<<"$out") $(grep -c '^ALLOW=.*PatroniPrimaryNotRunning:n2' <<<"$out")" "HostFilesystemSpaceLow:n2 HostFilesystemNearlyFull:n2 EtcdMemberAbsent:n2 1"
   if grep -q '^LOG outcome .* course leader-kept-flapping ' <<<"$out"; then ok "full: that course is leader-kept-flapping"; else bad "full: course: $(grep '^LOG outcome' <<<"$out")"; fi
   DECIDE=2 KEPT=1 VSTATE=starting MFAIL=1 run
   if grep -q '^LOG outcome .* course leader-kept-flapping ' <<<"$out"; then ok "full: unanswered polls are not counted as kept"; else bad "full: unanswered polls: $(grep '^LOG outcome' <<<"$out")"; fi
@@ -209,6 +245,7 @@ LIB
 run_part() { local p=part_$1; shift; PART_FAIL=0; "$p" "$@"; [ "$PART_FAIL" = 0 ] || fail=1; }
 run_part loop "$FULL"
 run_part full "$FULL"
+run_part grow "$GROW"
 run_part xmin "$XMIN"
 
 # mutant PART FILE OLD NEW NAME: PART must fail on a copy of FILE with OLD replaced by NEW
@@ -228,6 +265,10 @@ PY
 }
 mutant loop "$FULL" ' && [ $((size + want)) -le "$cap" ]' '' "the fill loop has no cap"
 mutant loop "$FULL" ' && [ $((free * bs - want)) -ge "$min" ]' '' "the fill loop eats root's reserve"
+mutant grow "$GROW" '[ "$CAP" -ge "$NEED" ]' 'true' "a file grows on a filesystem that is too small"
+mutant grow "$GROW" ' -p "ExecStopPost=/usr/bin/rm -f $FILL"' '' "the growing file outlives the unit"
+mutant grow "$GROW" '[ $((size + step)) -le "$cap" ]' '[ "$size" -le "$cap" ]' "the growing file passes its cap"
+mutant grow "$GROW" '  grow_remove "$VICTIM" || return 1' '  :' "the revert leaves the growing file"
 mutant full "$FULL" '[ $((free - avail)) -ge "$MIN_RESERVE" ]' 'true' "a filesystem without a reserve is filled"
 mutant full "$FULL" '[ "$fstype" = ext4 ]' 'true' "a filesystem other than ext4 is filled"
 mutant full "$FULL" ' -p "ExecStopPost=/usr/bin/rm -f $FILL"' '' "the file outlives the unit"

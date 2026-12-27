@@ -294,8 +294,8 @@ On the backend machine (ports as in `.env`; the defaults are shown):
    backend. From a workstation, `ssh -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093
    <backend>` makes them reachable at the same ports on `127.0.0.1` there.
 
-One caveat from the test's own header: `HostFilesystemSpaceLow` fires on a
-nearly full host. That is a correct report, and it makes the test fail on such a
+One caveat from the test's own header: `HostFilesystemSpaceLow` (under
+5 % also `HostFilesystemNearlyFull`) fires on a nearly full host. That is a correct report, and it makes the test fail on such a
 machine.
 
 ## 5. Take it down

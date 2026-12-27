@@ -30,6 +30,36 @@ Seen in the lab:
 - pgha: `filesystem-filling` (suite `pgha-20261118T225346Z-e47dc14`)
 - pgha: `filesystem-full` (trial 2026-12-17, no suite yet)
 
+## HostFilesystemNearlyFull
+
+Under 5 % of a mounted ext4, xfs or btrfs filesystem is free. Reference: [HostFilesystemNearlyFull](../reference/host-pack-alerts.md#hostfilesystemnearlyfull).
+
+Look first: the same as [HostFilesystemSpaceLow](#hostfilesystemspacelow), but free space before looking for the cause. Never delete files under `pg_wal`; a slot that keeps WAL ([PostgresReplicationSlotRetainingWAL](postgresql.md#postgresreplicationslotretainingwal)) is dropped in SQL.
+
+Seen in the lab:
+
+- pgha: `filesystem-full` (expected by the scenario, no suite record yet)
+
+## HostFilesystemFillingUp
+
+At its present rate a filesystem is full within 4 hours, however much is free now. Reference: [HostFilesystemFillingUp](../reference/host-pack-alerts.md#hostfilesystemfillingup).
+
+Look first: On the host, what was written in the last half hour under the mount point.
+
+```bash
+find <mountpoint> -xdev -type f -mmin -30 -size +50M -printf '%s %TT %p\n' | sort -rn | head -20
+```
+
+- Files under `pg_wal`: WAL is kept or written faster than it is recycled. Look for a slot, a failing archiver ([PostgresArchivingFailing](postgresql.md#postgresarchivingfailing)) or [PostgresWalSpike](postgresql.md#postgreswalspike).
+- Files under `pgsql_tmp`: a query that sorts or hashes on disk ([PostgresTempFileSpill](postgresql.md#postgrestempfilespill)); the space is back when it ends.
+- Files under `base`: a table or index that grows, or one being rebuilt.
+
+A load or an index build that ends before the disk is full needs no action; compare what it still has to write with `df`. Growth in large steps 5 minutes or more apart does not fire this alert.
+
+Seen in the lab:
+
+- pgha: `filesystem-growing` (expected by the scenario, no suite record yet)
+
 ## HostMemoryAvailableLow
 
 `MemAvailable` is under 10 % of the host's memory for 2 minutes. Reference: [HostMemoryAvailableLow](../reference/host-pack-alerts.md#hostmemoryavailablelow).

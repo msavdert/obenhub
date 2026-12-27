@@ -33,8 +33,7 @@ Closed on 2026-12-26.
 
 ## 3. PostgreSQL: forecasts
 
-Only `PostgresReplicationSlotNearLoss` projects forward today; no pack uses
-`predict_linear`, and the labs keep 15 days of series.
+The labs keep 15 days of series.
 
 - [ ] Disk. `HostFilesystemSpaceLow` is one fixed warning at 10 %. A
       time-to-full forecast and a critical tier, fired by the filesystem

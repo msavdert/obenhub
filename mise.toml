@@ -263,7 +263,7 @@ set -e
 g=http://127.0.0.1:33000
 e=lab/pgha/mon/.env
 env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/patroni/dashboards/patroni.json $g $e
-env -u PANELS_NEED_ROWS scripts/check-panels.sh packs/host/dashboards/host.json $g $e
+env -u PANELS_NEED_ROWS scripts/check-panels.sh --may-be-empty "Time to full at the present rate (log scale)" packs/host/dashboards/host.json $g $e
 # the PostgreSQL dashboard is checked on the current Patroni leader: primary-only series
 # (autovacuum, sequences, invalid indexes) exist there alone, and a suite can leave any node leading
 leader=$(curl -fsS http://127.0.0.1:38428/api/v1/query --data-urlencode 'query=patroni_primary == 1' | jq -r '.data.result[0].metric["service.instance.id"] // empty')

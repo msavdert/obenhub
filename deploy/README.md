@@ -114,7 +114,7 @@ log rules write no `ALERTS`, so an Alertmanager check (only `Watchdog` and that
 alert are active) covers them. The Collector runs in a container with the
 host's `/` mounted read-only and `root_path` set in a test overlay, which the
 host pack does not do itself; with real filesystem data `HostFilesystemSpaceLow`
-fires on a nearly full host, which is a correct report and makes the test
+(under 5 % also `HostFilesystemNearlyFull`) fires on a nearly full host, which is a correct report and makes the test
 fail there (machine-dependent).
 Everything is torn down, and a line goes to `results/runs.jsonl`.
 

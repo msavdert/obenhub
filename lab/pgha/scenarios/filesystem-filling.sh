@@ -17,7 +17,7 @@ fs_share() { rn "$1" df -B1 --output=avail,used / | awk 'NR==2 {printf "%.4f", $
 inject() {
   local avail used bytes
   # a file left by a run that died without its trap (SIGKILL, lost ssh)
-  local n; for n in "${NODES[@]}"; do rn "$n" rm -f "$FILL"; done
+  local n; for n in "${NODES[@]}"; do rn "$n" sh -c "systemctl stop obenhub-fsgrow obenhub-fsfull 2>/dev/null; rm -f $FILL"; done
   VICTIM=$(first_replica)
   [ -n "$VICTIM" ] || return 1
   read -r avail used < <(rn "$VICTIM" df -B1 --output=avail,used / | awk 'NR==2 {print $1, $2}')
