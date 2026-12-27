@@ -19,7 +19,9 @@ when each of its items is. The gaps in sections 1 to 6 were found on
 stored, so an item starts by reproducing its gap. A row closes in one of two
 ways: an alert that a scenario fires, or a signal that is stored and on a
 dashboard with the reason for no alert written next to its query. Section 7
-comes first and runs beside the others, which follow in order.
+comes first and runs beside the others, which follow in order, except that
+the row "Crash and restart" of section 4 comes before section 3 (owner,
+2026-12-26).
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 

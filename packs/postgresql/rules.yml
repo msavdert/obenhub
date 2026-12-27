@@ -525,7 +525,8 @@ groups:
       # session ended because its database was dropped has no row left to count
       # in. Last minus first sample, for the reason given at PostgresDeadlocks.
       # Any conflict fires, because each one is a failed query of a client that
-      # a retry may not save; a standby where that is accepted sets the limit.
+      # a retry may not save. The limit is one value for all servers: a standby for
+      # reports where that is accepted is silenced by instance in Alertmanager.
       - alert: PostgresRecoveryConflicts
         expr: |
           last_over_time(postgresql.query.conflicts[5m]) - first_over_time(postgresql.query.conflicts[5m])

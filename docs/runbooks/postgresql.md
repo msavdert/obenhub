@@ -689,6 +689,8 @@ SELECT * FROM pg_stat_database_conflicts WHERE datname = '<database>';
 
 A higher `max_standby_streaming_delay` lets queries finish at the price of a standby that falls behind for that long ([PostgresReplicationDelay](#postgresreplicationdelay)); a standby kept for failover should not have it.
 
+Every conflict fires, because each one is a failed query of a client. On a standby for reports, where that is accepted, silence the alert for that instance in Alertmanager (matchers `alertname="PostgresRecoveryConflicts"`, `obenhub_cluster_name="<cluster>"` and `service_instance_id="<instance>"`; a silence has an end, so renew it or put a route for these labels in the configuration): a recorded `obenhub.postgresql.recovery_conflicts.limit` holds for all servers.
+
 Seen in the lab:
 
 - slice1: `recovery-conflict` (suite `slice1-20261226T210312Z-f2cb1d0`: delivered 90 s after the start; 7 sessions ended, 1 query cancelled)
