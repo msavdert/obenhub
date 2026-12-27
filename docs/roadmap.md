@@ -35,9 +35,6 @@ Closed on 2026-12-26.
 
 The labs keep 15 days of series.
 
-- [ ] Disk. `HostFilesystemSpaceLow` is one fixed warning at 10 %. A
-      time-to-full forecast and a critical tier, fired by the filesystem
-      scenarios on pgha.
 - [ ] Growth of tables and databases: a forecast and a baseline, which need
       weeks of series or a recording rule.
 

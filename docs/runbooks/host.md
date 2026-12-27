@@ -14,7 +14,7 @@ df -B1 --output=avail,used <mountpoint>
 
 Form from `fs_share` in `lab/pgha/scenarios/filesystem-filling.sh`, which computes the same share the rule does.
 
-On a database host act before `avail` reaches 0. In `filesystem-full` a PostgreSQL 18 primary crashed within about a minute after that and could not always recover until space was free. The PostgreSQL log is on the full filesystem, so lines of the fault can be missing from it; the line that says why it crashed was lost. On ext4 the blocks reserved for root stay usable, so root can still log in and free space (observations: `lab/pgha/README.md`, "Full filesystem").
+On a database host act before `avail` reaches 0. In `filesystem-full` a PostgreSQL 18 primary crashed within seconds to about five minutes after that and could not always recover until space was free. The PostgreSQL log is on the full filesystem, so lines of the fault can be missing from it; the line that says why it crashed was lost. On ext4 the blocks reserved for root stay usable, so root can still log in and free space (observations: `lab/pgha/README.md`, "Full filesystem").
 
 After a hard kill of a `filesystem-full` run, or a reset of the box that runs it, the fill on the node outlives the run until its unit ends (`RuntimeMaxSec`, 40 minutes). After a hard reset of the node the transient unit is gone but the file stays (`/var/tmp` is on the disk). Stopping the unit removes the file; remove it by hand if it is left:
 
@@ -28,7 +28,7 @@ As root on the node; the unit and the file are `UNIT` and `FILL` in `lab/pgha/sc
 Seen in the lab:
 
 - pgha: `filesystem-filling` (suite `pgha-20261118T225346Z-e47dc14`)
-- pgha: `filesystem-full` (trial 2026-12-17, no suite yet)
+- pgha: `filesystem-full` (suite `pgha-20261227T085935Z-00895a0`)
 
 ## HostFilesystemNearlyFull
 
@@ -38,7 +38,7 @@ Look first: the same as [HostFilesystemSpaceLow](#hostfilesystemspacelow), but f
 
 Seen in the lab:
 
-- pgha: `filesystem-full` (expected by the scenario, no suite record yet)
+- pgha: `filesystem-full` (suite `pgha-20261227T085935Z-00895a0`)
 
 ## HostFilesystemFillingUp
 
@@ -58,7 +58,7 @@ A load or an index build that ends before the disk is full needs no action; comp
 
 Seen in the lab:
 
-- pgha: `filesystem-growing` (expected by the scenario, no suite record yet)
+- pgha: `filesystem-growing` (suite `pgha-20261227T085935Z-00895a0`)
 
 ## HostMemoryAvailableLow
 

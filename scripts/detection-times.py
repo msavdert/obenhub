@@ -7,7 +7,7 @@
 Reads lab/*/results/runs.jsonl (not the managed and adb labs, which keep one file per provider): the passing records,
 from a clean tree, of the scenarios still in the lab's suite.txt or long.txt. The time of an alert is that of its first
 firing notification (`detected_at`) minus the start of the fault (`inject`), or minus the end of inject() for the
-entries of FROM_INJECT_END. An alert with two tiers (one name, two severities) counts from whichever tier was delivered
+entries of FROM_INJECT_END, or minus the moment the victim's PostgreSQL stopped for those of FROM_VICTIM_DOWN. An alert with two tiers (one name, two severities) counts from whichever tier was delivered
 first: the record does not say which one it was.
 
 Without --check: one line per alert, lab and scenario with the number of runs, the median, the longest and the newest.
@@ -50,6 +50,13 @@ FROM_INJECT_END = {
     # the standby is shut down only after the alerts of the primary were delivered
     ("oracle", "pair-down", "OracleTargetAbsent:CDB19_STBY"),
 }
+# (lab, scenario, pattern of the EXPECT entry): what the alert reports is a consequence of the fault that comes at a time
+# the scenario does not control, so the time counts from the stop of the victim's PostgreSQL as extra.member_states has
+# it (victim_down). Which alerts the scenario expects depends on the outcome, so a row may match none.
+FROM_VICTIM_DOWN = {
+    # PostgreSQL stays up on a full disk for seconds to minutes (300 s in suite pgha-20261227T085935Z-00895a0)
+    ("pgha", "filesystem-full", "PatroniPrimaryNotRunning:*"),
+}
 # (lab, scenario, pattern of the EXPECT entry): critical alerts that are printed but not held to BOUND.
 NO_BOUND = {
     # Oracle lists a new tablespace in DBA_TABLESPACE_USAGE_METRICS only minutes after its creation (see the scenario)
@@ -65,6 +72,23 @@ def matching(table, lab, scenario, entry):
 def parse_time(text):
     # nanoseconds: datetime reads at most six digits
     return dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00"))
+
+
+def victim_down(record, seen):
+    """Start of the last stretch, begun before the alert was seen, in which the victim's PostgreSQL did not run or the
+    victim was not listed; the start of the fault when the record has none."""
+    extra = record.get("extra") or {}
+    since, was_down = parse_time(record["inject"]), False
+    for state in extra.get("member_states") or []:
+        at = parse_time(extra["fault_start"]) + dt.timedelta(seconds=state["seconds"])
+        if at > seen:
+            break
+        mine = [m for m in state["members"].split(", ") if m.startswith(f"{extra['victim']} ")]
+        down = not (mine and mine[0].endswith((" running", " streaming")))
+        if down and not was_down:
+            since = at
+        was_down = down
+    return since
 
 
 def severities(root):
@@ -96,6 +120,8 @@ def read_runs(root):
                 seconds = (parse_time(seen) - parse_time(r["inject"])).total_seconds()
                 if matching(FROM_INJECT_END, *key):
                     seconds -= r["inject_seconds"]
+                if matching(FROM_VICTIM_DOWN, *key):
+                    seconds = (parse_time(seen) - victim_down(r, parse_time(seen))).total_seconds()
                 times.setdefault(key, []).append(seconds)
     return times, set().union(*newest.values())
 
@@ -107,10 +133,11 @@ def problems(times, newest, tiers):
         name, seconds = entry.split(":")[0], times[key][-1]
         unbounded = matching(NO_BOUND, *key)
         used |= unbounded | matching(FROM_INJECT_END, *key)
+        start = "the victim stopped" if matching(FROM_VICTIM_DOWN, *key) else "the fault"
         if name not in tiers:
             out.append(f"{lab} {scenario}: no pack has an alert {name}")
         elif "critical" in tiers[name] and seconds > BOUND and not unbounded:
-            out.append(f"{lab} {scenario}: {entry} arrived {seconds:.0f} s after the fault, bound {BOUND} s")
+            out.append(f"{lab} {scenario}: {entry} arrived {seconds:.0f} s after {start}, bound {BOUND} s")
     for row in sorted((FROM_INJECT_END | NO_BOUND) - used):
         out.append(f"{' '.join(row)}: listed in detection-times.py, but the newest passing runs have no such alert")
     return out
