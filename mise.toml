@@ -423,7 +423,7 @@ depends = [
   "docs:reference-check",
   "docs:nav-check",
   "docs:build",
-  "agent:event-test",
+  "agent:event-runbook-test",
 ]
 
 [tasks.eol]
@@ -599,6 +599,10 @@ run = "python3 -I agent/eval/evidence.py --runs lab/slice1/results/runs.jsonl"
 [tasks."agent:eval-test"]
 description = "test the L2 evaluation helpers (agent/eval/judge.py verdict parser, summary.py, evidence.py) with the standard library; no network, no lab, no API call"
 run = "python3 -I agent/eval/test_eval.py"
+
+[tasks."agent:event-runbook-test"]
+description = "the tests of agent/event/test_build.py that read docs/runbooks/ (part of agent:event-test)"
+run = "python3 -I agent/event/test_build.py -k runbook"
 
 [tasks."agent:event-test"]
 description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema; no docker, no lab"
