@@ -1,0 +1,43 @@
+# PostgresWalSpike on a database with office hours: Monday to Friday 08:00 to 18:00 busy, nights and
+# weekends quiet. One file for each rule that compares with a usual value (baseline-week-*.yml), so they run side by side.
+# Minute 0 is Saturday 00:00, so the first Monday 08:00 is minute 3360 and the second one 13440. Ten days: the rules
+# are evaluated every 10 minutes, a sample a minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 10m
+
+tests:
+  - name: WAL of a database with office hours, and ten times more on the second Monday
+    interval: 1m
+    input_series:
+      - series: 'postgresql.wal.written{obenhub.cluster.name="office",service.instance.id="office"}'
+        values: '0+12000000x3359 40320000000+125829120x599 115817472000+12000000x839 125897472000+125829120x599 201394944000+12000000x839 211474944000+125829120x599 286972416000+12000000x839 297052416000+125829120x599 372549888000+12000000x839 382629888000+125829120x599 458127360000+12000000x3719 502767360000+125829120x599 578264832000+12000000x359'
+      - series: 'postgresql.wal.written{obenhub.cluster.name="fault",service.instance.id="fault"}'
+        values: '0+12000000x3359 40320000000+125829120x599 115817472000+12000000x839 125897472000+125829120x599 201394944000+12000000x839 211474944000+125829120x599 286972416000+12000000x839 297052416000+125829120x599 372549888000+12000000x839 382629888000+125829120x599 458127360000+12000000x3719 502767360000+1258291200x599 1257742080000+12000000x359'
+    metricsql_expr_test:
+      # the first Monday has no week to compare with
+      - expr: count(ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 3400m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      # Tuesday
+      - expr: count(ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 4840m
+        exp_samples: []
+      # the second Monday, 08:20, 17:00 and 17:50: the fault only; the first and the last fail when the week-ago hour is off by an hour
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 13460m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 13980m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresWalSpike", alertstate="firing"})
+        eval_time: 14030m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1

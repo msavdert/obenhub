@@ -1,0 +1,47 @@
+# PostgresStatementLatencyRegression on a database with office hours: Monday to Friday 08:00 to 18:00 busy, nights and
+# weekends quiet. One file for each rule that compares with a usual value (baseline-week-*.yml), so they run side by side.
+# Minute 0 is Saturday 00:00, so the first Monday 08:00 is minute 3360 and the second one 13440. Ten days: the rules
+# are evaluated every 10 minutes, a sample a minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 10m
+
+tests:
+  - name: statements of 0.5 ms at night and 4 ms in office hours, and ten times slower on the second Monday
+    interval: 1m
+    input_series:
+      - series: 'postgresql.statement.call{service.instance.id="office",postgresql.database.name="app"}'
+        values: '0+500x3359 1680000+5000x599 4680000+500x839 5100000+5000x599 8100000+500x839 8520000+5000x599 11520000+500x839 11940000+5000x599 14940000+500x839 15360000+5000x599 18360000+500x3719 20220000+5000x599 23220000+500x359'
+      - series: 'postgresql.statement.execution_time{service.instance.id="office",postgresql.database.name="app"}'
+        values: '0+0.25x3359 840+20x599 12840+0.25x839 13050+20x599 25050+0.25x839 25260+20x599 37260+0.25x839 37470+20x599 49470+0.25x839 49680+20x599 61680+0.25x3719 62610+20x599 74610+0.25x359'
+      - series: 'postgresql.statement.call{service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+500x3359 1680000+5000x599 4680000+500x839 5100000+5000x599 8100000+500x839 8520000+5000x599 11520000+500x839 11940000+5000x599 14940000+500x839 15360000+5000x599 18360000+500x3719 20220000+5000x599 23220000+500x359'
+      - series: 'postgresql.statement.execution_time{service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+0.25x3359 840+20x599 12840+0.25x839 13050+20x599 25050+0.25x839 25260+20x599 37260+0.25x839 37470+20x599 49470+0.25x839 49680+20x599 61680+0.25x3719 62610+200x599 182610+0.25x359'
+    metricsql_expr_test:
+      # the first Monday has no week to compare with
+      - expr: count(ALERTS{alertname="PostgresStatementLatencyRegression", alertstate="firing"})
+        eval_time: 3400m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      # Tuesday
+      - expr: count(ALERTS{alertname="PostgresStatementLatencyRegression", alertstate="firing"})
+        eval_time: 4840m
+        exp_samples: []
+      # the second Monday, 08:20, 17:00 and 17:50: the fault only; the first and the last fail when the week-ago hour is off by an hour
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresStatementLatencyRegression", alertstate="firing"})
+        eval_time: 13460m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresStatementLatencyRegression", alertstate="firing"})
+        eval_time: 13980m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresStatementLatencyRegression", alertstate="firing"})
+        eval_time: 14030m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1

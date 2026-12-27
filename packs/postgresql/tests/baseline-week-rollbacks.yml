@@ -1,0 +1,47 @@
+# PostgresRollbackRatioHigh on a database with office hours: Monday to Friday 08:00 to 18:00 busy, nights and
+# weekends quiet. One file for each rule that compares with a usual value (baseline-week-*.yml), so they run side by side.
+# Minute 0 is Saturday 00:00, so the first Monday 08:00 is minute 3360 and the second one 13440. Ten days: the rules
+# are evaluated every 10 minutes, a sample a minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 10m
+
+tests:
+  - name: an application that ends a fifth of its transactions with ROLLBACK, and four fifths on the second Monday
+    interval: 1m
+    input_series:
+      - series: 'postgresql.rollbacks{service.instance.id="office",postgresql.database.name="app"}'
+        values: '0+5x3359 16800+1000x599 616800+5x839 621000+1000x599 1221000+5x839 1225200+1000x599 1825200+5x839 1829400+1000x599 2429400+5x839 2433600+1000x599 3033600+5x3719 3052200+1000x599 3652200+5x359'
+      - series: 'postgresql.commits{service.instance.id="office",postgresql.database.name="app"}'
+        values: '0+500x3359 1680000+4000x599 4080000+500x839 4500000+4000x599 6900000+500x839 7320000+4000x599 9720000+500x839 10140000+4000x599 12540000+500x839 12960000+4000x599 15360000+500x3719 17220000+4000x599 19620000+500x359'
+      - series: 'postgresql.rollbacks{service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+5x3359 16800+1000x599 616800+5x839 621000+1000x599 1221000+5x839 1225200+1000x599 1825200+5x839 1829400+1000x599 2429400+5x839 2433600+1000x599 3033600+5x3719 3052200+4000x599 5452200+5x359'
+      - series: 'postgresql.commits{service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+500x3359 1680000+4000x599 4080000+500x839 4500000+4000x599 6900000+500x839 7320000+4000x599 9720000+500x839 10140000+4000x599 12540000+500x839 12960000+4000x599 15360000+500x3719 17220000+1000x599 17820000+500x359'
+    metricsql_expr_test:
+      # the first Monday has no week to compare with
+      - expr: count(ALERTS{alertname="PostgresRollbackRatioHigh", alertstate="firing"})
+        eval_time: 3400m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      # Tuesday
+      - expr: count(ALERTS{alertname="PostgresRollbackRatioHigh", alertstate="firing"})
+        eval_time: 4840m
+        exp_samples: []
+      # the second Monday, 08:20, 17:00 and 17:50: the fault only; the first and the last fail when the week-ago hour is off by an hour
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresRollbackRatioHigh", alertstate="firing"})
+        eval_time: 13460m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresRollbackRatioHigh", alertstate="firing"})
+        eval_time: 13980m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresRollbackRatioHigh", alertstate="firing"})
+        eval_time: 14030m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1

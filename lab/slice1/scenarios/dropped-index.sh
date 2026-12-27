@@ -6,6 +6,7 @@
 # cancelled and roll back: PostgresRollbackRatioHigh must fire. Neither may fire, or be pending, before the drop.
 # The new database keeps the slow minutes of an earlier run out of the median the first rule compares with; the second
 # has its rollbacks in app because the Collector reads pg_stat_database of the listed databases only.
+# A run at the same hour a day or a week earlier would make its rollbacks usual: the scenario waits until that is over.
 # Revert stops the loads, drops the tables and the database and forgets the statements.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
@@ -24,6 +25,7 @@ BASELINE=900     # seconds of load with the index, at least: more than the slow 
 TOPQ_EVERY=300   # top_query_collection interval of the Collector (otelcol/config.yaml)
 TOPQ_LEAD=60     # the index is dropped this long before a read of the top statements
 SLOW_FACTOR=10
+MAX_USUAL=0.1    # usual share of rollbacks in app; the fault makes about 0.2 and the rule asks for 0.05 more than usual
 CATALOG="catalog_$(date -u +%m%d%H%M%S)"
 SCRIPT_FILE=/tmp/product_report.sql
 CLIENT_PIDS=()
@@ -49,6 +51,16 @@ quiet_so_far() {
     n=$(vm_query "count(last_over_time(ALERTS{alertname=\"${e%%:*}\", \"service.instance.id\"=\"${e#*:}\"}[1m]))") || return 1
     [ -z "$n" ] || { FAILS+=("${e%%:*} is pending before the index was dropped"); return 1; }
   done
+}
+# the share PostgresRollbackRatioHigh will take from the hours a day and a week ago, now and until 40 minutes from now
+usual_share_low() {
+  local o r c sel='"service.instance.id"="pg-primary","postgresql.database.name"="app"' q="vector(0)" u
+  r="max(last_over_time({\"postgresql.rollbacks\",$sel}[5m]) - first_over_time({\"postgresql.rollbacks\",$sel}[5m]))"
+  c="max(last_over_time({\"postgresql.commits\",$sel}[5m]) - first_over_time({\"postgresql.commits\",$sel}[5m]))"
+  for o in 23h30m 23h10m 22h50m 167h30m 167h10m 166h50m; do
+    q+=", quantile_over_time(0.9, ($r / (($r + $c) > 1000) or 0 * $r)[1h:1m] offset $o)"
+  done
+  u=$(vm_query "max(union($q))") && [ -n "$u" ] && awk -v u="$u" -v m="$MAX_USUAL" 'BEGIN { exit !(u < m) }'
 }
 # mean execution time in the catalogue's database over the window $1, in milliseconds, from the Collector's totals
 mean_ms() {
@@ -106,6 +118,8 @@ make_table() {
 inject() {
   local start at db
   [ -n "${APP_PASSWORD:-}" ] || { echo "passwords missing: run mise run lab:up" >&2; return 1; }
+  wait_until 7200 "the usual share of rollbacks in app below $MAX_USUAL" usual_share_low || { FAILS+=("the usual share of rollbacks in app is not below $MAX_USUAL (an earlier run at this hour, or no answer from VictoriaMetrics)"); return 1; }
+  T_INJECT=$(now_ts)   # the wait is not detection time
   remove_all || return 1
   psql_quiet -c "CREATE DATABASE $CATALOG" >/dev/null || return 1
   for db in "$CATALOG" app; do make_table "$db" || return 1; done

@@ -77,7 +77,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-slow take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
       - eval_time: 138m   # the median has not followed
         groupname: postgresql
@@ -89,7 +89,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-slow take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
 
   - name: rollbacks - the case changes after two hours
@@ -154,7 +154,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Transactions in app on pg-errors roll back 33.33% more often than usual'
-              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
           - exp_labels:
               severity: warning
@@ -162,7 +162,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Transactions in app on pg-parallel roll back 7.692% more often than usual'
-              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
 
   - name: recorded limits above the values keep both rules quiet; labels on the limit do not matter
@@ -218,7 +218,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-slow take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 10 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 10 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
       - eval_time: 24m
         groupname: postgresql
@@ -230,7 +230,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Transactions in app on pg-errors roll back 33.33% more often than usual'
-              description: "The share of transactions that rolled back over 5 minutes has been more than 20% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              description: "The share of transactions that rolled back over 5 minutes has been more than 20% (of all transactions) above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh
 
   - name: a pod recreated after two hours of load keeps the history of the instance; its series have another uid
@@ -269,7 +269,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-1 take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
       - eval_time: 134m
         groupname: postgresql
@@ -282,5 +282,5 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Transactions in app on pg-1 roll back 33.33% more often than usual'
-              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above its median under load of the last day for 6 minutes. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
+              description: "The share of transactions that rolled back over 5 minutes has been more than 5% (of all transactions) above the usual share for 6 minutes. Usual is the median under load of the last day, or the share around this hour a day or a week ago when that was higher. The ERROR lines of the PostgreSQL log name the failing statement and the reason (a timeout, a constraint, a missing object or privilege)."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrollbackratiohigh

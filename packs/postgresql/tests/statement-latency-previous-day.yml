@@ -79,7 +79,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-early take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -87,7 +87,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-late take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -95,7 +95,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-nightly take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -103,7 +103,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-pod take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -111,7 +111,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-short take 15 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -119,7 +119,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-worse take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
       - eval_time: 1549m   # a day later the early job runs
         groupname: postgresql
@@ -135,7 +135,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-burst take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -143,7 +143,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-fault take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -151,7 +151,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-lone take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -159,7 +159,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-unloaded take 20 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
           - exp_labels:
               severity: warning
@@ -167,7 +167,7 @@ tests:
               postgresql.database.name: app
             exp_annotations:
               summary: 'Statements in app on pg-worse take 10 times their usual time'
-              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
+              description: "The mean execution time of the statements of a database over 5 minutes has been more than 5 times its usual value for 6 minutes. Usual is the median under load of the last day, or the time around this hour a day or a week ago when that was longer. Find the statement with the most execution time in pg_stat_statements, then look for a changed plan (a dropped or invalid index, old statistics), lock waits or a new kind of load."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatementlatencyregression
       - eval_time: 1595m   # the late job runs
         groupname: postgresql

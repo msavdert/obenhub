@@ -45,7 +45,7 @@ tests:
               service.instance.id: p
             exp_annotations:
               summary: 'p writes 4MiB/s of WAL, more than 5 times the usual rate'
-              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day or a week ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
           - exp_labels:
               severity: warning
@@ -53,7 +53,7 @@ tests:
               service.instance.id: p
             exp_annotations:
               summary: 'p writes 4MiB/s of WAL, more than 5 times the usual rate'
-              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day or a week ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
           - exp_labels:
               severity: warning
@@ -61,7 +61,7 @@ tests:
               service.instance.id: b
             exp_annotations:
               summary: 'b writes 4MiB/s of WAL, more than 5 times the usual rate'
-              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
+              description: "The WAL a primary wrote over 5 minutes has been more than 5 times the usual rate of its cluster and above 1MiB a second for 6 minutes. Usual is the median of the last day, or the time around this hour a day or a week ago when that was more. Find the statement with the most wal_bytes in pg_stat_statements, and watch the archive, the replication slots and the standbys."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgreswalspike
 
   - name: fires within ten minutes and stays while the day's median is the old rate; a namespace is a cluster of its own
