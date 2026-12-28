@@ -30,8 +30,9 @@ groups:
     rules:
       # Its heartbeat is the SHOW LISTS row "databases"
       # (never missing while the console answers). Absent only while the
-      # Collector that collects it (obenhub.collector) is alive, for the reason given at PostgresTargetAbsent in
-      # packs/postgresql/rules.yml.
+      # Collector that collects it (obenhub.collector) is alive: the Collector's
+      # 1m window empties before the 2m heartbeat window, so a stopped Collector
+      # raises only its own CollectorAbsent.
       - alert: PgbouncerTargetAbsent
         expr: |
           obenhub.expected_target{service.name="pgbouncer"}

@@ -26,11 +26,11 @@ tests:
         groupname: postgresql
         alertname: PostgresTargetAbsent
         exp_alerts: []
-      - eval_time: 3m   # standby gone for 1m+ but window (2m) not yet empty
+      - eval_time: 2m45s   # last heartbeat at 2m, the 1m window is not yet empty
         groupname: postgresql
         alertname: PostgresTargetAbsent
         exp_alerts: []
-      - eval_time: 6m
+      - eval_time: 3m30s   # empty since 3m, held for 15s
         groupname: postgresql
         alertname: PostgresTargetAbsent
         exp_alerts:
@@ -43,7 +43,7 @@ tests:
               obenhub.collector: otelcol-slice1
             exp_annotations:
               summary: "No heartbeat from pg-standby"
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
   - name: target absent does not fire when both targets keep reporting
@@ -90,7 +90,7 @@ tests:
               obenhub.collector: otelcol-slice1
             exp_annotations:
               summary: "No heartbeat from pg-standby"
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
   - name: target absent fires for the stopped subscriber only
@@ -120,7 +120,7 @@ tests:
               obenhub.collector: otelcol-slice1
             exp_annotations:
               summary: "No heartbeat from pg-subscriber"
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
   - name: a stopped Collector raises only CollectorAbsent
@@ -171,7 +171,7 @@ tests:
         alertname: PostgresSeriesVanished
         exp_alerts: []
 
-  - name: a Collector restart shorter than the for clause raises nothing
+  - name: a Collector that starts again raises nothing before the first heartbeat
     interval: 15s
     input_series:
       - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-slice1"}'
@@ -181,7 +181,7 @@ tests:
       - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="slice1",service.instance.id="pg-standby"}'
         values: '1x8 _x14 1x38'
     alert_rule_test:
-      - eval_time: 5m40s   # uptime back, heartbeat not yet (30s later): pending only
+      - eval_time: 5m40s   # uptime back, heartbeat not yet (30s later): fewer than 3 uptime samples in 1m
         groupname: postgresql
         alertname: PostgresTargetAbsent
         exp_alerts: []

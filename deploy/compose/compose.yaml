@@ -59,7 +59,11 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     # the rules that compare with the same hour a week ago need eight days
-    command: ["-retentionPeriod=15d", "-opentelemetry.promoteScopeMetadata=false"]
+    # -search.latencyOffset and vmalert's -rule.evalDelay: 10 s instead of the
+    # 30 s defaults (VictoriaMetrics: "Too small value can result in incomplete
+    # last points"; vmalert's -help: the two should be equal), so that every
+    # alert comes 20 s earlier. The Collectors send within seconds.
+    command: ["-retentionPeriod=15d", "-opentelemetry.promoteScopeMetadata=false", "-search.latencyOffset=10s"]
     ports:
       - "${OBENHUB_BIND:-127.0.0.1}:${OBENHUB_VM_PORT:-8428}:8428"
     volumes:
@@ -97,6 +101,7 @@ services:
       - -notifier.url=http://alertmanager:9093
       - -rule=/etc/vmalert/inventory.yml
       - -rule=/etc/obenhub/packs/*/rules.yml
+      - -rule.evalDelay=10s
       - -evaluationInterval=15s
     ports:
       - "${OBENHUB_BIND:-127.0.0.1}:${OBENHUB_VMALERT_PORT:-8880}:8880"

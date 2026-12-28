@@ -15,7 +15,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 
 No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS.
 
-**critical**, for 90s
+**critical**, for 45s
 
 ```text
 WITH (

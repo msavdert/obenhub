@@ -22,7 +22,11 @@ groups:
     rules:
       # No node reports itself as the primary. "for" is longer than a normal
       # failover: the leader key expires after ttl (30 s), then the election
-      # and the promotion follow (measured in the leader-killed scenario).
+      # and the promotion follow (measured in the leader-killed scenario). In the
+      # stored metrics of stage3 and pgha of 2026-12-24 to 12-28 the condition
+      # held for up to 32 s in a failover, 180 s or more in quorum-lost. A
+      # failover that leaves the cluster without a primary for longer than the
+      # hold raises this alert too.
       # Silent while there is no Patroni data at all (the target alerts own
       # that case). Also silent while the most recent known primary is a member
       # whose Collector is dead: its patroni_primary goes stale, so the live
@@ -57,7 +61,7 @@ groups:
               >= on(obenhub.cluster.name) group_left
             max by (obenhub.cluster.name) (last_primary)
           )
-        for: 90s
+        for: 45s
         labels:
           severity: critical
         annotations:

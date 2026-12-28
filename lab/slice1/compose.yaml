@@ -328,6 +328,7 @@ services:
       - -rule=/etc/vmalert/pack/rules.yml
       - -rule=/etc/vmalert/pgbackrest/rules.yml
       - -rule=/etc/vmalert/pgbouncer/rules.yml
+      - -rule.evalDelay=10s
       - -evaluationInterval=15s
     ports:
       - "127.0.0.1:18880:8880"

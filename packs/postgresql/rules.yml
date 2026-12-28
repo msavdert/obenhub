@@ -56,30 +56,34 @@ groups:
         expr: |
           obenhub.expected_target{service.name="postgresql"}
             unless on(obenhub.cluster.name, service.instance.id)
-          present_over_time(postgresql.collection.heartbeat[2m])
+          present_over_time(postgresql.collection.heartbeat[1m])
             and on(obenhub.collector)
-          label_replace(present_over_time(otelcol_process_uptime[1m]), "obenhub.collector", "$1", "service.instance.id", "(.+)")
+          label_replace(count_over_time(otelcol_process_uptime[1m]) >= 3, "obenhub.collector", "$1", "service.instance.id", "(.+)")
         # The heartbeat of a PostgreSQL target is postgresql.collection.heartbeat.
         # A target is absent only while the Collector that collects it is alive
         # (obenhub.collector, matched to the Collector's self-metrics
-        # service.instance.id): the 1m window empties before the 2m one, so a
-        # stopped Collector raises only its own CollectorAbsent. The Alertmanager inhibit alone lost the race in the
+        # service.instance.id): three of the four samples of the last minute. A
+        # stopped Collector falls below that before the heartbeat window is
+        # empty, and one that starts again gets there after the first heartbeat,
+        # which can come 30 s later than its uptime; both raise only its own
+        # CollectorAbsent. The Collector has to export its self-metrics every
+        # 15 s: with an interval above 20 s this alert never fires. The Alertmanager inhibit alone lost the race in the
         # lab (2026-11-06, collector-stopped): vmalert's startsAt is older than
         # group_wait, so Alertmanager sends at once, in whatever order.
-        for: 1m
+        for: 15s
         labels:
           severity: critical
         annotations:
           summary: 'No heartbeat from {{ (index $labels "service.instance.id") }}'
-          description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+          description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
       # The server started less than 5 minutes ago, or one of its processes
       # crashed and the postmaster started the others again (queries.yaml: the
       # age of the checkpointer covers both, the age of the postmaster only the
       # first). Either way every session was cut. 300 s has to outlast an
-      # outage that PostgresTargetAbsent does not see, which takes 3 minutes
-      # (2m window, for: 1m), plus one collection; a crash recovery that takes
+      # outage that PostgresTargetAbsent does not see, which takes 75 s
+      # (1m window, for: 15s), plus one collection; a crash recovery that takes
       # longer is that alert. The 1m window bridges missed collections, not an
       # outage. Only a server that was collected in the hour before it started
       # counts (offset 5m: older than the oldest start that fires), so a new
@@ -154,8 +158,7 @@ groups:
       # zero for a cluster that has no heartbeat at all (or on). Silenced
       # while a Collector of the same service.namespace has no self-metrics
       # for 1m: the pods may be on its node and CollectorAbsent says it (the
-      # 1m window empties before the 2m heartbeat window, as in
-      # PostgresTargetAbsent). Heartbeats carry no namespace, so two records
+      # 1m window empties before the 2m heartbeat window). Heartbeats carry no namespace, so two records
       # with the same obenhub.cluster.name in two namespaces share one count
       # and both fire; the zero branch is aggregated by cluster name so that
       # case cannot make the right side ambiguous.

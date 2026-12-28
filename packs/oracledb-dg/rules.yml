@@ -108,8 +108,8 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-dg-pack-alerts/#oraclecollectionintervaltoolong
 
       # An expected Oracle target (inventory) whose heartbeat has been absent
-      # for 2m while the Collector that collects it is alive. Same shape as
-      # PostgresTargetAbsent: the Collector's 1m self-metrics window empties
+      # for 2m while the Collector that collects it is alive. The
+      # Collector's 1m self-metrics window empties
       # before the 2m heartbeat window, so a stopped Collector raises only the
       # Collector alert (the shared collector pack), not one per database.
       # oracledb.collection.heartbeat is a SELECT 1 through the SYSDG

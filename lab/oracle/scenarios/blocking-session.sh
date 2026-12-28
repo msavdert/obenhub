@@ -171,8 +171,8 @@ after_detect() {
   awk -v a="$w" -v b="$WAIT1" 'BEGIN{exit !(a > 30 && a > b)}' || { FAILS+=("the wait read after the alert ($w s) is not above 30 s and longer than the first reading ($WAIT1 s)"); rc=1; }
   BLOCKER_EVENT2=$(event_of "$blocker")
   # what the receiver reported last: the series the rule reads (an instant query
-  # ignores the newest 30 s by default, -search.latencyOffset: assumption, from
-  # the trial of 2026-11-15T01:39:52Z, where it read 79.8 while the database read 121.9)
+  # ignores the newest seconds, -search.latencyOffset, 10 s in the labs and 30 s
+  # by default: assumption, from the trial of 2026-11-15T01:39:52Z, where it read 79.8 while the database read 121.9)
   s=$(vm_query "max(last_over_time(oracledb.lock.oldest_wait_age{service.instance.id=\"$PRIMARY_SID\"}[30s]))")
   SERIES_AT_ALERT=${s:-null}
   log "oracledb.lock.oldest_wait_age at the alert: ${s:-none}"

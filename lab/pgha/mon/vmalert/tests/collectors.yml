@@ -1115,7 +1115,18 @@ tests:
       - eval_time: 3m30s
         groupname: postgresql
         alertname: PostgresTargetAbsent
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.name: postgresql
+              obenhub.cluster.name: pgha
+              service.instance.id: pgha-2
+              obenhub.collector: otelcol-pgha-2
+            exp_annotations:
+              summary: No heartbeat from pgha-2
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 3m30s
         groupname: patroni
         alertname: PatroniTargetAbsent
@@ -1139,7 +1150,18 @@ tests:
       - eval_time: 4m
         groupname: postgresql
         alertname: PostgresTargetAbsent
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.name: postgresql
+              obenhub.cluster.name: pgha
+              service.instance.id: pgha-2
+              obenhub.collector: otelcol-pgha-2
+            exp_annotations:
+              summary: No heartbeat from pgha-2
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 4m
         groupname: patroni
         alertname: PatroniTargetAbsent
@@ -1163,7 +1185,18 @@ tests:
       - eval_time: 4m30s
         groupname: postgresql
         alertname: PostgresTargetAbsent
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.name: postgresql
+              obenhub.cluster.name: pgha
+              service.instance.id: pgha-2
+              obenhub.collector: otelcol-pgha-2
+            exp_annotations:
+              summary: No heartbeat from pgha-2
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 4m30s
         groupname: patroni
         alertname: PatroniTargetAbsent
@@ -1197,7 +1230,7 @@ tests:
               obenhub.collector: otelcol-pgha-2
             exp_annotations:
               summary: No heartbeat from pgha-2
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 5m
         groupname: patroni
@@ -1232,7 +1265,7 @@ tests:
               obenhub.collector: otelcol-pgha-2
             exp_annotations:
               summary: No heartbeat from pgha-2
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 5m30s
         groupname: patroni
@@ -1267,7 +1300,7 @@ tests:
               obenhub.collector: otelcol-pgha-2
             exp_annotations:
               summary: No heartbeat from pgha-2
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 6m
         groupname: patroni
@@ -1302,7 +1335,7 @@ tests:
               obenhub.collector: otelcol-pgha-2
             exp_annotations:
               summary: No heartbeat from pgha-2
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 6m30s
         groupname: patroni
@@ -1337,7 +1370,7 @@ tests:
               obenhub.collector: otelcol-pgha-2
             exp_annotations:
               summary: No heartbeat from pgha-2
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 7m
         groupname: patroni
@@ -2583,7 +2616,18 @@ tests:
       - eval_time: 4m30s
         groupname: postgresql
         alertname: PostgresTargetAbsent
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.name: postgresql
+              obenhub.cluster.name: pgha
+              service.instance.id: pgha-1
+              obenhub.collector: otelcol-pgha-1
+            exp_annotations:
+              summary: No heartbeat from pgha-1
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 4m30s
         groupname: patroni
         alertname: PatroniTargetAbsent
@@ -2626,7 +2670,7 @@ tests:
               obenhub.collector: otelcol-pgha-1
             exp_annotations:
               summary: No heartbeat from pgha-1
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 5m
         groupname: patroni
@@ -2670,7 +2714,7 @@ tests:
               obenhub.collector: otelcol-pgha-1
             exp_annotations:
               summary: No heartbeat from pgha-1
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 6m
         groupname: patroni
@@ -2714,7 +2758,7 @@ tests:
               obenhub.collector: otelcol-pgha-1
             exp_annotations:
               summary: No heartbeat from pgha-1
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
       - eval_time: 7m
         groupname: patroni
