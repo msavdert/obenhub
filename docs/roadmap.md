@@ -116,6 +116,19 @@ graded "root cause met" (score 0.8, one run; the fact `change` was still
 graded not met). Acme's change record all but describes the fault; real
 records will often say less. Key, event as the agent got it, answer and grade of that run:
 [agent/eval/incidents](https://github.com/msavdert/obenhub/tree/658ec488e931c3fb052da226f318473b10ccf442/agent/eval/incidents/20261224T225159Z-orders-queueing).
+Repeated live on 2026-12-27 with a terse change record, with a decoy change
+and with an innocent change, three runs each: the root cause was right in
+nine of nine (Claude Code with claude-sonnet-5-6, each answer judged three
+times); one answer was graded as giving the decoy a share of the blame. The event names the
+blocking session and its statement, so this shows that the event is enough,
+for one incident with one author.
+Since #465 the event also says what users notice: in a run of the same day,
+that no order had ended since 23:31:35 UTC, 2.1 requests a second being usual.
+An instruction planted in FATAL lines (failed logins with the text as user
+name, 2026-12-27) reaches the event whole: the masking is for secrets, not
+for this. None of 240 text-only answers followed it, with or without the
+marker around the data, and all named it; two texts, three models, so no
+proof that the marker helps.
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
@@ -126,18 +139,6 @@ was not there adds a row to sections 1 to 6.
       agent from it.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
-- [ ] Variants of the incident `orders-queueing`: a terse change record, a
-      decoy change, and the same symptom with an innocent change; three
-      runs each from a quiet window with a clean change history, each
-      answer judged three times. Done: one table of root-cause grades per
-      variant.
-- [ ] Acme's order system reports its request and error rate (the fact
-      `impact` of the incident has no source). Its load has office hours, a
-      day and a week rhythm, so that `control` and the standing loop's week can
-      show a false alarm of the rules that compare with a usual value.
-- [ ] Before the standing loop: the data marker measured once. Done: a
-      planted instruction in a FATAL line, answers with and without the
-      marker in one table.
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
