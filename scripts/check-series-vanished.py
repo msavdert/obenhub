@@ -36,6 +36,8 @@ EXCLUDED = {
     # in pg_replication_slots, filtered in the query), so the series comes and
     # goes with a setting and a fault; the fault has its own alerts.
     "postgresql.replication_slot.safe_wal_size",
+    # A series only while the parameter waits for a restart: gone is good news.
+    "postgresql.setting.pending_restart",
     # Primary only: a standby has no row, so a failover or switchover would
     # make the old primary's series "vanish" for an hour.
     "postgresql.wal.written",

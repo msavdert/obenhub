@@ -227,8 +227,19 @@ rollback_orphan() {
   n=$(psql_quiet -d postgres -c "SELECT count(*) FROM pg_prepared_xacts WHERE gid = '$ORPHAN_GID'") || return 1
   [ "$n" = 0 ] || psql_quiet -d postgres -c "ROLLBACK PREPARED '$ORPHAN_GID'" >/dev/null
 }
+# A parameter set with ALTER SYSTEM by a killed run of settings-pending-restart or standby-settings-differ keeps its
+# alert firing for the same reason. reset_setting CONTAINER NAME: out of postgresql.auto.conf, when it is there.
+reset_setting() {
+  local n
+  local -a q=(docker exec -i -e PGOPTIONS="$QUIET_OPTIONS -c log_statement=none" "$1" psql -U postgres -X -v ON_ERROR_STOP=1 -At)
+  n=$("${q[@]}" -c "SELECT count(*) FROM pg_file_settings WHERE name = '$2' AND sourcefile LIKE '%/postgresql.auto.conf'") || return 1
+  [ "$n" = 0 ] || "${q[@]}" -c "ALTER SYSTEM RESET $2" -c "SELECT pg_reload_conf()" >/dev/null
+}
 precondition() {
   no_damaged_table || return 1
+  # a server can still be starting here, as lab_precondition allows
+  { wait_until 120 "shared_buffers not left in postgresql.auto.conf" reset_setting "$PRIMARY" shared_buffers \
+    && wait_until 120 "work_mem not left in postgresql.auto.conf of pg-standby" reset_setting "$STANDBY" work_mem; } || { PRE_ERR="cannot reset shared_buffers on pg-primary or work_mem on pg-standby"; return 1; }
   rollback_orphan || { PRE_ERR="cannot roll back the prepared transaction $ORPHAN_GID on pg-primary"; return 1; }
   core_precondition
 }

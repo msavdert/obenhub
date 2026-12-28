@@ -44,6 +44,31 @@
   metrics:
     - {metric_name: postgresql.postmaster.age, value_column: postmaster_age, value_type: double, data_type: gauge, unit: s, description: "Time since the postmaster started (pg_postmaster_start_time)"}
     - {metric_name: postgresql.server_processes.age, value_column: processes_age, value_type: double, data_type: gauge, unit: s, description: "Time since the checkpointer started: the last start of the server or the last recovery from a crashed process"}
+# Settings, one row per parameter (one scan of pg_settings). pending_restart: the configuration file has another value and
+# the parameter changes only at a server start. compared: numeric parameters that should be the same on the members of a
+# cluster, because a standby takes over with its own. The first five also stop the replay on a standby that has less
+# than its primary (PostgreSQL 18 docs, hot-standby, "Administrator's Overview"). The value is what the server runs with,
+# in the unit pg_settings gives (8 kB pages for shared_buffers), on and off as 1 and 0; a member that waits for its
+# restart still shows the old one. ALTER ROLE and ALTER DATABASE settings of this session hide the server's value (they
+# reach the standbys too), so such a parameter is not compared. The text of a setting is never read: primary_conninfo holds a password.
+# pg-min: 15
+- sql: |
+    SELECT
+      name AS "postgresql.setting.name",
+      pending_restart::int AS pending_restart,
+      compared::int AS compared,
+      CASE WHEN NOT compared THEN 0 WHEN setting = 'on' THEN 1 WHEN setting = 'off' THEN 0 ELSE setting::float8 END AS setting_value
+    FROM (
+      SELECT name, setting, pending_restart, name IN (
+        'max_connections', 'max_worker_processes', 'max_wal_senders', 'max_prepared_transactions', 'max_locks_per_transaction',
+        'max_replication_slots', 'max_slot_wal_keep_size', 'max_wal_size', 'checkpoint_timeout', 'shared_buffers',
+        'effective_cache_size', 'work_mem', 'maintenance_work_mem', 'autovacuum', 'autovacuum_max_workers', 'fsync',
+        'full_page_writes', 'random_page_cost') AND source NOT IN ('global', 'database', 'user', 'database user', 'client', 'session') AS compared
+      FROM pg_settings) s
+    WHERE compared OR pending_restart
+  metrics:
+    - {metric_name: postgresql.setting.pending_restart, value_column: pending_restart, row_condition: {column: pending_restart, value: "1"}, attribute_columns: ["postgresql.setting.name"], value_type: int, data_type: gauge, unit: "1", description: "1 for a parameter whose new value waits for a restart of the server; no series otherwise"}
+    - {metric_name: postgresql.setting.value, value_column: setting_value, row_condition: {column: compared, value: "1"}, attribute_columns: ["postgresql.setting.name"], value_type: double, data_type: gauge, unit: "1", description: "Value in effect of a numeric parameter that should be the same on every member of a cluster, in the unit of pg_settings"}
 # How far each client of pg_stat_replication is behind, in time. The receiver's postgresql.wal.delay is the same replay_lag,
 # but for every client and without application_name: pg_receivewal and pg_basebackup never report a replay position, so
 # their lag grows without bound while WAL is written (measured on 18.7, 2026-12-25), and they are left out here. No row

@@ -56,8 +56,6 @@ its growth over 7 days.
       written down.
 - [ ] Expiry of the PostgreSQL server certificate (today only Patroni's REST
       API certificate, unit test only).
-- [ ] Orphaned prepared transactions: the alert has a branch that no
-      scenario fires.
 
 ## 5. Detection time and the operating system
 

@@ -113,6 +113,12 @@ server log). Notable details:
   the containers of a lab that ran without it. To go back to a checkout
   without the setting, run `mise run lab:down` first, or the standby refuses
   to start with less than the primary had.
+- `settings-pending-restart` sets `shared_buffers` on the primary with
+  `ALTER SYSTEM` and reloads; only a restart applies it, and
+  `PostgresPendingRestart` fires after 5 minutes. The server is not
+  restarted: the revert resets the parameter.
+- `standby-settings-differ` sets `work_mem` on the standby only;
+  `PostgresStandbySettingDiffers` fires after 10 minutes.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL

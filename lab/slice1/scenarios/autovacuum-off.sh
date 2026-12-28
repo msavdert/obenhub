@@ -5,6 +5,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PostgresAutovacuumOff:pg-primary" "PostgresAutovacuumTableDisabled:pg-primary")
+# autovacuum is switched off on the primary only, so the standby has another value for as long
+ALLOW=("PostgresStandbySettingDiffers:pg-standby")
 DETECT_TIMEOUT=1500
 RESOLVE_TIMEOUT=900
 TABLE=obenhub_av_disabled
