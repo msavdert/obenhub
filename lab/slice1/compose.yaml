@@ -64,6 +64,11 @@ x-postgres-command: &postgres-command
   - max_wal_senders=5
   - -c
   - max_replication_slots=5
+  # for the scenario prepared-transaction-orphaned; the default, 0, refuses
+  # PREPARE TRANSACTION. A standby and a server restored from a backup
+  # (pitr-restore, basebackup-compare) need at least the primary's value.
+  - -c
+  - max_prepared_transactions=2
   # Monitoring role peak: sql_query max_open_conn 3 plus postgresqlreceiver,
   # assumed up to 5 from reading scraper.go (not measured; 3 seen live).
   - -c

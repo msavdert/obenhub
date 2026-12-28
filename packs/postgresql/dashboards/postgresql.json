@@ -659,7 +659,7 @@
           "mode": "multi"
         }
       },
-      "description": "Age of the oldest client transaction holding a snapshot or xid. The dashed line is the limit of PostgresSnapshotHeldTooLong: obenhub.postgresql.snapshot_age.limit, 1800 s when the lab records none."
+      "description": "Age of the oldest client transaction holding a snapshot or xid, or of the oldest prepared transaction. The dashed line is the limit of PostgresSnapshotHeldTooLong: obenhub.postgresql.snapshot_age.limit, 1800 s when the lab records none."
     },
     {
       "id": 104,

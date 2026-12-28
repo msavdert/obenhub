@@ -4,6 +4,7 @@ repl-cut
 replay-paused
 recovery-conflict
 snapshot-held
+prepared-transaction-orphaned
 xmin-horizon-held
 connections-exhausted
 connections-ramp

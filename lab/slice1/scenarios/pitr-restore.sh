@@ -16,7 +16,7 @@ set -eu
 install -d -m 700 -o postgres -g postgres /restore/data
 gosu postgres pgbackrest --stanza=slice1 --pg1-path=/restore/data --type=time "--target=$1" --target-action=promote restore >&2
 gosu postgres pg_ctl -D /restore/data -l /tmp/pg.log -w -t 120 \
-  -o "-c listen_addresses= -c archive_mode=off -c unix_socket_directories=/tmp" start >&2 || { cat /tmp/pg.log >&2; exit 1; }
+  -o "-c listen_addresses= -c archive_mode=off -c max_prepared_transactions=2 -c unix_socket_directories=/tmp" start >&2 || { cat /tmp/pg.log >&2; exit 1; }
 q() { gosu postgres psql -h /tmp -U postgres -X -At "$@"; }
 n=0
 until [ "$(q -c "SELECT pg_is_in_recovery()")" = f ]; do
