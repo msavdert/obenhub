@@ -8,6 +8,7 @@
 #                              and scenarios/lib.sh;
 #                              scripts/test-affected-scenarios.sh derives the
 #                              Compose part and fails when this list differs).
+#                              Scenarios of slice1 run the event builder.
 #                              mise.k8s.toml pins the k8s tools; mise.toml (task
 #                              definitions) is deliberately not watched
 #   evidence_pathspec LAB      sets EVIDENCE_SPEC, a git pathspec: the lab,
@@ -16,6 +17,7 @@
 
 evidence_extra_paths() {
   case "$1" in
+    slice1) echo agent/event/build.py agent/event/sqlmask.py ;;
     k8s) echo mise.k8s.toml ;;
     oracle) echo lab/pgha/versions.sh lab/pgha/lab-config.sh ;;
   esac

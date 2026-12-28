@@ -162,8 +162,9 @@
           "previous_version": {"description": "The version of the component before this change, as its source says; null: it does not say. Absent in events built before 2026-12-27.", "type": ["string", "null"]},
           "author": {"type": ["string", "null"]},
           "link": {"type": ["string", "null"]},
-          "occurrences": {"description": "Only of oracle_alert_log: how often this alert log has the statement, up to the first firing or after it, whichever side time is on; time is that of the last one. Absent in events built before 2026-12-25.", "type": "integer", "minimum": 1},
-          "recorded_after_first_symptom": {"description": "Whether time is more than 10 seconds after first_symptom.time; false also when that is too close to tell. Absent when first_symptom is null, and in events built before 2026-12-25.", "type": "boolean"}
+          "occurrences": {"description": "How often the log has the statement (runs known to have failed whole and lines beyond the read limit are not counted), up to the first firing or after it, whichever side time is on; time is that of the last one. Of oracle_alert_log always; of postgresql_ddl_log only when the same user logged the same text in the same database of the same server more than once; never of a line that the Collector cut. Absent in events built before 2026-12-25, of postgresql_ddl_log before 2026-12-28.", "type": "integer", "minimum": 1},
+          "first_time": {"description": "Only of postgresql_ddl_log and with occurrences: the time of the first of them that was read.", "$ref": "#/$defs/time"},
+          "recorded_after_first_symptom": {"description": "Whether time (first_time, where there is one) is more than 10 seconds after first_symptom.time; false also when that is too close to tell. Absent when first_symptom is null, and in events built before 2026-12-25.", "type": "boolean"}
         }
       }
     },

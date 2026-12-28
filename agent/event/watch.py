@@ -9,7 +9,8 @@ firing ones of the last 24 hours every 15 seconds and builds an event (build.py)
 seconds after the notification, when the logs and metrics around it have arrived. An alert is one fingerprint and
 startsAt, so repeats make no file; new alerts of one notification share an event, as they share one group.
 DIR/events/<time>-<alert>-<id>.json is the event, DIR/deliveries.jsonl has one line per event. A build that fails is
-tried again for about two and a half hours, then its line has the error and no file. Notifications before the first start
+tried again for about two and a half hours, then its line has the error and no file. The line names the builder: the git
+blob of each of its files (`git log --find-object=<blob>` finds the commit). Notifications before the first start
 (DIR/since) are left out; those stored while the program was down are read later, up to 24 hours. While VictoriaLogs is
 down nothing is stored: an alert that fires and resolves in that time has no event.
 Endpoints: VM, VL, VMALERT, VMALERT_LOGS, as in build.py. Standard library only.
@@ -30,6 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script
 import build  # noqa: E402
 
 POLL = 15
+BUILDER = {  # read once, with the import: a file replaced later is not what runs
+    path.name: hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+    for path in (Path(m.__file__) for m in (build, build.sqlmask, build.packalerts))
+    for data in [path.read_bytes()]
+}
 ATTEMPTS = 20  # the n-th failure waits n minutes, at most 10
 # no incidents: the heartbeat, and the synthetic alert of the scenario harness
 QUERY = (
@@ -112,6 +118,7 @@ class Watch:
         self.failures.pop(ident, None)
         line = {"alertname": name, "instance": instance, "notified_at": at.isoformat(), "alerts": keys}
         line |= {"file": None, "bytes": 0, "build_seconds": round(time.monotonic() - t0, 1), "error": error}
+        line["builder"] = BUILDER
         if event is not None:
             file = f"events/{at:%Y%m%dT%H%M%SZ}-{re.sub(r'[^A-Za-z0-9_]', '_', name)[:80]}-{ident}.json"
             text = json.dumps(event, indent=2) + "\n"

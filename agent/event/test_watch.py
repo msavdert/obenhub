@@ -78,6 +78,13 @@ class WatchTest(unittest.TestCase):
         at = T0 + dt.timedelta(minutes=1)
         self.assertEqual(self.builder.call_args.args[1:5], ("slice1", "PostgresBlockedSessions", "pg-primary", at))
         self.assertEqual((line["alerts"], line["error"], line["notified_at"]), (["f1 T1"], None, at.isoformat()))
+        here = Path(watch.__file__).parent
+        self.assertEqual(sorted(line["builder"]), ["build.py", "packalerts.py", "sqlmask.py"])
+        for name in ("build.py", "sqlmask.py", "../../scripts/packalerts.py"):
+            blob = subprocess.run(
+                ["git", "hash-object", "--no-filters", here / name], capture_output=True, text=True, check=True
+            )
+            self.assertEqual(line["builder"][Path(name).name], blob.stdout.strip())
         self.assertRegex(line["file"], r"^events/20261227T120100Z-PostgresBlockedSessions-[0-9a-f]{12}\.json$")
         self.assertEqual(json.loads((self.dir / line["file"]).read_text()), {"x": 1})
         self.assertEqual(line["bytes"], (self.dir / line["file"]).stat().st_size)

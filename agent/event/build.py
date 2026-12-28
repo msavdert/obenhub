@@ -15,6 +15,7 @@ Standard library only; the schema check of the summary line uses check-jsonschem
 
 import argparse
 import bisect
+import collections
 import datetime as dt
 import functools
 import itertools
@@ -493,6 +494,7 @@ UNREDACTED = frozenset(
         "blocking_sessions.sessions.time",
         "first_symptom.time",
         "recent_changes.time",
+        "recent_changes.first_time",
         "recent_changes_coverage.sources.searched_from",
         "recent_changes_coverage.sources.searched_to",
         "sequences.time",
@@ -1005,7 +1007,10 @@ def build_ddl(ep, target, first_firing, since, end, cuts, now):
     to the first firing first. `seen`: {instance: time of its newest DDL line}. `gaps`: what is known to be missing
     or unsure, as sentences for the coverage. A statement is logged before it runs: an ERROR line of the same session
     with the same query string says that the newest such line before it failed. Such an entry is left out; one that
-    may be partly applied, or whose text the Collector cut before a secret, is kept."""
+    may be partly applied, or whose text the Collector cut before a secret, is kept. The same message again (a job that
+    runs it every hour) is one entry with the time of the last one, its `occurrences` and the `first_time`, separately
+    up to the first firing and after it: repeats must not push out the one statement that matters. When a read hit
+    its limit, both speak of the lines read."""
     tf = cluster_filter(target)
     if not tf:
         return [], False, {}, []
@@ -1074,29 +1079,41 @@ def build_ddl(ep, target, first_firing, since, end, cuts, now):
             note = f" [ended in ERROR {failed[key]}: what it had committed before may remain]"
         when = parse_time(r["_time"])
         user = r.get("user", "")
+        # names without quotes and without a colon after them: the redactor would take "app-password" or
+        # "app_password": for a key and blank the rest
+        message = (
+            f"on {key[0]}, database {plain_name(r.get('dbname', ''))}, user {plain_name(user)}{note}, {label}: {query}"
+        )
         entries.append(
             (
                 when > first_firing,
                 -when.timestamp(),
+                # the names that plain_name() withholds, the text before cut_text(), and for a line that the Collector cut
+                # the line itself: what is gone can differ
+                (r.get("dbname"), user, message, key if masked else None),
                 {
                     "time": fmt_precise(when),
                     "source": DDL,
-                    "message": cut_text(
-                        # names without quotes and without a colon after them: the redactor would take
-                        # "app-password" or "app_password": for a key and blank the rest
-                        f"on {key[0]}, database {plain_name(r.get('dbname', ''))}, user {plain_name(user)}{note}, "
-                        f"{label}: {query}",
-                        cuts,
-                    ),
+                    "message": message,
                     **dict.fromkeys(CHANGE_FIELDS),
                     "author": (user if PLAIN_NAME.fullmatch(user) else "(name withheld)") if user else None,
                 },
             )
         )
-    entries = [e for _, _, e in sorted(entries, key=lambda v: v[:2])]
+    kept, count = {}, collections.Counter()
+    for after, _, text, e in sorted(entries, key=lambda v: v[:2]):  # newest first on each side
+        same = (after, text)
+        count[same] += 1
+        if count[same] == 1:
+            kept[same] = e | {"message": cut_text(e["message"], cuts)}
+        else:
+            kept[same] |= {"occurrences": count[same], "first_time": e["time"]}
+    entries = list(kept.values())
     gaps = []
     if limited:
-        gaps.append(f"A read of the log hit its limit of {MAX_CHANGE_ROWS} lines: DDL may be missing.")
+        gaps.append(
+            f"A read of the log hit its limit of {MAX_CHANGE_ROWS} lines: DDL may be missing, and a statement may have run more often than its occurrences say."
+        )
     if unsure:
         gaps.append("The Collector cut a statement short: what followed in it is not visible.")
     return entries[:MAX_CHANGES], bool(gaps) or len(entries) > MAX_CHANGES, seen, gaps
@@ -2131,9 +2148,10 @@ def build_blocking(ep, target, first_firing, start, end, cuts):
 
 def mark_changes(changes, symptom):
     """The changes with recorded_after_first_symptom. The symptom is the start of a wait and not of the blocking
-    transaction: a change made while a harmless transaction was already open can be what made the others wait."""
+    transaction: a change made while a harmless transaction was already open can be what made the others wait. Of a
+    repeated statement the first one decides, for the same reason."""
     late = symptom + dt.timedelta(seconds=SYMPTOM_MARGIN)
-    return [{**c, "recorded_after_first_symptom": parse_time(c["time"]) > late} for c in changes]
+    return [{**c, "recorded_after_first_symptom": parse_time(c.get("first_time", c["time"])) > late} for c in changes]
 
 
 # ---- runbook and inventory ------------------------------------------------------------------------------------
