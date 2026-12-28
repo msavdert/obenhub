@@ -404,7 +404,7 @@
       "gridPos": {
         "x": 0,
         "y": 12,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -445,6 +445,59 @@
         }
       },
       "description": "Free space divided by the rate at which it shrank over the last 30 minutes; no point while it did not shrink over the last 5 minutes or while it would last longer than 30 days. HostFilesystemFillingUp fires when this time and the one from the last 5 minutes are under 4 hours for 10 minutes (it uses the regression lines, so the times differ a little)."
+    },
+    {
+      "id": 16,
+      "title": "Time to full at the rate of the last 7 days (log scale)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "WITH (free = min by (host.name, mountpoint) (system.filesystem.usage{state=\"free\", type=~\"ext4|xfs|btrfs\"}), level = median_over_time(free[1d:30m]), lost = (level offset 7d) - level) free * 0 + clamp_max(7 * 86400 * level / clamp_min(lost, 1), 365 * 86400)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            }
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "How long the free space lasts when every week takes as much as the last one: the median free space of the last day against that of the day a week before. A year also stands for a filesystem that lost nothing. Empty until there are 7 days of samples. HostFilesystemFullWithinDays fires under 7 days when the loss was on more than one day and lasts."
     },
     {
       "id": 7,

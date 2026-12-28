@@ -81,7 +81,8 @@ groups:
       # host is not read as a trend.
       # Not seen: growth in steps 5 minutes or more apart (a dump every
       # quarter of an hour) and growth that needs longer than 4 hours; both
-      # meet HostFilesystemSpaceLow.
+      # meet HostFilesystemSpaceLow, and HostFilesystemFullWithinDays when they
+      # last for days.
       # Backtest on the stored series of the pgha and oracle hosts, 10 days to
       # 2026-12-27: silent, also for the fills of filesystem-filling and
       # filesystem-full, which jump.
@@ -182,3 +183,53 @@ groups:
           summary: '{{ (index $labels "host.name") }} booted {{ $value | humanizeDuration }} ago'
           description: "system.uptime of the host is under 5 minutes: it booted just now, whatever the reason (watchdog, power, operator). Check the host's boot log for the cause and the services that did not come back."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostrebooted
+
+  # Evaluated every 5 minutes: each evaluation reads 8 days of samples.
+  - name: host-forecast
+    interval: 5m
+    rules:
+      # Slow growth, in time to order a disk or to clean up. The level of a
+      # day is the median of its free space: a nightly clean-up, whatever its
+      # hour, and a full hour do not move it, and it only falls while a
+      # filesystem fills with a daily rhythm, so the alert does not come and
+      # go with the hour. Three conditions, all choices:
+      # - the level fell in 7 days by more than what is left, so another such
+      #   week fills the filesystem;
+      # - a tenth of that fell in the last 3 days: the alert ends within about
+      #   3 days after the growth ended or slowed sharply, and outlasts a
+      #   weekend without load;
+      # - without its worst 24 hours the week still lost a third of that: one
+      #   large file or load is no trend. Its step is that of the level: a
+      #   coarser one misses the drop of a single file for a while.
+      # A mountpoint's devices are taken together (the least free), so a
+      # renamed device is no new filesystem; one without a sample now is left
+      # out. Needs 7 days of samples before it can fire at all.
+      # Not seen: a fill of less than about two days (HostFilesystemFillingUp
+      # has the last 4 hours, HostFilesystemSpaceLow the rest), one that begins
+      # within a week after the filesystem was enlarged, growth on one day a
+      # week, and for up to a week growth that goes on after a large clean-up.
+      # False alerts: a retention cycle longer than a week that uses most of the
+      # free space (a purge every 10 or 14 days) fires in each cycle, and so
+      # may a copy of two days or more that takes more than it leaves free, for
+      # 3 days. A gap of more than a day in the samples can end and restart it.
+      # Backtest on the pgha and oracle hosts (14 filesystems) to 2026-12-28:
+      # silent, but only 3 and 4 days of it had the week of history before them.
+      # UNIT TESTS ONLY: a scenario would have to run for a week.
+      - alert: HostFilesystemFullWithinDays
+        expr: |
+          WITH (
+            free = min by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}),
+            level = median_over_time(free[1d:30m]),
+            lost = (level offset 7d) - level,
+          )
+          free
+            and (level < lost)
+            and ((level offset 3d) - level > lost / 10)
+            and ((lost - max_over_time(((level offset 1d) - level)[6d:30m])) > lost / 3)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} will be full within 7 days'
+          description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+          runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays

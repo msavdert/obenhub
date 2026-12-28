@@ -91,6 +91,24 @@ system.uptime of the host is under 5 minutes: it booted just now, whatever the r
 min by (host.name, service.instance.id) (system.uptime) < 300
 ```
 
+## HostFilesystemFullWithinDays
+
+In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space.
+
+**warning**, for 1h
+
+```text
+WITH (
+  free = min by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}),
+  level = median_over_time(free[1d:30m]),
+  lost = (level offset 7d) - level,
+)
+free
+  and (level < lost)
+  and ((level offset 3d) - level > lost / 10)
+  and ((lost - max_over_time(((level offset 1d) - level)[6d:30m])) > lost / 3)
+```
+
 ## HostOOMKill
 
 The kernel log of the host has a \"Killed process\" line (global \"Out of memory\" or \"Memory cgroup out of memory\") in the last 5 minutes: the kernel killed a process because memory ran out, on the host or inside a memory cgroup. The kernel log lines name the victim, its memory use and the other candidates; /proc/vmstat oom_kill counts the kills since boot.

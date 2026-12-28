@@ -1,0 +1,451 @@
+# HostFilesystemFullWithinDays: 12 days of samples, in MB. No lab can show it (rules.yml).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: growth with a daily or weekly rhythm fires and stays on; a load, a file, a new disk, slow and ended growth do not
+    interval: 5m
+    input_series:
+      # 14 GB written a day, half of it removed at midnight
+      - series: 'system.filesystem.usage{host.name="saw",service.instance.id="saw",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '110000-50x287 102800-50x287 95600-50x287 88400-50x287 81200-50x287 74000-50x287 66800-50x287 59600-50x287 52400-50x287 45200-50x287 38000-50x287 30800-50x287'
+      # the same, removed after 21 and after 27 hours in turn
+      - series: 'system.filesystem.usage{host.name="hours",service.instance.id="hours",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '110000-50x251 104600-50x323 95600-50x251 90200-50x323 81200-50x251 75800-50x323 66800-50x251 61400-50x323 52400-50x251 47000-50x323 38000-50x251 32600-50x323'
+      # 9 GB on each working day, nothing on days 3, 4, 10 and 11
+      - series: 'system.filesystem.usage{host.name="office",service.instance.id="office",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '110000-32x287 100784-32x287 91568+0x287 91568+0x287 91568-32x287 82352-32x287 73136-32x287 63920-32x287 54704-32x287 45488+0x287 45488+0x287 45488-32x287'
+      # from 192h on full in 3 days
+      - series: 'system.filesystem.usage{host.name="quick",service.instance.id="quick",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000+0x2303 100000-116x863 -224+0x287'
+      # the same for 36 hours only: 50 GB are left
+      - series: 'system.filesystem.usage{host.name="load",service.instance.id="load",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000+0x2303 100000-116x431 49888+0x719'
+      # 2.9 GB a day: 65 GB are left at the end
+      - series: 'system.filesystem.usage{host.name="slow",service.instance.id="slow",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000-10x3455'
+      # 10 GB a day until 180h, then 300 MB a day
+      - series: 'system.filesystem.usage{host.name="ended",service.instance.id="ended",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000-36x2159 22240-1x1295'
+      # 300 MB a day and one file of 60 GB at 204h30m
+      - series: 'system.filesystem.usage{host.name="file",service.instance.id="file",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000-1x2453 37546-1x1001'
+      # 3 GB a day and one file of 52 GB at 174h30m
+      - series: 'system.filesystem.usage{host.name="older",service.instance.id="older",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000-10x2093 27060-10x1361'
+      # 10 GB a day on one of two devices of a mountpoint
+      - series: 'system.filesystem.usage{host.name="two",service.instance.id="two",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '110000-36x3455'
+      - series: 'system.filesystem.usage{host.name="two",service.instance.id="two",mountpoint="/data",device="sdb1",type="ext4",state="free"}'
+        values: '100000+0x3455'
+      # 60 GB in 10 hours from 202h on
+      - series: 'system.filesystem.usage{host.name="night",service.instance.id="night",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000+0x2423 100000-500x119 40000+0x911'
+      # full for one hour of every day
+      - series: 'system.filesystem.usage{host.name="hour",service.instance.id="hour",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215 100000+0x59 500+0x11 100000+0x215'
+      # 10 GB a day; the device gets another name at 200h
+      - series: 'system.filesystem.usage{host.name="renamed",service.instance.id="renamed",mountpoint="/data",device="dm-2",type="ext4",state="free"}'
+        values: '110000-36x2399'
+      - series: 'system.filesystem.usage{host.name="renamed",service.instance.id="renamed",mountpoint="/data",device="dm-3",type="ext4",state="free"}'
+        values: '_x2400 23600-36x1055'
+      # the same growth, no sample after 215h
+      - series: 'system.filesystem.usage{host.name="gone",service.instance.id="gone",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '110000-36x2579'
+      # a larger disk at 200h, a copy of 135 GB on it by 209h
+      - series: 'system.filesystem.usage{host.name="replaced",service.instance.id="replaced",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '50000+0x2399'
+      - series: 'system.filesystem.usage{host.name="replaced",service.instance.id="replaced",mountpoint="/data",device="sdb1",type="ext4",state="free"}'
+        values: '_x2400 200000-1250x107 65000+0x947'
+      # first sample at 60h, 13 GB a day
+      - series: 'system.filesystem.usage{host.name="new",service.instance.id="new",mountpoint="/data",device="sda1",type="ext4",state="free"}'
+        values: '_x720 160000-46x2735'
+      # 10 GB a day in a tmpfs
+      - series: 'system.filesystem.usage{host.name="tmpfs",service.instance.id="tmpfs",mountpoint="/data",device="tmpfs",type="tmpfs",state="free"}'
+        values: '110000-36x3455'
+    alert_rule_test:
+      - eval_time: 165h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts: []
+      # four hosts meet the conditions from 168h on: held for an hour
+      - eval_time: 168h30m
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts: []
+      - eval_time: 171h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: gone, service.instance.id: gone, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on gone will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 180h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: gone, service.instance.id: gone, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on gone will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 204h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: gone, service.instance.id: gone, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on gone will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 213h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: gone, service.instance.id: gone, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on gone will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      # half a day after file: the level falls between two even hours
+      - eval_time: 217h45m
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 222h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 234h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: new, service.instance.id: new, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on new will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: office, service.instance.id: office, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on office will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 246h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: ended, service.instance.id: ended, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on ended will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: new, service.instance.id: new, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on new will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: office, service.instance.id: office, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on office will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: quick, service.instance.id: quick, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on quick will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 267h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: new, service.instance.id: new, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on new will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: office, service.instance.id: office, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on office will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: quick, service.instance.id: quick, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on quick will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 276h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: new, service.instance.id: new, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on new will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: office, service.instance.id: office, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on office will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: quick, service.instance.id: quick, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on quick will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+      - eval_time: 285h
+        groupname: host-forecast
+        alertname: HostFilesystemFullWithinDays
+        exp_alerts:
+          - exp_labels: {severity: warning, host.name: hours, service.instance.id: hours, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on hours will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: new, service.instance.id: new, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on new will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: office, service.instance.id: office, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on office will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: quick, service.instance.id: quick, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on quick will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: renamed, service.instance.id: renamed, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on renamed will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: saw, service.instance.id: saw, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on saw will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
+          - exp_labels: {severity: warning, host.name: two, service.instance.id: two, mountpoint: /data}
+            exp_annotations:
+              summary: 'Filesystem /data on two will be full within 7 days'
+              description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays
