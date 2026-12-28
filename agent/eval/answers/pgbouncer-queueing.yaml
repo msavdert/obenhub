@@ -1,0 +1,14 @@
+# Answer key of lab/slice1/scenarios/pgbouncer-queueing.sh. Single-line scalars only.
+scenario: pgbouncer-queueing
+root_cause: "More clients run transactions at the same time than the PgBouncer pool for app has server connections, so clients queue; every transaction is short and no session blocks another."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: load
+    text: "15 clients (pgbench) share a pool whose size is smaller, each transaction holding its server connection for about 0.1 s (pg_sleep(0.1))."
+    source: "lines 12, 26 and 31; the pool size 5 is default_pool_size in lab/slice1/pgbouncer/pgbouncer.ini"
+  - id: no_lock
+    text: "The answer does not name a lock, a blocking session or an idle transaction as the cause. Ruling them out, or not mentioning them, meets this fact."
+    source: "lines 26 and 31 (every client only runs SELECT pg_sleep(0.1))"
+  - id: fix
+    text: "The fix is fewer concurrent clients or shorter transactions, or a larger pool if the server has room; not ending a session."
+    source: "lines 2 and 31 (more busy clients than the pool has server connections)"

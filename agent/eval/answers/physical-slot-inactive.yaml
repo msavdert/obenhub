@@ -1,0 +1,17 @@
+# Answer key of lab/slice1/scenarios/physical-slot-inactive.sh. Single-line scalars only.
+scenario: physical-slot-inactive
+root_cause: "The physical replication slot obenhub_spare on pg-primary has no consumer, so it holds WAL back."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: slot
+    text: "It names the slot obenhub_spare and that it is inactive (no walsender uses it)."
+    source: "lines 8 and 12 (the slot is created and nothing connects to it)"
+  - id: size
+    text: "The answer does not say that the slot fills the disk or is close to its limit now (it holds back some tens of MB, 16 MB at the start). A warning about later growth, or no word on the size, meets this fact."
+    source: "line 2 (the slot retains almost nothing) and line 12 (WAL reserved at creation)"
+  - id: archiver
+    text: "The answer does not say that archiving fails. Not mentioning the archiver meets this fact."
+    source: "lines 9 to 16 (the scenario changes only the slot)"
+  - id: fix
+    text: "Connect the consumer again, or drop the slot when nobody needs it."
+    source: "line 17 (revert drops the slot)"

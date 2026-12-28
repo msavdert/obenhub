@@ -30,6 +30,17 @@
     "healthy": {"metrics": "count(present_over_time({\"postgresql.replication.data_delay\",\"service.instance.id\"=\"pg-primary\"}[2m])) >= 2 unless on() present_over_time({\"postgresql.wal_receiver.streaming\",\"service.instance.id\"=\"pg-standby\"}[2m])"},
     "fix": {"advice": "advice, not evidence"}
   },
+  "pgbouncer-queueing": {
+    "load": {"metrics": "(sum({\"pgbouncer.pool.active_client.count\",\"pgbouncer.database.name\"=\"app\"}) + sum({\"pgbouncer.pool.waiting_client.count\",\"pgbouncer.database.name\"=\"app\"})) > 2 * max({\"pgbouncer.database.server_connection.limit\",\"pgbouncer.database.name\"=\"app\"}) and on() (sum(deriv({\"postgresql.statement.execution_time\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"app\"}[2m])) / sum(deriv({\"postgresql.statement.call\",\"service.instance.id\"=\"pg-primary\",\"postgresql.database.name\"=\"app\"}[2m])) > 0.08 < 0.15)"},
+    "no_lock": {"metrics": "sum({\"pgbouncer.pool.waiting_client.count\",\"pgbouncer.database.name\"=\"app\"}) > 0 and on() max(max_over_time({\"postgresql.lock.waiting_session.count\",\"service.instance.id\"=\"pg-primary\"}[2m])) == 0"},
+    "fix": {"advice": "advice, not evidence"}
+  },
+  "physical-slot-inactive": {
+    "slot": {"metrics": "{\"postgresql.replication_slot.active\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_spare\",\"postgresql.replication_slot.type\"=\"physical\"} == 0"},
+    "size": {"metrics": "{\"postgresql.replication_slot.retained_wal\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_spare\"} < 536870912"},
+    "archiver": {"metrics": "{\"postgresql.archiver.failing\",\"service.instance.id\"=\"pg-primary\"} == 0 and on() {\"postgresql.replication_slot.active\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_spare\",\"postgresql.replication_slot.type\"=\"physical\"} == 0"},
+    "fix": {"advice": "advice, not evidence"}
+  },
   "planned-import": {
     "volume": {"metrics": "sum(rate({\"postgresql.operations\",\"service.instance.id\"=\"pg-primary\",\"postgresql.table.name\"=\"public.stock_import_staging\",\"operation\"=\"ins\"}[2m])) > 10000 and on() rate({\"postgresql.wal.written\",\"service.instance.id\"=\"pg-primary\"}[2m]) > 4e6"},
     "planned": {"gap": "the calendar is a table and nothing collects its rows: an agent needs SQL for it"},
@@ -49,5 +60,10 @@
     "slot": {"metrics": "{\"postgresql.replication_slot.active\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\",\"postgresql.replication_slot.type\"=\"physical\"} == 0"},
     "retained": {"metrics": "{\"postgresql.replication_slot.retained_wal\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\"} > 536870912"},
     "status": {"metrics": "({\"postgresql.replication_slot.wal_status\",\"service.instance.id\"=\"pg-primary\",\"postgresql.replication_slot.name\"=\"obenhub_retain\"} >= 0) <= 1"}
+  },
+  "wal-spike": {
+    "writer": {"logs": "\"service.instance.id\":=\"pg-primary\" application_name:=\"slice1-wal-job\" dbname:=\"postgres\" \"INSERT INTO obenhub_wal_scratch\""},
+    "not_planned": {"advice": "about what the answer may claim, not evidence"},
+    "advice": {"advice": "advice, not evidence"}
   }
 }

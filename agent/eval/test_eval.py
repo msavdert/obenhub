@@ -16,6 +16,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCENARIOS = HERE.parent.parent / "lab" / "slice1" / "scenarios"
 HARD = ("double-wal", "pool-lock", "dropped-index", "planned-import", "permission-revoked")
+# scenarios no skill of obenhub-sre was written from; asked as the hard ones are, because they have facts about what to do
+HELD_OUT = ("pgbouncer-queueing", "wal-spike", "physical-slot-inactive")
 
 spec = importlib.util.spec_from_file_location("evidence", HERE / "evidence.py")
 evidence = importlib.util.module_from_spec(spec)
@@ -186,9 +188,25 @@ class AnswerKeys(unittest.TestCase):
             "Investigate with the tools you have. Name the cause or causes, with the evidence you used, "
             "and say what should be done, if anything. Be brief."
         )
-        for name in HARD:
+        for name in HARD + HELD_OUT:
             first = "These alerts are firing in a PostgreSQL environment (JSON below)."
             self.assertEqual(self.key(name)["question"], f"{first} {rest}", name)
+
+    def test_the_held_out_keys_match_their_scripts(self):
+        for name, made in (
+            ("pgbouncer-queueing", ("CLIENTS=${CLIENTS:-15}", "pg_sleep(0.1)")),
+            ("wal-spike", ("JOB=slice1-wal-job", "TABLE=obenhub_wal_scratch")),
+            ("physical-slot-inactive", ("SLOT=obenhub_spare",)),
+        ):
+            key, script = self.key(name), (SCENARIOS / f"{name}.sh").read_text(encoding="utf-8")
+            self.assertLessEqual(len(key["facts"]), 4, name)
+            self.assertTrue(all(f.get("source") for f in key["facts"]), name)
+            self.assertNotIn("page", key)
+            words = " ".join(f["text"] for f in key["facts"])
+            for line in made:
+                self.assertIn(line, script, name)
+                word = line.split(":-")[-1].rstrip("}") if ":-" in line else line.split("=")[-1]
+                self.assertIn(word, words, name)
 
     def test_the_first_five_keep_the_default_prompt(self):
         for name in (
