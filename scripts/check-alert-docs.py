@@ -59,7 +59,9 @@ DIAGNOSTIC_SECTIONS = {
         "Top SQL and statements with several plans",
         "Stale optimizer statistics",
         "SYSAUX and audit trail size",
-    ]
+    ],
+    # HostFilesystemFullWithinDays needs a week of samples: no scenario can wait for it
+    "host": ["A filesystem that fills within days"],
 }
 
 SEEN = re.compile(r"^- ([\w-]+): (.*?)(?: \(|$)")

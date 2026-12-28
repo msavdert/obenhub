@@ -43,7 +43,7 @@ tests:
           - exp_labels: {severity: warning, host.name: grow, service.instance.id: grow, mountpoint: /}
             exp_annotations:
               summary: 'Filesystem / on grow will be full within 4 hours'
-              description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
+              description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage), and the growth is not the usual one of this hour yesterday or a week ago. Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemfillingup
 
   - name: a load of 10 GB in 10 minutes does not fire, also not after its end

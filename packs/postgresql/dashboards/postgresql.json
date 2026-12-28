@@ -2384,7 +2384,7 @@
           "mode": "multi"
         }
       },
-      "description": "Size now minus the first size within the period, which is shorter while the store or the database is younger. No alert: fast growth is PostgresWalSpike's case, except for unlogged tables, and slow growth matters against the free space (HostFilesystemFullWithinDays)."
+      "description": "Size now minus the first size within the period, which is shorter while the store or the database is younger. No alert: growth matters against the free space (HostFilesystemFillingUp, HostFilesystemFullWithinDays); PostgresWalSpike fires when it writes more than 1 MiB/s of WAL and five times the usual for six minutes."
     },
     {
       "id": 243,

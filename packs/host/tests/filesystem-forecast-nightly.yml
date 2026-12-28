@@ -1,0 +1,79 @@
+# HostFilesystemFillingUp on volumes with a nightly backup. MB, one sample a minute, 0 is midnight.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: a nightly backup is news in its first night only, unless it goes lower than the night before or ends near full
+    interval: 1m
+    input_series:
+      # 100 GB written from 01:00 to 02:00 on 300 GB free, the oldest backup removed at 02:10
+      - series: 'system.filesystem.usage{host.name="backup",service.instance.id="backup",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 199980x9 300000x1309 300000x59 298333-1667x59 199980x9 300000x1309 300000x59 298333-1667x59 199980x9 300000x1309'
+      # 50 GB in 30 minutes on 200 GB free
+      - series: 'system.filesystem.usage{host.name="short",service.instance.id="short",mountpoint="/backup",type="xfs",state="free"}'
+        values: '200000x59 198333-1667x29 149990x9 200000x1339 200000x59 198333-1667x29 149990x9 200000x1339 200000x59 198333-1667x29 149990x9 200000x1339'
+      # 500 GB free: never 4 hours from full
+      - series: 'system.filesystem.usage{host.name="roomy",service.instance.id="roomy",mountpoint="/backup",type="xfs",state="free"}'
+        values: '500000x59 498333-1667x59 399980x9 500000x1309 500000x59 498333-1667x59 399980x9 500000x1309 500000x59 498333-1667x59 399980x9 500000x1309'
+      # as backup, but nothing is removed after the second night
+      - series: 'system.filesystem.usage{host.name="expire",service.instance.id="expire",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 200000x9 300000x1309 300000x59 298333-1667x59 200000x1319 200000x59 198333-1667x59 100000x1319'
+      # as backup, and in the third night something else fills the disk from 12:00 on
+      - series: 'system.filesystem.usage{host.name="noon",service.instance.id="noon",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 199980x9 300000x1309 300000x59 298333-1667x59 199980x9 300000x1309 300000x59 298333-1667x59 200000x9 300000x589 298000-2000x99 100000x619'
+      # as backup, but it starts at 01:00, 00:20 and 00:50
+      - series: 'system.filesystem.usage{host.name="moves",service.instance.id="moves",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 199980x9 300000x1329 298333-1667x59 199980x9 300000x1399 298333-1667x59 199980x9 300000x1300'
+      # 110 GB free: a backup of 100 GB, then of 103, then of 109
+      - series: 'system.filesystem.usage{host.name="tight",service.instance.id="tight",mountpoint="/backup",type="xfs",state="free"}'
+        values: '110000x59 108333-1667x59 9980x9 110000x1309 110000x59 108283-1717x59 6980x9 110000x1309 110000x59 108183-1817x59 980x9 110000x1309'
+      # a runaway fills the disk at 14:00, and again the next day; nothing on the third
+      - series: 'system.filesystem.usage{host.name="again",service.instance.id="again",mountpoint="/backup",type="xfs",state="free"}'
+        values: '100000x839 98000-2000x49 0x40 100000x508 100000x839 98000-2000x49 0x40 100000x508 100000x1439'
+      # 150 GB free, a backup of 100 GB: what is left is written in half an hour
+      - series: 'system.filesystem.usage{host.name="half",service.instance.id="half",mountpoint="/backup",type="xfs",state="free"}'
+        values: '150000x59 148333-1667x59 49980x9 150000x1310 150000x59 148333-1667x59 49980x9 150000x1310 150000x59 148333-1667x59 49980x9 150000x1310'
+    metricsql_expr_test:
+      # minutes in state firing on day 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostFilesystemFillingUp", alertstate="firing"}[1d:1m])), "host.name")
+        eval_time: 1439m
+        exp_samples:
+          - labels: '{host.name="again"}'
+            value: 36
+          - labels: '{host.name="backup"}'
+            value: 34
+          - labels: '{host.name="expire"}'
+            value: 33
+          - labels: '{host.name="half"}'
+            value: 42
+          - labels: '{host.name="moves"}'
+            value: 34
+          - labels: '{host.name="noon"}'
+            value: 34
+          - labels: '{host.name="short"}'
+            value: 9
+          - labels: '{host.name="tight"}'
+            value: 44
+      # minutes in state firing on day 2
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostFilesystemFillingUp", alertstate="firing"}[1d:1m])), "host.name")
+        eval_time: 2879m
+        exp_samples:
+          - labels: '{host.name="again"}'
+            value: 36
+          - labels: '{host.name="half"}'
+            value: 41
+          - labels: '{host.name="tight"}'
+            value: 44
+      # minutes in state firing on day 3
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostFilesystemFillingUp", alertstate="firing"}[1d:1m])), "host.name")
+        eval_time: 4319m
+        exp_samples:
+          - labels: '{host.name="expire"}'
+            value: 39
+          - labels: '{host.name="half"}'
+            value: 41
+          - labels: '{host.name="noon"}'
+            value: 77
+          - labels: '{host.name="tight"}'
+            value: 45

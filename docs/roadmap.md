@@ -36,9 +36,10 @@ Closed on 2026-12-26.
 Closed on 2026-12-28: the size and growth of databases and tables are on the
 dashboard, and a filesystem that another week like the last one would fill
 alerts (unit tests only). Hourly growth of a database has no alert: a replay
-of what the labs had stored (2 to 11 days) showed only scenario runs, fast
-growth is `PostgresWalSpike`'s case, and slow growth matters against the
-free space. A single table or database has no forecast and no baseline, only
+of what the labs had stored (2 to 11 days) showed only scenario runs, growth
+that writes more than 1 MiB/s of WAL, five times the usual, for six minutes is
+`PostgresWalSpike`'s case (it would have fired in one of the two fastest hours
+on slice1), and slower growth matters against the free space. A single table or database has no forecast and no baseline, only
 its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
@@ -136,8 +137,10 @@ Three drafted skills took the root cause on the hard scenarios from 19 to 24
 of 24 (2026-12-24), but they were written from the misses there. On four
 other scenarios (2026-12-27) the agent was right 24 of 24 times without them
 and 24 of 24 with them, for a fifth to a third more input. One of them talked
-the small model out of a right fix; reworded, it does so less, not never. They
-stay drafts.
+the small model out of a right fix; reworded, it does so less, not never, and
+with that text the small model named the wrong cause of the load scenario in 2
+of 6 answers. In all of these runs the agent had its tools and the alert, not
+the event. They stay drafts.
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
@@ -146,12 +149,19 @@ was not there adds a row to sections 1 to 6.
       ([watch.py](https://github.com/msavdert/obenhub/blob/main/agent/event/watch.py)).
       Done: a week of files, their number, and a cost estimate for the
       agent from it.
+- [ ] DDL records and WAL writers outside slice1: CloudNativePG's log field
+      names mapped, `log_statement = ddl` and the WAL records on pgha and k8s,
+      the cut of secrets as a part of the pack with a canary in `control`.
+      Before the homelab stage of the loop.
 - [ ] `obenhub-sre` public: on the owner's word, after the standing loop has
       run for a week (owner, 2026-12-26).
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
-      reads; then the same on the homelab target. Done: seven consecutive
+      reads; then the same on the homelab target. Before the seven days
+      start: one supervised investigation through the whole chain, the
+      report's own call in the recorded cost, a planned incident that the lab
+      lock does not hide, and a limit of runs per alert. Done: seven consecutive
       days in which every delivered alert has a report with its cost
       recorded, and the owner has graded them. In the labs the agent's
       tools may read raw SQL text; on the homelab the first stage has no
@@ -235,8 +245,10 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   Collector as root; pgha shows the hardened form
 
 Left at unit tests, with no scenario: more than one primary, transaction ID
-wraparound, slow etcd disks, shared pool exhaustion. No RAC or ASM in the
-lab.
+wraparound, slow etcd disks, shared pool exhaustion, a filesystem that fills
+within days (`HostFilesystemFullWithinDays`; to be replayed on the pgha and
+oracle hosts in the week of 2027-01-04, when their stores hold 15 days). No
+RAC or ASM in the lab.
 
 Considered and left out (2026-11-19), and reopened only by the owner: a
 composite health score, an index advisor, schema linting, continuous bloat

@@ -43,16 +43,26 @@ sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{sta
 
 ## HostFilesystemFillingUp
 
-At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log.
+At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage), and the growth is not the usual one of this hour yesterday or a week ago. Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log.
 
 **warning**, for 10m
 
 ```text
-min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[30m], 4 * 3600)) < 0
+WITH (
+  fs = system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"},
+  free = min by (host.name, service.instance.id, mountpoint) (fs),
+  hour = 3600 * max by (host.name, service.instance.id, mountpoint) (-deriv(fs[5m])),
+  usual(low) = (low <= free) and (low > hour),
+)
+min by (host.name, service.instance.id, mountpoint) (predict_linear(fs[30m], 4 * 3600)) < 0
   and
-min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m], 4 * 3600)) < 0
+min by (host.name, service.instance.id, mountpoint) (predict_linear(fs[5m], 4 * 3600)) < 0
   and
-min by (host.name, service.instance.id, mountpoint) (present_over_time(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m] offset 30m))
+min by (host.name, service.instance.id, mountpoint) (present_over_time(fs[5m] offset 30m))
+  unless
+usual(min by (host.name, service.instance.id, mountpoint) (min_over_time(fs[2h] offset 23h)))
+  unless
+usual(min by (host.name, service.instance.id, mountpoint) (min_over_time(fs[2h] offset 167h)))
 ```
 
 ## HostMemoryAvailableLow
@@ -93,7 +103,7 @@ min by (host.name, service.instance.id) (system.uptime) < 300
 
 ## HostFilesystemFullWithinDays
 
-In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space.
+In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that is neither daily nor weekly is due. The median does not see a nightly peak that grows. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space. More in docs/runbooks/host.md, A filesystem that fills within days.
 
 **warning**, for 1h
 

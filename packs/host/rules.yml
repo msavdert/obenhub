@@ -79,27 +79,49 @@ groups:
       # is reported although it may end in time. The third condition asks for
       # a sample at least 30 minutes old, so that the installation of a new
       # host is not read as a trend.
-      # Not seen: growth in steps 5 minutes or more apart (a dump every
-      # quarter of an hour) and growth that needs longer than 4 hours; both
+      # The last two know the rhythm of a backup volume. Silent is a growth
+      # that has not gone under the lowest free space of the two hours around
+      # this time yesterday, or of those a week ago, when that low left room for
+      # an hour of writing at the speed of the last 5 minutes (a choice). So a
+      # nightly or weekly backup that fits with room is news once, one that
+      # ends within an hour of full fires each time, and a disk that was full
+      # yesterday hides nothing.
+      # Repeats: a job with another rhythm (every second day), one that starts
+      # more than an hour earlier or later than last time, and one whose fastest
+      # minutes would write in an hour more than it leaves.
+      # Not seen: a runaway at the hour of such a low, whatever caused the low,
+      # until it goes under it: with about an hour left, less when it is uneven;
+      # growth in steps 5 minutes or more apart (a dump every quarter of an
+      # hour) and growth that needs longer than 4 hours; both
       # meet HostFilesystemSpaceLow, and HostFilesystemFullWithinDays when they
       # last for days.
       # Backtest on the stored series of the pgha and oracle hosts, 10 days to
       # 2026-12-27: silent, also for the fills of filesystem-filling and
-      # filesystem-full, which jump.
+      # filesystem-full, which jump; backups there take seconds.
       # Scenario: filesystem-growing (lab/pgha).
       - alert: HostFilesystemFillingUp
         expr: |
-          min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[30m], 4 * 3600)) < 0
+          WITH (
+            fs = system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"},
+            free = min by (host.name, service.instance.id, mountpoint) (fs),
+            hour = 3600 * max by (host.name, service.instance.id, mountpoint) (-deriv(fs[5m])),
+            usual(low) = (low <= free) and (low > hour),
+          )
+          min by (host.name, service.instance.id, mountpoint) (predict_linear(fs[30m], 4 * 3600)) < 0
             and
-          min by (host.name, service.instance.id, mountpoint) (predict_linear(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m], 4 * 3600)) < 0
+          min by (host.name, service.instance.id, mountpoint) (predict_linear(fs[5m], 4 * 3600)) < 0
             and
-          min by (host.name, service.instance.id, mountpoint) (present_over_time(system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"}[5m] offset 30m))
+          min by (host.name, service.instance.id, mountpoint) (present_over_time(fs[5m] offset 30m))
+            unless
+          usual(min by (host.name, service.instance.id, mountpoint) (min_over_time(fs[2h] offset 23h)))
+            unless
+          usual(min by (host.name, service.instance.id, mountpoint) (min_over_time(fs[2h] offset 167h)))
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} will be full within 4 hours'
-          description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage). Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
+          description: "At the rate of the last 30 minutes, and still at that of the last 5, a mounted ext4, xfs or btrfs filesystem has no free space left within 4 hours (system.filesystem.usage), and the growth is not the usual one of this hour yesterday or a week ago. Find what grows under the mount point named in the alert while there is time; for a PostgreSQL host start with WAL kept by a slot or a failing archiver, then temporary files and the server log."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemfillingup
 
       # MemAvailable (the kernel's estimate of memory a new workload can get
@@ -207,11 +229,13 @@ groups:
       # Not seen: a fill of less than about two days (HostFilesystemFillingUp
       # has the last 4 hours, HostFilesystemSpaceLow the rest), one that begins
       # within a week after the filesystem was enlarged, growth on one day a
-      # week, and for up to a week growth that goes on after a large clean-up.
-      # False alerts: a retention cycle longer than a week that uses most of the
-      # free space (a purge every 10 or 14 days) fires in each cycle, and so
-      # may a copy of two days or more that takes more than it leaves free, for
-      # 3 days. A gap of more than a day in the samples can end and restart it.
+      # week, for up to a week growth that goes on after a large clean-up, and
+      # a nightly peak that grows: the median does not see a few hours.
+      # False alerts: a retention cycle that is neither daily nor weekly and
+      # uses most of the free space (a purge every 5 or 10 days) fires in each
+      # cycle, and so may a copy of two days or more that takes more than it
+      # leaves free, for 3 days. A gap of more than a day in the samples can end
+      # and restart it.
       # Backtest on the pgha and oracle hosts (14 filesystems) to 2026-12-28:
       # silent, but only 3 and 4 days of it had the week of history before them.
       # UNIT TESTS ONLY: a scenario would have to run for a week.
@@ -231,5 +255,5 @@ groups:
           severity: warning
         annotations:
           summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} will be full within 7 days'
-          description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that runs less than weekly is due. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space."
+          description: "In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that is neither daily nor weekly is due. The median does not see a nightly peak that grows. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space. More in docs/runbooks/host.md, A filesystem that fills within days."
           runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostfilesystemfullwithindays

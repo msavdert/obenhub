@@ -1,0 +1,28 @@
+# HostFilesystemFillingUp on volumes with a weekly full backup. MB, one sample a minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: a weekly full backup is news in its first week only, unless it goes lower than the week before
+    interval: 1m
+    input_series:
+      # 100 GB written from 01:00 to 02:00 on day 1 and day 8, removed a day later
+      - series: 'system.filesystem.usage{host.name="weekly",service.instance.id="weekly",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 199980x1319 300000x8639 300000x59 298333-1667x59 199980x1319'
+      # the same, but only 70 GB of the first are removed
+      - series: 'system.filesystem.usage{host.name="kept",service.instance.id="kept",mountpoint="/backup",type="xfs",state="free"}'
+        values: '300000x59 298333-1667x59 199980x1319 270000x8639 270000x59 268333-1667x59 169980x1319'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostFilesystemFillingUp", alertstate="firing"}[1d:1m])), "host.name")
+        eval_time: 1439m
+        exp_samples:
+          - labels: '{host.name="kept"}'
+            value: 34
+          - labels: '{host.name="weekly"}'
+            value: 34
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostFilesystemFillingUp", alertstate="firing"}[1d:1m])), "host.name")
+        eval_time: 10260m
+        exp_samples:
+          - labels: '{host.name="kept"}'
+            value: 10
