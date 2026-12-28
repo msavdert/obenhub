@@ -42,7 +42,7 @@ Seen in the lab:
 
 ## HostFilesystemFillingUp
 
-At its present rate a filesystem is full within 4 hours, however much is free now. Reference: [HostFilesystemFillingUp](../reference/host-pack-alerts.md#hostfilesystemfillingup).
+At its present rate a filesystem is full within 4 hours, however much is free now, and the growth is not the usual one of this hour yesterday or a week ago. Reference: [HostFilesystemFillingUp](../reference/host-pack-alerts.md#hostfilesystemfillingup).
 
 Look first: On the host, what was written in the last half hour under the mount point.
 
@@ -54,11 +54,33 @@ find <mountpoint> -xdev -type f -mmin -30 -size +50M -printf '%s %TT %p\n' | sor
 - Files under `pgsql_tmp`: a query that sorts or hashes on disk ([PostgresTempFileSpill](postgresql.md#postgrestempfilespill)); the space is back when it ends.
 - Files under `base`: a table or index that grows, or one being rebuilt.
 
-A load or an index build that ends before the disk is full needs no action; compare what it still has to write with `df`. Growth in large steps 5 minutes or more apart does not fire this alert.
+A load or an index build that ends before the disk is full needs no action; compare what it still has to write with `df`.
+
+A nightly or weekly backup fires the first time only, if it left room for an hour of writing at its fastest. One that fires again goes lower than last time (it grew, or old copies were not removed), ends within an hour of full, started more than an hour earlier or later than last time, or runs in another rhythm, such as every second day. The other side of this: a runaway at that hour is reported only when it goes under the earlier low, whatever caused that one, with about an hour left. Growth in large steps 5 minutes or more apart does not fire this alert.
 
 Seen in the lab:
 
 - pgha: `filesystem-growing` (suite `pgha-20261227T085935Z-00895a0`)
+
+## A filesystem that fills within days
+
+[HostFilesystemFullWithinDays](../reference/host-pack-alerts.md#hostfilesystemfullwithindays): the last 7 days took more free space than is left. No lab scenario runs for a week, so it has unit tests only.
+
+Look first: the panel Time to full at the rate of the last 7 days of the host dashboard, then what is large under the mount point.
+
+```bash
+du -xh --max-depth=3 <mountpoint> 2>/dev/null | sort -rh | head -20
+```
+
+- PostgreSQL data: the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard. Growth with a steady number of rows is bloat or a new index; growth with the rows needs a retention rule, partitions to drop, or space.
+- `pg_wal`: a slot or a failing archiver, as for [HostFilesystemFillingUp](#hostfilesystemfillingup).
+- Backups, dumps and logs: old copies that are no longer removed.
+
+A purge that runs less than weekly, or every few days, brings the space back: if it is due before the disk is full, silence the alert until then. After a large clean-up the alert is quiet for up to a week although the growth may go on; look at the panel again after two days.
+
+Seen in the lab:
+
+- pgha: `control` (suite `pgha-20261228T082148Z-dd24260`), loaded and silent; never seen firing
 
 ## HostMemoryAvailableLow
 
