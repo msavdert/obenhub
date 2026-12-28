@@ -272,6 +272,27 @@ else
   release slice1
 fi
 
+echo "--- planned incident"
+in_repo 'PLANNED_RESULTS=/x; scenario_lock && grep -Eq "^planned [0-9]+$" "$SUITE_LOCK_FILE"' && ok "a planned run writes its word into the lock file" || bad "a planned run writes its word into the lock file"
+in_repo 'PLANNED_RESULTS=; scenario_lock && grep -Eq "^smoke [0-9]+$" "$SUITE_LOCK_FILE"' && ok "an empty PLANNED_RESULTS is a smoke run" || bad "an empty PLANNED_RESULTS is a smoke run"
+results_of() { env "$@" bash -c 'RESULTS=/lab/runs.jsonl; . "$1/lib-core.sh"; echo "$RESULTS"' _ "$src"; }
+check "a planned run has its record elsewhere" test "$(results_of PLANNED_RESULTS="$work/p.jsonl")" = "$work/p.jsonl"
+check "an empty PLANNED_RESULTS changes nothing" test "$(results_of PLANNED_RESULTS=)" = /lab/runs.jsonl
+check_not "a planned run cannot write where it has no file" results_of PLANNED_RESULTS="$work"
+touch "$work/evidence"
+check_not "a planned run cannot write into the lab's file" env PLANNED_RESULTS="$work/evidence" bash -c 'RESULTS=$2; . "$1/lib-core.sh"' _ "$src" "$work/evidence"
+# slice1's precondition with Acme's database there: only a planned run goes on
+acme_check=$(grep -m1 'orders_prod.*PRE_ERR=' "$src/../slice1/scenarios/lib.sh")
+beside_acme() { env "$@" bash -c "psql_quiet() { echo 1; }; f() { $acme_check; }; f"; }
+check "the check for Acme's database is found" test -n "$acme_check"
+check "a planned slice1 scenario starts beside Acme" beside_acme PLANNED_RESULTS=/x
+check_not "an ordinary one does not" beside_acme -u PLANNED_RESULTS
+check_not "nor one with an empty PLANNED_RESULTS" beside_acme PLANNED_RESULTS=
+check "any other run has it in the lab's file" test "$(results_of -u PLANNED_RESULTS)" = /lab/runs.jsonl
+rm -f "$WHO_OUT"
+PLANNED_RESULTS=/x "$repo/lab/scenarios/run-suite.sh" t who >"$work/suite.out" 2>&1 && bad "run-suite with PLANNED_RESULTS is refused" \
+  || { grep -q 'PLANNED_RESULTS is set' "$work/suite.out" && [ ! -e "$WHO_OUT" ] && ok "run-suite with PLANNED_RESULTS is refused" || bad "run-suite with PLANNED_RESULTS: $(cat "$work/suite.out")"; }
+
 echo "--- timing overrides"
 timing=$(bash -c '. "$1/lab/scenarios/guard.sh"; echo "$SUITE_TIMING_VARS"' _ "$repo")
 rm -f "$WHO_OUT"

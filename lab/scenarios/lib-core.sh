@@ -69,10 +69,23 @@
 #                      it keep recording what component_versions says.
 #   lab_final_checks   run after the unexpected-alert check, before extra_checks
 #
+# PLANNED_RESULTS=FILE in the environment makes a single run a planned incident:
+# a fault set for an agent to investigate, not evidence. Its record goes to FILE
+# instead of runs.jsonl, the lock file says "planned" (guard.sh), and slice1
+# lets it start beside Acme's load. run-suite.sh refuses it.
+#
 # Needs: curl, jq, the lab running.
 
 # shellcheck source=lab/scenarios/guard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/guard.sh"
+
+if [ -n "${PLANNED_RESULTS:-}" ]; then
+  if [ "$PLANNED_RESULTS" -ef "${RESULTS:-}" ] || ! { : >>"$PLANNED_RESULTS"; } 2>/dev/null; then
+    echo "PLANNED_RESULTS=$PLANNED_RESULTS is the lab's runs.jsonl or cannot be written" >&2
+    exit 1
+  fi
+  RESULTS=$PLANNED_RESULTS
+fi
 
 VMALERT_LOADED_CAT=${VMALERT_LOADED_CAT:-cat /etc/vmalert/inventory.yml /etc/vmalert/pack/*.yml}
 VMALERT_LOGS_LOADED_CAT=${VMALERT_LOGS_LOADED_CAT:-cat /etc/vmalert/logs/*/log-rules.yml}

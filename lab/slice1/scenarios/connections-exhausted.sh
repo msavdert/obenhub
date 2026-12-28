@@ -12,7 +12,7 @@ CAPACITY=0
 CLIENTS=0
 
 slots_full() { docker exec "$PRIMARY" grep -q 'remaining connection slots are reserved' /tmp/app-clients.log; }
-app_sessions_gone() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app'")" = 0 ]; }
+app_sessions_gone() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app' AND $NOT_ACME")" = 0 ]; }
 inject() {
   [ -n "${APP_PASSWORD:-}" ] && [ -n "${OTEL_MONITOR_PASSWORD:-}" ] || { echo "passwords missing: run mise run lab:up" >&2; return 1; }
   local maxc sres res
@@ -80,7 +80,7 @@ extra_checks() {
 }
 
 revert() {
-  psql_p -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'app'" >/dev/null || return 1
+  psql_p -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'app' AND $NOT_ACME" >/dev/null || return 1
   [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
   docker exec "$PRIMARY" pkill -x psql 2>/dev/null
   wait_until 30 "app sessions gone" app_sessions_gone

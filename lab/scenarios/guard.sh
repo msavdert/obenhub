@@ -11,7 +11,8 @@
 # runs.jsonl files, so those must not count.
 #
 # The lock file holds "<SUITE_ID> <pid of run-suite.sh>" while a suite runs and
-# "smoke <pid>" while a single scenario runs. A scenario trusts an inherited
+# "smoke <pid>" while a single scenario runs, "planned <pid>" when that one is
+# a planned incident (PLANNED_RESULTS, lib-core.sh). A scenario trusts an inherited
 # SUITE_ID only when the lock is held, the file names that id, and that pid is
 # alive and an ancestor of the scenario. run-suite.sh starts every scenario with
 # fd 9 (the lock) closed, so background children of a scenario cannot keep the
@@ -124,5 +125,7 @@ scenario_lock() {
   SUITE_ID=""
   # shellcheck disable=SC2034  # read by lib-core.sh write_result
   SUITE_SIZE=""
-  lock_acquire smoke || return 3
+  local label=smoke
+  [ -z "${PLANNED_RESULTS:-}" ] || label=planned
+  lock_acquire "$label" || return 3
 }

@@ -94,7 +94,7 @@ remove_all() {
   docker exec "$PRIMARY" pkill -x pgbench 2>/dev/null
   [ "${#CLIENT_PIDS[@]}" -eq 0 ] || kill "${CLIENT_PIDS[@]}" 2>/dev/null
   docker exec "$PRIMARY" rm -f "$SCRIPT_FILE" || rc=1
-  psql_quiet -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'app' AND state <> 'idle' AND query LIKE '%FROM order_lines%'" >/dev/null || rc=1
+  psql_quiet -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'app' AND $NOT_ACME AND state <> 'idle' AND query LIKE '%FROM order_lines%'" >/dev/null || rc=1
   psql_quiet -c "SET lock_timeout = '30s'" -c "DROP TABLE IF EXISTS order_lines" >/dev/null || rc=1
   forget_statements 'order_lines' || rc=1
   dbs=$(psql_quiet -c "SELECT datname FROM pg_database WHERE datname ~ '^catalog_[0-9]{10}\$'") || rc=1

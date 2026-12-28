@@ -38,6 +38,11 @@ for v in $SUITE_TIMING_VARS; do
   fi
 done
 
+if [ -n "${PLANNED_RESULTS:-}" ]; then
+  echo "refusing to start: PLANNED_RESULTS is set; the records of a suite go to the lab's runs.jsonl (unset it)" >&2
+  exit 1
+fi
+
 dirty=$(dirty_paths) || { echo "refusing to start: cannot tell whether the tree is clean" >&2; exit 1; }
 if [ -n "$dirty" ]; then
   echo "refusing to start: the tree has changes outside lab/*/results/ (commit or stash them):" >&2
