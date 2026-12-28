@@ -289,6 +289,12 @@ check "a planned slice1 scenario starts beside Acme" beside_acme PLANNED_RESULTS
 check_not "an ordinary one does not" beside_acme -u PLANNED_RESULTS
 check_not "nor one with an empty PLANNED_RESULTS" beside_acme PLANNED_RESULTS=
 check "any other run has it in the lab's file" test "$(results_of -u PLANNED_RESULTS)" = /lab/runs.jsonl
+# the hold is known when the pre-flight starts; HOLD_AFTER_DETECT=60 is what a scenario sets itself
+hold_of() { env -u PLANNED_RESULTS "$@" bash -c 'RESULTS=/lab/runs.jsonl LAB_DIR=/lab/slice1; . "$1/lib-core.sh"; HOLD_AFTER_DETECT=60
+  precondition() { trap - EXIT; echo "$HOLD_AFTER_DETECT"; exit 0; }; run_scenario x' _ "$src"; }
+check "a planned run has the hold it is given" test "$(hold_of PLANNED_RESULTS="$work/p.jsonl" PLANNED_HOLD=600)" = 600
+check "without one it has the scenario's" test "$(hold_of PLANNED_RESULTS="$work/p.jsonl")" = 60
+check "PLANNED_HOLD alone changes nothing" test "$(hold_of PLANNED_HOLD=600)" = 60
 rm -f "$WHO_OUT"
 PLANNED_RESULTS=/x "$repo/lab/scenarios/run-suite.sh" t who >"$work/suite.out" 2>&1 && bad "run-suite with PLANNED_RESULTS is refused" \
   || { grep -q 'PLANNED_RESULTS is set' "$work/suite.out" && [ ! -e "$WHO_OUT" ] && ok "run-suite with PLANNED_RESULTS is refused" || bad "run-suite with PLANNED_RESULTS: $(cat "$work/suite.out")"; }
@@ -307,8 +313,8 @@ done
 env CONTROL_SECONDS= "$repo/lab/scenarios/run-suite.sh" t who >/dev/null 2>&1 \
   && bad "an empty CONTROL_SECONDS is refused too" || ok "an empty CONTROL_SECONDS is refused too"
 # every ${NAME:-default} timing knob under lab/ is refused or named here as not one
-# (RR_HOOK_SECONDS is a measured duration restore-roles.sh records, not a knob)
-not_timing=" STANDBY_OF_WAIT REMOTE_TIMEOUT RESTORE_TIMEOUT REINSTATE_WAIT FSFO_ENABLE_WAIT S_HOLD SECONDS_DOWN WAIT_S NET_DEADLINE HOLDER CLUSTER_READY_TIMEOUT CNPG_WEBHOOK_TIMEOUT RR_HOOK_SECONDS "
+# (RR_HOOK_SECONDS is a measured duration restore-roles.sh records, not a knob; PLANNED_HOLD counts in a planned run only)
+not_timing=" STANDBY_OF_WAIT REMOTE_TIMEOUT RESTORE_TIMEOUT REINSTATE_WAIT FSFO_ENABLE_WAIT S_HOLD SECONDS_DOWN WAIT_S NET_DEADLINE HOLDER CLUSTER_READY_TIMEOUT CNPG_WEBHOOK_TIMEOUT RR_HOOK_SECONDS PLANNED_HOLD "
 unlisted=$(grep -rhoE '\$\{[A-Z_]*(SECONDS|TIMEOUT|DEADLINE|WAIT|HOLD)[A-Z_]*:-' "$src/.." --include='*.sh' \
   | sed 's/^\${//; s/:-$//' | sort -u | while read -r n; do
       case " $timing $not_timing" in *" $n "*) ;; *) echo "$n" ;; esac

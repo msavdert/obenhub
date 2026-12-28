@@ -72,7 +72,8 @@
 # PLANNED_RESULTS=FILE in the environment makes a single run a planned incident:
 # a fault set for an agent to investigate, not evidence. Its record goes to FILE
 # instead of runs.jsonl, the lock file says "planned" (guard.sh), and slice1
-# lets it start beside Acme's load. run-suite.sh refuses it.
+# lets it start beside Acme's load. run-suite.sh refuses it. PLANNED_HOLD, read
+# with it only, is its hold in seconds, also where the scenario sets its own.
 #
 # Needs: curl, jq, the lab running.
 
@@ -595,6 +596,7 @@ on_exit() {
 # and extra_checks(). With an empty EXPECT nothing is waited for (control).
 run_scenario() {
   SCENARIO=$1
+  [ -z "${PLANNED_RESULTS:-}" ] || HOLD_AFTER_DETECT=${PLANNED_HOLD:-$HOLD_AFTER_DETECT}
   # one run at a time per lock (guard.sh, chosen by the lab's directory name):
   # inside a suite SUITE_ID is kept, otherwise the lock is taken here and the
   # run is a smoke run (suite null)
