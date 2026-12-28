@@ -33,10 +33,13 @@ Closed on 2026-12-26.
 
 ## 3. PostgreSQL: forecasts
 
-The labs keep 15 days of series.
-
-- [ ] Growth of tables and databases: a forecast and a baseline, which need
-      weeks of series or a recording rule.
+Closed on 2026-12-28: the size and growth of databases and tables are on the
+dashboard, and a filesystem that another week like the last one would fill
+alerts (unit tests only). Hourly growth of a database has no alert: a replay
+of what the labs had stored (2 to 11 days) showed only scenario runs, fast
+growth is `PostgresWalSpike`'s case, and slow growth matters against the
+free space. A single table or database has no forecast and no baseline, only
+its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 

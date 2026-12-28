@@ -330,6 +330,8 @@ assert_panels() {
     ["I/O: read latency"]="track_io_timing is off by default (and PostgreSQL 15 has no pg_stat_io)"
     ["I/O: write, extend and fsync latency"]="track_io_timing is off by default (and PostgreSQL 15 has no pg_stat_io)"
     ["Time to full at the present rate (log scale)"]="no point while no filesystem shrinks"
+    ["Time to full at the rate of the last 7 days (log scale)"]="needs 7 days of samples"
+    ["Tables that grew most in 7 days (top 10)"]="no user table in the monitored database"
   )
   local -A category=()
   local panels_out="$tmp/panels.txt" envf="$cdir/.env" line status title t c d i n accounted

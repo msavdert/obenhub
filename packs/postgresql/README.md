@@ -143,7 +143,7 @@ statement text, cut after a password-like word, and may hold personal data.
 
 ## Series per table
 
-The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule or panel of the pack reads them. On a database with many relations, switch them off in the receiver block of the Collector configuration:
+The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule of the pack reads them, and one panel does (Tables that grew most in 7 days: `postgresql.table.size`). On a database with many relations, switch them off in the receiver block of the Collector configuration:
 
 ```yaml
 receivers:
