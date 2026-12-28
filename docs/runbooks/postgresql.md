@@ -65,6 +65,47 @@ Seen in the lab:
 
 - slice1: `backend-killed` (suite `slice1-20261227T054803Z-515af38`)
 
+## PostgresPendingRestart
+
+A parameter that only a start of the server applies has a new value in the configuration, and the server still runs with the old one. Reference: [PostgresPendingRestart](../reference/postgresql-pack-alerts.md#postgrespendingrestart).
+
+Look first: On the instance named in the alert, as a superuser (`pg_file_settings` is closed to `pg_monitor`).
+
+```sql
+SELECT DISTINCT ON (s.name) s.name, s.setting AS runs_with, s.unit, f.setting AS configured, f.sourcefile, f.sourceline
+FROM pg_settings s LEFT JOIN pg_file_settings f USING (name)
+WHERE s.pending_restart ORDER BY s.name, f.seqno DESC;
+```
+
+- The change is wanted: restart the server in a maintenance window. On a primary with standbys, a raised `max_connections`, `max_worker_processes`, `max_wal_senders`, `max_prepared_transactions` or `max_locks_per_transaction` goes to the standbys first, a lowered one to the primary first.
+- It is not: take it out of the file named in `sourcefile` (`ALTER SYSTEM RESET <name>` for `postgresql.auto.conf`) and reload. The flag goes away when another line of the configuration still sets the parameter to the value the server runs with. When none does (seen with `shared_preload_libraries` on 15 to 19) it stays until the next restart. Run the query again then: a `configured` other than `runs_with` is what that restart brings, and `ALTER SYSTEM SET <name> = <runs_with>` keeps the present value; an empty `configured` means the built-in default.
+
+Where Patroni manages the server, a change through it is [PatroniPendingRestart](patroni.md#patronipendingrestart). This alert there means that somebody changed the parameter past Patroni.
+
+Seen in the lab:
+
+- slice1: `settings-pending-restart` (written 2026-12-28, not run yet)
+
+## PostgresStandbySettingDiffers
+
+A standby runs with another value of a parameter than the primary of its cluster. Reference: [PostgresStandbySettingDiffers](../reference/postgresql-pack-alerts.md#postgresstandbysettingdiffers).
+
+Look first: On both servers, with the parameter the alert names.
+
+```sql
+SELECT name, setting, unit, source, sourcefile, sourceline, pending_restart FROM pg_settings WHERE name = '<parameter>';
+```
+
+`source` and `sourcefile` say where the value comes from: `ALTER SYSTEM` writes `postgresql.auto.conf`, which a base backup copies and nothing keeps the same afterwards; a value on the command line wins over both. `sourcefile` is empty without `pg_read_all_settings`. With `pending_restart` true the server already has the other value in its configuration and waits for its restart.
+
+A smaller standby that never takes over can differ on purpose: silence the alert for it.
+
+The query over `pg_settings` in `packs/postgresql/queries.yaml` lists the parameters that are compared.
+
+Seen in the lab:
+
+- slice1: `standby-settings-differ` (written 2026-12-28, not run yet)
+
 ## PostgresStandbyNotStreaming
 
 A standby is in recovery without a streaming WAL receiver while another member is writable. Reference: [PostgresStandbyNotStreaming](../reference/postgresql-pack-alerts.md#postgresstandbynotstreaming).
@@ -164,13 +205,13 @@ SELECT * FROM pg_prepared_xacts;
 
 A row of `pg_prepared_xacts` is a two-phase commit whose second half has not come. No session holds it, so ending sessions changes nothing, and it survives a restart. It also keeps its locks. The application or transaction manager that owns the `gid` decides between commit and rollback; when it is gone for good, the owner of the transaction or a superuser runs `COMMIT PREPARED '<gid>'` or `ROLLBACK PREPARED '<gid>'` in the same `database`.
 
-The `snapshot_oldest_age` part of the third query of `packs/postgresql/queries.yaml`, listing sessions instead of taking the maximum.
+The `snapshot_oldest_age` part of the session query of `packs/postgresql/queries.yaml`, listing sessions instead of taking the maximum.
 
 Seen in the lab:
 
 - managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked`, `snapshot-held` (suite `slice1-20261118T134118Z-37e22f2`)
-- slice1: `prepared-transaction-orphaned` (written 2026-12-28, not run yet)
+- slice1: `prepared-transaction-orphaned` (suite `slice1-20261228T121606Z-8f2b4fa`)
 - slice1: `xmin-horizon-held`, on the standby (trial 2026-12-17, no suite yet)
 - stage3: `lock-blocked` (suite `stage3-20261226T094426Z-f75d571`)
 - pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)
@@ -215,7 +256,7 @@ FROM pg_stat_activity WHERE backend_type = 'client backend'
 GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
 ```
 
-The count and the limit of the third query of `packs/postgresql/queries.yaml`; the last statement shows who holds the connections.
+The count and the limit of the session query of `packs/postgresql/queries.yaml`; the last statement shows who holds the connections.
 
 Seen in the lab:
 

@@ -1,0 +1,127 @@
+# PostgresPendingRestart and PostgresStandbySettingDiffers (pg_settings).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a parameter that waits for a restart fires after 5 minutes, not where Patroni reports the instance
+    interval: 15s
+    input_series:
+      - series: 'postgresql.setting.pending_restart{obenhub.cluster.name="c",service.instance.id="alone",postgresql.setting.name="shared_buffers"}'
+        values: '_x20 1x40 _x60'
+      - series: 'postgresql.setting.pending_restart{obenhub.cluster.name="c",service.instance.id="short",postgresql.setting.name="shared_buffers"}'
+        values: '_x20 1x16 _x90'
+      - series: 'postgresql.setting.pending_restart{obenhub.cluster.name="c",service.instance.id="patroni",postgresql.setting.name="shared_buffers"}'
+        values: '1x120'
+      - series: 'patroni_pending_restart{obenhub.cluster.name="c",service.instance.id="patroni"}'
+        values: '1x120'
+      - series: 'patroni_pending_restart{obenhub.cluster.name="other",service.instance.id="alone"}'
+        values: '0x120'
+      # changed past Patroni, which does not know it
+      - series: 'postgresql.setting.pending_restart{obenhub.cluster.name="c",service.instance.id="past",postgresql.setting.name="shared_buffers"}'
+        values: '_x20 1x40 _x60'
+      - series: 'patroni_pending_restart{obenhub.cluster.name="c",service.instance.id="past"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresPendingRestart
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresPendingRestart
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
+            exp_annotations:
+              summary: 'shared_buffers on alone waits for a restart'
+              description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
+            exp_annotations:
+              summary: 'shared_buffers on past waits for a restart'
+              description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresPendingRestart
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
+            exp_annotations:
+              summary: 'shared_buffers on alone waits for a restart'
+              description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
+            exp_annotations:
+              summary: 'shared_buffers on past waits for a restart'
+              description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
+      - eval_time: 16m15s
+        groupname: postgresql
+        alertname: PostgresPendingRestart
+        exp_alerts: []
+
+  - name: a standby with another value than its primary fires after 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="same"}'
+        values: '1x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="work_mem"}'
+        values: '4096x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s",postgresql.setting.name="work_mem"}'
+        values: '4096x19 5120x100 4096x80'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="same",postgresql.setting.name="work_mem"}'
+        values: '4096x200'
+      # a rollout of 9 minutes stays silent
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="max_connections"}'
+        values: '100x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s",postgresql.setting.name="max_connections"}'
+        values: '100x19 200x35 100x140'
+      # a cluster without a collected primary, and another cluster with other values
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="d",service.instance.id="x"}'
+        values: '1x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="d",service.instance.id="x",postgresql.setting.name="work_mem"}'
+        values: '1x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="e",service.instance.id="y"}'
+        values: '0x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="e",service.instance.id="y",postgresql.setting.name="work_mem"}'
+        values: '7x200'
+      # two primaries: which one the cluster means is not for this alert
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="f",service.instance.id="p1"}'
+        values: '0x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="f",service.instance.id="p2"}'
+        values: '0x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="f",service.instance.id="p1",postgresql.setting.name="work_mem"}'
+        values: '4096x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="f",service.instance.id="p2",postgresql.setting.name="work_mem"}'
+        values: '8192x200'
+    alert_rule_test:
+      - eval_time: 14m45s
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
+            exp_annotations:
+              summary: 'work_mem on the standby s is 5120, not what the primary has'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
+      - eval_time: 29m
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
+            exp_annotations:
+              summary: 'work_mem on the standby s is 5120, not what the primary has'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
+      - eval_time: 30m15s
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts: []

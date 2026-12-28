@@ -4510,6 +4510,66 @@
         "enableLogDetails": true
       },
       "description": "Everything Alertmanager delivered to the sink (all instances), including the Watchdog."
+    },
+    {
+      "id": 244,
+      "title": "Settings: waiting for a restart, and other than on the primary",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 157,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "count(postgresql.setting.pending_restart{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}) or 0 * count(postgresql.setting.value{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"})",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "wait for a restart"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "count(postgresql.setting.value{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"} != on(postgresql.setting.name) group_left() max by (postgresql.setting.name) (postgresql.setting.value{obenhub.cluster.name=\"$cluster\"} and on(service.instance.id) postgresql.recovery.active{obenhub.cluster.name=\"$cluster\"} == 0)) or 0 * count(postgresql.setting.value{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"})",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "differ from the primary"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Number of parameters. PostgresPendingRestart fires when one waits for a restart for 5 minutes (not where Patroni reports the instance), PostgresStandbySettingDiffers when one on a standby differs from the primary for 10 minutes."
     }
   ]
 }

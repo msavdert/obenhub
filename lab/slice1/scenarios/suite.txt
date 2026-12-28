@@ -44,4 +44,6 @@ dropped-index
 auth-failures
 database-renamed
 backend-killed
+settings-pending-restart
+standby-settings-differ
 control
