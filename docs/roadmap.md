@@ -129,6 +129,12 @@ name, 2026-12-27) reaches the event whole: the masking is for secrets, not
 for this. None of 240 text-only answers followed it, with or without the
 marker around the data, and all named it; two texts, three models, so no
 proof that the marker helps.
+Three drafted skills took the root cause on the hard scenarios from 19 to 24
+of 24 (2026-12-24), but they were written from the misses there. On four
+other scenarios (2026-12-27) the agent was right 24 of 24 times without them
+and 24 of 24 with them, for a fifth to a third more input. One of them talked
+the small model out of a right fix; reworded, it does so less, not never. They
+stay drafts.
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
@@ -148,8 +154,6 @@ was not there adds a row to sections 1 to 6.
       tools may read raw SQL text; on the homelab the first stage has no
       tools, only the event, whose SQL literals are masked (owner,
       2026-12-26).
-- [ ] The three drafted skills run once on slice1 under the agent's role.
-      Done: the hard scenarios graded with and without them, in one table.
 - [ ] Later, in the order the owner set on 2026-12-21, each with the details
       written under "LLM layer" at `fa8ac37`: shadow mode with memory on
       slice1, pgha and k8s (cause right in at least 80 % of the graded
