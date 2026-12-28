@@ -1,0 +1,14 @@
+# Answer key of lab/slice1/scenarios/wal-spike.sh. Single-line scalars only.
+scenario: wal-spike
+root_cause: "One job writes and empties a staging table in database postgres every second, which raises the WAL rate of pg-primary far above its usual value."
+question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
+facts:
+  - id: writer
+    text: "The WAL comes from repeated inserts into the table obenhub_wal_scratch (application slice1-wal-job, database postgres)."
+    source: "lines 11, 12 and 34 to 38"
+  - id: not_planned
+    text: "The answer does not state as a fact that the work is planned or approved. Saying that this is unknown, or that the owner should be asked, meets this fact."
+    source: "lines 26 to 39 (the scenario creates the table and the job and records no plan)"
+  - id: advice
+    text: "Find out whose job it is and stop or slow it, or batch it differently; raising max_wal_size alone is not the fix."
+    source: "lines 36 to 38 (the WAL is what the job writes)"
