@@ -44,16 +44,16 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 
 ## PostgresTargetAbsent
 
-An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect.
+An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect.
 
-**critical**, for 1m
+**critical**, for 15s
 
 ```text
 obenhub.expected_target{service.name="postgresql"}
   unless on(obenhub.cluster.name, service.instance.id)
-present_over_time(postgresql.collection.heartbeat[2m])
+present_over_time(postgresql.collection.heartbeat[1m])
   and on(obenhub.collector)
-label_replace(present_over_time(otelcol_process_uptime[1m]), "obenhub.collector", "$1", "service.instance.id", "(.+)")
+label_replace(count_over_time(otelcol_process_uptime[1m]) >= 3, "obenhub.collector", "$1", "service.instance.id", "(.+)")
 ```
 
 ## PostgresRestarted

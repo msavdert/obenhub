@@ -8,8 +8,9 @@ EXPECT=("PatroniFailoverHappened:")
 OLD="" TL0="" T0=""
 inject() {
   OLD=$(leader_name) && [ -n "$OLD" ] || return 1
-  # the old leader starts again as a replica
-  ALLOW=("PostgresRestarted:$OLD")
+  # the old leader starts again as a replica; until revert() starts it, it is
+  # down, mostly longer than the 75 s of PostgresTargetAbsent (150 s on 2026-12-27)
+  ALLOW=("PostgresRestarted:$OLD" "PostgresTargetAbsent:$OLD")
   TL0=$(timeline)
   log "leader is $OLD on timeline $TL0"
   T0=$(date +%s)

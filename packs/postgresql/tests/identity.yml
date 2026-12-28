@@ -131,7 +131,7 @@ tests:
               obenhub.collector: otelcol-x
             exp_annotations:
               summary: 'No heartbeat from pg-1'
-              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for 2 minutes while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
+              description: "An expected PostgreSQL target has sent no heartbeat (postgresql.collection.heartbeat) for a minute while its Collector is alive. Check that PostgreSQL runs and that the monitoring role can connect."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrestargetabsent
 
   - name: two clusters share pg-1 - a slot invalidated in b does not silence the same slot name retaining WAL in a

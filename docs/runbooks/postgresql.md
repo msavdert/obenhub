@@ -15,7 +15,7 @@ FROM pg_replication_slots;
 
 ## PostgresTargetAbsent
 
-The Collector is alive but the PostgreSQL target has sent no heartbeat for 2 minutes: PostgreSQL is down or the monitoring role cannot connect. Reference: [PostgresTargetAbsent](../reference/postgresql-pack-alerts.md#postgrestargetabsent).
+The Collector is alive but the PostgreSQL target has sent no heartbeat for a minute: PostgreSQL is down or the monitoring role cannot connect. Reference: [PostgresTargetAbsent](../reference/postgresql-pack-alerts.md#postgrestargetabsent).
 
 Look first: Run the heartbeat query as the monitoring role.
 

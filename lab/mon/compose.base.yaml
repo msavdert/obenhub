@@ -15,7 +15,11 @@ services:
     image: victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14
     restart: unless-stopped
     mem_limit: 512m
-    command: ["-retentionPeriod=15d", "-opentelemetry.promoteScopeMetadata=false"]
+    # -search.latencyOffset and vmalert's -rule.evalDelay: 10 s instead of the
+    # 30 s defaults (VictoriaMetrics: "Too small value can result in incomplete
+    # last points"; vmalert's -help: the two should be equal), so that every
+    # alert comes 20 s earlier. The Collectors send within seconds.
+    command: ["-retentionPeriod=15d", "-opentelemetry.promoteScopeMetadata=false", "-search.latencyOffset=10s"]
     volumes:
       - vm-data:/victoria-metrics-data
     healthcheck:
@@ -46,6 +50,7 @@ services:
       - -notifier.url=http://alertmanager:9093
       - -rule=/etc/vmalert/inventory.yml
       - -rule=/etc/vmalert/pack/*.yml
+      - -rule.evalDelay=10s
       - -evaluationInterval=15s
     depends_on:
       victoriametrics:

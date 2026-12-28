@@ -20,7 +20,7 @@ tests:
       - series: 'patroni_primary{obenhub.cluster.name="b",scope="shared",service.instance.id="pg-2"}'
         values: '0x60'
     alert_rule_test:
-      - eval_time: 1m
+      - eval_time: 30s
         groupname: patroni
         alertname: PatroniNoWritablePrimary
         exp_alerts: []

@@ -27,11 +27,11 @@ tests:
         groupname: patroni
         alertname: PatroniNoWritablePrimary
         exp_alerts: []
-      - eval_time: 3m   # 60 s without a primary, below the 90 s hold
+      - eval_time: 2m45s   # 30 s without a primary, below the 45 s hold
         groupname: patroni
         alertname: PatroniNoWritablePrimary
         exp_alerts: []
-      - eval_time: 5m
+      - eval_time: 3m15s
         groupname: patroni
         alertname: PatroniNoWritablePrimary
         exp_alerts:

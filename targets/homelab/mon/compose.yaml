@@ -43,7 +43,7 @@ services:
     container_name: obenhub-homelab-victoriametrics
     # the base command with -retentionPeriod raised from 15d (a command list is
     # replaced, not merged)
-    command: ["-retentionPeriod=8w", "-opentelemetry.promoteScopeMetadata=false"]
+    command: ["-retentionPeriod=8w", "-opentelemetry.promoteScopeMetadata=false", "-search.latencyOffset=10s"]
     ports:
       - "127.0.0.1:${VM_PORT:-64428}:8428"
 
