@@ -106,6 +106,13 @@ server log). Notable details:
   `PostgresXminHorizonHeld` fires for the primary, which has no old snapshot
   of its own, and `PostgresSnapshotHeldTooLong` for the standby, where the
   session is.
+- `prepared-transaction-orphaned` prepares a transaction on the primary and
+  leaves it (a two-phase commit whose second half never comes); no session
+  holds it and `PostgresSnapshotHeldTooLong` fires. It needs
+  `max_prepared_transactions` 2 on the servers: `mise run lab:up` recreates
+  the containers of a lab that ran without it. To go back to a checkout
+  without the setting, run `mise run lab:down` first, or the standby refuses
+  to start with less than the primary had.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL
@@ -122,8 +129,8 @@ server log). Notable details:
   `PostgresSequenceNearExhaustion` fires. The lab's monitoring role holds
   `pg_read_all_data` (option a of `packs/postgresql/monitoring-role.sql`,
   granted at initdb), without which the sequence value is not readable.
-- `lock-table-saturated` has one session take 10500 session-level advisory
-  locks on the primary, 82 % of the shared lock table (128 * 100 entries);
+- `lock-table-saturated` has one session take 11000 session-level advisory
+  locks on the primary, 84 % of the shared lock table (128 * 102 entries);
   `PostgresLockTableSaturation` fires. Advisory locks share the pool of the
   regular locks and are never fast-path locks.
 - `index-invalid` runs `CREATE UNIQUE INDEX CONCURRENTLY` on a table with a

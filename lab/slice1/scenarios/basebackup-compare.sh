@@ -37,7 +37,7 @@ t0=$(date +%s%N)
 touch "$D/recovery.signal"
 chown postgres:postgres "$D/postgresql.auto.conf" "$D/recovery.signal"
 gosu postgres pg_ctl -D "$D" -l /tmp/pg.log -w -t 120 \
-  -o "-c listen_addresses= -c archive_mode=off -c unix_socket_directories=/tmp" start >&2 || { cat /tmp/pg.log >&2; exit 1; }
+  -o "-c listen_addresses= -c archive_mode=off -c max_prepared_transactions=2 -c unix_socket_directories=/tmp" start >&2 || { cat /tmp/pg.log >&2; exit 1; }
 q() { gosu postgres psql -h /tmp -U postgres -X -At "$@"; }
 n=0
 until [ "$(q -c "SELECT pg_is_in_recovery()")" = f ]; do

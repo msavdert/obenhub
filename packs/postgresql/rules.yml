@@ -280,7 +280,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A snapshot on {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
-          description: "A snapshot on the instance is older than the limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin."
+          description: "A snapshot on the instance is older than the limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
 
       # The xmin horizon held without a client transaction to blame: a replication

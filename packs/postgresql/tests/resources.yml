@@ -28,7 +28,7 @@ tests:
               service.instance.id: pg-primary
             exp_annotations:
               summary: 'A snapshot on pg-primary is 2m 10s old'
-              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin."
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
 
   - name: no snapshot data does not fire

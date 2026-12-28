@@ -172,7 +172,7 @@ postgresql.replication.replay_age
 
 ## PostgresSnapshotHeldTooLong
 
-A snapshot on the instance is older than the limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin.
+A snapshot on the instance is older than the limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session.
 
 **warning**, for 30s
 

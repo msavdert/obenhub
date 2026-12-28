@@ -162,12 +162,15 @@ ORDER BY xact_start;
 SELECT * FROM pg_prepared_xacts;
 ```
 
+A row of `pg_prepared_xacts` is a two-phase commit whose second half has not come. No session holds it, so ending sessions changes nothing, and it survives a restart. It also keeps its locks. The application or transaction manager that owns the `gid` decides between commit and rollback; when it is gone for good, the owner of the transaction or a superuser runs `COMMIT PREPARED '<gid>'` or `ROLLBACK PREPARED '<gid>'` in the same `database`.
+
 The `snapshot_oldest_age` part of the third query of `packs/postgresql/queries.yaml`, listing sessions instead of taking the maximum.
 
 Seen in the lab:
 
 - managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
 - slice1: `lock-blocked`, `snapshot-held` (suite `slice1-20261118T134118Z-37e22f2`)
+- slice1: `prepared-transaction-orphaned` (written 2026-12-28, not run yet)
 - slice1: `xmin-horizon-held`, on the standby (trial 2026-12-17, no suite yet)
 - stage3: `lock-blocked` (suite `stage3-20261226T094426Z-f75d571`)
 - pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)

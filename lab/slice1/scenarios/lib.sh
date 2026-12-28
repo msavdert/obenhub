@@ -219,8 +219,17 @@ no_damaged_table() {
   [ "$damaged" = f ] || { PRE_ERR="table public.data_corrupted is left over from a killed run of data-corrupted and may hold a damaged page: drop it first (docker exec $PRIMARY psql -U postgres -c 'DROP TABLE public.data_corrupted'), then start the backups (docker compose -p $PROJECT start $BACKUP_SVC)"; return 1; }
 }
 eval "$(declare -f precondition | sed '1s/^precondition/core_precondition/')"
+# The prepared transaction of prepared-transaction-orphaned outlives a killed run, a restart and lab:up, and its alert
+# would keep Alertmanager from being clean for every scenario after it: rolled back before that check.
+ORPHAN_GID=slice1-orphan
+rollback_orphan() {
+  local n
+  n=$(psql_quiet -d postgres -c "SELECT count(*) FROM pg_prepared_xacts WHERE gid = '$ORPHAN_GID'") || return 1
+  [ "$n" = 0 ] || psql_quiet -d postgres -c "ROLLBACK PREPARED '$ORPHAN_GID'" >/dev/null
+}
 precondition() {
   no_damaged_table || return 1
+  rollback_orphan || { PRE_ERR="cannot roll back the prepared transaction $ORPHAN_GID on pg-primary"; return 1; }
   core_precondition
 }
 lab_precondition() {
