@@ -2464,6 +2464,66 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("not schema changes (DDL),", e["recent_changes_coverage"]["statement"])
         self.assertIn("changes of tables, indexes and other objects (DDL),", build.ORACLE_COVERAGE)
 
+    def test_ddl_repeated_statements_are_one_entry_and_push_nothing_out(self):
+        job = "ALTER ROLE r SET log_statement = 'none'"
+        repeats = [ddl_row(i % 60, job, session=f"j.{i}", minute=10 + i // 60) for i in range(80)]
+        STATE["ddl"] = [
+            ddl_row(0, "DROP INDEX i", session="d.1", minute=9),
+            *repeats,
+            # the same beginning, longer than a message is: two entries
+            ddl_row(1, f"CREATE VIEW v AS SELECT {'c, ' * 2000} 1", session="v.1", minute=8),
+            ddl_row(2, f"CREATE VIEW v AS SELECT {'c, ' * 2000} 2", session="v.1", line=2, minute=8),
+            ddl_row(7, job, session="j.80", instance="pg-standby", minute=12),
+            ddl_row(5, job, session="j.81", minute=40),  # after the first firing
+        ]
+        e = self.event()
+        got = [
+            (c["time"][11:19], c.get("first_time", "")[11:19], c.get("occurrences"), c["message"].split(",")[0])
+            for c in self.ddl(e)
+        ]
+        self.assertEqual(
+            got,
+            [
+                ("11:40:05", "", None, "on pg-primary"),
+                ("11:12:07", "", None, "on pg-standby"),
+                ("11:11:19", "11:10:00", 80, "on pg-primary"),
+                ("11:09:00", "", None, "on pg-primary"),
+                ("11:08:02", "", None, "on pg-primary"),
+                ("11:08:01", "", None, "on pg-primary"),
+            ],
+        )
+        self.assertFalse(e["recent_changes_truncated"])
+
+    def test_ddl_that_may_differ_is_never_one_entry(self):
+        cut = "GRANT SELECT ON secret_notes***[cut]"  # TO alice, TO PUBLIC
+        same = "GRANT SELECT ON t TO a"
+        STATE["ddl"] = [
+            ddl_row(1, cut, line=1),
+            ddl_row(2, cut, line=2),
+            ddl_row(3, same, line=3) | {"dbname": "a b"},  # both names read (name withheld)
+            ddl_row(4, same, line=4) | {"dbname": "a c"},
+            ddl_row(5, same, line=5) | {"user": "a b"},
+            ddl_row(6, same, line=6) | {"user": "a c"},
+        ]
+        got = self.ddl(self.event())
+        self.assertEqual(len(got), 6)
+        self.assertFalse([c for c in got if "occurrences" in c])
+
+    def test_ddl_one_long_repeated_statement_is_one_cut_message(self):
+        STATE["ddl"] = [ddl_row(i, f"CREATE VIEW v AS SELECT {'c, ' * 2000} 1", line=i) for i in range(5)]
+        e = self.event()
+        self.assertEqual(self.ddl(e)[0]["occurrences"], 5)
+        self.assertTrue(any(n.startswith("1 log message(s)") for n in e["notes"]), e["notes"])
+
+    def test_a_repeated_change_is_judged_by_its_first_time(self):
+        symptom = dt.datetime(2026, 12, 11, 11, 30, tzinfo=dt.UTC)
+        changes = [
+            {"time": "2026-12-11T11:31:00.000Z", "first_time": "2026-12-11T11:20:00.000Z", "occurrences": 2},
+            {"time": "2026-12-11T11:31:00.000Z"},
+        ]
+        got = [c["recorded_after_first_symptom"] for c in build.mark_changes(changes, symptom)]
+        self.assertEqual(got, [False, True])
+
     def test_ddl_up_to_the_first_firing_comes_first_over_the_cap(self):
         before = [ddl_row(i % 60, f"CREATE TABLE a{i}(a int)", line=i, minute=20) for i in range(3)]
         after = [ddl_row(i % 60, f"CREATE TABLE b{i}(a int)", line=i + 10, minute=40) for i in range(60)]

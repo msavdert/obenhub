@@ -43,6 +43,8 @@
 #                                                                labs link to it
 #   a file of packs/<p> (not tests or dashboards)            ALL if the lab uses the
 #                                                                pack, else nothing
+#   agent/event/build.py, sqlmask.py (slice1)                  the suite scenarios whose script text
+#                                                                names agent/event/build.py
 #   every other watched file: lib.sh and lib-*.sh, files         ALL
 #     directly in lab/scenarios, a shared script nothing links
 #     to, link chains, lab/mon, lab/scripts, inventories,
@@ -372,6 +374,15 @@ for f in "${changed[@]}"; do
       fi
       ;;
     lab/mon/*) all=1; out "$f" ALL ;;
+    agent/event/*)
+      prepare_texts
+      hit=""
+      while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        if grep -qF -- agent/event/build.py "$tmpd/scen/$s"; then names[$s]=1; hit="$hit $s"; fi
+      done <<<"$suite"
+      out "$f" "${hit:-nothing (no scenario runs the event builder)}"
+      ;;
     packs/*/dashboards/*)
       p=${f#packs/}
       p=${p%%/*}

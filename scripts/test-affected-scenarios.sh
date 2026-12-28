@@ -109,6 +109,11 @@ echo 'see packs/u' >lab/x/grafana/dashboards/d.json
 printf 'a\n' >lab/k8s/scenarios/suite.txt
 echo a >lab/k8s/scenarios/a.sh
 printf '[tools]\nkind = "1"\n' >mise.k8s.toml
+mkdir -p lab/slice1/scenarios agent/event
+printf 'a\nb\n' >lab/slice1/scenarios/suite.txt
+echo 'python3 ../../../agent/event/build.py' >lab/slice1/scenarios/a.sh
+echo b >lab/slice1/scenarios/b.sh
+touch agent/event/build.py agent/event/sqlmask.py agent/event/watch.py
 echo 1 >mise.toml
 git add -A
 git commit -q -m base
@@ -255,6 +260,10 @@ LABN=k8s case_ "comment-only TOML" - "printf '# note\\n\\n' >>mise.k8s.toml"
 LABN=k8s case_ "formatting-only TOML" - "printf 'tools = {kind = \"1\"}\\n' >mise.k8s.toml"
 LABN=k8s case_ "TOML value changed" ALL "sed -i 's/\"1\"/\"2\"/' mise.k8s.toml"
 LABN=k8s case_ "mise.toml is not watched" - "chg mise.toml"
+LABN=slice1 case_ "event builder: the scenarios that run it" a "chg agent/event/build.py"
+LABN=slice1 case_ "SQL masking of the event builder" a "chg agent/event/sqlmask.py"
+LABN=slice1 case_ "event watcher, no scenario runs it" - "chg agent/event/watch.py"
+case_ "event builder, a lab whose scenarios do not run it" - "chg agent/event/build.py"
 case_ "mise.k8s.toml is not watched by other labs" - "chg mise.k8s.toml"
 # a rename shows both paths, whatever diff.renames says
 case_ "config moved into a tests directory" ALL "git mv lab/x/otelcol.yaml lab/x/vmalert/tests/otelcol.yaml"
@@ -286,7 +295,8 @@ rc_is "lab without suite.txt" 2 nolab "$base"
 #   k8s     mise.k8s.toml    pins the k8s tools (MISE_ENV=k8s)
 #   oracle  lab/pgha/versions.sh   sourced by lab/oracle/scripts/collector.sh
 #   oracle  lab/pgha/lab-config.sh sourced by the oracle scripts and scenarios/lib.sh
-declare -A nonmount=([k8s]="mise.k8s.toml" [oracle]="lab/pgha/versions.sh lab/pgha/lab-config.sh")
+#   slice1  agent/event/{build,sqlmask}.py  run by scenarios (event-watch mounts them too; only mounts under lab/ are derived)
+declare -A nonmount=([slice1]="agent/event/build.py agent/event/sqlmask.py" [k8s]="mise.k8s.toml" [oracle]="lab/pgha/versions.sh lab/pgha/lab-config.sh")
 # shellcheck source=scripts/evidence-paths.sh
 . "$repo/scripts/evidence-paths.sh"
 # mount_sources FILE: bind-mount sources (short and long syntax) and config and

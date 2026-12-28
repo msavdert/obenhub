@@ -91,7 +91,7 @@ alerts, a minute after it and without a model. It reads the notifications that A
 VictoriaLogs. An alert is one fingerprint and start time, so repeats make no file, and new alerts of one group that
 arrive together share one (22 files for 36 alerts on 2026-12-26); `Watchdog` and the harness's
 `ObenhubSinkProbe` are left out. Its volume `events` holds the files and `deliveries.jsonl`, one line per event (alert name,
-instance, the alerts, time of the notification, size, build time, or the error when the build failed for about two and
+instance, the alerts, time of the notification, size, build time, the git blobs of the builder's files, or the error when the build failed for about two and
 a half hours). `lab:down` deletes the volume: copy the files out first.
 
 ```sh
@@ -206,7 +206,9 @@ Source `postgresql_ddl_log`, PostgreSQL targets only: the statements the servers
 `SELECT` before the DDL one. Which commands count is `GetCommandLogLevel` in `src/backend/tcop/utility.c` (read at
 REL_19_0); `TRUNCATE`, `VACUUM`, `ANALYZE`, `REINDEX` and `DO` do not, and `EXPLAIN` only with `ANALYZE` on. Query
 strings whose DDL only creates temporary objects are left out. An entry says instance, database and user, and `author`
-is the database user; a name with other characters than letters, digits and `_.@-` reads `(name withheld)`. The time is
+is the database user; the same text again (same server, database and user) is one entry with `occurrences`, the time of
+the last one and `first_time`, counted separately up to the first firing and after it; lines that the Collector cut stay apart, because what is gone can
+differ. A name with other characters than letters, digits and `_.@-` reads `(name withheld)`. The time is
 that of the log line. The source was built on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`,
 `line_num`, `statement`); CloudNativePG names them differently, so there it finds nothing until they are mapped.
 
