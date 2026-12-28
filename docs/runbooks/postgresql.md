@@ -84,7 +84,7 @@ Where Patroni manages the server, a change through it is [PatroniPendingRestart]
 
 Seen in the lab:
 
-- slice1: `settings-pending-restart` (written 2026-12-28, not run yet)
+- slice1: `settings-pending-restart` (suite `slice1-20261228T134638Z-c7fc9c2`)
 
 ## PostgresStandbySettingDiffers
 
@@ -104,7 +104,7 @@ The query over `pg_settings` in `packs/postgresql/queries.yaml` lists the parame
 
 Seen in the lab:
 
-- slice1: `standby-settings-differ` (written 2026-12-28, not run yet)
+- slice1: `standby-settings-differ` (suite `slice1-20261228T134638Z-c7fc9c2`)
 
 ## PostgresStandbyNotStreaming
 

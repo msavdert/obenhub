@@ -20,8 +20,8 @@ stored, so an item starts by reproducing its gap. A row closes in one of two
 ways: an alert that a scenario fires, or a signal that is stored and on a
 dashboard with the reason for no alert written next to its query. Section 7
 comes first and runs beside the others, which follow in order, except that
-the row "Crash and restart" of section 4 comes before section 3 (owner,
-2026-12-26).
+the row "Two slow critical paths" of section 5 comes before the rest of
+section 4 (owner, 2026-12-28).
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
@@ -44,18 +44,17 @@ its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Statistics resets, extension and minor-version drift between the
-      members of a cluster, end of life of the major version (none is
+- [ ] Connection storms (no connection rate; `log_connections` is off).
+- [ ] Long-held advisory locks.
+- [ ] Expiry of the PostgreSQL server certificate (today only Patroni's REST
+      API certificate, unit test only).
+- [ ] Extension and minor-version drift between the members of a cluster
+      (not collected).
+- [ ] Statistics resets, and end of life of the major version (neither is
       collected).
-- [ ] Pending restart and configuration drift without Patroni (collected
-      only through Patroni today).
-- [ ] Long-held advisory locks, and connection storms (no connection rate;
-      `log_connections` is off).
 - [ ] Unused indexes: `postgresql.index.scans` is stored per index and
       nothing reads it. A dashboard panel, and the reason for no alert
       written down.
-- [ ] Expiry of the PostgreSQL server certificate (today only Patroni's REST
-      API certificate, unit test only).
 
 ## 5. Detection time and the operating system
 
@@ -142,11 +141,6 @@ the event. They stay drafts.
 The rule of this section: a report that misses the cause because the data
 was not there adds a row to sections 1 to 6.
 
-- [ ] Before the standing loop: one event file per notification with new alerts
-      on slice1, without a model, from what the webhook stores
-      ([watch.py](https://github.com/msavdert/obenhub/blob/main/agent/event/watch.py)).
-      Done: a week of files, their number, and a cost estimate for the
-      agent from it.
 - [ ] DDL records and WAL writers outside slice1: CloudNativePG's log field
       names mapped, `log_statement = ddl` and the WAL records on pgha and k8s,
       the cut of secrets as a part of the pack with a canary in `control`.
