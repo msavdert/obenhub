@@ -13,7 +13,7 @@ PREFILL=0     # app sessions opened at once
 STEP=0        # seconds between two app sessions after the prefill
 RAMP_TOKEN=""
 
-app_sessions_gone() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app'")" = 0 ]; }
+app_sessions_gone() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'app' AND $NOT_ACME")" = 0 ]; }
 first_rejection() { docker exec "$PRIMARY" sh -c 'sort /tmp/ramp-errors.ts 2>/dev/null | head -n 1'; }
 rejected() { [ -n "$(first_rejection)" ]; }
 prefill_open() { [ "$(docker exec "$PRIMARY" sh -c 'wc -l </tmp/ramp-opened.log' 2>/dev/null || echo 0)" -ge "$PREFILL" ]; }
@@ -90,7 +90,7 @@ revert() {
   if [ -n "$RAMP_TOKEN" ]; then
     wait_until 60 "ramp loop ended" ramp_loop_gone || { echo "the ramp loop did not end" >&2; LOOP_RC=1; }
   fi
-  psql_p -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'app'" >/dev/null || return 1
+  psql_p -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'app' AND $NOT_ACME" >/dev/null || return 1
   docker exec "$PRIMARY" pkill -x psql 2>/dev/null
   docker exec "$PRIMARY" pkill -f "^sleep 1500$" 2>/dev/null
   wait_until 30 "app sessions gone" app_sessions_gone || return 1

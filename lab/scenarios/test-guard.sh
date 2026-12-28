@@ -272,6 +272,33 @@ else
   release slice1
 fi
 
+echo "--- planned incident"
+in_repo 'PLANNED_RESULTS=/x; scenario_lock && grep -Eq "^planned [0-9]+$" "$SUITE_LOCK_FILE"' && ok "a planned run writes its word into the lock file" || bad "a planned run writes its word into the lock file"
+in_repo 'PLANNED_RESULTS=; scenario_lock && grep -Eq "^smoke [0-9]+$" "$SUITE_LOCK_FILE"' && ok "an empty PLANNED_RESULTS is a smoke run" || bad "an empty PLANNED_RESULTS is a smoke run"
+results_of() { env "$@" bash -c 'RESULTS=/lab/runs.jsonl; . "$1/lib-core.sh"; echo "$RESULTS"' _ "$src"; }
+check "a planned run has its record elsewhere" test "$(results_of PLANNED_RESULTS="$work/p.jsonl")" = "$work/p.jsonl"
+check "an empty PLANNED_RESULTS changes nothing" test "$(results_of PLANNED_RESULTS=)" = /lab/runs.jsonl
+check_not "a planned run cannot write where it has no file" results_of PLANNED_RESULTS="$work"
+touch "$work/evidence"
+check_not "a planned run cannot write into the lab's file" env PLANNED_RESULTS="$work/evidence" bash -c 'RESULTS=$2; . "$1/lib-core.sh"' _ "$src" "$work/evidence"
+# slice1's precondition with Acme's database there: only a planned run goes on
+acme_check=$(grep -m1 'orders_prod.*PRE_ERR=' "$src/../slice1/scenarios/lib.sh")
+beside_acme() { env "$@" bash -c "psql_quiet() { echo 1; }; f() { $acme_check; }; f"; }
+check "the check for Acme's database is found" test -n "$acme_check"
+check "a planned slice1 scenario starts beside Acme" beside_acme PLANNED_RESULTS=/x
+check_not "an ordinary one does not" beside_acme -u PLANNED_RESULTS
+check_not "nor one with an empty PLANNED_RESULTS" beside_acme PLANNED_RESULTS=
+check "any other run has it in the lab's file" test "$(results_of -u PLANNED_RESULTS)" = /lab/runs.jsonl
+# the hold is known when the pre-flight starts; HOLD_AFTER_DETECT=60 is what a scenario sets itself
+hold_of() { env -u PLANNED_RESULTS "$@" bash -c 'RESULTS=/lab/runs.jsonl LAB_DIR=/lab/slice1; . "$1/lib-core.sh"; HOLD_AFTER_DETECT=60
+  precondition() { trap - EXIT; echo "$HOLD_AFTER_DETECT"; exit 0; }; run_scenario x' _ "$src"; }
+check "a planned run has the hold it is given" test "$(hold_of PLANNED_RESULTS="$work/p.jsonl" PLANNED_HOLD=600)" = 600
+check "without one it has the scenario's" test "$(hold_of PLANNED_RESULTS="$work/p.jsonl")" = 60
+check "PLANNED_HOLD alone changes nothing" test "$(hold_of PLANNED_HOLD=600)" = 60
+rm -f "$WHO_OUT"
+PLANNED_RESULTS=/x "$repo/lab/scenarios/run-suite.sh" t who >"$work/suite.out" 2>&1 && bad "run-suite with PLANNED_RESULTS is refused" \
+  || { grep -q 'PLANNED_RESULTS is set' "$work/suite.out" && [ ! -e "$WHO_OUT" ] && ok "run-suite with PLANNED_RESULTS is refused" || bad "run-suite with PLANNED_RESULTS: $(cat "$work/suite.out")"; }
+
 echo "--- timing overrides"
 timing=$(bash -c '. "$1/lab/scenarios/guard.sh"; echo "$SUITE_TIMING_VARS"' _ "$repo")
 rm -f "$WHO_OUT"
@@ -286,8 +313,8 @@ done
 env CONTROL_SECONDS= "$repo/lab/scenarios/run-suite.sh" t who >/dev/null 2>&1 \
   && bad "an empty CONTROL_SECONDS is refused too" || ok "an empty CONTROL_SECONDS is refused too"
 # every ${NAME:-default} timing knob under lab/ is refused or named here as not one
-# (RR_HOOK_SECONDS is a measured duration restore-roles.sh records, not a knob)
-not_timing=" STANDBY_OF_WAIT REMOTE_TIMEOUT RESTORE_TIMEOUT REINSTATE_WAIT FSFO_ENABLE_WAIT S_HOLD SECONDS_DOWN WAIT_S NET_DEADLINE HOLDER CLUSTER_READY_TIMEOUT CNPG_WEBHOOK_TIMEOUT RR_HOOK_SECONDS "
+# (RR_HOOK_SECONDS is a measured duration restore-roles.sh records, not a knob; PLANNED_HOLD counts in a planned run only)
+not_timing=" STANDBY_OF_WAIT REMOTE_TIMEOUT RESTORE_TIMEOUT REINSTATE_WAIT FSFO_ENABLE_WAIT S_HOLD SECONDS_DOWN WAIT_S NET_DEADLINE HOLDER CLUSTER_READY_TIMEOUT CNPG_WEBHOOK_TIMEOUT RR_HOOK_SECONDS PLANNED_HOLD "
 unlisted=$(grep -rhoE '\$\{[A-Z_]*(SECONDS|TIMEOUT|DEADLINE|WAIT|HOLD)[A-Z_]*:-' "$src/.." --include='*.sh' \
   | sed 's/^\${//; s/:-$//' | sort -u | while read -r n; do
       case " $timing $not_timing" in *" $n "*) ;; *) echo "$n" ;; esac

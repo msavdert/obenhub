@@ -131,7 +131,7 @@ revert() {
   local n=0 u
   while [ "$n" -lt 12 ]; do
     u=$(list_items used_clients)
-    [ -n "$u" ] && [ "$u" -le 5 ] && return 0
+    [ -n "$u" ] && [ "$u" -le "$CLIENTS_LEFT" ] && return 0
     sleep 5; n=$((n + 1))
   done
   return 1

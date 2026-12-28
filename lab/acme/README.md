@@ -84,4 +84,7 @@ refuses while an incident runs. The copies in VictoriaLogs stay.
 and not part of its Compose project.
 
 `up` refuses while the lab suite lock is held, and a slice 1 scenario refuses
-to start while `orders_prod` exists. Run `lab:acme:down` first.
+to start while `orders_prod` exists. Run `lab:acme:down` first. The exception
+is a planned incident (`PLANNED_RESULTS`, `lab/scenarios/lib-core.sh`): one
+scenario beside the load, for an agent to investigate, with its record outside
+`runs.jsonl`.
