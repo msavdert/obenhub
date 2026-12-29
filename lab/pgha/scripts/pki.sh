@@ -58,36 +58,14 @@ if [ ! -s "$pki/ca.key" ]; then
   echo "pki: created CA"
 fi
 
-# issue <path-prefix> <CN> <extendedKeyUsage> <SAN list or empty>
-issue() {
-  local prefix="$1" cn="$2" eku="$3" san="$4" ext csr
-  if [ -s "$prefix.crt" ] && [ -s "$prefix.key" ]; then return 0; fi
-  ext="$(mktemp)"
-  csr="$(mktemp)"
-  TMP_FILES+=("$ext" "$csr")
-  # a failed run leaves no half pair: the next run issues both again
-  rm -f "$prefix.key" "$prefix.crt"
-  PARTIAL+=("$prefix.key" "$prefix.crt")
-  {
-    echo "basicConstraints=CA:FALSE"
-    echo "keyUsage=critical,digitalSignature,keyEncipherment"
-    echo "extendedKeyUsage=$eku"
-    [ -z "$san" ] || echo "subjectAltName=$san"
-  } >"$ext"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$prefix.key"
-  openssl req -new -key "$prefix.key" -subj "/CN=$cn" -out "$csr"
-  openssl x509 -req -in "$csr" -CA "$pki/ca.crt" -CAkey "$pki/ca.key" -CAcreateserial \
-    -days 730 -sha256 -extfile "$ext" -out "$prefix.crt"
-  rm -f "$ext" "$csr"
-  PARTIAL=()
-  echo "pki: issued $prefix.crt"
-}
+# shellcheck source=lab/pgha/scripts/pki-lib.sh
+. "$dir/scripts/pki-lib.sh"
 
 for entry in $NODES; do
   n="${entry%%=*}"
   ip="${entry#*=}"
   mkdir -p "$pki/$n"
-  san="DNS:$n,DNS:localhost,IP:$ip,IP:127.0.0.1"
+  san="$(node_san "$n" "$ip")"
   issue "$pki/$n/etcd" "$n" "serverAuth,clientAuth" "$san"
   issue "$pki/$n/postgres" "$n" "serverAuth" "$san"
   issue "$pki/$n/patroni" "$n" "serverAuth,clientAuth" "$san"

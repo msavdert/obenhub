@@ -76,6 +76,9 @@ It scrapes only its own node (`files/otelcol.yaml.tmpl`):
 - The top statements of the node as `db.server.top_query` log events
   (`postgresql/topquery`, configured as in [slice1](../slice1/README.md)), and the
   [lock and sequence records](../../packs/postgresql/README.md#lock-records) of the pack.
+- The expiry of the server certificate the node serves (`tls_check`, every 60 s,
+  a lab value; [PostgreSQL pack](../../packs/postgresql/README.md#server-certificate)).
+  Each check is one `LOG` line of the server.
 - The Patroni REST API `/metrics` over https.
 - etcd `/metrics` on `http://127.0.0.1:2381` (`--listen-metrics-urls`), so the
   Collector needs no etcd client certificate.
@@ -151,6 +154,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `switchover` | `patronictl switchover` |
 | `lock-blocked` | one session blocks another on a scratch table of the leader |
 | `sequence-near-exhaustion` | an identity column at 80 % of the `int` range |
+| `server-certificate-expiring` | on one replica, a server certificate of the lab CA with 5 days of validity and a reload; a `verify-full` connection still works; revert puts the original files back (`PostgresCertificateExpiring`; needs the CA of `scripts/pki.sh` on this box; not run yet) |
 | `control` | no fault, 10 minutes of load |
 
 In `failsafe-active` the hardware watchdog did not reset the leader (one run,

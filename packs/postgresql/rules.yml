@@ -50,6 +50,7 @@
 # unit obenhub.postgresql.sequence_utilization.limit 1
 # unit obenhub.postgresql.lock_table_saturation.limit 1
 # unit obenhub.postgresql.session_rate.limit {session}/s
+# unit obenhub.postgresql.certificate_expiry.limit s
 groups:
   - name: postgresql
     interval: 15s
@@ -1144,9 +1145,71 @@ groups:
           description: "More WAL segments than the limit ({{ with query \"obenhub.postgresql.archive_ready_files.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}64{{ end }}) wait with a .ready file in pg_wal/archive_status for 2 minutes; they stay in pg_wal until archived and can fill the disk. Check pg_stat_archiver and the archive_command."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresarchivebacklog
 
+      # The server certificate runs out (roadmap section 4). SQL has no source
+      # for it: tlscheck.time_left comes from the optional Collector add-on
+      # otelcol-certificate.yaml (upstream tlscheckreceiver, contrib v0.167.0,
+      # seconds, negative after the expiry); without it there is no series and
+      # no alert. At expiry the server goes on and sslmode=require still
+      # connects, verify-ca fails (both tried on 19.0, 2026-12-29); verify-full
+      # checks all that verify-ca does, so it fails too, and a standby with
+      # verify-full loses replication at its next connect (both derived, not
+      # tried). The tiers and limits
+      # are those of PatroniRESTCertificateExpiring (packs/patroni/rules.yml).
+      # The value is the time left at the last check, which may be one interval
+      # (1 h) old; the 3 h window holds at least two checks, and a server that
+      # stops answering keeps the alert for those 3 h.
+      # The receiver puts the certificate's issuer and common name on the
+      # series, so a renewed certificate may be a new series while the old one
+      # still is inside the window. Only the series with the newest sample of
+      # a target counts, and the alert carries neither attribute, so the
+      # renewal resolves it at the first check after the reload. With several
+      # targets of an instance the certificate with the least time left counts;
+      # a target that is taken out counts for 3 h more.
+      # Scenario: server-certificate-expiring (lab/pgha).
+      - alert: PostgresCertificateExpiring
+        expr: |
+          WITH (
+            seen = tlast_over_time(tlscheck.time_left[3h]),
+            remaining = min by (obenhub.cluster.name, service.instance.id) (
+              last_over_time(tlscheck.time_left[3h])
+                and
+              (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
+            )
+          )
+          (remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="warning"} or on() vector(1209600)))
+            unless
+          (remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200)))
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          description: "The certificate of the server (tlscheck.time_left) has less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"warning\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}14d 0h 0m 0s{{ end }} left (critical: expired, or less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"critical\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}3d 0h 0m 0s{{ end }}). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
+
+      - alert: PostgresCertificateExpiring
+        expr: |
+          WITH (
+            seen = tlast_over_time(tlscheck.time_left[3h]),
+            remaining = min by (obenhub.cluster.name, service.instance.id) (
+              last_over_time(tlscheck.time_left[3h])
+                and
+              (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
+            )
+          )
+          remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200))
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          description: "The certificate of the server (tlscheck.time_left) has less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"warning\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}14d 0h 0m 0s{{ end }} left (critical: expired, or less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"critical\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}3d 0h 0m 0s{{ end }}). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
+
       # The two metric lists below must equal queries.yaml (less the exclusions
       # listed in the script): scripts/check-series-vanished.py, mise run
       # lint:series-vanished, fails when they drift.
+      # tlscheck.time_left is not watched: it comes from the optional add-on
+      # otelcol-certificate.yaml, not from queries.yaml, and by default once an
+      # hour, so the 2 m window below would report it between two checks.
       # Covers the pack and postgresqlreceiver's database.count (a canary for the
       # receiver). Every pack query returns at least one row on every node, or
       # (slots, subscriptions) none by design, so the list holds both kinds. `on(__name__)` is not honoured by binary

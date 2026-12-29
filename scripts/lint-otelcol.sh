@@ -15,6 +15,9 @@
 # pack component and every lab pipeline with the fragment; what may differ is
 # listed in its docstring and its ALLOW table.
 #
+# A pack's optional add-on (packs/<pack>/otelcol-<name>.yaml) is validated and
+# started merged after base and fragment.
+#
 # The host install, deploy/collector/otelcol-tls.yaml merged after base, collector,
 # host and postgresql fragments, is validated and started once as well.
 #
@@ -91,13 +94,14 @@ while IFS= read -r f; do
   esac
 done < <(git ls-files 'lab/*otelcol*.yaml' 'lab/*/otelcol/*.yaml')
 validate "lab/pgha/files/otelcol.yaml.tmpl (rendered)" "$tmp/pgha-node.yaml"
-smoke() { # <label> <base file> <fragment file>: start the Collector, wait for "Everything is ready"
-  local name="obenhub-lint-$$" i=0 up=0
+smoke() { # <label> <base file> <fragment file> [<add-on>]: start the Collector, wait for "Everything is ready"
+  local name="obenhub-lint-$$" i=0 up=0 mount=() extra=()
+  if [ -n "${4:-}" ]; then mount=(-v "$4:/c3.yaml:ro"); extra=(--config=/c3.yaml); fi
   if ! docker run -d --name "$name" --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,mode=1777 \
     "${fragenv[@]}" \
     -v "$2:/c.yaml:ro" -v "$3:/c2.yaml:ro" \
     -v "$PWD/packs:/etc/otelcol-contrib/packs:ro" \
-    "$image" --config=/c.yaml --config=/c2.yaml >"$tmp/out" 2>&1; then
+    "${mount[@]}" "$image" --config=/c.yaml --config=/c2.yaml "${extra[@]}" >"$tmp/out" 2>&1; then
     echo "FAIL $1" >&2; cat "$tmp/out" >&2; failed=1; return
   fi
   while [ "$i" -lt 30 ]; do
@@ -131,6 +135,10 @@ while read -r f base kind; do
     echo "note $f: Kubernetes fragment, validated only (no startup test outside a cluster)"
   fi
 done < <(python3 -I scripts/check-otelcol-fragments.py --fragments)
+while read -r f base frag; do
+  validate "$f (+ $base, $frag)" "$PWD/$base" "$PWD/$frag" "$PWD/$f"
+  smoke "$f (+ $base, $frag)" "$PWD/$base" "$PWD/$frag" "$PWD/$f"
+done < <(python3 -I scripts/check-otelcol-fragments.py --addons)
 # The host install (deploy/collector, README in deploy/): the config files in the
 # order the README gives them, base, collector, host, postgresql and the
 # mutual-TLS overlay last, validated and started once (the host fragment

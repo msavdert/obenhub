@@ -37,6 +37,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresReplicationSlotRetainingWAL | `obenhub.postgresql.slot_retained_wal.limit` |  | 8589934592 | `By` | above the limit |
 | PostgresReplicationSlotNearLoss | `obenhub.postgresql.slot_time_to_loss.limit` |  | 3600 | `s` | below the limit |
 | PostgresArchiveBacklog | `obenhub.postgresql.archive_ready_files.limit` |  | 64 | `{file}` | above the limit |
+| PostgresCertificateExpiring | `obenhub.postgresql.certificate_expiry.limit` | `severity="warning"` | 1209600 | `s` | below the limit |
+| PostgresCertificateExpiring | `obenhub.postgresql.certificate_expiry.limit` | `severity="critical"` | 259200 | `s` | below the limit |
 | PostgresLogicalApplyErrors | `obenhub.postgresql.apply_errors.limit` |  | 2 | `{error}` | at or above the limit |
 | PostgresLogicalSubscriptionNotStreaming | `obenhub.postgresql.subscription_msg_age.limit` |  | 300 | `s` | above the limit |
 | PostgresLogicalSubscriptionNotStreaming | `obenhub.postgresql.apply_errors.limit` |  | 2 | `{error}` | at or above the limit |
@@ -640,6 +642,40 @@ More WAL segments than the limit (64 unless the lab sets obenhub.postgresql.arch
 postgresql.archiver.ready_file.count
   > on() group_left()
 (obenhub.postgresql.archive_ready_files.limit or on() vector(64))
+```
+
+## PostgresCertificateExpiring
+
+The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s (unless the lab sets obenhub.postgresql.certificate_expiry.limit with severity warning) left (critical: expired, or less than 3d 0h 0m 0s (unless the lab sets obenhub.postgresql.certificate_expiry.limit with severity critical)). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served.
+
+**warning**, no hold time
+
+```text
+WITH (
+  seen = tlast_over_time(tlscheck.time_left[3h]),
+  remaining = min by (obenhub.cluster.name, service.instance.id) (
+    last_over_time(tlscheck.time_left[3h])
+      and
+    (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
+  )
+)
+(remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="warning"} or on() vector(1209600)))
+  unless
+(remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200)))
+```
+
+**critical**, no hold time
+
+```text
+WITH (
+  seen = tlast_over_time(tlscheck.time_left[3h]),
+  remaining = min by (obenhub.cluster.name, service.instance.id) (
+    last_over_time(tlscheck.time_left[3h])
+      and
+    (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
+  )
+)
+remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200))
 ```
 
 ## PostgresSeriesVanished

@@ -1,0 +1,22 @@
+# Optional add-on of the PostgreSQL pack's fragment: the expiry of the server
+# certificate (PostgresCertificateExpiring). Only for a server with TLS on:
+# without TLS every check fails and logs an error. Merged after otelcol.yaml,
+# whose processors and resource identity it uses.
+# Upstream receiver tlscheckreceiver (alpha, contrib v0.167.0); it does not
+# verify the certificate, so an expired or self-signed one is read too.
+# Variables: README.md, "Collector fragment"; "Server certificate" there says
+# which target to use on which major and what each check costs the server.
+receivers:
+  tls_check/obenhub-postgresql:
+    # A YAML list, normally one target: {endpoint: host:port} reads what the server
+    # serves (PostgreSQL 17 and later, direct TLS); {file_path: /path} reads the
+    # certificate file (15 and 16).
+    targets: ${env:OBENHUB_PG_CERT_TARGETS}
+    collection_interval: ${env:OBENHUB_PG_CERT_INTERVAL:-1h}
+
+service:
+  pipelines:
+    metrics/obenhub-postgresql-certificate:
+      receivers: [tls_check/obenhub-postgresql]
+      processors: [memory_limiter/obenhub, resource/obenhub-postgresql, batch/obenhub]
+      exporters: [otlp_http/obenhub]

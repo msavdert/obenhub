@@ -731,6 +731,30 @@ Seen in the lab:
 
 - slice1: `archiver-failing` (suite `slice1-20261118T134118Z-37e22f2`)
 
+## PostgresCertificateExpiring
+
+The server certificate has less than 14 days left (critical: under 3 days, or expired), unless the lab sets `obenhub.postgresql.certificate_expiry.limit` per severity. The series exists only with the optional Collector add-on of the [PostgreSQL pack](https://github.com/msavdert/obenhub/blob/main/packs/postgresql/README.md#server-certificate). At the expiry the server goes on and `sslmode=require` still connects; clients with `verify-ca` fail (tried on 19.0), and so do `verify-full` clients and a standby with `verify-full` when it next connects (derived, not tried). Reference: [PostgresCertificateExpiring](../reference/postgresql-pack-alerts.md#postgrescertificateexpiring).
+
+Look first: What the instance named in the alert serves, from a machine that reaches it.
+
+```bash
+openssl s_client -starttls postgres -connect db1.example.net:5432 </dev/null 2>/dev/null |
+  openssl x509 -noout -subject -issuer -enddate
+```
+
+Then the file the server is configured to read: `SHOW ssl_cert_file;` (a relative path is inside the data directory), and `openssl x509 -noout -enddate -in <file>` on the server.
+
+- The file is as old as what is served: renew the certificate, replace the certificate and key files (the key stays readable by the server user only), then `SELECT pg_reload_conf();`. Each member of a cluster has its own.
+- The file is newer than what is served: it was never reloaded, so run `SELECT pg_reload_conf();`. When a reload finds an error in these files the old certificate stays in use and the server log says why (PostgreSQL 18 docs, "SSL Server File Usage").
+- With a `file_path` target (15 and 16) the alert reads the file, so a renewed file that was never reloaded resolves it: compare with what is served.
+- Software that renews late by design (CloudNativePG: 7 days before the expiry by default) needs a lower warning limit.
+
+The alert resolves at the first check after the reload, by default up to one hour later.
+
+Seen in the lab:
+
+- pgha: `server-certificate-expiring` (not run yet)
+
 ## PostgresSeriesVanished
 
 A metric of the pack that existed during the last hour is gone on an instance whose heartbeat is still present; the metric name is in the alert. Reference: [PostgresSeriesVanished](../reference/postgresql-pack-alerts.md#postgresseriesvanished).
