@@ -340,6 +340,19 @@
     WHERE checksum_failures IS NOT NULL
   metrics:
     - {metric_name: postgresql.checksum.failure, value_column: checksum_failures, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{failure}', description: "pg_stat_database.checksum_failures: data page checksum failures per database; no series when data checksums are disabled"}
+# Sessions established to each database (PostgreSQL docs, monitoring-stats,
+# pg_stat_database.sessions, "Total number of sessions established to this
+# database"; the column exists since 14). It counts new sessions without
+# log_connections. The row of the shared objects (datname NULL) is left out.
+# A query of its own: the checksum query above filters on a column that is NULL
+# without data checksums.
+# pg-min: 15
+- sql: |
+    SELECT datname AS "postgresql.database.name", sessions::bigint AS sessions
+    FROM pg_stat_database
+    WHERE datname IS NOT NULL
+  metrics:
+    - {metric_name: postgresql.session.established, value_column: sessions, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{session}', description: "pg_stat_database.sessions: sessions established to the database"}
 # WAL written since the cluster was created: the current write LSN as a byte
 # offset (an LSN is a byte position in the WAL stream and only grows; PostgreSQL
 # docs, pg_current_wal_lsn and pg_wal_lsn_diff). The source of the WAL rate

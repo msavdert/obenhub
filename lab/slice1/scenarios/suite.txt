@@ -8,6 +8,7 @@ prepared-transaction-orphaned
 xmin-horizon-held
 connections-exhausted
 connections-ramp
+connection-storm
 permission-revoked
 logical-conflict
 subscription-disabled

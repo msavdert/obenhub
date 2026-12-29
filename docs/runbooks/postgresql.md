@@ -263,6 +263,31 @@ Seen in the lab:
 - slice1: `connections-exhausted` (suite `slice1-20261118T134118Z-37e22f2`)
 - slice1: `connections-ramp` (suite `slice1-20261202T134151Z-08c5c32`): the warning 83 s before the first rejection
 
+## PostgresConnectionStorm
+
+New sessions are opened more than 20 times a second, and more than five times as often as the cluster's busiest instance did on average in the day that ended 10 minutes ago. Reference: [PostgresConnectionStorm](../reference/postgresql-pack-alerts.md#postgresconnectionstorm).
+
+Look first: On the instance named in the alert. Short sessions are easy to miss in `pg_stat_activity`, so count first by database, twice, some seconds apart, and then see who is connected.
+
+```sql
+SELECT datname, sessions, clock_timestamp() FROM pg_stat_database
+WHERE datname IS NOT NULL ORDER BY sessions DESC;
+SELECT datname, usename, application_name, client_addr, count(*), max(clock_timestamp() - backend_start) AS oldest
+FROM pg_stat_activity WHERE backend_type = 'client backend'
+GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
+```
+
+The count of the `pg_stat_database.sessions` query of `packs/postgresql/queries.yaml`. When the second query does not show the client, `log_connections` writes one line per connection to the server log; switch it off again afterwards.
+
+- The application lost its pool: fix or restart it. A pooler in front of the server keeps the server's sessions open while clients come and go.
+- The first busy hours after an idle day, or an application that is meant to connect this often: raise `obenhub.postgresql.session_rate.limit`, or wait; the rate becomes its own baseline.
+
+A storm on a quiet replica stays silent below five times what a busy primary of the cluster does. The alert resolving does not prove that the storm ended: one that goes on becomes part of the baseline, after about five hours on a server that rarely gets new sessions. A login that fails (a wrong password, an unknown role) does not count here; see the ERROR and FATAL lines of the server log for those.
+
+Seen in the lab:
+
+- slice1: `connection-storm` (written 2026-12-28, not run yet)
+
 ## PostgresIdleInTransaction
 
 A client session has been idle in a transaction for more than 300 seconds (critical over 1800 s) unless the lab sets `obenhub.postgresql.idle_in_transaction_age.limit` per severity. Reference: [PostgresIdleInTransaction](../reference/postgresql-pack-alerts.md#postgresidleintransaction).
