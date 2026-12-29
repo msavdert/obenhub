@@ -1475,6 +1475,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn("oldest_wait_age", e["rule"]["expr"])
         self.assertEqual([r["alertname"] for r in e["related_alerts"]], ["PostgresIdleInTransaction"])
         self.assertEqual(e["related_alerts"][0]["status"], "resolved")  # the later record wins
+        self.assertLess(e["related_alerts"][0]["first_seen"], e["related_alerts"][0]["last_seen"])
         for part in (
             "of every target in the log store",
             "with the name and the instance of this one (or its name and no instance, when it has none), also on another",
