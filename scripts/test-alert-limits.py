@@ -76,6 +76,21 @@ class AnnotationLimits(unittest.TestCase):
     def test_other_query_form(self):
         self.refused("outside the form", "humanizePercentage", "humanize")
 
+    def test_lookup(self):
+        value = (
+            '{{ with query (printf `up{a=%q}` (index $labels "a")) }}{{ . | first | value | printf "%.10g" }} there'
+            "{{ else }}unknown{{ end }}."
+        )
+        label = (
+            '{{ with query (printf `topk(1, up{a=%q})` (index $labels \\"a.b\\")) }}In '
+            '{{ . | first | label \\"c.d\\" }}.{{ else }}Unknown.{{ end }}'
+        )
+        self.assertEqual(render(value), "<the value, looked up when the alert is sent> there.")
+        self.assertEqual(render(label), "In <c.d, looked up when the alert is sent>.")
+        self.refused("outside the form", "%.10g", "%f", value)
+        self.refused("outside the form", '(index $labels "a")', '"a"', value)
+        self.refused("limit form", "up{a=%q}", SERIES + "{a=%q}", value)
+
 
 if __name__ == "__main__":
     unittest.main()

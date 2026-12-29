@@ -164,6 +164,16 @@ QUERY_FORM = re.compile(
     r"(?P<unit>[^{}]*)\{\{ else \}\}(?P<default>[^{}]*)\{\{ end \}\}"
 )
 QUERY_ACTION = re.compile(r"\{\{(?:(?!\}\}).)*?\bquery\b")
+# The one form of a query that is no limit: a value, or one label, of a series that vmalert looks up with the
+# alert's labels when it sends the alert. The else branch is the text for an empty result.
+#   {{ with query (printf `<query with %q>` (index $labels "<label>") ...) }}<text>{{ . | first | <take> }}<text>{{ else }}<text>{{ end }}
+# <take> is `value | printf "%.10g"` or `label "<label>"`.
+LOOKUP_FORM = re.compile(
+    r"\{\{ with query \(printf `(?P<query>[^`]*)`(?: \(index \$labels (?P<q>\\?\")[A-Za-z_][\w.]*(?P=q)\))+\) \}\}"
+    r"(?P<before>[^{}]*)"
+    r"\{\{ \. \| first \| (?:value \| printf \\?\"%\.10g\\?\"|label \\?\"(?P<label>[A-Za-z_][\w.]*)\\?\") \}\}"
+    r"(?P<after>[^{}]*)\{\{ else \}\}[^{}]*\{\{ end \}\}"
+)
 BINARY = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40}
 
 
@@ -204,18 +214,26 @@ def render_annotation(path, tiers, key, text):
 
     Each limit query becomes `<default> (unless the lab sets <series>)`. Exits when a query names a
     series or selector that no tier's expression reads, when its default is not the expression's
-    `vector(<default>)`, or when the text calls `query` in any other form.
+    `vector(<default>)`, or when the text calls `query` in any other form than this and the lookup
+    form (LOOKUP_FORM, which must not read a limit series). A lookup becomes `<label or value>,
+    looked up when the alert is sent` in angle brackets.
     """
     where = f"{path}:{tiers[0]['line']}: {tiers[0]['name']}: {key}"
     read = {}
     for tier in tiers:
         for lim in alert_limits(path, tier):
             read.setdefault((lim["series"], lim["selector"]), set()).add(float(lim["default"]))
-    if QUERY_ACTION.search(QUERY_FORM.sub("", text)):
+    if QUERY_ACTION.search(LOOKUP_FORM.sub("", QUERY_FORM.sub("", text))):
         sys.exit(
-            f"{where}: `query` is used outside the form "
-            '`{{ with query "<series>" }}{{ . | first | value | <format> }}<unit>{{ else }}<default>{{ end }}`'
+            f"{where}: `query` is used outside the forms "
+            '`{{ with query "<series>" }}{{ . | first | value | <format> }}<unit>{{ else }}<default>{{ end }}` and '
+            '`{{ with query (printf `<query>` (index $labels "<label>")) }}...{{ else }}<text>{{ end }}`'
         )
+
+    def looked_up(m):
+        if LIMIT_NAME.search(m["query"]):
+            sys.exit(f"{where}: a limit series is read by the limit form only, not by a lookup")
+        return f"{m['before']}<{m['label'] or 'the value'}, looked up when the alert is sent>{m['after']}"
 
     def render(m):
         key = (m["series"], (m["sel"] or "").replace('\\"', '"'))  # the YAML escape \" is still in the value
@@ -235,7 +253,7 @@ def render_annotation(path, tiers, key, text):
             return f"{m['default']} {note}"
         return f"{m['default']} ({note})"
 
-    return QUERY_FORM.sub(render, text)
+    return LOOKUP_FORM.sub(looked_up, QUERY_FORM.sub(render, text))
 
 
 def render_annotations(path, tiers, tier):

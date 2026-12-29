@@ -99,22 +99,28 @@ last_over_time(patroni_pending_restart[2m]) == 1
 
 ## PostgresStandbySettingDiffers
 
-The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying.
+The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying.
 
 **warning**, for 10m
 
 ```text
 (
-  last_over_time(postgresql.setting.value[1m])
-    and on(obenhub.cluster.name, service.instance.id)
-  last_over_time(postgresql.recovery.active[1m]) == 1
+  (
+    last_over_time(postgresql.setting.value[1m])
+      and on(obenhub.cluster.name, service.instance.id)
+    last_over_time(postgresql.recovery.active[1m]) == 1
+  )
+    != on(obenhub.cluster.name, postgresql.setting.name) group_left()
+  max by (obenhub.cluster.name, postgresql.setting.name) (
+    last_over_time(postgresql.setting.value[1m])
+      and on(obenhub.cluster.name, service.instance.id)
+    last_over_time(postgresql.recovery.active[1m]) == 0
+  )
 )
-  != on(obenhub.cluster.name, postgresql.setting.name) group_left()
-max by (obenhub.cluster.name, postgresql.setting.name) (
-  last_over_time(postgresql.setting.value[1m])
-    and on(obenhub.cluster.name, service.instance.id)
-  last_over_time(postgresql.recovery.active[1m]) == 0
-)
+  unless on(postgresql.setting.name)
+obenhub.postgresql.standby_setting.ignore{obenhub.cluster.name="", service.instance.id=""} == 1
+  unless on(obenhub.cluster.name, service.instance.id, postgresql.setting.name)
+obenhub.postgresql.standby_setting.ignore == 1
 ```
 
 ## PostgresStandbyVersionDiffers
@@ -267,12 +273,12 @@ postgresql.replication.replay_age
 
 ## PostgresSnapshotHeldTooLong
 
-A snapshot on the instance is older than the limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session.
+A snapshot on the instance is older than the limit (1800 s unless the lab sets obenhub.postgresql.snapshot_age.limit) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED.
 
 **warning**, for 30s
 
 ```text
-postgresql.snapshot.oldest_age
+topk(1, postgresql.snapshot.oldest_age) by (k8s.namespace.name, obenhub.cluster.name, service.instance.id)
   > on() group_left()
 (obenhub.postgresql.snapshot_age.limit or on() vector(1800))
 ```
@@ -331,7 +337,7 @@ WITH (
 
 ## PostgresConnectionStorm
 
-New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool.
+New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database <postgresql.database.name, looked up when the alert is sent>. Look for an application that lost its connection pool.
 
 **warning**, for 1m
 
@@ -436,7 +442,7 @@ postgresql.lock.oldest_wait_age
 
 ## PostgresAdvisoryLockHeld
 
-A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s (unless the lab sets obenhub.postgresql.advisory_lock_idle_age.limit), so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change.
+A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s (unless the lab sets obenhub.postgresql.advisory_lock_idle_age.limit), so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change. The limit is one for the whole installation, not one per instance: an application that leaves a leader lock idle on purpose sends a statement on that connection more often than the limit, or the alert of its instance is silenced in Alertmanager.
 
 **warning**, no hold time
 
@@ -718,11 +724,13 @@ The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s (u
 ```text
 WITH (
   seen = tlast_over_time(tlscheck.time_left[3h]),
-  remaining = min by (obenhub.cluster.name, service.instance.id) (
+  per_target = min by (obenhub.cluster.name, service.instance.id, tlscheck.target) (
     last_over_time(tlscheck.time_left[3h])
       and
     (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
-  )
+  ),
+  soonest = per_target <= on(obenhub.cluster.name, service.instance.id) group_left() (min by (obenhub.cluster.name, service.instance.id) (per_target) + 10800),
+  remaining = limitk(1, soonest) by (obenhub.cluster.name, service.instance.id)
 )
 (remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="warning"} or on() vector(1209600)))
   unless
@@ -734,13 +742,32 @@ WITH (
 ```text
 WITH (
   seen = tlast_over_time(tlscheck.time_left[3h]),
-  remaining = min by (obenhub.cluster.name, service.instance.id) (
+  per_target = min by (obenhub.cluster.name, service.instance.id, tlscheck.target) (
     last_over_time(tlscheck.time_left[3h])
       and
     (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
-  )
+  ),
+  soonest = per_target <= on(obenhub.cluster.name, service.instance.id) group_left() (min by (obenhub.cluster.name, service.instance.id) (per_target) + 10800),
+  remaining = limitk(1, soonest) by (obenhub.cluster.name, service.instance.id)
 )
 remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200))
+```
+
+## PostgresCertificateCheckStopped
+
+The certificate check of this target (tlscheck.time_left, the add-on otelcol-certificate.yaml) succeeded within the last 7 days and not for 3 hours, while the server's heartbeat is present, so the expiry of its certificate is not watched and PostgresCertificateExpiring has ended or will not fire. Look for tls_check errors in the Collector log: a certificate file it cannot read, TLS switched off, an endpoint that refuses direct TLS, or a check interval above 1 h. Where TLS is off on purpose, silence it; it ends by itself 7 days after the last successful check.
+
+**warning**, no hold time
+
+```text
+(
+  time() - max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (tlast_over_time(tlscheck.time_left[7d]))
+    > 11100
+)
+  and on(obenhub.cluster.name, service.instance.id)
+(count_over_time((max by (obenhub.cluster.name, service.instance.id) (present_over_time(postgresql.collection.heartbeat[2m])))[3h:2m]) > 45)
+  and on(obenhub.cluster.name, service.instance.id)
+present_over_time(postgresql.collection.heartbeat[2m])
 ```
 
 ## PostgresSeriesVanished

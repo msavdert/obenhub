@@ -7,11 +7,17 @@ tests:
   - name: a storm fires on the sum over databases, a rate below the limit does not
     interval: 15s
     input_series:
-      # at rest for 80 minutes (about 0.3/s), then 30/s in each of two databases
+      # at rest for 80 minutes (about 0.3/s), then 40/s in app and 20/s in other: the description names app
       - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="storm",postgresql.database.name="app"}'
-        values: '0+5x320 2050+450x40'
+        values: '0+5x320 2200+600x40'
       - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="storm",postgresql.database.name="other"}'
-        values: '0x320 450+450x40'
+        values: '0x320 300+300x40'
+      # busier databases of other servers, which the description must not name: the same instance name in another
+      # cluster and namespace, always busy, and another instance of the cluster in the same storm
+      - series: 'postgresql.session.established{obenhub.cluster.name="d",service.instance.id="storm",postgresql.database.name="elsewhere"}'
+        values: '0+9000x360'
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="storm-2",postgresql.database.name="next door"}'
+        values: '0+5x320 2800+1200x40'
       # 16/s after the same rest: below the default limit of 20
       - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="below",postgresql.database.name="app"}'
         values: '0+5x320 1840+240x40'
@@ -27,7 +33,12 @@ tests:
           - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: storm}
             exp_annotations:
               summary: 'storm gets 60 new sessions per second'
-              description: "New sessions per second on the instance have been above 20 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              description: "New sessions per second on the instance have been above 20 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database app. Look for an application that lost its connection pool."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: storm-2}
+            exp_annotations:
+              summary: 'storm-2 gets 80 new sessions per second'
+              description: "New sessions per second on the instance have been above 20 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database next door. Look for an application that lost its connection pool."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
 
   - name: a storm that goes on still fires after 40 minutes
@@ -119,7 +130,7 @@ tests:
           - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: new}
             exp_annotations:
               summary: 'new gets 60 new sessions per second'
-              description: "New sessions per second on the instance have been above 20 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              description: "New sessions per second on the instance have been above 20 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database app. Look for an application that lost its connection pool."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
 
   - name: the lab raises the limit
@@ -151,5 +162,5 @@ tests:
           - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: low}
             exp_annotations:
               summary: 'low gets 8 new sessions per second'
-              description: "New sessions per second on the instance have been above 5 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              description: "New sessions per second on the instance have been above 5 and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database app. Look for an application that lost its connection pool."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm

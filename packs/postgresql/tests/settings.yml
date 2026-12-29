@@ -109,8 +109,8 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
             exp_annotations:
-              summary: 'work_mem on the standby s is 5120, not what the primary has'
-              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              summary: 'work_mem is 5120 on the standby s and 4096 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
       - eval_time: 29m
         groupname: postgresql
@@ -118,10 +118,100 @@ tests:
         exp_alerts:
           - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
             exp_annotations:
-              summary: 'work_mem on the standby s is 5120, not what the primary has'
-              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              summary: 'work_mem is 5120 on the standby s and 4096 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
       - eval_time: 30m15s
         groupname: postgresql
         alertname: PostgresStandbySettingDiffers
         exp_alerts: []
+
+  # the alert carries the standby and both values; the primary's is looked up, so a change of it keeps the alert
+  - name: the primary is changed, then changed again while the alert fires
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="autovacuum"}'
+        values: '0x80 2x120'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s",postgresql.setting.name="autovacuum"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts:
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: autovacuum}
+            exp_annotations:
+              summary: 'autovacuum is 1 on the standby s and 0 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
+      - eval_time: 25m
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts:
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: autovacuum}
+            exp_annotations:
+              summary: 'autovacuum is 1 on the standby s and 2 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
+    metricsql_expr_test:
+      # one alert all along: every evaluation from the 10th minute on
+      - expr: count_over_time(ALERTS{alertname="PostgresStandbySettingDiffers", alertstate="firing"}[15m])
+        eval_time: 25m
+        exp_samples:
+          - labels: '{alertname="PostgresStandbySettingDiffers", alertstate="firing", alertgroup="postgresql", obenhub.cluster.name="c", service.instance.id="s", postgresql.setting.name="autovacuum", severity="warning", obenhub.alert.kind="state"}'
+            value: 60
+
+  - name: a recorded ignore leaves out a parameter, or one member of it, and nothing else
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s1"}'
+        values: '1x200'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s2"}'
+        values: '1x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="work_mem"}'
+        values: '4096x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s1",postgresql.setting.name="work_mem"}'
+        values: '1024x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s2",postgresql.setting.name="work_mem"}'
+        values: '1024x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="shared_buffers"}'
+        values: '16384x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s1",postgresql.setting.name="shared_buffers"}'
+        values: '8192x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s2",postgresql.setting.name="shared_buffers"}'
+        values: '8192x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="p",postgresql.setting.name="max_wal_size"}'
+        values: '1024x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s1",postgresql.setting.name="max_wal_size"}'
+        values: '2048x200'
+      - series: 'postgresql.setting.value{obenhub.cluster.name="c",service.instance.id="s2",postgresql.setting.name="max_wal_size"}'
+        values: '1024x200'
+      - series: 'obenhub.postgresql.standby_setting.ignore{postgresql.setting.name="work_mem"}'
+        values: '1x200'
+      - series: 'obenhub.postgresql.standby_setting.ignore{obenhub.cluster.name="c",service.instance.id="s1",postgresql.setting.name="shared_buffers"}'
+        values: '1x200'
+      - series: 'obenhub.postgresql.standby_setting.ignore{service.instance.id="s1",postgresql.setting.name="max_wal_size"}'
+        values: '1x200'
+      - series: 'obenhub.postgresql.standby_setting.ignore{obenhub.cluster.name="other",service.instance.id="s2",postgresql.setting.name="shared_buffers"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: postgresql
+        alertname: PostgresStandbySettingDiffers
+        exp_alerts:
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s2, postgresql.setting.name: shared_buffers}
+            exp_annotations:
+              summary: 'shared_buffers is 8192 on the standby s2 and 16384 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s1, postgresql.setting.name: max_wal_size}
+            exp_annotations:
+              summary: 'max_wal_size is 2048 on the standby s1 and 1024 on its primary'
+              description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers

@@ -214,7 +214,7 @@ error; `PostgresCollectionIntervalTooLong` fires when the samples of
 collect slower, widen every window to at least twice the new interval first.
 `PostgresTargetAbsent` also needs the Collector's own metrics every 15 s
 (`interval: 15000` of the periodic reader, as in `packs/collector/otelcol.yaml`):
-above 20 s it never fires. The optional certificate check is not one of these
+above 20 s it never fires, and `CollectorSelfMetricsIntervalTooLong` (Collector pack) says so. The optional certificate check is not one of these
 sources: every hour by default ("Server certificate").
 
 The slow tier is collected every 5 minutes (`sql_query/obenhub-postgresql-slow`, `collection_interval: 5m`) and its rules, in group `postgresql-slow`, are sized for that: `[10m]` for the latest value (two collections), `[15m]` for presence (three), `[30m]` for the interval check (six), and a `for` that is a multiple of 5 minutes, so detection takes up to one interval plus the hold (`PostgresAutovacuumOff` and `PostgresSequenceNearExhaustion` 5 m, `PostgresAutovacuumBacklog` and `PostgresAutovacuumTableDisabled` 15 m, `PostgresStandbyExtensionDiffers` 10 m). Every rule over a slow-tier series uses `last_over_time` over such a window and does not read the series directly or rely on staleness: how long VictoriaMetrics keeps a 5 minute series as the latest value is not confirmed here. `PostgresSlowCollectionIntervalTooLong` fires when the samples of `postgresql.collection.slow_heartbeat` are on average more than 450 s apart over 30 minutes, and `PostgresSlowTierStalled` when a database that reported it in the last hour has sent none for 15 minutes. `PostgresSeriesVanished` does not watch these series: its 2 minute window is shorter than their interval (`scripts/check-series-vanished.py` fails when one is added to it). To collect the slow tier slower, widen every window of that group to at least twice the new interval first.
@@ -238,10 +238,14 @@ every check fails and logs an error. SQL has no source for the expiry, so it use
 (tlscheckreceiver, alpha, contrib v0.167.0, in the contrib distribution): `tlscheck.time_left`, the seconds the
 certificate has left, negative after the expiry, with the certificate's issuer and common name as attributes. It does
 not verify the certificate, so an expired or self-signed one is read too. The alert is `PostgresCertificateExpiring`
-(under 14 days, critical under 3 days), the dashboard panel "Server certificate: time left".
+(under 14 days, critical under 3 days), the dashboard panel "Server certificate: time left". A check that fails writes no
+series, so the alert ends 3 h after the last check that succeeded; `PostgresCertificateCheckStopped` then fires while
+the server is collected, until a check succeeds or 7 days after the last one. An installation without the add-on never
+has the series and is silent. Where TLS is switched off on purpose, silence that alert or let it end.
 
-`OBENHUB_PG_CERT_TARGETS` is a YAML list, normally with one target (of several, the alert and the panel take the
-certificate with the least time left):
+`OBENHUB_PG_CERT_TARGETS` is a YAML list, normally with one target (of several, the expiry alert and the panel take
+the certificate with the least time left and the alert names its `tlscheck.target`; a check that stops is reported per
+target, also for a target that was renamed or taken out, for 7 days):
 
 | PostgreSQL | Target | What is read |
 | --- | --- | --- |
@@ -252,13 +256,50 @@ certificate with the least time left):
   (tried with 0.167.0); the expiry of the CA or an intermediate is not watched.
 - Cost of a check of an `endpoint` target: one line in the server log, `LOG:  received direct SSL connection request
   without ALPN protocol negotiation extension` (18.7 and 19.0). Hence the default interval of `1h`
-  (`OBENHUB_PG_CERT_INTERVAL`), 24 lines a day. The alert looks back 3 h, so an interval above that leaves gaps, and a
-  renewed certificate resolves it only at the next check.
+  (`OBENHUB_PG_CERT_INTERVAL`), 24 lines a day. Keep it at `1h` or less: the alerts look back 3 h, so an interval above
+  that leaves gaps and fires `PostgresCertificateCheckStopped`. A renewed certificate resolves the expiry alert only at
+  the next check.
 - Software that renews late by design needs a lower warning limit than 14 days. CloudNativePG 1.31.0 renews the
   certificates it manages "with automatic renewal 7 days before expiration (within a 90-day validity period)"
   (`docs/src/certificates.md`; `EXPIRING_CHECK_THRESHOLD`, default 7, in `operator_conf.md`, both read at v1.31.0), so
   the default warning would fire for a week in each period: record `obenhub.postgresql.certificate_expiry.limit` with
   `severity="warning"` below 7 days (the critical default of 3 days fits). The add-on is not wired into the Kubernetes install of this repository.
+
+## Parameters that differ on purpose
+
+`PostgresStandbySettingDiffers` fires for every standby whose value differs from the primary's. A difference that is
+meant is left out by a recorded series with the value 1, in a rule file of the installation next to the pack's:
+
+```yaml
+groups:
+  - name: postgresql-parameters
+    rules:
+      # this parameter, on every standby of every cluster
+      - record: obenhub.postgresql.standby_setting.ignore
+        expr: vector(1)
+        labels:
+          postgresql.setting.name: work_mem
+      # this parameter, on one member only
+      - record: obenhub.postgresql.standby_setting.ignore
+        expr: vector(1)
+        labels:
+          obenhub.cluster.name: orders
+          service.instance.id: orders-report
+          postgresql.setting.name: max_wal_size
+```
+
+A record for one member carries both `obenhub.cluster.name` and `service.instance.id`; with one of the two it leaves out
+nothing. A standby with a smaller `max_connections`, `max_worker_processes`, `max_wal_senders`,
+`max_prepared_transactions` or `max_locks_per_transaction` than its primary stops replaying: do not record those for a
+lower value.
+
+## Monitoring role without pg_read_all_settings
+
+`monitoring-role-limited.sql` grants `pg_read_all_settings` only where the caller may. Without it `pg_settings` does not
+show the parameters that only superusers and members of that role see, so `PostgresPendingRestart` does not report a
+pending restart of any of them: `shared_preload_libraries`, `config_file`, `data_directory`, `external_pid_file`,
+`hba_file`, `hosts_file`, `ident_file`, `jit_provider`, `unix_socket_directories` (all the postmaster parameters hidden
+from a login role without it on 19.0, 2026-12-29).
 
 ## Thresholds
 

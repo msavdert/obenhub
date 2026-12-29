@@ -23,19 +23,19 @@ tests:
         groupname: postgresql
         alertname: PostgresCertificateExpiring
         exp_alerts:
-          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: warn}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: warn, tlscheck.target: "warn:5432"}
             exp_annotations:
-              summary: 'Server certificate of warn expires in 5d 0h 0m 0s'
+              summary: 'Server certificate of warn at warn:5432 expires in 5d 0h 0m 0s'
               description: "The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s left (critical: expired, or less than 3d 0h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
-          - exp_labels: {severity: critical, obenhub.cluster.name: c, service.instance.id: crit}
+          - exp_labels: {severity: critical, obenhub.cluster.name: c, service.instance.id: crit, tlscheck.target: "crit:5432"}
             exp_annotations:
-              summary: 'Server certificate of crit expires in 2d 0h 0m 0s'
+              summary: 'Server certificate of crit at crit:5432 expires in 2d 0h 0m 0s'
               description: "The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s left (critical: expired, or less than 3d 0h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
-          - exp_labels: {severity: critical, obenhub.cluster.name: c, service.instance.id: gone}
+          - exp_labels: {severity: critical, obenhub.cluster.name: c, service.instance.id: gone, tlscheck.target: "gone:5432"}
             exp_annotations:
-              summary: 'Server certificate of gone has expired'
+              summary: 'Server certificate of gone at gone:5432 has expired'
               description: "The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s left (critical: expired, or less than 3d 0h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
 
@@ -52,7 +52,7 @@ tests:
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", service.instance.id="two", alertstate="firing"}[3m]) >= 12
         eval_time: 5m
         exp_samples:
-          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", alertgroup="postgresql", obenhub.cluster.name="c", service.instance.id="two", severity="warning", obenhub.alert.kind="state"}'
+          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", alertgroup="postgresql", obenhub.cluster.name="c", service.instance.id="two", tlscheck.target="two:5432", severity="warning", obenhub.alert.kind="state"}'
             value: 12
 
   - name: both limits can be overridden, one tier per certificate
@@ -72,9 +72,9 @@ tests:
         groupname: postgresql
         alertname: PostgresCertificateExpiring
         exp_alerts:
-          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: hours}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: hours, tlscheck.target: "hours:5432"}
             exp_annotations:
-              summary: 'Server certificate of hours expires in 2h 0m 0s'
+              summary: 'Server certificate of hours at hours:5432 expires in 2h 0m 0s'
               description: "The certificate of the server (tlscheck.time_left) has less than 1d 0h 0m 0s left (critical: expired, or less than 1h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
 
@@ -119,8 +119,44 @@ tests:
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning"}[6h])
         eval_time: 6h
         exp_samples:
-          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning", obenhub.cluster.name="c", service.instance.id="hourly", alertgroup="postgresql", obenhub.alert.kind="state"}'
+          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning", obenhub.cluster.name="c", service.instance.id="hourly", tlscheck.target="hourly:5432", alertgroup="postgresql", obenhub.alert.kind="state"}'
             value: 1440
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", alertstate="firing"}[1m])
         eval_time: 7h30m
         exp_samples: []
+
+  - name: the alert names the target that expires first, and one target of one certificate on two, always the same
+    interval: 15s
+    input_series:
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="two",tlscheck.target="two:5432",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="two"}'
+        values: '432000x80'
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="two",tlscheck.target="two:5433",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="two"}'
+        values: '777600x80'
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="same",tlscheck.target="same:5432",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="same"}'
+        values: '432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001'
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="same",tlscheck.target="same:5433",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="same"}'
+        values: '432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000 432001 432000'
+    metricsql_expr_test:
+      - expr: count by (service.instance.id, tlscheck.target) (ALERTS{alertname="PostgresCertificateExpiring", service.instance.id="two"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{service.instance.id="two",tlscheck.target="two:5432"}'
+            value: 1
+      # one series over 10 minutes
+      - expr: count(count_over_time(ALERTS{alertname="PostgresCertificateExpiring", service.instance.id="same"}[10m]))
+        eval_time: 15m
+        exp_samples:
+          - value: 1
+
+  - name: one certificate on two targets, each check failing every sixth hour, stays one alert
+    interval: 1h
+    input_series:
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="turns",tlscheck.target="turns:5432",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="turns"}'
+        values: '604800 601200 _ 594000 590400 586800 583200 579600 _ 572400 568800 565200 561600'
+      - series: 'tlscheck.time_left{obenhub.cluster.name="c",service.instance.id="turns",tlscheck.target="turns:5433",tlscheck.x509.issuer="CN=ca",tlscheck.x509.cn="turns"}'
+        values: '604800 601200 597600 594000 590400 _ 583200 579600 576000 572400 568800 _ 561600'
+    metricsql_expr_test:
+      - expr: count(count_over_time(ALERTS{alertname="PostgresCertificateExpiring", service.instance.id="turns"}[12h]))
+        eval_time: 12h
+        exp_samples:
+          - value: 1
