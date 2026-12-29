@@ -57,12 +57,12 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbyVersionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: old}
             exp_annotations:
               summary: 'The standby old runs PostgreSQL 18.6, not the release of its primary'
               description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
-          - exp_labels: {severity: warning, obenhub.cluster.name: f, service.instance.id: s}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: f, service.instance.id: s}
             exp_annotations:
               summary: 'The standby s runs PostgreSQL 18.10, not the release of its primary'
               description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
@@ -96,7 +96,7 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbyVersionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: a}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: m, service.instance.id: a}
             exp_annotations:
               summary: 'The standby a runs PostgreSQL 18.7, not the release of its primary'
               description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
@@ -130,7 +130,7 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbyVersionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: s, service.instance.id: old}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: s, service.instance.id: old}
             exp_annotations:
               summary: 'The standby old runs PostgreSQL 18.6, not the release of its primary'
               description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
@@ -156,7 +156,7 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbyVersionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s}
             exp_annotations:
               summary: 'The standby s runs PostgreSQL 18.7, not the release of its primary'
               description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
@@ -214,12 +214,12 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby old offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby gone offer no version, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -228,12 +228,12 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby old offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby gone offer no version, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -257,7 +257,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -344,7 +344,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -353,7 +353,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -391,7 +391,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: b, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: m, service.instance.id: b, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby b offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -408,7 +408,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: a, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '1.6'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: m, service.instance.id: a, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '1.6'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby a offer version 1.6, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -438,7 +438,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -447,7 +447,7 @@ tests:
         groupname: postgresql-slow
         alertname: PostgresStandbyExtensionDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
             exp_annotations:
               summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
               description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."

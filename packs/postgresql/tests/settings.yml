@@ -31,12 +31,12 @@ tests:
         groupname: postgresql
         alertname: PostgresPendingRestart
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
             exp_annotations:
               summary: 'shared_buffers on alone waits for a restart'
               description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
             exp_annotations:
               summary: 'shared_buffers on past waits for a restart'
               description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
@@ -45,12 +45,12 @@ tests:
         groupname: postgresql
         alertname: PostgresPendingRestart
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: alone, postgresql.setting.name: shared_buffers}
             exp_annotations:
               summary: 'shared_buffers on alone waits for a restart'
               description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrespendingrestart
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: past, postgresql.setting.name: shared_buffers}
             exp_annotations:
               summary: 'shared_buffers on past waits for a restart'
               description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
@@ -107,7 +107,7 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbySettingDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
             exp_annotations:
               summary: 'work_mem on the standby s is 5120, not what the primary has'
               description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
@@ -116,7 +116,7 @@ tests:
         groupname: postgresql
         alertname: PostgresStandbySettingDiffers
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.setting.name: work_mem}
             exp_annotations:
               summary: 'work_mem on the standby s is 5120, not what the primary has'
               description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."

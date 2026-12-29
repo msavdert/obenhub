@@ -31,22 +31,22 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
         eval_time: 0s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
         eval_time: 29m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="CTL", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CTL", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="REDO", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ZERO", alertstate=~"pending|firing"}
         eval_time: 60m
@@ -54,17 +54,17 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="REDO1", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO1", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="REDO1", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
         eval_time: 40m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
         eval_time: 44m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ODROP", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ODROP", alertstate=~"pending|firing"}
         eval_time: 45m
@@ -72,7 +72,7 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="BURST", alertstate=~"pending|firing"}
         eval_time: 4m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="BURST", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="BURST", alertstate=~"pending|firing"}
         eval_time: 60m
@@ -111,22 +111,22 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GT", alertstate=~"pending|firing"}
         eval_time: 29m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GT", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GT", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="OTHER", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OTHER", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="OTHER", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RENDS", alertstate=~"pending|firing"}
         eval_time: 79m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RENDS", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RENDS", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RENDS", alertstate=~"pending|firing"}
         eval_time: 80m
@@ -134,12 +134,12 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP1", alertstate=~"pending|firing"}
         eval_time: 45m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP1", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP1", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP2", alertstate=~"pending|firing"}
         eval_time: 49m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP2", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RGAP2", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RGAP2", alertstate=~"pending|firing"}
         eval_time: 50m
@@ -147,7 +147,7 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP", alertstate=~"pending|firing"}
         eval_time: 44m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP", alertstate=~"pending|firing"}
         eval_time: 45m
@@ -155,7 +155,7 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP2", alertstate=~"pending|firing"}
         eval_time: 44m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP2", oracledb.standard.name="redo_group_single_member", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="RDROP2", oracledb.standard.name="redo_group_single_member", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="RDROP2", alertstate=~"pending|firing"}
         eval_time: 45m
@@ -174,12 +174,12 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
         eval_time: 79m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="ENDS", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="ENDS", alertstate=~"pending|firing"}
         eval_time: 80m
@@ -190,17 +190,17 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP1", alertstate=~"pending|firing"}
         eval_time: 45m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP1", alertstate=~"pending|firing"}
         eval_time: 60m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP1", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
         eval_time: 49m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
         eval_time: 50m
@@ -211,15 +211,15 @@ tests:
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
         eval_time: 55m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
         eval_time: 84m45s
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStandardViolated", service.instance.id="GAP2", alertstate=~"pending|firing"}
         eval_time: 85m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStandardViolated", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="GAP2", oracledb.standard.name="control_file_single", severity="info", obenhub.alert.kind="state"}'
             value: 1

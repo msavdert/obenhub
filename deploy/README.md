@@ -39,6 +39,13 @@ Every port but the gateway's listens on `127.0.0.1` (`OBENHUB_BIND`). Edit
 bind mount, so a SIGHUP can reread the old file). The packs' alerts use their
 production defaults: no `*-parameters` group is loaded.
 
+An alert that describes a state (a restart that waits, a standby that differs,
+a date; label `obenhub.alert.kind: state`,
+[ADR 0006](../docs/adr/0006-naming-contract.md)) is repeated once a day, every
+other alert once an hour (`Watchdog` every minute, see below). Alerts of
+severity `info`, the end of life of a major version among them, go to the
+receiver `default`: give it a webhook too if a person should see them.
+
 Alertmanager delivers every notification to VictoriaLogs and nowhere else
 until you uncomment a `url_file` webhook in `alertmanager.yml`. Point the
 `deadman` receiver at a heartbeat service that alerts when `Watchdog` stops

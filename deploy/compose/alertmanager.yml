@@ -1,15 +1,24 @@
-# Routes by severity. Every receiver delivers to VictoriaLogs (one JSON line
-# per notification at /insert/jsonline, queryable like any log record), so the
-# install works out of the box; the commented webhook under `critical`,
-# `warning` and `deadman` is where a pager, e-mail bridge or heartbeat service
-# goes. Same grouping and delivery sink as lab/mon/alertmanager.yml.
+# Routes by severity; alerts that describe a state repeat once a day. Every
+# receiver delivers to VictoriaLogs (one JSON line per notification at
+# /insert/jsonline, queryable like any log record), so the install works out of
+# the box; the commented webhook under each receiver is
+# where a pager, e-mail bridge or heartbeat service goes. Same grouping and
+# delivery sink as lab/mon/alertmanager.yml.
 #
 # vmalert rewrites dots in label names to underscores when it notifies
 # Alertmanager (lab/mon/alertmanager.yml: verified on the wire, v1.155.0), so
 # routing uses the underscored names. Severities in the packs: critical,
-# warning, info (OracleInvalidObjects only; no route of its own, so it goes to
-# `default`, which delivers to VictoriaLogs like every receiver), and none
-# (Watchdog only).
+# warning, info (no route of its own, so it goes to `default`, which delivers
+# to VictoriaLogs like every receiver), and none (Watchdog only).
+# States: an alert labelled obenhub.alert.kind: state (ADR 0006, decision 8;
+# obenhub_alert_kind on the wire) waits for planned work, so the child routes
+# below repeat it every 24 h instead of every hour. It reaches the receiver of
+# its severity, and a new or a resolved alert of its group is still sent at
+# once; a changed value alone is not. 24 h is a multiple of group_interval and
+# below --data.retention (default 120 h), as repeat_interval should be
+# (Alertmanager v0.35.1, docs/configuration.md). lab/mon/alertmanager.yml keeps 1 h for everything:
+# the labs notify no person, and their scenarios wait for delivery and
+# resolution, not for a repeat.
 # No inhibit rules: suppression is written into the rule expressions
 # (lab/mon/alertmanager.yml: vmalert's startsAt predates group_wait, so an
 # inhibit races with delivery; found in lab/slice1, 2026-11-06).
@@ -43,6 +52,12 @@ route:
       matchers: [severity="critical"]
     - receiver: warning
       matchers: [severity="warning"]
+      routes:
+        - matchers: [obenhub_alert_kind="state"]
+          repeat_interval: 24h
+    # states of any other severity (info): receiver `default`
+    - matchers: [obenhub_alert_kind="state"]
+      repeat_interval: 24h
 
 receivers:
   - name: default
@@ -50,6 +65,10 @@ receivers:
       - &victorialogs
         url: "http://victorialogs:9428/insert/jsonline?_msg_field=groupLabels.alertname&_stream_fields=receiver,status"
         send_resolved: true
+      # chat or e-mail bridge for the info alerts, such as the end of life of a
+      # major version:
+      # - url_file: /etc/alertmanager/secrets/default.url
+      #   send_resolved: true
   - name: deadman
     webhook_configs:
       - *victorialogs

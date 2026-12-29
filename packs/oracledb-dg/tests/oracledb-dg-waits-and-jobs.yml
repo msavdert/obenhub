@@ -1868,32 +1868,32 @@ tests:
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 59m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 60m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 120m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SUM", alertstate=~"pending|firing"}
         eval_time: 59m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SUM", alertstate=~"pending|firing"}
         eval_time: 60m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SUM", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
         eval_time: 60m
@@ -1904,7 +1904,7 @@ tests:
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
         eval_time: 50m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
         eval_time: 60m
@@ -1915,7 +1915,7 @@ tests:
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
         eval_time: 5m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
         eval_time: 15m
@@ -1944,17 +1944,17 @@ tests:
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_GAP", alertstate=~"pending|firing"}
         eval_time: 60m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 83m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 84m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 86m
@@ -1965,11 +1965,11 @@ tests:
       - expr: ALERTS{alertname="OracleInvalidObjects", oracledb.user.name=~"LAB_A|LAB_B", alertstate="firing"}
         eval_time: 65m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info", obenhub.alert.kind="state"}'
             value: 1
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info", obenhub.alert.kind="state"}'
             value: 1
-          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleInvalidObjects", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info", obenhub.alert.kind="state"}'
             value: 1
 
   - name: "OracleInvalidObjects: labels and annotations of the firing alert"
@@ -1989,6 +1989,7 @@ tests:
         alertname: OracleInvalidObjects
         exp_alerts:
           - exp_labels:
+              obenhub.alert.kind: state
               obenhub.cluster.name: cdb19
               service.instance.id: CDB19
               oracledb.container.name: PDB19

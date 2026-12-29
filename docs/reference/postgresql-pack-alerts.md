@@ -139,9 +139,9 @@ max by (obenhub.cluster.name) (
 
 ## PostgresMajorVersionEndOfLife
 
-The major version of the server has less than 180d 0h 0m 0s (unless the lab sets obenhub.postgresql.end_of_life.limit) of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert.
+The major version that members of the cluster run has less than 180d 0h 0m 0s (unless the lab sets obenhub.postgresql.end_of_life.limit) of community support left, or none; the summary has the date. After it no minor release fixes bugs or security problems. The dashboard table Community support of the major version has the version and the time left of each member. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert.
 
-**warning**, no hold time
+**info**, no hold time
 
 ```text
 WITH (
@@ -156,7 +156,11 @@ WITH (
     or label_set((v >= 190000 < 200000) * 0 + 1952812800, "postgresql.server.major_version", "19", "postgresql.server.end_of_life_date", "2031-11-19")
   )
 )
-(ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
+count by (obenhub.cluster.name, postgresql.server.major_version, postgresql.server.end_of_life_date) (
+  count by (obenhub.cluster.name, service.instance.id, postgresql.server.major_version, postgresql.server.end_of_life_date) (
+    (ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
+  )
+)
 ```
 
 ## PostgresInstancesMissing

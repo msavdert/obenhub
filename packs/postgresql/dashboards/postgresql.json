@@ -5018,7 +5018,7 @@
           }
         }
       ],
-      "description": "For every member of the cluster: the major version it runs, the date of the community's last minor release of that major (postgresql.org/support/versioning) and the time left, negative once it has passed. PostgresMajorVersionEndOfLife fires below 180 days unless the deployment sets obenhub.postgresql.end_of_life.limit. A major newer than the table has no row."
+      "description": "For every member of the cluster: the major version it runs, the date of the community's last minor release of that major (postgresql.org/support/versioning) and the time left, negative once it has passed. PostgresMajorVersionEndOfLife (info, one per cluster and major, with the number of members) fires below 180 days unless the deployment sets obenhub.postgresql.end_of_life.limit. A major newer than the table has no row."
     },
     {
       "id": 250,

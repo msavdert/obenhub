@@ -146,6 +146,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: '{{ (index $labels "postgresql.setting.name") }} on {{ (index $labels "service.instance.id") }} waits for a restart'
           description: "The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back."
@@ -171,6 +172,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: '{{ (index $labels "postgresql.setting.name") }} on the standby {{ (index $labels "service.instance.id") }} is {{ printf "%.10g" $value }}, not what the primary has'
           description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
@@ -205,6 +207,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: 'The standby {{ (index $labels "service.instance.id") }} runs PostgreSQL {{ printf "%.0f" $value | reReplaceAll "^([0-9]{2})0*([0-9]+)$" "$1.$2" }}, not the release of its primary'
           description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
@@ -216,9 +219,11 @@ groups:
       # 00:00 UTC, with endoflife.date and reports a released major that has no branch; the same table is in the panel
       # "Community support of the major version" of the dashboard and is compared too. A major older than 14 counts as
       # ended (its own date is not listed); one newer than the table is silent. 180 days is a choice, time to plan and
-      # test a major upgrade. 10 m bridges a restart
-      # of the server without resolving and sending the warning again. Every member fires for itself. No scenario: no
-      # lab runs a major near its end; unit tests only (tests/end-of-life.yml).
+      # test a major upgrade. One alert per cluster and major, its value the number of members that run it, so two while
+      # members run different majors. 10 m keeps a member that restarts or is replaced in the count, so that a rolling
+      # restart does not resolve and send it again; a member counts once also when a new pod gives it a second series.
+      # info and obenhub.alert.kind state (ADR 0006): deploy/compose/alertmanager.yml repeats it once a day. No
+      # scenario: no lab runs a major near its end; unit tests only (tests/end-of-life.yml).
       - alert: PostgresMajorVersionEndOfLife
         expr: |
           WITH (
@@ -233,12 +238,17 @@ groups:
               or label_set((v >= 190000 < 200000) * 0 + 1952812800, "postgresql.server.major_version", "19", "postgresql.server.end_of_life_date", "2031-11-19")
             )
           )
-          (ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
+          count by (obenhub.cluster.name, postgresql.server.major_version, postgresql.server.end_of_life_date) (
+            count by (obenhub.cluster.name, service.instance.id, postgresql.server.major_version, postgresql.server.end_of_life_date) (
+              (ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
+            )
+          )
         labels:
-          severity: warning
+          severity: info
+          obenhub.alert.kind: state
         annotations:
-          summary: 'Community support of PostgreSQL {{ (index $labels "postgresql.server.major_version") }} on {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has ended{{ else }}ends{{ end }}: {{ (index $labels "postgresql.server.end_of_life_date") }}'
-          description: "The major version of the server has less than {{ with query `obenhub.postgresql.end_of_life.limit` }}{{ . | first | value | humanizeDuration }}{{ else }}180d 0h 0m 0s{{ end }} of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+          summary: 'PostgreSQL {{ (index $labels "postgresql.server.major_version") }} on {{ $value | printf "%.0f" }} member(s) of cluster {{ (index $labels "obenhub.cluster.name") }}: end of community support {{ (index $labels "postgresql.server.end_of_life_date") }}'
+          description: "The major version that members of the cluster run has less than {{ with query `obenhub.postgresql.end_of_life.limit` }}{{ . | first | value | humanizeDuration }}{{ else }}180d 0h 0m 0s{{ end }} of community support left, or none; the summary has the date. After it no minor release fixes bugs or security problems. The dashboard table Community support of the major version has the version and the time left of each member. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
           runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
 
       # Targets whose names change, expected by count (obenhub.expected_instances,
@@ -1284,6 +1294,7 @@ groups:
           (remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200)))
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: 'Server certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
           description: "The certificate of the server (tlscheck.time_left) has less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"warning\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}14d 0h 0m 0s{{ end }} left (critical: expired, or less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"critical\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}3d 0h 0m 0s{{ end }}). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
@@ -1620,6 +1631,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: 'The files of extension {{ (index $labels "postgresql.extension.name") }} (database {{ (index $labels "postgresql.database.name") }}) on the standby {{ (index $labels "service.instance.id") }} offer {{ with (index $labels "postgresql.extension.default_version") }}version {{ . }}{{ else }}no version{{ end }}, not what the primary offers'
           description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
@@ -1656,6 +1668,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: '{{ $value | printf "%.0f" }} table(s) in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} have autovacuum disabled'
           description: "Tables of the database have the storage parameter autovacuum_enabled set to false, so autovacuum cleans them only to prevent transaction ID wraparound. Find them with pg_class.reloptions and re-enable it (ALTER TABLE ... RESET (autovacuum_enabled)) unless it is deliberate."
@@ -1707,6 +1720,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          obenhub.alert.kind: state
         annotations:
           summary: '{{ $value | printf "%.0f" }} invalid index(es) in {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }}'
           description: "Indexes of the database have pg_index.indisvalid false, as read at the last collection (every 5 minutes), and no CREATE INDEX or REINDEX is building them. Usually a CREATE INDEX CONCURRENTLY that failed (a duplicate in a unique index, a deadlock, a cancel): the index is not used by queries and still costs on every write. Find it with the runbook query, DROP INDEX it and build it again."

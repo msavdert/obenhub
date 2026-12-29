@@ -142,7 +142,7 @@ This is the server that runs, not the package on disk: a host whose package was 
 
 The series is `postgresql.server.version` of `packs/postgresql/queries.yaml`; the dashboard table "Versions: server and extensions" shows it per member.
 
-Related, `PostgresMajorVersionEndOfLife` (warning): the community support of the running major ends in less than 180 days (the limit `obenhub.postgresql.end_of_life.limit`) or has ended. It has no section of its own because no lab runs a major near its end, so it has unit tests only; see its [reference entry](../reference/postgresql-pack-alerts.md#postgresmajorversionendoflife). The dashboard table "Community support of the major version" shows the date per member.
+Related, `PostgresMajorVersionEndOfLife` (info): the community support of a major that members run ends in less than 180 days (the limit `obenhub.postgresql.end_of_life.limit`) or has ended. There is one alert per cluster and major, two while an upgrade leaves members on both, and the shipped Alertmanager configuration repeats it once a day. It names the cluster and the major and counts the members collected in the last 10 minutes; the dashboard table "Community support of the major version" names them. A member that is not collected leaves the count, and with none left the alert resolves although nothing was upgraded; `PostgresTargetAbsent` or `PostgresSeriesVanished` then says what stopped. It has no section of its own because no lab runs a major near its end, so it has unit tests only; see its [reference entry](../reference/postgresql-pack-alerts.md#postgresmajorversionendoflife).
 
 Seen in the lab:
 
