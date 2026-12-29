@@ -154,7 +154,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `switchover` | `patronictl switchover` |
 | `lock-blocked` | one session blocks another on a scratch table of the leader |
 | `sequence-near-exhaustion` | an identity column at 80 % of the `int` range |
-| `server-certificate-expiring` | on one replica, a server certificate of the lab CA with 5 days of validity and a reload; a `verify-full` connection still works; revert puts the original files back (`PostgresCertificateExpiring`; needs the CA of `scripts/pki.sh` on this box; not run yet) |
+| `server-certificate-expiring` | on one replica, a server certificate of the lab CA with 5 days of validity and a reload; a `verify-full` connection still works; revert puts the original files back (`PostgresCertificateExpiring`; needs the CA of `scripts/pki.sh` on this box) |
 | `control` | no fault, 10 minutes of load |
 
 In `failsafe-active` the hardware watchdog did not reset the leader (one run,

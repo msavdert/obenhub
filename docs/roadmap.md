@@ -42,9 +42,6 @@ its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Long-held advisory locks.
-- [ ] Expiry of the PostgreSQL server certificate (today only Patroni's REST
-      API certificate, unit test only).
 - [ ] Extension and minor-version drift between the members of a cluster
       (not collected).
 - [ ] Statistics resets, and end of life of the major version (neither is

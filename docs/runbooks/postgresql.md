@@ -379,7 +379,7 @@ Not seen by this alert: a holder that is running a statement or is idle in a tra
 
 Seen in the lab:
 
-- slice1: `advisory-lock-held` (written 2026-12-28, not run yet)
+- slice1: `advisory-lock-held` (suite `slice1-20261229T075809Z-2b3368f`: delivered 128 s after the start; a second session's `pg_try_advisory_lock` got false)
 
 ## PostgresDeadlocks
 
@@ -753,7 +753,7 @@ The alert resolves at the first check after the reload, by default up to one hou
 
 Seen in the lab:
 
-- pgha: `server-certificate-expiring` (not run yet)
+- pgha: `server-certificate-expiring` (suite `pgha-20261229T090518Z-2b3368f`: a certificate with 5 days left, delivered 90 s after the start; `verify-full` still connected)
 
 ## PostgresSeriesVanished
 
