@@ -98,6 +98,7 @@ tests:
         alertname: PostgresInvalidIndex
         exp_alerts:
           - exp_labels:
+              obenhub.alert.kind: state
               obenhub.cluster.name: slice1
               postgresql.database.name: app
               service.instance.id: pg-primary
@@ -123,6 +124,7 @@ tests:
         alertname: PostgresInvalidIndex
         exp_alerts:
           - exp_labels:
+              obenhub.alert.kind: state
               obenhub.cluster.name: slice1
               postgresql.database.name: app
               service.instance.id: pg-primary

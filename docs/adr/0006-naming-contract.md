@@ -103,6 +103,17 @@ Kubernetes attributes) are used as they arrive.
      member count) asks per cluster, never across the backend.
    - Each pack has a rule `<Component>ClusterNameMissing` that fires on a
      target of that pack without the attribute.
+8. **State alerts** (added 2026-12-29). An alert whose condition stays until
+   planned work and does not get worse by the hour carries the label
+   `obenhub.alert.kind: state`: a setting, installed software, a date, an
+   object left invalid, old statistics. Not marked, although they last too:
+   protection that is off (archiving, a failover observer), monitoring that is
+   blind (a missing cluster name, a collection interval too long), and a state
+   that makes statements fail (an unusable Oracle index). One tier of an alert
+   can carry it and the other not (the warning tier of a certificate, not the
+   critical one). The
+   shipped `deploy/compose/alertmanager.yml` repeats such an alert once a day.
+   The rule files say which alerts carry it.
 
 ## Consequences
 

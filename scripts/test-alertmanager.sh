@@ -4,8 +4,10 @@
 # group per alertname, and nothing is inhibited (the config has no inhibit
 # rules; suppression lives in the rule expressions). Also the routing of the
 # deploy install (deploy/compose/alertmanager.yml) with `amtool config routes
-# test`: Watchdog to deadman, critical, warning, anything else to default.
-# Needs docker and the prom/alertmanager image; no network after the pull.
+# test`: Watchdog to deadman, critical, warning, anything else to default, and
+# the route and repeat_interval of an alert that describes a state
+# (obenhub_alert_kind="state") against one that does not, in both files.
+# Needs docker, the prom/alertmanager image and yq; no network after the pull.
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lab/mon" && pwd)"
@@ -77,30 +79,60 @@ alerts="$(curl -fs "$base/api/v2/alerts")"
 check "no alert is inhibited" \
   "all(not x['status']['inhibitedBy'] for x in d)" "$alerts"
 
-# 3. deploy/compose/alertmanager.yml routes by severity (amtool of the same image)
+# 3. routes (amtool of the same image). `amtool config routes test --tree` says
+# which route an alert takes; it does not print repeat_interval, so that is
+# read from the file: the value the route sets, or inherits from its parent
+# (Alertmanager v0.35.1, docs/configuration.md).
 deploy_am="$(cd "$dir/../../deploy/compose" && pwd)/alertmanager.yml"
-route() { # expected receiver, labels...
-  local want="$1" got
-  shift
-  got="$(docker run --rm --entrypoint amtool -v "$deploy_am:/c.yml:ro" "$image" \
-    config routes test --config.file=/c.yml "$@" 2>&1 | tr -d '\n')" || true
-  if [ "$got" = "$want" ]; then
-    echo "ok   deploy route $* -> $want"
+# repeat_of FILE PATH -> repeat_interval in force on the route with that path of
+# matchers, as `--tree` prints them, joined; empty path = the root
+repeat_of() {
+  yq -o=json '.route' "$1" | python3 -I -c '
+import json, sys
+def walk(route, path, repeat):
+    if route.get("matchers"):
+        path += "{%s}" % ",".join(route["matchers"])
+    repeat = route.get("repeat_interval", repeat)
+    if path == sys.argv[1]:
+        print(repeat)
+        sys.exit(0)
+    for child in route.get("routes", []):
+        walk(child, path, repeat)
+walk(json.load(sys.stdin), "", "")
+' "$2"
+}
+route() { # file, expected receiver, expected repeat_interval, labels...
+  local file="$1" want="$2" every="$3" out got path repeat
+  shift 3
+  out="$(docker run --rm --entrypoint amtool -v "$file:/c.yml:ro" "$image" \
+    config routes test --config.file=/c.yml --tree "$@" 2>&1)" || true
+  got="$(printf '%s\n' "$out" | sed '/^$/d' | tail -n1)"
+  path="$(printf '%s\n' "$out" | { grep -o '{[^}]*}' || true; } | tr -d '\n')"
+  repeat="$(repeat_of "$file" "$path")"
+  if [ "$got" = "$want" ] && [ "$repeat" = "$every" ]; then
+    echo "ok   ${file#"${dir%/lab/mon}"/} route $* -> $want every $every"
   else
-    echo "FAIL deploy route $* -> $want (got: $got)"
+    echo "FAIL ${file#"${dir%/lab/mon}"/} route $* -> $want every $every (got: $got every $repeat)"
     fail=1
   fi
 }
-route deadman alertname=Watchdog severity=none
-route critical alertname=CollectorAbsent severity=critical
-route warning alertname=PostgresReplayBacklog severity=warning
-route default alertname=Other severity=info
-route default alertname=Other
-if docker run --rm --entrypoint amtool -v "$deploy_am:/c.yml:ro" "$image" check-config /c.yml >/dev/null; then
-  echo "ok   deploy alertmanager.yml passes amtool check-config"
-else
-  echo "FAIL deploy alertmanager.yml check-config"
-  fail=1
-fi
+route "$deploy_am" deadman 45s alertname=Watchdog severity=none
+route "$deploy_am" critical 1h alertname=CollectorAbsent severity=critical
+route "$deploy_am" warning 1h alertname=PostgresReplayBacklog severity=warning
+route "$deploy_am" warning 24h alertname=PostgresPendingRestart severity=warning obenhub_alert_kind=state
+route "$deploy_am" default 24h alertname=PostgresMajorVersionEndOfLife severity=info obenhub_alert_kind=state
+route "$deploy_am" default 1h alertname=Other severity=info
+route "$deploy_am" default 1h alertname=Other
+# the labs repeat everything alike
+route "$dir/alertmanager.yml" victorialogs 1h alertname=PostgresReplayBacklog severity=warning
+route "$dir/alertmanager.yml" victorialogs 1h alertname=PostgresPendingRestart severity=warning obenhub_alert_kind=state
+for file in "$deploy_am" "$dir/alertmanager.yml"; do
+  if docker run --rm --entrypoint amtool -v "$file:/c.yml:ro" "$image" check-config /c.yml >/dev/null; then
+    echo "ok   ${file#"${dir%/lab/mon}"/} passes amtool check-config"
+  else
+    echo "FAIL ${file#"${dir%/lab/mon}"/} check-config"
+    fail=1
+  fi
+done
 
 exit "$fail"

@@ -35,22 +35,22 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 5m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 25h59m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 26h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ONE", alertstate=~"pending|firing"}
         eval_time: 30h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_ONE", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_ZERO", alertstate=~"pending|firing"}
         eval_time: 26h
@@ -61,7 +61,7 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
         eval_time: 15h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_SHORT", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_SHORT", alertstate=~"pending|firing"}
         eval_time: 26h
@@ -72,7 +72,7 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
         eval_time: 0m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BURST", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BURST", alertstate=~"pending|firing"}
         eval_time: 26h
@@ -80,27 +80,27 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP1", alertstate=~"pending|firing"}
         eval_time: 26h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP1", alertstate=~"pending|firing"}
         eval_time: 30h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP1", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
         eval_time: 26h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
         eval_time: 34h30m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="pending", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_GAP2", alertstate=~"pending|firing"}
         eval_time: 34h40m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_GAP2", severity="info", obenhub.alert.kind="state"}'
             value: 1
 
   - name: "stale statistics: a series that stops drops out after the 10 minute window, and the same owner in two containers, or two owners, are separate alerts"
@@ -118,12 +118,12 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 26h40m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 26h49m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_STOP", severity="info", obenhub.alert.kind="state"}'
             value: 1
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_STOP", alertstate=~"pending|firing"}
         eval_time: 26h51m
@@ -134,11 +134,11 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name=~"LAB_A|LAB_B", alertstate="firing"}
         eval_time: 26h10m
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="CDB$ROOT", oracledb.user.name="LAB_A", severity="info", obenhub.alert.kind="state"}'
             value: 1
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_A", severity="info", obenhub.alert.kind="state"}'
             value: 1
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_B", severity="info", obenhub.alert.kind="state"}'
             value: 1
 
   - name: "stale statistics: tables without statistics and locked stale tables alone do not fire; the stale gauge does"
@@ -168,7 +168,7 @@ tests:
       - expr: ALERTS{alertname="OracleStaleStatistics", oracledb.user.name="LAB_BOTH", alertstate=~"pending|firing"}
         eval_time: 26h
         exp_samples:
-          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BOTH", severity="info"}'
+          - labels: 'ALERTS{alertname="OracleStaleStatistics", alertgroup="oracledb-dg", alertstate="firing", obenhub.cluster.name="cdb19", service.instance.id="CDB19", oracledb.container.name="PDB19", oracledb.user.name="LAB_BOTH", severity="info", obenhub.alert.kind="state"}'
             value: 1
 
   - name: "OracleStaleStatistics: labels and annotations of the firing alert"
@@ -186,6 +186,7 @@ tests:
         alertname: OracleStaleStatistics
         exp_alerts:
           - exp_labels:
+              obenhub.alert.kind: state
               obenhub.cluster.name: cdb19
               service.instance.id: CDB19
               oracledb.container.name: PDB19
@@ -209,6 +210,7 @@ tests:
         alertname: OracleStaleStatistics
         exp_alerts:
           - exp_labels:
+              obenhub.alert.kind: state
               obenhub.cluster.name: cdb19
               service.instance.id: CDB19
               oracledb.container.name: PDB19

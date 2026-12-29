@@ -23,7 +23,7 @@ tests:
         groupname: postgresql
         alertname: PostgresCertificateExpiring
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: warn}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: warn}
             exp_annotations:
               summary: 'Server certificate of warn expires in 5d 0h 0m 0s'
               description: "The certificate of the server (tlscheck.time_left) has less than 14d 0h 0m 0s left (critical: expired, or less than 3d 0h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
@@ -52,7 +52,7 @@ tests:
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", service.instance.id="two", alertstate="firing"}[3m]) >= 12
         eval_time: 5m
         exp_samples:
-          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", alertgroup="postgresql", obenhub.cluster.name="c", service.instance.id="two", severity="warning"}'
+          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", alertgroup="postgresql", obenhub.cluster.name="c", service.instance.id="two", severity="warning", obenhub.alert.kind="state"}'
             value: 12
 
   - name: both limits can be overridden, one tier per certificate
@@ -72,7 +72,7 @@ tests:
         groupname: postgresql
         alertname: PostgresCertificateExpiring
         exp_alerts:
-          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: hours}
+          - exp_labels: {obenhub.alert.kind: state, severity: warning, obenhub.cluster.name: c, service.instance.id: hours}
             exp_annotations:
               summary: 'Server certificate of hours expires in 2h 0m 0s'
               description: "The certificate of the server (tlscheck.time_left) has less than 1d 0h 0m 0s left (critical: expired, or less than 1h 0m 0s). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
@@ -119,7 +119,7 @@ tests:
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning"}[6h])
         eval_time: 6h
         exp_samples:
-          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning", obenhub.cluster.name="c", service.instance.id="hourly", alertgroup="postgresql"}'
+          - labels: '{alertname="PostgresCertificateExpiring", alertstate="firing", severity="warning", obenhub.cluster.name="c", service.instance.id="hourly", alertgroup="postgresql", obenhub.alert.kind="state"}'
             value: 1440
       - expr: count_over_time(ALERTS{alertname="PostgresCertificateExpiring", alertstate="firing"}[1m])
         eval_time: 7h30m

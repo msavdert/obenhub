@@ -93,12 +93,12 @@ tests:
         groupname: oracledb-dg
         alertname: OracleAccountExpiringSoon
         exp_alerts:
-          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+          - exp_labels: {obenhub.alert.kind: state, obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
             exp_annotations:
               summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 6d 0h 0m 0s"
               description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
-          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+          - exp_labels: {obenhub.alert.kind: state, obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
             exp_annotations:
               summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
               description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
@@ -107,7 +107,7 @@ tests:
         groupname: oracledb-dg
         alertname: OracleAccountExpiringSoon
         exp_alerts:
-          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+          - exp_labels: {obenhub.alert.kind: state, obenhub.cluster.name: cdb19, oracledb.container.name: CDB$ROOT, oracledb.database.unique_name: CDB19, oracledb.user.name: "C##OBENHUB_MON", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
             exp_annotations:
               summary: "Account C##OBENHUB_MON in CDB$ROOT on CDB19 expires in 1d 0h 0m 0s"
               description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
@@ -128,7 +128,7 @@ tests:
         groupname: oracledb-dg
         alertname: OracleAccountExpiringSoon
         exp_alerts:
-          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_EDGE_IN", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+          - exp_labels: {obenhub.alert.kind: state, obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_EDGE_IN", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
             exp_annotations:
               summary: "Account LAB_EDGE_IN in PDB19 on CDB19 expires in 6d 23h 59m 59s"
               description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
@@ -145,7 +145,7 @@ tests:
         groupname: oracledb-dg
         alertname: OracleAccountExpiringSoon
         exp_alerts:
-          - exp_labels: {obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
+          - exp_labels: {obenhub.alert.kind: state, obenhub.cluster.name: cdb19, oracledb.container.name: PDB19, oracledb.database.unique_name: CDB19, oracledb.user.name: "LAB_APP_EXPIRING", oracledb.user.status: "OPEN", service.instance.id: CDB19, service.name: oracledb, service.namespace: obenhub-lab, severity: warning}
             exp_annotations:
               summary: "Account LAB_APP_EXPIRING in PDB19 on CDB19 expires in 1h 0m 0s"
               description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
