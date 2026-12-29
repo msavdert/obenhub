@@ -43,4 +43,5 @@ sysaux-growth
 idle-session
 failed-logins
 parameter-drift
+swap-activity
 control

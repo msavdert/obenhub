@@ -85,8 +85,16 @@ class AnnotationLimits(unittest.TestCase):
             '{{ with query (printf `topk(1, up{a=%q})` (index $labels \\"a.b\\")) }}In '
             '{{ . | first | label \\"c.d\\" }}.{{ else }}Unknown.{{ end }}'
         )
-        self.assertEqual(render(value), "<the value, looked up when the alert is sent> there.")
-        self.assertEqual(render(label), "In <c.d, looked up when the alert is sent>.")
+        self.assertEqual(
+            render(value), "<the value, looked up when the alert is sent> there [or, when nothing is found: unknown]."
+        )
+        self.assertEqual(
+            render(label), "In <c.d, looked up when the alert is sent>. [or, when nothing is found: Unknown.]"
+        )
+        self.assertEqual(
+            render(label.replace("Unknown.", "")),
+            "In <c.d, looked up when the alert is sent>. [or, when nothing is found: no text]",
+        )
         self.refused("outside the form", "%.10g", "%f", value)
         self.refused("outside the form", '(index $labels "a")', '"a"', value)
         self.refused("limit form", "up{a=%q}", SERIES + "{a=%q}", value)

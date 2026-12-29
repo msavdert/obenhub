@@ -172,7 +172,7 @@ LOOKUP_FORM = re.compile(
     r"\{\{ with query \(printf `(?P<query>[^`]*)`(?: \(index \$labels (?P<q>\\?\")[A-Za-z_][\w.]*(?P=q)\))+\) \}\}"
     r"(?P<before>[^{}]*)"
     r"\{\{ \. \| first \| (?:value \| printf \\?\"%\.10g\\?\"|label \\?\"(?P<label>[A-Za-z_][\w.]*)\\?\") \}\}"
-    r"(?P<after>[^{}]*)\{\{ else \}\}[^{}]*\{\{ end \}\}"
+    r"(?P<after>[^{}]*)\{\{ else \}\}(?P<none>[^{}]*)\{\{ end \}\}"
 )
 BINARY = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40}
 
@@ -216,7 +216,7 @@ def render_annotation(path, tiers, key, text):
     series or selector that no tier's expression reads, when its default is not the expression's
     `vector(<default>)`, or when the text calls `query` in any other form than this and the lookup
     form (LOOKUP_FORM, which must not read a limit series). A lookup becomes `<label or value>,
-    looked up when the alert is sent` in angle brackets.
+    looked up when the alert is sent` in angle brackets, with the text of the else branch after it.
     """
     where = f"{path}:{tiers[0]['line']}: {tiers[0]['name']}: {key}"
     read = {}
@@ -233,7 +233,8 @@ def render_annotation(path, tiers, key, text):
     def looked_up(m):
         if LIMIT_NAME.search(m["query"]):
             sys.exit(f"{where}: a limit series is read by the limit form only, not by a lookup")
-        return f"{m['before']}<{m['label'] or 'the value'}, looked up when the alert is sent>{m['after']}"
+        found = f"{m['before']}<{m['label'] or 'the value'}, looked up when the alert is sent>{m['after']}"
+        return f"{found} [or, when nothing is found: {m['none'] or 'no text'}]"
 
     def render(m):
         key = (m["series"], (m["sel"] or "").replace('\\"', '"'))  # the YAML escape \" is still in the value

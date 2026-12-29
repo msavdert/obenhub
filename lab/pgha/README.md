@@ -145,6 +145,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `filesystem-shutdown` | such an XFS is shut down with `xfs_io`, then such an ext4 aborted through `trigger_fs_error`; both stay mounted rw (`HostFilesystemShutdown`; needs xfsprogs, which `provision.sh` installs) |
 | `memory-pressure` | a resident memory hog (`obenhub-memhog`, OOM score 1000) on one replica until MemAvailable is about 6 % of MemTotal (`HostMemoryAvailableLow`) |
 | `disk-saturated` | 64 parallel `dd bs=1M oflag=direct` loops (`obenhub-disksat`, one 256 MiB file in `/var/tmp`) on one replica keep about 62 requests in flight on its disk (measured on pgha-2, 2026-11-28; inject waits for at least 20) (`HostDiskIOSaturation`, which needs 30 minutes above 10) |
+| `cpu-saturated` | one busy loop per CPU in a unit with `CPUWeight=idle` (`obenhub-cpuhog`) on one replica, never the leader, so everything else keeps its time (`HostCPUSaturated`, about 20 minutes; inject refuses when both replicas were full around this time yesterday or a week ago, where the rule is silent) |
 | `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |
 | `replica-not-eligible` | nftables drops tcp 5432 between one replica and the leader, 100 MB written |
 | `replay-paused` | `pg_wal_replay_pause()` on one replica, cluster paused |

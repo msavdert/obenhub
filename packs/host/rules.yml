@@ -22,6 +22,8 @@
 # unit obenhub.host.filesystem_inodes_free_ratio.limit 1
 # unit obenhub.host.filesystem_inodes_critical_ratio.limit 1
 # unit obenhub.host.memory_available_ratio.limit 1
+# unit obenhub.host.cpu_busy_ratio.limit 1
+# unit obenhub.host.swap_in_rate.limit By/s
 # The rules keep service.instance.id (the lab's Alertmanager groups by it) by
 # aggregating on it next to host.name; they need no other lab label.
 groups:
@@ -245,6 +247,39 @@ groups:
           description: "MemAvailable (system.linux.memory.available) is under {{ with query \"obenhub.host.memory_available_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of the host's memory for 2 minutes. Read MemAvailable and MemTotal in /proc/meminfo, then look for the process that grew."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostmemoryavailablelow
 
+      # Pages read back from swap, each a stall of the process that asked for it.
+      # Not swap space in use (a page parked long ago costs nothing) and not
+      # writing out (direction page_out: kswapd moves cold pages aside, which no
+      # query waits for until one is read back, and then page_in says it).
+      # system.paging.operations{type="major"} is bytes, not operations: the
+      # paging scraper (contrib v0.167.0) passes on gopsutil v4.26.11
+      # SwapMemory, which multiplies pswpin and pswpout of /proc/vmstat by the
+      # page size (mem/mem_linux.go; every value in the stores of pgha and
+      # oracle on 2026-12-29 is a multiple of 4096). type="minor" is pgpgin and
+      # pgpgout, all block I/O, and is not swap. A host without swap reports 0.
+      # Not counted by pswpin, so not seen: pages served from zswap and zero
+      # pages (mm/page_io.c at Linux v6.12); zram and swap files are counted.
+      # 1 MiB a second (256 pages of 4 KiB) over 5 minutes, for 10 minutes, a
+      # choice from the oracle hosts, 14 days to 2026-12-29: the start of
+      # Oracle's maintenance window reads pages back on ora-au-lab at up to
+      # 2 MiB a second, above 1 MiB a second for 5 minutes at the longest, with
+      # 50 % of the memory available; at 64 KiB a second those windows would
+      # have fired twice. So the alert is not implied by HostMemoryAvailableLow,
+      # nor implies it (a host without swap), and both stay.
+      # Scenario: swap-activity (lab/oracle).
+      - alert: HostSwapActivity
+        expr: |
+          sum by (host.name, service.instance.id) (rate(system.paging.operations{type="major", direction="page_in"}[5m]))
+            > on() group_left()
+          (obenhub.host.swap_in_rate.limit or on() vector(1048576))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ (index $labels "host.name") }} reads {{ $value | humanize1024 }}B a second back from swap'
+          description: "More than {{ with query \"obenhub.host.swap_in_rate.limit\" }}{{ . | first | value | humanize1024 }}B{{ else }}1MiB{{ end }} a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+
       # Average number of requests in flight on a whole disk (iostat's aqu-sz):
       # rate(system.disk.weighted_io_time[5m]), a counter of seconds with
       # attribute device, on by default (diskscraper metadata.yaml at v0.165.0),
@@ -306,6 +341,57 @@ groups:
           summary: '{{ (index $labels "host.name") }} booted {{ $value | humanizeDuration }} ago'
           description: "system.uptime of the host is under 5 minutes: it booted just now, whatever the reason (watchdog, power, operator). Check the host's boot log for the cause and the services that did not come back."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostrebooted
+
+  # Evaluated every minute: each evaluation also reads two hours of yesterday and
+  # of a week ago.
+  - name: host-load
+    interval: 1m
+    rules:
+      # No CPU left: the share of the host's CPU time that is neither idle nor
+      # waiting for I/O (system.cpu.time, one series per state and host, all
+      # CPUs added: the attribute cpu is opt-in at contrib v0.167.0). steal
+      # counts as busy, because that time is not there for the database, and
+      # so does nice: a job that yields to everything else still counts. iowait
+      # does not: that CPU could run something else. The load average is not
+      # the signal: it also counts processes waiting for the disk (load5
+      # reached 66 on the 2 CPUs of pgha-1). 95 % and 15 minutes are choices; in 12 days
+      # of pgha and 14 of oracle to 2026-12-29 the 5 minute share never passed
+      # 90 %, so the stored data does not tell one hold from another.
+      # Rhythms: silent when the same time yesterday, or a week ago (from an
+      # hour before to an hour after), had 10 minutes above the limit, in a row or
+      # not: fewer than today's 15, so that a job whose length or load varies a
+      # little is not news on its longer nights.
+      # So a nightly or weekly job that fills the machine is news once; one
+      # that now runs more than about an hour longer than then, or starts more
+      # than an hour earlier or later, fires. A host that is always full fires
+      # once, for the first day, and is silent after that, until neither time
+      # it compares with was full. The same holds for a fault that returns at
+      # the same hour. A time without history (a new store, a gap, less
+      # retention than a week) silences nothing.
+      # On a one-core host one busy process is the whole host.
+      # A cgroup's limit is not the host's: a limited container or unit can be
+      # starved with the host idle, and this alert does not see it.
+      # Scenario: cpu-saturated (lab/pgha).
+      - alert: HostCPUSaturated
+        expr: |
+          WITH (
+            cpu = system.cpu.time,
+            busy = 1 - sum by (host.name, service.instance.id) (rate(cpu{state=~"idle|wait"}[5m]))
+              / sum by (host.name, service.instance.id) (rate(cpu[5m])),
+            full(x) = x > on() group_left() (obenhub.host.cpu_busy_ratio.limit or on() vector(0.95)),
+          )
+          full(busy)
+            unless on(host.name, service.instance.id)
+          (count_over_time(full(busy)[2h:1m] offset 23h) >= 10)
+            unless on(host.name, service.instance.id)
+          (count_over_time(full(busy)[2h:1m] offset 167h) >= 10)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No CPU left on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} busy'
+          description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
 
   # Evaluated every 5 minutes: each evaluation reads 8 days of samples.
   - name: host-forecast

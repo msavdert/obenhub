@@ -14,7 +14,9 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | HostFilesystemInodesLow | `obenhub.host.filesystem_inodes_free_ratio.limit` |  | 0.1 | `1` | below the limit |
 | HostFilesystemInodesLow | `obenhub.host.filesystem_inodes_critical_ratio.limit` |  | 0.05 | `1` | below the limit |
 | HostMemoryAvailableLow | `obenhub.host.memory_available_ratio.limit` |  | 0.1 | `1` | below the limit |
+| HostSwapActivity | `obenhub.host.swap_in_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
+| HostCPUSaturated | `obenhub.host.cpu_busy_ratio.limit` |  | 0.95 | `1` | above the limit |
 
 ## HostFilesystemSpaceLow
 
@@ -135,6 +137,18 @@ sum by (host.name, service.instance.id) (system.memory.limit)
 (obenhub.host.memory_available_ratio.limit or on() vector(0.1))
 ```
 
+## HostSwapActivity
+
+More than 1MiB (unless the lab sets obenhub.host.swap_in_rate.limit) a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host.
+
+**warning**, for 10m
+
+```text
+sum by (host.name, service.instance.id) (rate(system.paging.operations{type="major", direction="page_in"}[5m]))
+  > on() group_left()
+(obenhub.host.swap_in_rate.limit or on() vector(1048576))
+```
+
 ## HostDiskIOSaturation
 
 A whole disk had more than 10 (unless the lab sets obenhub.host.disk_queue_depth.limit) requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver.
@@ -155,6 +169,26 @@ system.uptime of the host is under 5 minutes: it booted just now, whatever the r
 
 ```text
 min by (host.name, service.instance.id) (system.uptime) < 300
+```
+
+## HostCPUSaturated
+
+For 15 minutes more than 95% (unless the lab sets obenhub.host.cpu_busy_ratio.limit) of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is <the value, looked up when the alert is sent> % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database. [or, when nothing is found: Steal is under 10 % of the CPU time.]
+
+**warning**, for 15m
+
+```text
+WITH (
+  cpu = system.cpu.time,
+  busy = 1 - sum by (host.name, service.instance.id) (rate(cpu{state=~"idle|wait"}[5m]))
+    / sum by (host.name, service.instance.id) (rate(cpu[5m])),
+  full(x) = x > on() group_left() (obenhub.host.cpu_busy_ratio.limit or on() vector(0.95)),
+)
+full(busy)
+  unless on(host.name, service.instance.id)
+(count_over_time(full(busy)[2h:1m] offset 23h) >= 10)
+  unless on(host.name, service.instance.id)
+(count_over_time(full(busy)[2h:1m] offset 167h) >= 10)
 ```
 
 ## HostFilesystemFullWithinDays
