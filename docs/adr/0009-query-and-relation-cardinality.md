@@ -25,7 +25,7 @@ v0.165.0 (`receiver/postgresqlreceiver/metadata.yaml`, `scraper.go`,
   `receiver.postgresql.separateSchemaAttr` nor
   `receiver.postgresql.useOTelSemconv` (both alpha), so the scraper runs its
   legacy mode with one resource per table. No pack rule or dashboard panel
-  reads any of these metrics.
+  read any of these metrics then (two panels do since, see decision 6).
 - `postgresql.table.vacuum.count` counts manual vacuums only
   (`vacuum_count`); nothing reads `autovacuum_count`, the autovacuum
   thresholds or the `autovacuum` and `track_counts` settings.
@@ -70,6 +70,9 @@ two queries (F4).
    event name). Unconfirmed: whether extensions can add wait event names
    (custom wait events, LWLock tranches); if they can, the vocabulary is
    bounded in practice, not closed.
+   Amended 2026-12-29: also one series per replication slot, subscription, standby connection and installed
+   extension (`postgresql.extension.mismatched` of `queries-slow.yaml`: name, installed and default version),
+   whose number follows what was set up on the server, not its statements or relations.
 2. Query-level metrics are per-database totals from `pg_stat_statements`
    in pack SQL: execution time, calls, temporary blocks written, and the
    deallocation count from `pg_stat_statements_info`, which shows that
@@ -111,6 +114,9 @@ two queries (F4).
    to disable them on a database with many relations. No pack rule reads
    them; the dead-tuple signal of the pack is the per-database backlog of
    decision 5.
+   Amended 2026-12-29: two dashboard panels read them, "Tables that grew most in 7 days"
+   (`postgresql.table.size`) and "Scans in 7 days of the 100 largest indexes" (`postgresql.index.scans` and
+   `postgresql.index.size`).
 
 7. (2026-12-24) Which session blocks which is log records, never a metric:
    every 30 s, only while a lock wait exceeds 10 s, at most 10 blocker and 10

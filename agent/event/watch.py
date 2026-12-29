@@ -82,41 +82,45 @@ class Watch:
                 write_atomic(self.log, "".join(good))
 
     def new_groups(self, now):
-        """(id, time, alertname, instance, keys) of each notification with alerts that have no line yet, oldest first."""
+        """(id, time, alertname, instance, cluster, keys) of each notification with alerts that have no line yet,
+        oldest first."""
         lo = max(self.since, now - dt.timedelta(hours=24))
         rows = self.ep.vl_rows(QUERY.format(build.fmt_time(lo), build.fmt_time(build.ceil_second(now))))
         taken = set()
         for row in sorted(rows, key=lambda r: r["_time"]):
-            by_target = {}  # one alertname and instance per notification with the group_by of the labs
+            by_target = {}  # one alertname, cluster and instance per notification with the group_by of the labs
             try:
                 at = build.parse_time(row["_time"])
                 for a in json.loads(row["alerts"]):
                     key = f"{a['fingerprint']} {a['startsAt']}"
                     if a["status"] == "firing" and at >= self.since and key not in self.seen and key not in taken:
-                        target = (a["labels"]["alertname"], a["labels"].get("service_instance_id", ""))
+                        labels = a["labels"]
+                        target = (labels["alertname"], labels.get("service_instance_id", ""))
+                        target += (labels.get("obenhub_cluster_name", ""),)
                         by_target.setdefault(target, []).append(key)
                         taken.add(key)
             except (ValueError, KeyError, TypeError) as e:  # the other notifications still count
                 say(f"unreadable notification at {row['_time']}: {type(e).__name__}: {e}")
                 continue
-            for (name, instance), keys in by_target.items():
+            for (name, instance, cluster), keys in by_target.items():
                 ident = hashlib.sha256("\n".join(sorted(keys)).encode()).hexdigest()[:12]
-                yield ident, at, name, instance, sorted(keys)
+                yield ident, at, name, instance, cluster, sorted(keys)
 
-    def deliver(self, ident, at, name, instance, keys):
+    def deliver(self, ident, at, name, instance, cluster, keys):
         t0, event, error = time.monotonic(), None, None
         build.underscored_names.cache_clear()  # the rule files can have changed since the last event
         try:
-            event = build.build_event(self.ep, self.lab, name, instance, at, self.clock())
+            event = build.build_event(self.ep, self.lab, name, instance, at, self.clock(), cluster=cluster)
         except Exception as e:  # noqa: BLE001  the next alert must still get its event
             error = f"{type(e).__name__}: {e}"[:500]
             count = self.failures.get(ident, (0, None))[0] + 1
-            say(f"{name} {instance}: attempt {count}: {error}")
+            say(f"{name} {cluster} {instance}: attempt {count}: {error}")
             if count < ATTEMPTS:
                 self.failures[ident] = (count, self.clock() + dt.timedelta(minutes=min(count, 10)))
                 return
         self.failures.pop(ident, None)
-        line = {"alertname": name, "instance": instance, "notified_at": at.isoformat(), "alerts": keys}
+        line = {"alertname": name, "instance": instance, "cluster": cluster}
+        line |= {"notified_at": at.isoformat(), "alerts": keys}
         line |= {"file": None, "bytes": 0, "build_seconds": round(time.monotonic() - t0, 1), "error": error}
         line["builder"] = BUILDER
         if event is not None:
@@ -127,14 +131,14 @@ class Watch:
         old = self.log.read_text(encoding="utf-8") if self.log.exists() else ""
         write_atomic(self.log, old + json.dumps(line) + "\n")  # whole or not at all, also on a full disk
         self.seen.update(keys)
-        say(f"{name} {instance}: {line['file'] or 'given up'}")
+        say(f"{name} {cluster} {instance}: {line['file'] or 'given up'}")
 
     def poll(self):
         now = self.clock()
-        for ident, at, name, instance, keys in list(self.new_groups(now)):
+        for ident, at, name, instance, cluster, keys in list(self.new_groups(now)):
             wait_until = self.failures.get(ident, (0, at + dt.timedelta(seconds=self.delay)))[1]
             if now >= wait_until:
-                self.deliver(ident, at, name, instance, keys)
+                self.deliver(ident, at, name, instance, cluster, keys)
             self.alive()
 
     def alive(self):

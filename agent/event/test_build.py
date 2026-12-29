@@ -109,6 +109,14 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
 
 
 def notifications():
+    if STATE["clusters"]:  # the same alert of the same instance name on each cluster, the earlier one first
+        rows = []
+        for cluster, starts in STATE["clusters"]:
+            a = alert(STATE["alertname"], "firing", "0001-01-01T00:00:00Z", STATE["instance"], starts)
+            a["labels"]["obenhub_cluster_name"] = cluster
+            a["fingerprint"] += f"-{cluster}"
+            rows.append({"_time": FIRED, "alerts": json.dumps([a])})
+        return rows
     i = STATE["instance"]
     if STATE["generators"]:  # one firing alert per rule, as delivered: the generatorURL names the vmalert group
         alerts = []
@@ -1048,6 +1056,7 @@ class BuildTest(unittest.TestCase):
             instance="pg-primary",
             changes=0,
             locks=[],
+            clusters=[],
             deployments=[],
             sequences=[],
             wal=[],
@@ -3873,6 +3882,27 @@ class BuildTest(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)["alerts"][0]["alertname"], "PostgresBlockedSessions")
+
+    def test_the_alert_of_another_cluster_is_not_in_the_event(self):
+        # cluster a fired first: without the cluster it is the target of an event meant for cluster b
+        STATE["clusters"] = [("a", "2026-12-11T11:31:00Z"), ("b", "2026-12-11T11:31:10Z")]
+        ep = build.Endpoints(self.env)
+        for instance in ("pg-primary", ""):
+            QUERIES.clear()
+            e = build.build_event(ep, "slice1", STATE["alertname"], instance, AT, NOW, cluster="b")
+            self.assertEqual([a["labels"]["obenhub.cluster.name"] for a in e["alerts"]], ["b"])
+            self.assertEqual(e["target"]["obenhub.cluster.name"], "b")
+            query = next(f["query"] for p, f in QUERIES if "| fields _time, alerts" in f.get("query", ""))
+            # a notification that holds both clusters has no common cluster label: a filter on it would find none
+            self.assertNotIn("obenhub_cluster_name", query)
+        e = build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", AT, NOW)  # as before: any cluster
+        self.assertEqual([a["labels"]["obenhub.cluster.name"] for a in e["alerts"]], ["a", "b"])
+        with self.assertRaisesRegex(build.NotFound, "of cluster c firing"):
+            build.build_event(ep, "slice1", STATE["alertname"], "pg-primary", AT, NOW, cluster="c")
+        args = ["--lab", "slice1", "--alertname", STATE["alertname"], "--at", FIRED]
+        done = self.run_cli(*args, "--cluster", "b")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["target"]["obenhub.cluster.name"], "b")
 
     def test_retrospective_mode(self):
         runs = Path(self.tmp.name) / "runs.jsonl"

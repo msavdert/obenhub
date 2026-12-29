@@ -46,9 +46,15 @@ class DetectionTimes(unittest.TestCase):
         (self.root / "packs/p/rules.yml").write_text(RULES)
         (self.root / "lab/a/scenarios/suite.txt").write_text("stop\ncontrol\n")
         self.set_tables()
-
-        self.addCleanup(setattr, dt, "BOUND_OF", dt.BOUND_OF)
-        dt.BOUND_OF = {}
+        for name, value in (("BOUND_OF", {}), ("NOT_FIRED", {}), ("RULE_CHANGED", {})):
+            self.addCleanup(setattr, dt, name, getattr(dt, name))
+            setattr(dt, name, value)
+        # lab b: a record of each critical alert, so that the tests of lab a need not hold them
+        (self.root / "lab/b/results").mkdir(parents=True)
+        (self.root / "lab/b/scenarios").mkdir()
+        (self.root / "lab/b/scenarios/suite.txt").write_text("stop\n")
+        self.base = self.root / "lab/b/results/runs.jsonl"
+        self.base.write_text("".join(json.dumps(record(f"{n}:zz", 1)) + "\n" for n in ("Down", "Full")))
 
     def set_tables(self, inject_end=(), free=(), victim_down=()):
         tables = {"FROM_INJECT_END": inject_end, "NO_BOUND": free, "FROM_VICTIM_DOWN": victim_down}
@@ -114,9 +120,66 @@ class DetectionTimes(unittest.TestCase):
         self.assertEqual(self.run_with(record("Slow:x", 5000))[0], 0)
         self.assertEqual(self.run_with(record("Full:x", 5000))[0], 1)
 
-    def test_the_newest_run_counts_whatever_the_order_in_the_file(self):
-        self.assertEqual(self.run_with(record("Down:x", 100, minute=9), record("Down:x", 900, minute=1))[0], 0)
-        self.assertEqual(self.run_with(record("Down:x", 900, minute=9), record("Down:x", 100, minute=1))[0], 1)
+    def test_the_median_of_the_last_three_runs_whatever_the_order_in_the_file(self):
+        def runs(*oldest_first):
+            return [record("Down:x", s, minute=m) for m, s in reversed(list(enumerate(oldest_first)))]
+
+        code, text = self.run_with(*runs(100, 100, 900))  # one slow run does not fail, but is printed
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "a stop: Down:x arrived 100 s after the fault, bound 300 s (median of 3 passing run(s), slowest 900 s)",
+            text,
+        )
+        code, text = self.run_with(*runs(100, 400, 900))
+        self.assertEqual(code, 1)
+        self.assertIn("Down:x arrived 400 s after the fault", text)
+        self.assertIn("(median of 3 passing run(s), slowest 900 s)", text)
+        self.assertEqual(self.run_with(*runs(900, 900, 100, 100, 301))[0], 0)  # only the last three
+        self.assertEqual(self.run_with(*runs(100, 100, 400, 400, 100))[0], 1)
+        code, text = self.run_with(*runs(100, 900))  # two: the faster
+        self.assertEqual(code, 0)
+        self.assertIn("arrived 100 s after the fault, bound 300 s (median of 2 passing run(s), slowest 900 s)", text)
+        self.assertEqual(self.run_with(*runs(301, 900))[0], 1)
+
+    def test_an_alert_with_a_bound_of_its_own_prints_its_margin(self):
+        dt.BOUND_OF = {"Down": 120}
+        code, text = self.run_with(record("Down:x", 100))
+        self.assertEqual(code, 0)
+        self.assertIn("a stop: Down:x arrived 100 s after the fault, bound 120 s (median of 1", text)
+
+    def test_runs_before_a_rule_change_are_left_out_of_the_median(self):
+        dt.RULE_CHANGED = {"Down": "2026-01-01T00:05:00Z"}
+        old = [record("Down:x", 900, minute=m) for m in (1, 2)]
+        self.assertEqual(self.run_with(*old, record("Down:x", 100, minute=9))[0], 0)
+        self.assertEqual(self.run_with(*old)[0], 1)  # no run since the change: the old ones are judged
+        self.assertIn("arrived 900 s", self.run_with(*old, record("Down:x", 900, minute=9))[1])
+        self.assertIn(" 3 ", self.run_with(*old, record("Down:x", 100, minute=9), args=())[1])  # the table keeps all
+        new = [record("Down:x", 100, minute=m) for m in (7, 8, 9)]
+        self.assertNotIn("not needed any more", self.run_with(*old, *new[:2])[1])
+        code, text = self.run_with(*old, *new)
+        self.assertEqual(code, 0)
+        self.assertIn("Down: its row in RULE_CHANGED of detection-times.py is not needed any more", text)
+
+    def test_a_critical_alert_without_a_record_needs_a_reason(self):
+        self.base.write_text("")
+        code, text = self.run_with(record("Full:x", 100))
+        self.assertEqual(code, 1)
+        self.assertIn("Down: critical, but no passing record has it", text)
+        dt.NOT_FIRED = {"Down": "cannot be induced"}
+        self.assertEqual(self.run_with(record("Full:x", 100))[0], 0)
+        # a record that does not pass is no record; a passing one of an older run is
+        dt.NOT_FIRED = {}
+        self.assertEqual(self.run_with(record("Full:x", 100), record("Down:x", 100, **{"pass": False}))[0], 1)
+        older = record("Down:x", 100, minute=1)
+        self.assertEqual(self.run_with(record("Full:x", 100), older, record("Slow:x", 1, minute=9))[0], 0)
+
+    def test_a_reason_that_is_not_needed_fails(self):
+        for name in ("Down", "Slow", "Gone"):  # has a record, is not critical, is in no pack
+            with self.subTest(name):
+                dt.NOT_FIRED = {name: "x"}
+                code, text = self.run_with(record("Down:x", 100))
+                self.assertEqual(code, 1)
+                self.assertIn(f"{name}: listed in NOT_FIRED", text)
 
     def test_records_that_do_not_count(self):
         good = record("Down:x", 100)
@@ -184,6 +247,7 @@ class DetectionTimes(unittest.TestCase):
         self.assertIn("no pack has an alert Renamed", text)
 
     def test_no_record_at_all_fails(self):
+        self.base.unlink()
         with self.assertRaises(SystemExit) as caught:
             self.run_with()
         self.assertIn("no passing record", str(caught.exception))

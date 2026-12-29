@@ -22,8 +22,11 @@ import watch  # noqa: E402
 T0 = dt.datetime(2026, 12, 27, 12, 0, 0, tzinfo=dt.UTC)
 
 
-def alert(fingerprint="f1", name="PostgresBlockedSessions", instance="pg-primary", status="firing", starts="T1"):
+def alert(
+    fingerprint="f1", name="PostgresBlockedSessions", instance="pg-primary", status="firing", starts="T1", cluster=""
+):
     labels = {"alertname": name} | ({"service_instance_id": instance} if instance else {})
+    labels |= {"obenhub_cluster_name": cluster} if cluster else {}
     return {"status": status, "labels": labels, "startsAt": starts, "fingerprint": fingerprint}
 
 
@@ -99,6 +102,27 @@ class WatchTest(unittest.TestCase):
         self.stores.notify(11, alert("d", name="ClusterAlert", instance=""))
         self.poll(12)
         self.assertEqual((self.lines()[3]["alertname"], self.lines()[3]["instance"]), ("ClusterAlert", ""))
+
+    def test_each_event_is_built_for_the_cluster_of_its_alerts(self):
+        # one row each, as the routes group them, and one with both clusters, as another grouping could
+        self.stores.notify(1, alert("a", name="ClusterAlert", instance="", cluster="a"))
+        self.stores.notify(1, alert("b", name="ClusterAlert", instance="", cluster="b"))
+        self.stores.notify(2, alert("c", cluster="a"), alert("d", cluster="b"))
+        self.stores.notify(3, alert("e"))
+        self.poll(10)
+        lines = self.lines()
+        self.assertEqual(
+            sorted((x["alertname"], x["cluster"], x["alerts"]) for x in lines),
+            [
+                ("ClusterAlert", "a", ["a T1"]),
+                ("ClusterAlert", "b", ["b T1"]),
+                ("PostgresBlockedSessions", "", ["e T1"]),
+                ("PostgresBlockedSessions", "a", ["c T1"]),
+                ("PostgresBlockedSessions", "b", ["d T1"]),
+            ],
+        )
+        self.assertEqual([c.kwargs["cluster"] for c in self.builder.call_args_list], [x["cluster"] for x in lines])
+        self.assertEqual(len({x["file"] for x in lines}), 5)
 
     def test_the_query_leaves_out_heartbeat_probe_and_resolved(self):
         self.poll(1)

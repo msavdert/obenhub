@@ -1,0 +1,195 @@
+# PgBackRestBackupStale while a backup runs: daily backups with a weekly full of 4 hours, a hung backup, a failed
+# one, a lock of another stanza. Samples every 5 minutes; a backup ends where the age returns to 0.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: a weekly full of 4 hours over two weeks of daily backups
+    interval: 5m
+    input_series:
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="seen",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x333 0+300x241 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x333 0+300x11'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="slice1",stanza="seen",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+0x287 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x47 0+0x239 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x47 0+0x11'
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="unseen",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x333 0+300x241 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x333 0+300x11'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="slice1",stanza="unseen",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+0x4091'
+    alert_rule_test:
+      - eval_time: 170h40m   # day 7, the full runs, age 95400 s: only unseen
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: unseen
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza unseen for 95400 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+      - eval_time: 171h55m   # day 7, the full runs, age 99900 s: only unseen
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: unseen
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza unseen for 99900 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+      - eval_time: 172h5m   # day 7, the full has ended
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts: []
+      - eval_time: 180h0m   # between two backups
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts: []
+      - eval_time: 338h40m   # day 14, the full runs, age 95400 s: only unseen
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: unseen
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza unseen for 95400 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+      - eval_time: 339h55m   # day 14, the full runs, age 99900 s: only unseen
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: unseen
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza unseen for 99900 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+      - eval_time: 340h5m   # day 14, the full has ended
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts: []
+      - eval_time: 348h0m   # between two backups
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts: []
+
+  - name: a backup that hangs fires 4 hours after the limit
+    interval: 5m
+    input_series:
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="hung",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x405'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="slice1",stanza="hung",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+0x287 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x119'
+    alert_rule_test:
+      - eval_time: 174h5m   # 29h55m: still held back
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts: []
+      - eval_time: 174h40m   # 30h30m
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: hung
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza hung for 109800 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+
+  - name: a backup that fails holds nothing back
+    interval: 5m
+    input_series:
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="failed",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x405'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="slice1",stanza="failed",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+0x287 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x1 0+0x285 1+0x11 0+0x107'
+    alert_rule_test:
+      - eval_time: 170h40m   # 26h30m
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: failed
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza failed for 95400 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+
+  - name: the lock of another stanza holds nothing back
+    interval: 5m
+    input_series:
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="one",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x405'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="slice1",stanza="two",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '1+0x2135'
+    alert_rule_test:
+      - eval_time: 170h40m
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: one
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza one for 95400 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
+
+  - name: the lock of another cluster holds nothing back
+    interval: 5m
+    input_series:
+      - series: 'pgbackrest_backup_since_last_completion_seconds{obenhub.cluster.name="slice1",backup_type="incr",stanza="one",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '0+300x289 0+300x287 0+300x287 0+300x287 0+300x287 0+300x287 0+300x405'
+      - series: 'pgbackrest_stanza_backup_lock_status{obenhub.cluster.name="other",stanza="one",service.name="pgbackrest",service.instance.id="pgbackrest"}'
+        values: '1+0x2135'
+    alert_rule_test:
+      - eval_time: 170h40m
+        groupname: pgbackrest
+        alertname: PgBackRestBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: slice1
+              severity: warning
+              backup_type: incr
+              stanza: one
+              service.name: pgbackrest
+              service.instance.id: pgbackrest
+            exp_annotations:
+              summary: 'No completed pgBackRest backup of stanza one for 95400 s'
+              description: "The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale

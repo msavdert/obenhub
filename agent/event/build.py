@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the obenhub.diagnosis/v1 event of one alert group (ADR 0012, decision 4).
 
-Single mode:        build.py --lab slice1 --alertname A --instance I --at TS [--out FILE]
+Single mode:        build.py --lab slice1 --alertname A --instance I [--cluster C] --at TS [--out FILE]
 --history-from TIME starts the search for recent_changes at TIME when that is later than 24 hours before the first
 firing; a TIME after the first firing is an error.
 Retrospective mode: build.py --lab slice1 --runs lab/slice1/results/runs.jsonl --suite ID --out DIR
@@ -608,9 +608,10 @@ def dotted_labels(labels):
     return {table.get(k, k): v for k, v in labels.items()}
 
 
-def episodes(ep, alertname, instance, at, now):
-    """The alerts of `alertname` (on `instance` when given) that were active at `at`, from the Alertmanager
-    notifications stored in VictoriaLogs (fields: lab/scenarios/lib-core.sh window_alerts)."""
+def episodes(ep, alertname, instance, at, now, cluster=""):
+    """The alerts of `alertname` (on `instance` and of `cluster` when given) that were active at `at`, from the
+    Alertmanager notifications stored in VictoriaLogs (fields: lab/scenarios/lib-core.sh window_alerts). The cluster
+    is compared per alert: commonLabels has none when a notification holds the alerts of two clusters."""
     lo, hi = at - dt.timedelta(seconds=LOOKBACK), ceil_second(min(now, at + dt.timedelta(seconds=LOOKBACK)))
     query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] status:* commonLabels.alertname:={q(alertname)}"
     if instance:
@@ -627,6 +628,8 @@ def episodes(ep, alertname, instance, at, now):
             labels = a.get("labels", {})
             if labels.get("alertname") != alertname or (instance and labels.get("service_instance_id") != instance):
                 continue
+            if cluster and labels.get("obenhub_cluster_name") != cluster:
+                continue
             key = (a.get("fingerprint"), a["startsAt"])
             item = found.setdefault(
                 key, {"a": a, "starts": parse_time(a["startsAt"]), "resolved_seen": None, "ends": None}
@@ -637,7 +640,8 @@ def episodes(ep, alertname, instance, at, now):
         i for i in found.values() if i["starts"] <= at and (i["resolved_seen"] is None or i["resolved_seen"] > at)
     ]
     if not active:
-        raise NotFound(f"no {alertname} alert{f' on {instance}' if instance else ''} firing at {fmt_time(at)}")
+        where = f"{f' on {instance}' if instance else ''}{f' of cluster {cluster}' if cluster else ''}"
+        raise NotFound(f"no {alertname} alert{where} firing at {fmt_time(at)}")
     return sorted(active, key=lambda i: i["starts"])
 
 
@@ -2272,8 +2276,8 @@ def window_of(first_firing, resolved, rule_for_seconds, now):
     return start, ceil_second(end)
 
 
-def build_event(ep, lab, alertname, instance, at, now, history_from=None):
-    items = episodes(ep, alertname, instance, at, now)
+def build_event(ep, lab, alertname, instance, at, now, history_from=None, cluster=""):
+    items = episodes(ep, alertname, instance, at, now, cluster)
     alerts = [alert_record(i) for i in items]
     first = items[0]["a"]
     raw = dotted_labels(first.get("labels", {}))
@@ -2443,7 +2447,7 @@ def run_suite(ep, args, now):
         try:
             if not when:
                 raise NotFound(f"{scenario}: {name} was never detected")
-            event = build_event(ep, args.lab, name, instance, parse_time(when), now, args.history_from)
+            event = build_event(ep, args.lab, name, instance, parse_time(when), now, args.history_from, args.cluster)
         except NotFound as e:
             summary["error"] = str(e)
             failed += 1
@@ -2470,6 +2474,7 @@ def main(argv=None, now=None):
     p.add_argument("--lab", required=True, help="lab name (lab/<lab>/targets.json), e.g. slice1")
     p.add_argument("--alertname")
     p.add_argument("--instance", default="", help="service.instance.id of the alert; empty = any")
+    p.add_argument("--cluster", default="", help="obenhub.cluster.name of the alert; empty = any")
     p.add_argument("--at", help="RFC 3339 time at which the alert group was firing")
     p.add_argument(
         "--history-from", help="RFC 3339 time: recent_changes holds nothing older; not after the first firing"
@@ -2493,7 +2498,8 @@ def main(argv=None, now=None):
         args.history_from = parse_time(args.history_from) if args.history_from is not None else None
         if retro:
             return run_suite(ep, args, now)
-        event = build_event(ep, args.lab, args.alertname, args.instance, parse_time(args.at), now, args.history_from)
+        at = parse_time(args.at)
+        event = build_event(ep, args.lab, args.alertname, args.instance, at, now, args.history_from, args.cluster)
     except BuildError as e:
         print(f"build.py: {e}", file=sys.stderr)
         return 2
