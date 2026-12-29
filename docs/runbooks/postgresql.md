@@ -85,7 +85,7 @@ Not this alert: a crash, a restore from a backup and a new database leave `stats
 
 Seen in the lab:
 
-- slice1: `statistics-reset` (written 2026-12-29, not run yet)
+- slice1: `statistics-reset` (suite `slice1-20261229T121440Z-a903a53`: `pg_stat_reset()` in a scratch database, delivered 33 s after the start)
 
 ## PostgresPendingRestart
 

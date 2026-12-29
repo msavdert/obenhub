@@ -42,8 +42,9 @@ its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Statistics resets, and end of life of the major version (neither is
-      collected).
+Closed on 2026-12-29. The end of life of a major version has unit tests only,
+no lab runs a major near its end. An index without a scan has a panel and no
+alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 
 ## 5. Detection time and the operating system
 
