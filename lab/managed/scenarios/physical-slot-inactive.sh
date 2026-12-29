@@ -7,10 +7,10 @@ set -uo pipefail
 EXPECT=("PostgresPhysicalSlotInactive:$INSTANCE")
 DETECT_TIMEOUT=1500
 # Where the scenario's slot is the only one of the service (Aiven on
-# 2026-12-01), dropping it in revert makes the slot series vanish and
-# PostgresSeriesVanished fires for them until its 1 h lookback has passed
-# (packs/postgresql/rules.yml: accepted, not filtered). The alert is allowed
-# and the scenario waits for it to clear, so the next one starts clean.
+# 2026-12-01), dropping it in revert makes the slot series vanish, and
+# PostgresSeriesVanished fired for them until its 1 h lookback had passed. Since
+# 2026-12-29 the rule is silent while postgresql.replication_slot.count is 0; the
+# allowance and the wait stay until a run on this lab has shown that.
 ALLOW=("PostgresSeriesVanished:$INSTANCE")
 SETTLE_TIMEOUT=4200
 SLOT=obenhub_spare

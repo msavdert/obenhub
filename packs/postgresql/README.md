@@ -43,7 +43,8 @@ below are not produced by it: they are read from `packs:catalog-diff` outputs
 | `postgresql.subscription.apply_worker_running` (with `last_msg_age`) | 17 | `pg_stat_subscription.worker_type` |
 | `postgresql.subscription.conflict` | 15 | no rows below 18: the `confl_*` columns of `pg_stat_subscription_stats` (18, `confl_update_deleted` 19) are read as keys of `to_jsonb(t)` (roadmap E3) |
 
-The other slot and subscription metrics (`replication_slot.active`,
+The other slot and subscription metrics (`replication_slot.count`, the number
+of slots, 0 included; `replication_slot.active`,
 `retained_wal`, `unconfirmed_wal`, `wal_status`, `safe_wal_size`,
 `subscription.enabled`, `apply_error`, `sync_error`) run on 15 and 16. What
 is not alerted on 15 and 16: `PostgresPhysicalSlotInactive` (it reads the

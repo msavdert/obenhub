@@ -228,9 +228,17 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
-- Dropping the last replication slot or subscription on purpose fires
-  `PostgresSeriesVanished` for up to an hour
-  (`packs/postgresql/rules.yml`)
+- Dropping the last subscription on purpose fires `PostgresSeriesVanished`
+  for up to an hour (`packs/postgresql/rules.yml`)
+- A replication slot that was the only one of its server and is dropped by
+  mistake, or a logical one that the new primary does not have after a
+  switchover, is not reported as such: `PostgresSeriesVanished` is silent while
+  `postgresql.replication_slot.count` is 0. A standby that needs the slot
+  should show as `PostgresStandbyNotStreaming`, a subscriber on 17 and later
+  as `PostgresLogicalSubscriptionNotStreaming` (read from the rules, not run
+  in a lab). No alert of the pack sees it for a subscriber on 15 or 16 (its
+  `apply_error_count` stayed 0 on 15.20 and 19.0, 2026-12-29), for
+  `pg_receivewal` or for a logical consumer that is not PostgreSQL
 - `PDBADMIN` of `PDB19` (lab/oracle) has the `DEFAULT` profile and expires
   on 2027-05-29 (read 2026-12-04): from 2027-05-22 `OracleAccountExpiringSoon`
   fires for it and the scenario pre-flight refuses every Oracle scenario

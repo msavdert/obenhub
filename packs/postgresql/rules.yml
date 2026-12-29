@@ -1307,16 +1307,33 @@ groups:
       # operators, so the metric name
       # is copied into the `metric` label first; that also puts it in the alert.
       # Looks back 1h: a series gone for longer resolves silently; a dead target
-      # is still caught by PostgresTargetAbsent. Slot series exist only where
-      # slots exist (the primary) and subscription series only on the
-      # subscriber; the match is per instance, so a node that never had them
-      # is silent. Dropping the last slot or subscription on purpose therefore
-      # alerts for up to an hour; that is accepted, not filtered.
+      # is still caught by PostgresTargetAbsent. Per-slot series exist only where
+      # slots exist and subscription series only on the subscriber; the match is
+      # per instance, so a node that never had them is silent.
+      # A node can lose its last slot with nothing wrong (a switchover of two
+      # CloudNativePG members leaves the new standby none; homelab target,
+      # 2026-W52), so a vanished replication_slot.* metric is not reported while
+      # replication_slot.count, a query of its own, read 0 in the last 2 m. It
+      # is reported while the count is above 0 or missing. So a slot dropped by
+      # mistake that was the only one is not seen here. Count and slot series
+      # come from two queries of one collection cycle; a skew of a cycle or two
+      # is shorter than `for: 1m`.
+      # Dropping the last subscription on purpose still alerts for up to an hour;
+      # that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
-            unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          WITH (
+            vanished = label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](count|active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+              unless on(metric, obenhub.cluster.name, service.instance.id)
+            label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](count|active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          )
+          (
+            vanished
+              unless
+            (label_match(vanished, "metric", "postgresql[.]replication_slot[.].+")
+              and on(obenhub.cluster.name, service.instance.id)
+            (last_over_time(postgresql.replication_slot.count[2m]) == 0))
+          )
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector
