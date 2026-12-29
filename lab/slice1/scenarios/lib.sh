@@ -241,12 +241,27 @@ reset_setting() {
   n=$("${q[@]}" -c "SELECT count(*) FROM pg_file_settings WHERE name = '$2' AND sourcefile LIKE '%/postgresql.auto.conf'") || return 1
   [ "$n" = 0 ] || "${q[@]}" -c "ALTER SYSTEM RESET $2" -c "SELECT pg_reload_conf()" >/dev/null
 }
+# The control file of plpgsql on pg-standby, which extension-files-differ changes. The original is kept next to it; both
+# files appear whole (written aside, then renamed), so a killed run leaves either nothing to do or the original to put
+# back. restore_extension_control: put it back, when it is there.
+extension_control() { printf '%s/extension/plpgsql.control' "$(docker exec "$STANDBY" pg_config --sharedir)"; }
+older_extension_control() { # VERSION
+  local f
+  f=$(extension_control) || return 1
+  docker exec -u root "$STANDBY" sh -c 'cp -p "$1" "$1.tmp" && mv "$1.tmp" "$1.orig" && sed "s/^default_version = .*/default_version = \x27$2\x27/" "$1.orig" >"$1.tmp" && chmod 644 "$1.tmp" && mv "$1.tmp" "$1"' sh "$f" "$1"
+}
+restore_extension_control() {
+  local f
+  f=$(extension_control) || return 1
+  docker exec -u root "$STANDBY" sh -c 'if [ -f "$1.orig" ]; then mv -f "$1.orig" "$1"; fi' sh "$f"
+}
 precondition() {
   no_damaged_table || return 1
   # a server can still be starting here, as lab_precondition allows
   { wait_until 120 "shared_buffers not left in postgresql.auto.conf" reset_setting "$PRIMARY" shared_buffers \
     && wait_until 120 "work_mem not left in postgresql.auto.conf of pg-standby" reset_setting "$STANDBY" work_mem; } || { PRE_ERR="cannot reset shared_buffers on pg-primary or work_mem on pg-standby"; return 1; }
   rollback_orphan || { PRE_ERR="cannot roll back the prepared transaction $ORPHAN_GID on pg-primary"; return 1; }
+  wait_until 120 "the extension files of pg-standby as they were" restore_extension_control || { PRE_ERR="cannot restore the control file of plpgsql on pg-standby"; return 1; }
   core_precondition
 }
 lab_precondition() {

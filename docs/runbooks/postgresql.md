@@ -106,6 +106,46 @@ Seen in the lab:
 
 - slice1: `standby-settings-differ` (suite `slice1-20261228T134638Z-c7fc9c2`)
 
+## PostgresStandbyVersionDiffers
+
+A standby has run another minor release than the primary of its cluster for 10 minutes. Reference: [PostgresStandbyVersionDiffers](../reference/postgresql-pack-alerts.md#postgresstandbyversiondiffers).
+
+Look first: On both servers.
+
+```sql
+SELECT current_setting('server_version') AS version, pg_is_in_recovery() AS standby, pg_postmaster_start_time();
+```
+
+This is the server that runs, not the package on disk: a host whose package was upgraded keeps the old release until the server is restarted, so compare with `postgres --version` on the host. Minor releases need no dump: replace the executables, restart. Upgrade the standbys first ([warm standby, "Planning"](https://www.postgresql.org/docs/18/warm-standby.html)) and read the release notes of every release in between for steps after the upgrade. An upgrade member by member that takes longer than 10 minutes per cluster fires too: silence the alert for it.
+
+The series is `postgresql.server.version` of `packs/postgresql/queries.yaml`; the dashboard table "Versions: server and extensions" shows it per member.
+
+Seen in the lab:
+
+- stage3: `minor-version-differs` (written 2026-12-29, not run yet)
+
+## PostgresStandbyExtensionDiffers
+
+The extension files on the host of a standby offer another version of an installed extension than those on the primary's host, or there are none. The catalog is replicated, the files are not. Reference: [PostgresStandbyExtensionDiffers](../reference/postgresql-pack-alerts.md#postgresstandbyextensiondiffers).
+
+Look first: On both servers, in the database the alert names.
+
+```sql
+SELECT e.extname, e.extversion AS installed, a.default_version AS files_offer
+FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname
+ORDER BY 1;
+```
+
+This is the query of `packs/postgresql/queries-slow.yaml` without its attribute names. `files_offer` empty means that the host has no control file of the extension: its package is not installed there. Put the same package version on both hosts. After a switchover the older host can be the one that was the primary before, and after a package upgrade `installed` stays behind `files_offer` until `ALTER EXTENSION <name> UPDATE` runs on the primary (no alert: the owner of the database decides when; run it when every member has the new files).
+
+Silence can be a fault: a control file that does not parse, of any extension on the primary's host, installed or not, fails the whole query there, and the alert is then silent for the whole cluster. `PostgresSlowTierStalled` stays quiet, because the slow tier's heartbeat is a query of its own. To see it: the Collector logs the failed query, and `SELECT * FROM pg_available_extensions` on the server names the file.
+
+Not seen by this alert: extensions of other databases than the one the slow tier reads, and the library a session has loaded. PostgreSQL 18 has [`pg_get_loaded_modules()`](https://www.postgresql.org/docs/18/functions-info.html), which lists the modules of the current session only; the pack does not read it.
+
+Seen in the lab:
+
+- slice1: `extension-files-differ` (written 2026-12-29, not run yet)
+
 ## PostgresStandbyNotStreaming
 
 A standby is in recovery without a streaming WAL receiver while another member is writable. Reference: [PostgresStandbyNotStreaming](../reference/postgresql-pack-alerts.md#postgresstandbynotstreaming).

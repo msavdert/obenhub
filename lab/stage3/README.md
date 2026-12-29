@@ -64,6 +64,10 @@ started before 2026-12-26; without them `control` fails for want of
   tell planned from unplanned: both raise the timeline by one (switchover rows in `results/runs.jsonl`:
   `timeline_before` 44, `timeline_after` 45 in the latest suite; that an
   unplanned failover does the same is unverified here).
+- `minor-version-differs` recreates one replica from the node image built on the
+  previous minor release (`PG_BASE` of `postgres/Dockerfile`) and expects
+  `PostgresStandbyVersionDiffers`. The first run builds that image and needs
+  Docker Hub and the PGDG apt repository. Not run yet.
 - Patroni is the container's main process, so stopping it stops PostgreSQL
   too. The scrape-absent scenario blocks the Collector's scrape of one
   node's REST API instead.

@@ -150,6 +150,40 @@ groups:
           description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
 
+      # Members of a cluster on different minor releases show it only after a
+      # failover, when the release in use changes. Either side can be the newer one:
+      # standbys first is the documented order. Minor releases never change the storage format and
+      # need no dump, the executables are replaced and the server restarted
+      # (PostgreSQL 18 docs, upgrading). warm-standby, "Planning", of the same
+      # version: "no formal support for that is offered and you are advised to
+      # keep primary and standby servers at the same release level as much as
+      # possible. When updating to a new minor release, the safest policy is to
+      # update the standby servers first". A logical subscriber is a cluster of
+      # its own (obenhub.cluster.name) and is not compared. 10 m leaves time for
+      # an upgrade member by member; one that takes longer per cluster fires
+      # until the switchover is done: silence it. Scenario: minor-version-differs
+      # (lab/stage3).
+      - alert: PostgresStandbyVersionDiffers
+        expr: |
+          (
+            last_over_time(postgresql.server.version[1m])
+              and on(obenhub.cluster.name, service.instance.id)
+            last_over_time(postgresql.recovery.active[1m]) == 1
+          )
+            != on(obenhub.cluster.name) group_left()
+          max by (obenhub.cluster.name) (
+            last_over_time(postgresql.server.version[1m])
+              and on(obenhub.cluster.name, service.instance.id)
+            last_over_time(postgresql.recovery.active[1m]) == 0
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The standby {{ (index $labels "service.instance.id") }} runs PostgreSQL {{ printf "%.0f" $value | reReplaceAll "^([0-9]{2})0*([0-9]+)$" "$1.$2" }}, not the release of its primary'
+          description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+
       # Targets whose names change, expected by count (obenhub.expected_instances,
       # one record per database cluster, value = number of instances). Pod
       # names are generated (a CloudNativePG cluster that grows gets a new
@@ -1223,9 +1257,9 @@ groups:
       # alerts for up to an hour; that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
             unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector
@@ -1437,7 +1471,8 @@ groups:
   # `for` of each rule is a multiple of 5 m. PostgresSeriesVanished does not
   # watch these series (its 2m window is shorter than the interval;
   # scripts/check-series-vanished.py enforces that); PostgresSlowTierStalled
-  # does. No series is reported on a standby, which is no fault.
+  # does. On a standby only the heartbeat and the extension series are reported,
+  # which is no fault.
   - name: postgresql-slow
     interval: 1m
     rules:
@@ -1463,6 +1498,46 @@ groups:
           summary: '{{ (index $labels "setting") }} is off on {{ (index $labels "service.instance.id") }}'
           description: "The autovacuum or track_counts setting is off (the setting label says which), as read at the last collection (every 5 minutes). Dead tuples are not cleaned up except to prevent transaction ID wraparound. Set it back on (ALTER SYSTEM RESET, pg_reload_conf())."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresautovacuumoff
+
+      # The catalog of a physical standby is the primary's, the extension files
+      # are its host's: another version of them, or none, shows only after a
+      # promotion, when a function of the extension fails or behaves otherwise.
+      # Compared is the version the files offer (default_version, text, for
+      # equality only), a standby with the primary of its cluster, for every
+      # extension both report; no files is an empty value and differs too. The
+      # installed version against the files (ALTER EXTENSION UPDATE not run) is
+      # no alert: it is the database owner's choice, a dashboard panel shows it.
+      # The installed version is not a label of the alert: ALTER EXTENSION UPDATE
+      # on the primary must not restart the hold.
+      # The versions are labels, so a changed one is a new series and the old one
+      # lingers in the window: newest is, per member and extension, the series
+      # with the latest sample. 10 m is two collections. Only the database the
+      # slow tier reads, and not the library a session has loaded. Scenario:
+      # extension-files-differ (lab/slice1).
+      - alert: PostgresStandbyExtensionDiffers
+        expr: |
+          WITH (
+            seen = tlast_over_time(postgresql.extension.mismatched[10m]),
+            newest = last_over_time(postgresql.extension.mismatched[10m])
+              and (
+                seen == on(obenhub.cluster.name, service.instance.id, postgresql.database.name, postgresql.extension.name) group_left()
+                max by (obenhub.cluster.name, service.instance.id, postgresql.database.name, postgresql.extension.name) (seen)
+              ),
+            standby = newest and on(obenhub.cluster.name, service.instance.id) (last_over_time(postgresql.recovery.active[1m]) == 1),
+            primary = newest and on(obenhub.cluster.name, service.instance.id) (last_over_time(postgresql.recovery.active[1m]) == 0)
+          )
+          label_del(
+            (standby and on(obenhub.cluster.name, postgresql.database.name, postgresql.extension.name) primary)
+              unless on(obenhub.cluster.name, postgresql.database.name, postgresql.extension.name, postgresql.extension.default_version) primary,
+            "postgresql.extension.version"
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The files of extension {{ (index $labels "postgresql.extension.name") }} (database {{ (index $labels "postgresql.database.name") }}) on the standby {{ (index $labels "service.instance.id") }} offer {{ with (index $labels "postgresql.extension.default_version") }}version {{ . }}{{ else }}no version{{ end }}, not what the primary offers'
+          description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
 
       # One or more tables of a database past the threshold at which autovacuum
       # would vacuum them (postgresql.autovacuum.pending_table.count: dead

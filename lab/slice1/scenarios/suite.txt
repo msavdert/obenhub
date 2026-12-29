@@ -48,4 +48,5 @@ database-renamed
 backend-killed
 settings-pending-restart
 standby-settings-differ
+extension-files-differ
 control

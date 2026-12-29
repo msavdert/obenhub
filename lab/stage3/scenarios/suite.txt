@@ -11,4 +11,5 @@ pending-restart
 switchover
 lock-blocked
 sequence-near-exhaustion
+minor-version-differs
 control
