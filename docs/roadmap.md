@@ -48,11 +48,15 @@ alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 
 ## 5. Detection time and the operating system
 
-- [ ] Operating system. Five alerts today: filesystem space, available
-      memory, disk queue, reboot, out-of-memory kill. Rules for CPU
-      saturation, swap, inodes, I/O latency, network errors and a read-only
-      remount; clock offset, systemd unit state and file descriptors
-      collected.
+Five alerts on the operating system today: filesystem space, available
+memory, disk queue, reboot, out-of-memory kill. In this order:
+
+- [ ] Inodes exhausted, and a filesystem remounted read-only: both stop a
+      database the way a full disk does.
+- [ ] CPU saturation and swap activity.
+- [ ] I/O latency per device.
+- [ ] Network errors; clock offset, systemd unit state and file descriptors
+      collected, each with its receiver decision.
 
 ## 6. Oracle
 
@@ -122,8 +126,18 @@ with that text the small model named the wrong cause of the load scenario in 2
 of 6 answers. In all of these runs the agent had its tools and the alert, not
 the event. They stay drafts.
 The rule of this section: a report that misses the cause because the data
-was not there adds a row to sections 1 to 6.
+was not there, or that names data under "Open" that nobody collects, adds a
+row to sections 1 to 6 or gets a written no.
 
+- [ ] Data the first two reports asked for and slice1 does not have (2026-12-28):
+      a filesystem metric, and pgBackRest's own log. A row or a written no
+      for each.
+- [ ] Acme's database `orders_prod` collected per table, index and sequence,
+      by Acme's own Collector with slice1's resource attributes, because the
+      database exists only while Acme is up. The instance is monitored, the
+      database is not: a fault inside it can pass without an alert. The
+      agent's SQL tool reads the database the event names. Before the seven
+      days of the standing loop.
 - [ ] DDL records and WAL writers outside slice1: CloudNativePG's log field
       names mapped, `log_statement = ddl` and the WAL records on pgha and k8s,
       the cut of secrets as a part of the pack with a canary in `control`.
@@ -160,7 +174,9 @@ was not there adds a row to sections 1 to 6.
       gateway and Collectors were still on 0.166.0 on 2026-12-23; their
       upgrade gets a line in the window record. Done: four consecutive
       weeks that count by ADR 0011 decision 5, which is also the first
-      condition of 1.0.
+      condition of 1.0. The stack and the Collectors in the cluster follow
+      `main`, and the `commits` of a record are what vmalert had loaded: on
+      2026-12-29 it still ran the rules of 2026-12-24.
 
 ## 1.0
 
@@ -181,6 +197,9 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
 - `PostgresTransactionIdWraparound` is unit-tested only; no scenario
   induces it (owner decision 2026-11-19: burning a billion transaction IDs
   tests the lab, and `pg_resetwal` tests `pg_resetwal`)
+- `PostgresMajorVersionEndOfLife` is unit-tested only: no lab runs a major
+  near its end. `PostgresAdvisoryLockHeld` is proven at the lab's limit of
+  60 s; its default of an hour has unit tests only
 - `PostgresServerPanic` has no scenario of its own (owner, 2026-12-24):
   pgha `filesystem-full` delivers it, but does not expect it. Records written
   since #427 list such an alert under `allowed_alerts`, so the next full suite
@@ -239,6 +258,11 @@ diagnostics for a user interface, not signals for a metrics pipeline.
       ([migration](https://opentelemetry.io/blog/2026/collector-batching-migration/));
       packs, gateways, labs and Helm values use it
 
+- [ ] Watch two feature gates of `postgresqlreceiver`, both alpha and off at
+      0.167.0: `receiver.postgresql.separateSchemaAttr` and
+      `receiver.postgresql.useOTelSemconv`. Each changes the identity of the
+      per-table and per-index series, so the pack moves once, not twice
+
 ## Upstream PR candidates
 
 See [ADR 0003](adr/0003-receiver-strategy.md), decision 3. Each candidate is
@@ -249,6 +273,9 @@ checked against existing upstream issues before work starts.
       `physical-slot-inactive`, `slot-invalidated`). Issue
       [contrib#53105](https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/53105)
       opened 2026-11-13; no code before a code owner agrees on the direction
+- [ ] `tlscheckreceiver`: PostgreSQL's STARTTLS, so that the certificate a
+      15 or 16 server serves can be read and not only its file (candidate, not
+      checked against upstream issues yet)
 - [ ] `oracledbreceiver`: role and open mode are read once at start
       (contrib v0.164.0, `scraper.go` `start()`), so they stay stale after a
       switchover until the Collector restarts. Shown in the lab on
