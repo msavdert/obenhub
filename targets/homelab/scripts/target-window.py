@@ -16,8 +16,8 @@ Fields:
 - week, start, end: the week, ISO 8601 UTC.
 - commits: short hashes of the commits on main in the week that touch what the
     target runs (targets/homelab, packs, lab/mon, lab/k8s/otel). The repository's
-    record of changes, not a deploy log (assumption: a change is deployed the
-    week it merges).
+    record of changes, not a deploy log: take out by hand what the stack had not
+    loaded (vmalert reads its rules at start; W52 of 2026 held 36, 10 were loaded).
 - expected: instances per cluster ({"homelab-postgres": 3, ...}), read at record
     time from spec.instances of the CloudNativePG Cluster objects (kubectl), or
     --expected. Counts, not pod names: a pod CloudNativePG replaces under a new
