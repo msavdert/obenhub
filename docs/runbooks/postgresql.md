@@ -286,7 +286,7 @@ A storm on a quiet replica stays silent below five times what a busy primary of 
 
 Seen in the lab:
 
-- slice1: `connection-storm` (written 2026-12-28, not run yet)
+- slice1: `connection-storm` (suite `slice1-20261229T034319Z-f9b6dbb`: 59 new sessions a second while at most 19 were open; delivered 126 s after the start)
 
 ## PostgresIdleInTransaction
 
