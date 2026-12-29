@@ -119,7 +119,7 @@ description = "how long each alert took to arrive in the recorded runs, per lab 
 run = "python3 -I scripts/detection-times.py"
 
 [tasks."lab:detection-times-check"]
-description = "fail when a critical alert took longer than its bound (300 s, 120 s for PostgresTargetAbsent and PatroniNoWritablePrimary) in the newest recorded run of its scenario (exceptions with their reason in scripts/detection-times.py)"
+description = "fail when a critical alert took longer than its bound (300 s, 120 s for PostgresTargetAbsent and PatroniNoWritablePrimary) in the median of its last three passing runs, or has no record and no reason (exceptions in scripts/detection-times.py)"
 run = "python3 -I scripts/detection-times.py --check"
 
 [tasks."lab:acme:rate-test"]

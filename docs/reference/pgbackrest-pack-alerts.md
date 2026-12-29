@@ -22,7 +22,7 @@ up{service.name="pgbackrest", obenhub.cluster.name=""}
 
 ## PgBackRestBackupStale
 
-The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s unless the lab sets obenhub.backup_age.limit), for a minute. Run pgbackrest info for the stanza and check the job that takes the backups.
+The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 0s unless the lab sets obenhub.backup_age.limit), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups.
 
 **warning**, for 1m
 
@@ -30,6 +30,16 @@ The last completed backup of a stanza is older than the tolerated age (1d 2h 0m 
 pgbackrest_backup_since_last_completion_seconds{backup_type="incr"}
   > on() group_left()
 (obenhub.backup_age.limit or on() vector(93600))
+  unless on (service.instance.id, obenhub.cluster.name, stanza)
+(
+  pgbackrest_stanza_backup_lock_status == 1
+    unless on (service.instance.id, obenhub.cluster.name, stanza)
+  (
+    pgbackrest_backup_since_last_completion_seconds{backup_type="incr"} - 14400
+      > on() group_left()
+    (obenhub.backup_age.limit or on() vector(93600))
+  )
+)
 ```
 
 ## PgBackRestBackupChecksumError

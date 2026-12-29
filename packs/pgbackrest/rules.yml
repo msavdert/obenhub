@@ -18,6 +18,13 @@
 #   exporter documentation as remembered and are not confirmed here. Any
 #   non-zero value is an error.
 # - pgbackrest_exporter_status: 1 when the exporter could run `pgbackrest info`.
+# - pgbackrest_stanza_backup_lock_status: 1 while a backup, expire or stanza-*
+#   command holds the backup lock of the stanza (README and
+#   backrest/backrest_stanza_metrics.go at v0.25.0, read 2026-12-29). pgBackRest
+#   reports only a lock of the system where `info` runs (src/command/info/info.c,
+#   InfoStanzaLock, at release/2.60.0): the exporter must run on the host of the
+#   backup, with its lock-path, or this stays 0 and nothing changes. The slice1
+#   exporter is a container of its own, so there it is 0; it was not seen at 1.
 # - pgbackrest_backup_last_error_status{backup_type=...}: 1 when the last
 #   completed backup of that type has its `error` flag set in `pgbackrest
 #   info`; incr is again the last backup of any kind. pgBackRest 2.60.0 sets
@@ -62,17 +69,34 @@ groups:
       # No completed backup for longer than the tolerated age. The comparison
       # joins on no label: obenhub.backup_age.limit is one series without labels,
       # or the default below takes its place.
+      # A running backup (lock status above) holds the alert back, for 4 h
+      # (14400 s, assumed) past the limit at most, so a hung one still fires.
+      # Arithmetic for daily backups and a weekly full of 4 h: when the full ends,
+      # the age is 24 h + 4 h minus what the day before's backup took, about 28 h:
+      # over the 26 h default, under the 30 h up to which the full is waited for.
+      # Where the exporter cannot see the lock, the alert fires at 26 h each week:
+      # raise obenhub.backup_age.limit above the longest such age.
       - alert: PgBackRestBackupStale
         expr: |
           pgbackrest_backup_since_last_completion_seconds{backup_type="incr"}
             > on() group_left()
           (obenhub.backup_age.limit or on() vector(93600))
+            unless on (service.instance.id, obenhub.cluster.name, stanza)
+          (
+            pgbackrest_stanza_backup_lock_status == 1
+              unless on (service.instance.id, obenhub.cluster.name, stanza)
+            (
+              pgbackrest_backup_since_last_completion_seconds{backup_type="incr"} - 14400
+                > on() group_left()
+              (obenhub.backup_age.limit or on() vector(93600))
+            )
+          )
         for: 1m
         labels:
           severity: warning
         annotations:
           summary: 'No completed pgBackRest backup of stanza {{ (index $labels "stanza") }} for {{ $value | printf "%.0f" }} s'
-          description: "The last completed backup of a stanza is older than the tolerated age ({{ with query \"obenhub.backup_age.limit\" }}{{ . | first | value | humanizeDuration }}{{ else }}1d 2h 0m 0s{{ end }}), for a minute. Run pgbackrest info for the stanza and check the job that takes the backups."
+          description: "The last completed backup of a stanza is older than the tolerated age ({{ with query \"obenhub.backup_age.limit\" }}{{ . | first | value | humanizeDuration }}{{ else }}1d 2h 0m 0s{{ end }}), for a minute. A running backup holds this back for at most 4 hours more, and only where the exporter sees its lock. Run pgbackrest info for the stanza and check the job that takes the backups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/pgbackrest/#pgbackrestbackupstale
 
       # The last backup found pages whose checksum does not match (data

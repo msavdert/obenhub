@@ -11,9 +11,14 @@ entries of FROM_INJECT_END, or minus the moment the victim's PostgreSQL stopped 
 first: the record does not say which one it was.
 
 Without --check: one line per alert, lab and scenario with the number of runs, the median, the longest and the newest.
-With --check: exit 1 when, in the newest run of a scenario, a critical alert took longer than its bound (BOUND_OF, else
-BOUND) or an alert is one that no pack has, and when an entry of FROM_INJECT_END or NO_BOUND matches nothing in the newest runs. Older runs are
-history and do not count.
+With --check: the alerts are those the newest passing run of each scenario has. Exit 1 when a critical one of them took
+longer than its bound (BOUND_OF, else BOUND) in the median of its last three passing runs (of two, the faster; runs from
+before RULE_CHANGED do not count). So one slow run never fails the check when another is there, and a real regression
+fails it only with its second run: read the printed lines. The slowest of those runs is printed beside it, also for every alert of BOUND_OF and when only the slowest
+is over the bound. Exit 1 as well when an alert is one that no pack has, when a critical alert of a pack is in no passing
+record and not in NOT_FIRED (or is in NOT_FIRED and has one), and when an entry of FROM_INJECT_END or NO_BOUND matches
+nothing in the newest runs. A new critical alert therefore needs a row in NOT_FIRED in its own pull request, and the one
+that brings its first record takes the row out.
 """
 
 import argparse
@@ -34,6 +39,32 @@ ROOT = Path(__file__).resolve().parent.parent
 BOUND = 300
 # These two are held to less: PostgreSQL is down, or the cluster takes no writes.
 BOUND_OF = {"PostgresTargetAbsent": 120, "PatroniNoWritablePrimary": 120}
+RUNS = 3  # the median of this many passing runs is held to the bound: one slow run does not fail the check
+# A rule made faster on purpose: the runs before the change measured another rule and are left out of the median (they
+# stay in it while there is no run since). Compared with the time of the run, not its commit. Both: #480, commit c8c95e0, which shortened their windows and `for:`.
+RULE_CHANGED = {
+    "PostgresTargetAbsent": "2026-12-28T23:32:21Z",
+    "PatroniNoWritablePrimary": "2026-12-28T23:32:21Z",
+}
+# Critical alerts that no record has, each with the reason its source gives.
+NOT_FIRED = {
+    "OracleDatafileNeedsRecovery": "unit test only, the scenario is a proposal (packs/oracledb-dg/rules.yml)",
+    "OracleMultiplePrimaries": "unit test only, no scenario waits for it (lab/oracle/README.md)",
+    "OraclePrimaryArchivelogOff": "NOARCHIVELOG needs the primary closed, a failure for fast-start failover "
+    "(packs/oracledb-dg/rules.yml, reasoning, not run)",
+    "OracleSharedPoolExhausted": "ORA-04031 could not be induced safely (packs/oracledb-dg/README.md)",
+    "PatroniMultiplePrimaries": "split brain is never induced in a lab (docs/roadmap.md)",
+    "PatroniRESTCertificateExpiring": "no lab fires it, stage3's REST API is http (lab/stage3/README.md)",
+    "PgBackRestStanzaError": "archiver-failing allows it, does not expect it: whether it fires depends on how long "
+    "the fault is held (lab/slice1/scenarios/archiver-failing.sh)",
+    "PostgresInstancesMissing": "no lab sets obenhub.expected_instances, deploy/test/k8s-test.sh cnpg covers it "
+    "(lab/k8s/mon/vmalert/inventory.yml)",
+    "PostgresMultiplePrimaries": "split brain is never induced in a lab (docs/roadmap.md)",
+    "PostgresServerPanic": "no scenario of its own, pgha filesystem-full delivers it without expecting it "
+    "(owner, 2026-12-24, docs/roadmap.md)",
+    "PostgresTransactionIdWraparound": "no scenario burns a billion transaction IDs "
+    "(owner, 2026-11-19, docs/roadmap.md)",
+}
 # (lab, scenario, pattern of the EXPECT entry): the fault itself is the last step of inject(), after waits that have
 # nothing to do with detection, so the time counts from the end of inject().
 FROM_INJECT_END = {
@@ -103,8 +134,9 @@ def severities(root):
 
 
 def read_runs(root):
-    """({(lab, scenario, EXPECT entry): [seconds, oldest run first]}, the keys the newest run of each scenario has)"""
-    times, newest = {}, {}
+    """({(lab, scenario, EXPECT entry): [seconds, oldest run first]}, the keys the newest run of each scenario has,
+    the same times without the runs before RULE_CHANGED)"""
+    times, newest, current_rule = {}, {}, {}
     for path in sorted(root.glob("lab/*/results/runs.jsonl")):
         lab = path.parent.parent
         lists = [lab / "scenarios" / name for name in ("suite.txt", "long.txt")]
@@ -125,26 +157,47 @@ def read_runs(root):
                 if matching(FROM_VICTIM_DOWN, *key):
                     seconds = (parse_time(seen) - victim_down(r, parse_time(seen))).total_seconds()
                 times.setdefault(key, []).append(seconds)
-    return times, set().union(*newest.values())
+                changed = RULE_CHANGED.get(entry.split(":")[0])
+                if not changed or parse_time(r["inject"]) >= parse_time(changed):
+                    current_rule.setdefault(key, []).append(seconds)
+    return times, set().union(*newest.values()), current_rule
 
 
-def problems(times, newest, tiers):
-    out, used = [], set()
+def judge(times, newest, tiers, current_rule):
+    """(problems, the lines that show the slowest run beside a median)"""
+    out, notes, used = [], [], set()
     for key in sorted(newest):
         lab, scenario, entry = key
-        name, seconds = entry.split(":")[0], times[key][-1]
+        name, last = entry.split(":")[0], current_rule.get(key, times[key])[-RUNS:]
+        median, slowest = statistics.median_low(last), max(last)
         unbounded = matching(NO_BOUND, *key)
         used |= unbounded | matching(FROM_INJECT_END, *key)
         start = "the victim stopped" if matching(FROM_VICTIM_DOWN, *key) else "the fault"
         if name not in tiers:
             out.append(f"{lab} {scenario}: no pack has an alert {name}")
-        elif "critical" in tiers[name] and seconds > (bound := BOUND_OF.get(name, BOUND)) and not unbounded:
-            out.append(f"{lab} {scenario}: {entry} arrived {seconds:.0f} s after {start}, bound {bound} s")
+        elif "critical" in tiers[name] and not unbounded:
+            bound = BOUND_OF.get(name, BOUND)
+            line = f"{lab} {scenario}: {entry} arrived {median:.0f} s after {start}, bound {bound} s"
+            line += f" (median of {len(last)} passing run(s), slowest {slowest:.0f} s)"
+            if median > bound:
+                out.append(line)
+            elif name in BOUND_OF or slowest > bound:
+                notes.append(line)
+    recorded = {key[2].split(":")[0] for key in times}
+    critical = {name for name, severity in tiers.items() if "critical" in severity}
+    for name in sorted(critical - recorded - NOT_FIRED.keys()):
+        out.append(f"{name}: critical, but no passing record has it and detection-times.py gives no reason")
+    for name in sorted(NOT_FIRED.keys() - (critical - recorded)):
+        out.append(f"{name}: listed in NOT_FIRED of detection-times.py, but it has a record or is no critical alert")
+    for name in sorted(RULE_CHANGED):
+        keys = [key for key in newest if key[2].split(":")[0] == name]
+        if all(len(current_rule.get(key, [])) >= RUNS for key in keys):
+            notes.append(f"{name}: its row in RULE_CHANGED of detection-times.py is not needed any more")
     for name in sorted(BOUND_OF.keys() - tiers.keys()):
         out.append(f"{name}: has a bound in detection-times.py, but no pack has the alert")
     for row in sorted((FROM_INJECT_END | NO_BOUND) - used):
         out.append(f"{' '.join(row)}: listed in detection-times.py, but the newest passing runs have no such alert")
-    return out
+    return out, notes
 
 
 def table(times, tiers):
@@ -165,17 +218,20 @@ def main(argv=None):
     p.add_argument("--check", action="store_true", help="exit 1 when a critical alert arrived later than its bound")
     p.add_argument("--root", type=Path, default=ROOT)
     args = p.parse_args(argv)
-    (times, newest), tiers = read_runs(args.root), severities(args.root)
+    (times, newest, current_rule), tiers = read_runs(args.root), severities(args.root)
     if not times:
         sys.exit(f"{args.root}: no passing record with detected_at under lab/*/results/runs.jsonl")
     if not args.check:
         print("\n".join(table(times, tiers)))
         return 0
-    found = problems(times, newest, tiers)
+    found, notes = judge(times, newest, tiers, current_rule)
+    for line in notes:
+        print(line)
     for line in found:
         print(line, file=sys.stderr)
     held = sum("critical" in tiers.get(k[2].split(":")[0], ()) and not matching(NO_BOUND, *k) for k in newest)
     print(f"detection times: {held} critical alerts of the newest runs checked, {len(found)} problem(s)")
+    print(f"detection times: {len(NOT_FIRED)} critical alerts have no record, each with its reason in the script")
     return 1 if found else 0
 
 

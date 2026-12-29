@@ -6,6 +6,8 @@ One section for each alert of `packs/pgbackrest/rules.yml` that a lab scenario f
 
 The last completed backup of a stanza is older than the tolerated age (26 h by default). Reference: [PgBackRestBackupStale](../reference/pgbackrest-pack-alerts.md#pgbackrestbackupstale).
 
+A full backup that takes longer than the usual one makes the age pass the limit every time it runs: with daily backups and a weekly full of 4 hours, the age when the full ends is 24 h + 4 h minus what the day before's backup took, about 28 h. The alert is held back while a backup runs, for at most 4 hours past the limit (30 h by default), so a hung backup still fires. A backup that starts, or is tried again, while the alert fires inside those 4 hours resolves it; when it ends without success the alert comes back, so a "resolved" alone does not say that a backup completed. This works only where the exporter runs on the host of the backup with its lock-path: pgBackRest reports only a lock of the system where `info` runs (`src/command/info/info.c` at `release/2.60.0`), and the exporter's `pgbackrest_stanza_backup_lock_status` (v0.25.0) also reads 1 during `expire` and `stanza-*`. It was not seen at 1 in a lab: the slice1 exporter is a container of its own. Where the exporter cannot see the lock, set the series `obenhub.backup_age.limit` (seconds) above the longest age a healthy schedule reaches, for example `vector(108000)` for the schedule above.
+
 Look first: As the postgres user where pgBackRest runs.
 
 ```bash

@@ -11,8 +11,8 @@ why = "PostgresMajorVersionEndOfLife and the dashboard table of it"
 
 [[product]]
 name = "postgresql"
-cycles = ["18"]
-why = "major run by every lab (postgres:18 in slice1/stage3, PG_MAJOR in lab/pgha/versions.sh, PG_IMAGE in lab/k8s/versions.sh)"
+cycles = ["18", "19"]
+why = "majors the labs run: 19 in slice1 (lab/slice1/compose.yaml) and k8s (PG_IMAGE, lab/k8s/versions.sh), 18 in stage3 (lab/stage3/compose.yaml) and pgha (PG_MAJOR, lab/pgha/versions.sh)"
 
 [[product]]
 name = "kubernetes"

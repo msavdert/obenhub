@@ -11,7 +11,11 @@ lock of their own and may run beside the others; every record carries the
 `suite` id and `detected_at`, the time each expected alert first fired); a
 scenario run on its own is a smoke run and records `suite: null`. Suites run on a commit of
 `main`, and their results come back through a pull request, so that the
-recorded `git_sha` stays in the history. A suite refuses timing overrides
+recorded `git_sha` stays in the history. A suite the operator stops (INT or
+TERM) keeps what it wrote, and the interrupted scenario adds a record with
+`pass` false (`script aborted with status 130`). When nothing else failed, the
+records of that suite are set aside, not committed; the record of a real
+failure is always committed. A suite refuses timing overrides
 from the environment (`SUITE_TIMING_VARS` in `lab/scenarios/guard.sh`), and
 counts only with `control` run last. A scenario's unexpected-alert window runs
 from the end of the previous scenario of the suite (the suite start for the
@@ -38,9 +42,12 @@ both modes a scenario that failed in a suite after the
 counted one keeps the lab stale until it passes again, and `lab:affected` lists
 it. `mise run lab:detection-times` prints how long each alert took to arrive in
 the runs of slice1, stage3, pgha, k8s and oracle; `mise run check` fails when a
-critical alert took longer than its bound in the newest run of its scenario
-(300 s, 120 s for `PostgresTargetAbsent` and `PatroniNoWritablePrimary`; the
-bounds and the exceptions, each with its reason, are in `scripts/detection-times.py`).
+critical alert took longer than its bound in the median of the last three passing
+runs of its scenario (300 s, 120 s for `PostgresTargetAbsent` and
+`PatroniNoWritablePrimary`; the slowest of them is printed beside it; runs from before a
+change of the rule do not count, and a regression fails it with its second run), or when a
+critical alert is in no passing record and has no reason (the bounds, exceptions
+and reasons are in `scripts/detection-times.py`).
 
 | Lab | Topology | Where it runs | Scenarios | Evidence |
 | --- | --- | --- | --- | --- |

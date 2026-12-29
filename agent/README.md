@@ -65,6 +65,9 @@ mise run agent:event -- --lab slice1 --alertname PostgresBlockedSessions --insta
   --at 2026-12-21T01:11:00Z --out event.json
 ```
 
+`--cluster` names the alert's `obenhub.cluster.name`: without it, the same alert of another cluster that fires at that
+time is in the event too.
+
 Every expected alert of a recorded suite, one file per alert (`DIR/<scenario>-<alertname>-<instance>.json`) and one
 summary line per event on stdout. `DIR` must be new or empty (otherwise exit 2) and is created with the first event (a suite in which nothing can be
 built leaves no directory). An alert that was never detected or
@@ -91,7 +94,7 @@ alerts, a minute after it and without a model. It reads the notifications that A
 VictoriaLogs. An alert is one fingerprint and start time, so repeats make no file, and new alerts of one group that
 arrive together share one (22 files for 36 alerts on 2026-12-26); `Watchdog` and the harness's
 `ObenhubSinkProbe` are left out. Its volume `events` holds the files and `deliveries.jsonl`, one line per event (alert name,
-instance, the alerts, time of the notification, size, build time, the git blobs of the builder's files, or the error when the build failed for about two and
+instance, cluster, the alerts, time of the notification, size, build time, the git blobs of the builder's files, or the error when the build failed for about two and
 a half hours). `lab:down` deletes the volume: copy the files out first.
 
 ```sh
