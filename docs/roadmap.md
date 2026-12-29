@@ -42,7 +42,6 @@ its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Connection storms (no connection rate; `log_connections` is off).
 - [ ] Long-held advisory locks.
 - [ ] Expiry of the PostgreSQL server certificate (today only Patroni's REST
       API certificate, unit test only).
