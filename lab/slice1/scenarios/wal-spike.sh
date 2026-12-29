@@ -12,23 +12,18 @@ JOB=slice1-wal-job
 TABLE=obenhub_wal_scratch
 MAX_LIMIT=7000000    # the scenario waits while five times the usual rate is above this many bytes per second
 ROW_BYTES=135        # WAL of one inserted row
-LIMIT="" WAL_RATE=""
+WAL_RATE=""
 wal_position() { psql_p -c "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint"; }
 job_running() { [ "$(psql_p -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = '$JOB'")" = 1 ]; }
 # five times the usual rate as the rule sees it: the median of the day, or the time around this hour a day or a
-# week ago; those two also as the rule will see them in 15 minutes, because an old load can enter that hour during the run
+# week ago
 threshold() {
-  local o hours="" r='max(rate({"postgresql.wal.written","service.instance.id"="pg-primary"}[5m]))'
-  for o in 23h30m 23h15m 167h30m 167h15m; do hours+=", quantile_over_time(0.9, ($r)[1h:1m] offset $o)"; done
-  vm_query "5 * max(union(quantile_over_time(0.5, ($r)[1d:1m])$hours))"
+  local r='max(rate({"postgresql.wal.written","service.instance.id"="pg-primary"}[5m]))'
+  vm_query "5 * max(union(label_set(quantile_over_time(0.5, ($r)[1d:1m]), \"h\", \"median\"), $(usual_hours "quantile_over_time(0.9, " "$r")))"
 }
-limit_low_enough() { LIMIT=$(threshold) && [ -n "$LIMIT" ] && awk -v l="$LIMIT" -v m="$MAX_LIMIT" 'BEGIN { exit !(l < m) }'; }
 inject() {
   local w0 w1 rows
-  # a load at this hour yesterday or a week ago raises what the rule calls usual; that of this scenario is over within 75 minutes
-  wait_until 5400 "five times the usual WAL rate below $MAX_LIMIT bytes per second" limit_low_enough \
-    || { FAILS+=("five times the usual WAL rate stays at ${LIMIT:-unknown} bytes per second"); return 1; }
-  T_INJECT=$(now_ts)   # the wait is not detection time
+  wait_usual_below "$MAX_LIMIT" "five times the usual WAL rate in bytes per second" || return 1
   # half more than the rule asks for, at least 3.2 MB a second
   rows=$(awk -v l="$LIMIT" -v b="$ROW_BYTES" 'BEGIN { r = 1.5 * l; if (r < 3200000) r = 3200000; printf "%d", r / b }')
   psql_p -c "DROP TABLE IF EXISTS $TABLE" -c "CREATE TABLE $TABLE (id integer, pad text)" >/dev/null || return 1

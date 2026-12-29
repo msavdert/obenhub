@@ -20,13 +20,15 @@ groups:
   - name: patroni
     interval: 15s
     rules:
-      # No node reports itself as the primary. "for" is longer than a normal
-      # failover: the leader key expires after ttl (30 s), then the election
-      # and the promotion follow (measured in the leader-killed scenario). In the
-      # stored metrics of stage3 and pgha of 2026-12-24 to 12-28 the condition
-      # held for up to 32 s in a failover, 180 s or more in quorum-lost. A
-      # failover that leaves the cluster without a primary for longer than the
-      # hold raises this alert too.
+      # No node reports itself as the primary. In a failover the leader key
+      # expires after ttl (30 s), then the election and the promotion follow
+      # (measured in the leader-killed scenario). The 45 s hold leaves no margin:
+      # in the leader-killed runs of stage3-20261229T004833Z-c8c95e0 and
+      # pgha-20261229T011744Z-c8c95e0, failovers Patroni handled, no member
+      # reported primary for 40 s and 45 s (stored metrics, 5 s steps), one
+      # evaluation from firing. quorum-lost holds the condition for 180 s or
+      # more. A failover that leaves the cluster without a primary for longer
+      # than the hold raises this alert.
       # Silent while there is no Patroni data at all (the target alerts own
       # that case). Also silent while the most recent known primary is a member
       # whose Collector is dead: its patroni_primary goes stale, so the live

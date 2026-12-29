@@ -1,0 +1,106 @@
+# PostgresConnectionStorm on rhythms of minutes, with nothing broken: a sample and an evaluation a minute, three
+# days. A week of office hours is in baseline-week-connection-storm.yml.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: nightly job, daily restart and shifting load stay silent after the first time, a storm on top of them fires
+    interval: 1m
+    input_series:
+      # 60 a second for 30 minutes at 01:00, at 01:20 the second night, at 02:00 the third
+      - series: 'postgresql.session.established{obenhub.cluster.name="nightly",service.instance.id="nightly",postgresql.database.name="app"}'
+        values: '0+120x60 10800+3600x29 115320+120x1429 290400+3600x29 394920+120x1449 572400+3600x29 676920+120x118'
+      # 2 minutes at 10:00 every day, 100 a second (120 the second day): a 0.9 quantile of the hour does not see it
+      - series: 'postgresql.session.established{obenhub.cluster.name="restart",service.instance.id="restart",postgresql.database.name="app"}'
+        values: '0+120x600 78000+6000x1 84120+120x1437 263760+7200x1 271080+120x1106'
+      # the job at 01:00 every night; on the second day 400 a second during it, and 40 a second at 14:00
+      - series: 'postgresql.session.established{obenhub.cluster.name="fault",service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+120x60 10800+3600x29 115320+120x1409 288000+3600x9 344400+24000x9 564000+3600x9 596520+120x749 688800+2400x19 734520+120x639 814800+3600x29 919320+120x178'
+      # the job runs on a the first night and on b, of the same cluster, the second
+      - series: 'postgresql.session.established{obenhub.cluster.name="ha",service.instance.id="a",postgresql.database.name="app"}'
+        values: '0+120x60 10800+3600x29 115320+120x3058'
+      - series: 'postgresql.session.established{obenhub.cluster.name="ha",service.instance.id="b",postgresql.database.name="app"}'
+        values: '0+120x1500 183600+3600x29 288120+120x1618'
+      # the pool is lost on the second day at 04:00, for good
+      - series: 'postgresql.session.established{obenhub.cluster.name="lost",service.instance.id="lost",postgresql.database.name="app"}'
+        values: '0+120x1680 206400+4800x1468'
+      # 60 a second for 3 hours in every 7, from 02:00: never at the hour of yesterday, only the average knows it
+      - series: 'postgresql.session.established{obenhub.cluster.name="shift",service.instance.id="shift",postgresql.database.name="app"}'
+        values: '0+120x120 18000+3600x179 662520+120x239 694800+3600x179 1339320+120x239 1371600+3600x179 2016120+120x239 2048400+3600x179 2692920+120x239 2725200+3600x179 3369720+120x239 3402000+3600x179 4046520+120x239 4078800+3600x179 4723320+120x239 4755600+3600x88'
+      # one cluster name in two namespaces: 40 a second always in a, 2 in b and 60 for 20 minutes on the second day
+      - series: 'postgresql.session.established{k8s.namespace.name="a",obenhub.cluster.name="c",service.instance.id="pg-1",postgresql.database.name="app"}'
+        values: '0+2400x3149'
+      - series: 'postgresql.session.established{k8s.namespace.name="b",obenhub.cluster.name="c",service.instance.id="pg-1",postgresql.database.name="app"}'
+        values: '0+120x1920 234000+3600x19 302520+120x1208'
+    metricsql_expr_test:
+      # the first night and the first restart fire
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 70m
+        exp_samples:
+          - labels: '{service.instance.id="nightly"}'
+            value: 1
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+          - labels: '{service.instance.id="a"}'
+            value: 1
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 602m
+        exp_samples:
+          - labels: '{service.instance.id="restart"}'
+            value: 1
+      # the job 20 minutes later the second night: not even pending
+      - expr: count(count_over_time(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="nightly"}[1h]))
+        eval_time: 1560m
+        exp_samples: []
+      # 40 minutes later the third night: silent until it runs past what the second night's hour holds, 02:25 (accepted)
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="nightly"})
+        eval_time: 3020m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="nightly", alertstate="firing"})
+        eval_time: 3028m
+        exp_samples:
+          - value: 1
+      # from 14:00 of the first day to 04:20 of the third: the two faults and that late job; no restart, not b
+      - expr: count by (service.instance.id) (count_over_time(ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"}[38h]))
+        eval_time: 3140m
+        exp_samples:
+          - labels: '{service.instance.id="nightly"}'
+            value: 1
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+          - labels: '{service.instance.id="lost"}'
+            value: 1
+          - labels: '{service.instance.id="pg-1"}'
+            value: 1
+      # the second night: the job alone at 01:05, 400 a second on top of it at 01:15
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="fault"})
+        eval_time: 1505m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="fault", alertstate="firing"})
+        eval_time: 1515m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="fault", alertstate="firing"})
+        eval_time: 2285m
+        exp_samples:
+          - value: 1
+      # a storm that goes on: still reported after 4 hours, resolved after 5, when the average of the day carries it
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="lost", alertstate="firing"})
+        eval_time: 1920m
+        exp_samples:
+          - value: 1
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="lost"})
+        eval_time: 1980m
+        exp_samples: []
+      # the load at shifting hours fired its first time only (and see the 38 hours above)
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="shift", alertstate="firing"})
+        eval_time: 135m
+        exp_samples:
+          - value: 1
+      # the second day 08:10: a storm in namespace b, while the cluster of the same name in a is busy as ever
+      - expr: count by (k8s.namespace.name) (ALERTS{alertname="PostgresConnectionStorm", service.instance.id="pg-1", alertstate="firing"})
+        eval_time: 1930m
+        exp_samples:
+          - labels: '{k8s.namespace.name="b"}'
+            value: 1

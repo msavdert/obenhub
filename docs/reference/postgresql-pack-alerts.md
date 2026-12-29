@@ -327,19 +327,25 @@ WITH (
 
 ## PostgresConnectionStorm
 
-New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool.
+New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool.
 
 **warning**, for 1m
 
 ```text
 WITH (
-  r = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[1m])),
-  r5 = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[5m])),
-  usual = max by (obenhub.cluster.name) (avg_over_time(r5[1d:5m] offset 10m))
+  r = sum by (k8s.namespace.name, obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[1m])),
+  r5 = sum by (k8s.namespace.name, obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[5m])),
+  usual = max by (k8s.namespace.name, obenhub.cluster.name) (
+    label_set(max_over_time(r5[1h:1m] offset 23h30m), "usual", "day")
+      or
+    label_set(max_over_time(r5[1h:1m] offset 167h30m), "usual", "week")
+      or
+    label_set(avg_over_time(r5[1d:5m] offset 10m), "usual", "average")
+  )
 )
 (r > on() group_left() (obenhub.postgresql.session_rate.limit or on() vector(20)))
   and
-(r > on(obenhub.cluster.name) group_left() 5 * (usual or 0 * max by (obenhub.cluster.name) (r)))
+(r > on(k8s.namespace.name, obenhub.cluster.name) group_left() 5 * (usual or 0 * max by (k8s.namespace.name, obenhub.cluster.name) (r)))
 ```
 
 ## PostgresTransactionIdWraparound

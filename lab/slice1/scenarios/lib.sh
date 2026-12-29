@@ -130,6 +130,26 @@ app_in_sync() {
   a=$(psql_pa -c "$app_digest") && b=$(psql_sa -c "$app_digest") && [ -n "$a" ] && [ "$a" = "$b" ]
 }
 
+# PostgresWalSpike and PostgresConnectionStorm compare with this hour a day and a week ago, so a load at that hour keeps
+# them quiet: their scenarios wait until it has passed. Each defines threshold(), what its rule asks for.
+# usual_hours FUNCTION EXPR: FUNCTION of EXPR over the two hours as the rule sees them, and as it will in 15 minutes,
+# because an old load can enter them during the run; comma separated, for union(). Every term of that union() needs its
+# own h label: with one empty argument it keeps a single series per label set, so an empty week window would drop the
+# other hours (tried on slice1's store, 2026-12-29).
+usual_hours() {
+  local o hours=""
+  for o in 23h30m 23h15m 167h30m 167h15m; do hours+="${hours:+, }label_set($1($2)[1h:1m] offset $o), \"h\", \"$o\")"; done
+  printf '%s' "$hours"
+}
+# wait_usual_below MAX WHAT: wait up to 90 minutes (the load of one run is over within 75) until threshold() is below
+# MAX; sets LIMIT to it. The wait is not detection time.
+LIMIT=""
+usual_below() { LIMIT=$(threshold) && [ -n "$LIMIT" ] && awk -v l="$LIMIT" -v m="$1" 'BEGIN { exit !(l < m) }'; }
+wait_usual_below() {
+  wait_until 5400 "$2 below $1" usual_below "$1" || { FAILS+=("$2 stays at ${LIMIT:-unknown}"); return 1; }
+  T_INJECT=$(now_ts)
+}
+
 # pgBackRest (ADR 0007). The repository is the volume pgbackrest-repo; pgbackrest
 # runs as postgres in the primary container (local mode, same as the
 # pgbackrest-backup service). PGBR_WAL_DIR is the repository directory that
