@@ -42,8 +42,6 @@ its growth over 7 days.
 
 ## 4. PostgreSQL: instance life cycle and hygiene
 
-- [ ] Extension and minor-version drift between the members of a cluster
-      (not collected).
 - [ ] Statistics resets, and end of life of the major version (neither is
       collected).
 - [ ] Unused indexes: `postgresql.index.scans` is stored per index and
