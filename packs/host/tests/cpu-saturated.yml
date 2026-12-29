@@ -1,0 +1,223 @@
+# HostCPUSaturated (rules.yml): what counts as busy, the hold, resets and gaps, the limit, and the
+# comparison with yesterday minute by minute. The week and whole fortnights are in cpu-rhythm.yml.
+# One sample a minute; system.cpu.time has one series per state and host, all CPUs added.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: busy is neither idle nor waiting for I/O, steal included; hold, reboot, gap
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="at95",service.instance.id="at95",state="idle"}'
+        values: '6+6x119'
+      - series: 'system.cpu.time{host.name="at95",service.instance.id="at95",state="user"}'
+        values: '114+114x119'
+      - series: 'system.cpu.time{host.name="at96",service.instance.id="at96",state="idle"}'
+        values: '4.8+4.8x119'
+      - series: 'system.cpu.time{host.name="at96",service.instance.id="at96",state="user"}'
+        values: '115.2+115.2x119'
+      - series: 'system.cpu.time{host.name="wait",service.instance.id="wait",state="idle"}'
+        values: '0x119'
+      - series: 'system.cpu.time{host.name="wait",service.instance.id="wait",state="user"}'
+        values: '60+60x119'
+      - series: 'system.cpu.time{host.name="wait",service.instance.id="wait",state="wait"}'
+        values: '60+60x119'
+      - series: 'system.cpu.time{host.name="mixwait",service.instance.id="mixwait",state="idle"}'
+        values: '2.4+2.4x119'
+      - series: 'system.cpu.time{host.name="mixwait",service.instance.id="mixwait",state="user"}'
+        values: '108+108x119'
+      - series: 'system.cpu.time{host.name="mixwait",service.instance.id="mixwait",state="wait"}'
+        values: '9.6+9.6x119'
+      - series: 'system.cpu.time{host.name="steal",service.instance.id="steal",state="idle"}'
+        values: '1.2+1.2x119'
+      - series: 'system.cpu.time{host.name="steal",service.instance.id="steal",state="steal"}'
+        values: '46.8+46.8x119'
+      - series: 'system.cpu.time{host.name="steal",service.instance.id="steal",state="user"}'
+        values: '72+72x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="idle"}'
+        values: '1.2+1.2x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="interrupt"}'
+        values: '10.8+10.8x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="nice"}'
+        values: '36+36x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="softirq"}'
+        values: '12+12x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="system"}'
+        values: '36+36x119'
+      - series: 'system.cpu.time{host.name="mixed",service.instance.id="mixed",state="user"}'
+        values: '24+24x119'
+      - series: 'system.cpu.time{host.name="one19",service.instance.id="one19",state="idle"}'
+        values: '54+54x29 1620x18 1674+54x70'
+      - series: 'system.cpu.time{host.name="one19",service.instance.id="one19",state="user"}'
+        values: '6+6x29 240+60x18 1326+6x70'
+      - series: 'system.cpu.time{host.name="one20",service.instance.id="one20",state="idle"}'
+        values: '54+54x29 1620x19 1674+54x69'
+      - series: 'system.cpu.time{host.name="one20",service.instance.id="one20",state="user"}'
+        values: '6+6x29 240+60x19 1386+6x69'
+      - series: 'system.cpu.time{host.name="reboot",service.instance.id="reboot",state="idle"}'
+        values: '108+108x59 0x9 108+108x19 0x9 108+108x19'
+      - series: 'system.cpu.time{host.name="reboot",service.instance.id="reboot",state="user"}'
+        values: '12+12x59 120+120x9 1212+12x19 120+120x9 1212+12x19'
+      - series: 'system.cpu.time{host.name="reset",service.instance.id="reset",state="idle"}'
+        values: '108+108x29 3240x19 0x19 108+108x49'
+      - series: 'system.cpu.time{host.name="reset",service.instance.id="reset",state="user"}'
+        values: '12+12x29 480+120x19 120+120x19 2412+12x49'
+      - series: 'system.cpu.time{host.name="gap",service.instance.id="gap",state="idle"}'
+        values: '108+108x39 _x60 4428+108x19'
+      - series: 'system.cpu.time{host.name="gap",service.instance.id="gap",state="user"}'
+        values: '12+12x39 _x60 7692+12x19'
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: host-load
+        alertname: HostCPUSaturated
+        exp_alerts:
+          - exp_labels: {host.name: at96, service.instance.id: at96, severity: warning}
+            exp_annotations:
+              summary: 'No CPU left on at96: 96% busy'
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+          - exp_labels: {host.name: mixed, service.instance.id: mixed, severity: warning}
+            exp_annotations:
+              summary: 'No CPU left on mixed: 99% busy'
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+          - exp_labels: {host.name: reset, service.instance.id: reset, severity: warning}
+            exp_annotations:
+              summary: 'No CPU left on reset: 100% busy'
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+          - exp_labels: {host.name: steal, service.instance.id: steal, severity: warning}
+            exp_annotations:
+              summary: 'No CPU left on steal: 99% busy'
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is 39 % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[2h])), "host.name")
+        eval_time: 119m
+        exp_samples:
+          - labels: '{host.name="at96"}'
+            value: 104
+          - labels: '{host.name="mixed"}'
+            value: 104
+          - labels: '{host.name="one20"}'
+            value: 1
+          - labels: '{host.name="reset"}'
+            value: 21
+          - labels: '{host.name="steal"}'
+            value: 104
+
+  - name: the same time yesterday, from an hour before to an hour after, silences
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="same",service.instance.id="same",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1379 213840x59 213948+108x239'
+      - series: 'system.cpu.time{host.name="same",service.instance.id="same",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1379 31080+120x59 38172+12x239'
+      - series: 'system.cpu.time{host.name="early30",service.instance.id="early30",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1349 210600x59 210708+108x269'
+      - series: 'system.cpu.time{host.name="early30",service.instance.id="early30",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1349 30720+120x59 37812+12x269'
+      - series: 'system.cpu.time{host.name="early90",service.instance.id="early90",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1289 204120x59 204228+108x329'
+      - series: 'system.cpu.time{host.name="early90",service.instance.id="early90",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1289 30000+120x59 37092+12x329'
+      - series: 'system.cpu.time{host.name="late30",service.instance.id="late30",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1409 217080x59 217188+108x209'
+      - series: 'system.cpu.time{host.name="late30",service.instance.id="late30",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1409 31440+120x59 38532+12x209'
+      - series: 'system.cpu.time{host.name="late90",service.instance.id="late90",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1469 223560x59 223668+108x149'
+      - series: 'system.cpu.time{host.name="late90",service.instance.id="late90",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1469 32160+120x59 39252+12x149'
+      - series: 'system.cpu.time{host.name="longer",service.instance.id="longer",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1379 213840x179 213948+108x119'
+      - series: 'system.cpu.time{host.name="longer",service.instance.id="longer",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1379 31080+120x179 52572+12x119'
+      - series: 'system.cpu.time{host.name="y14",service.instance.id="y14",state="idle"}'
+        values: '108+108x599 64800x13 64908+108x1425 218808x59 218916+108x239'
+      - series: 'system.cpu.time{host.name="y14",service.instance.id="y14",state="user"}'
+        values: '12+12x599 7320+120x13 8892+12x1425 26112+120x59 33204+12x239'
+      - series: 'system.cpu.time{host.name="y13",service.instance.id="y13",state="idle"}'
+        values: '108+108x599 64800x12 64908+108x1426 218916x59 219024+108x239'
+      - series: 'system.cpu.time{host.name="y13",service.instance.id="y13",state="user"}'
+        values: '12+12x599 7320+120x12 8772+12x1426 26004+120x59 33096+12x239'
+      - series: 'system.cpu.time{host.name="holed",service.instance.id="holed",state="idle"}'
+        values: '108+108x599 64800x15 64908+108x1 65016x15 65124+108x1405 216864x59 216972+108x239'
+      - series: 'system.cpu.time{host.name="holed",service.instance.id="holed",state="user"}'
+        values: '12+12x599 7320+120x15 9132+12x1 9264+120x15 11076+12x1405 28056+120x59 35148+12x239'
+      - series: 'system.cpu.time{host.name="back",service.instance.id="back",state="idle"}'
+        values: '_x655 64800x4 64908+108x1379 213840x59 213948+108x239'
+      - series: 'system.cpu.time{host.name="back",service.instance.id="back",state="user"}'
+        values: '_x655 13920+120x4 14412+12x1379 31080+120x59 38172+12x239'
+      - series: 'system.cpu.time{host.name="new",service.instance.id="new",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x239'
+      - series: 'system.cpu.time{host.name="new",service.instance.id="new",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x239'
+    metricsql_expr_test:
+      # yesterday: news for every job of 20 minutes and more
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 1439m
+        exp_samples:
+          - labels: '{host.name="early30"}'
+            value: 41
+          - labels: '{host.name="early90"}'
+            value: 41
+          - labels: '{host.name="late30"}'
+            value: 41
+          - labels: '{host.name="late90"}'
+            value: 41
+          - labels: '{host.name="longer"}'
+            value: 41
+          - labels: '{host.name="same"}'
+            value: 41
+      # today
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[900m])), "host.name")
+        eval_time: 2339m
+        exp_samples:
+          - labels: '{host.name="back"}'
+            value: 41
+          - labels: '{host.name="early90"}'
+            value: 24
+          - labels: '{host.name="late90"}'
+            value: 25
+          - labels: '{host.name="longer"}'
+            value: 55
+          - labels: '{host.name="new"}'
+            value: 41
+          - labels: '{host.name="y13"}'
+            value: 41
+
+  - name: a limit of 0.5, today and in the comparison with yesterday
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.cpu_busy_ratio.limit'
+        values: '0.5x2400'
+      - series: 'system.cpu.time{host.name="at45",service.instance.id="at45",state="idle"}'
+        values: '108+108x2039 220386+66x59 224388+108x239'
+      - series: 'system.cpu.time{host.name="at45",service.instance.id="at45",state="user"}'
+        values: '12+12x2039 24534+54x59 27732+12x239'
+      - series: 'system.cpu.time{host.name="new60",service.instance.id="new60",state="idle"}'
+        values: '108+108x2039 220368+48x59 223308+108x239'
+      - series: 'system.cpu.time{host.name="new60",service.instance.id="new60",state="user"}'
+        values: '12+12x2039 24552+72x59 28812+12x239'
+      - series: 'system.cpu.time{host.name="same60",service.instance.id="same60",state="idle"}'
+        values: '108+108x599 64848+48x59 67788+108x1379 216768+48x59 219708+108x239'
+      - series: 'system.cpu.time{host.name="same60",service.instance.id="same60",state="user"}'
+        values: '12+12x599 7272+72x59 11532+12x1379 28152+72x59 32412+12x239'
+    alert_rule_test:
+      - eval_time: 2070m
+        groupname: host-load
+        alertname: HostCPUSaturated
+        exp_alerts:
+          - exp_labels: {host.name: new60, service.instance.id: new60, severity: warning}
+            exp_annotations:
+              summary: 'No CPU left on new60: 60% busy'
+              description: "For 15 minutes more than 50% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[900m])), "host.name")
+        eval_time: 2339m
+        exp_samples:
+          - labels: '{host.name="new60"}'
+            value: 41

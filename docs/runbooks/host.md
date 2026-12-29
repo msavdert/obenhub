@@ -158,6 +158,49 @@ Seen in the lab:
 
 - pgha: `memory-pressure` (suite `pgha-20261118T225346Z-e47dc14`)
 
+## HostCPUSaturated
+
+For 15 minutes more than 95 % of the host's CPU time was neither idle nor waiting for I/O, and this time yesterday or a week ago was not as full. Reference: [HostCPUSaturated](../reference/host-pack-alerts.md#hostcpusaturated). The alert names the host, not a process.
+
+Look first: If the description says steal is high, the hypervisor gave the CPU time to others: look at the machine that hosts this one. Otherwise the processes on the host, then what the database runs.
+
+```bash
+ps -eo pid,user,%cpu,time,cmd --sort=-%cpu | head -15
+```
+
+```sql
+SELECT pid, usename, datname, state, wait_event_type, now() - query_start AS running, left(query, 80) FROM pg_stat_activity WHERE state = 'active' ORDER BY query_start;
+```
+
+`%cpu` of `ps` is the average over the life of a process; `top` shows the present one. The load average is no measure of this: it also counts processes that wait for the disk. The top statements of the PostgreSQL dashboard say which statements used the time.
+
+A nightly or weekly job that fills the machine fires the first time only: 10 full minutes around the same time yesterday or a week ago keep it silent. One that fires again runs more than about an hour longer than then, started more than an hour earlier or later, or runs in another rhythm, such as every second day. A host that stays full is reported for the first day and then no more, so an alert that ended by itself does not say the CPU is free: look at the panel CPU busy share. A container or a unit with a CPU quota can be starved while the host is idle; this alert does not see it.
+
+When the collection fails: without `system.cpu.time` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent). After a gap or with less than 8 days of retention there is no history to compare with, and a usual job fires.
+
+Seen in the lab:
+
+- pgha: `cpu-saturated` (no record yet: the first comes with the suite after the merge)
+
+## HostSwapActivity
+
+More than 1 MiB a second has been read back from swap over 5 minutes, for 10 minutes. Reference: [HostSwapActivity](../reference/host-pack-alerts.md#hostswapactivity). The alert names the host, not a process.
+
+Look first: On the host, the rate (`si` of `vmstat`), then who holds swap.
+
+```bash
+vmstat 5 5
+grep VmSwap /proc/[0-9]*/status | sort -k2 -rn | head
+```
+
+A PostgreSQL backend's `VmSwap` does not include the shared buffers it maps (they are shared memory: `VmSwap` counts private pages only, proc(5)). Look at what grew: `shared_buffers` and `work_mem` times the sessions, a process with a large heap, another service on the host. Swap space in use without pages coming back is no fault and does not fire.
+
+When the collection fails: without `system.paging.operations` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent). A host without swap reports 0.
+
+Seen in the lab:
+
+- oracle: `swap-activity` (no record yet: the first comes with the suite after the merge)
+
 ## HostDiskIOSaturation
 
 A whole disk had more than 10 requests in flight on average for 30 minutes. Reference: [HostDiskIOSaturation](../reference/host-pack-alerts.md#hostdiskiosaturation). The metric is iostat's `aqu-sz`: requests arrive faster than the disk completes them, so each waits longer in the queue. The rule, threshold and duration follow node_exporter's `NodeDiskIOSaturation` (source in `packs/host/rules.yml`).

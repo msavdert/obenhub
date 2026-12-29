@@ -10,6 +10,12 @@ Every policy threshold is a production default in the rule that a lab can overri
 
 The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attribute `mode`). XFS does not turn read-only: it shuts down, the mount stays `rw`, `statfs` still answers and every access gives an input/output error. ext4 with `errors=remount-ro` on Linux 6.12.122 also keeps the mount `rw` (both tried on a Debian 13 VM, 2026-12-29; read in `fs/ext4/super.c`: 5.15.180, 6.1.140 and 6.6.100 keep it too, v5.14 and v6.8 set the mount read-only, and there both alerts fire for one error; the kernels of RHEL were not read). These two reach `HostFilesystemShutdown` only through the kernel's line, so only where the host Collector reads the kernel journal, and probably not when the stopped filesystem holds that journal (assumption, not tried). Network filesystems are not covered.
 
+## CPU and swap
+
+`HostCPUSaturated` sees the host's CPUs, not a limit on them: a container or a unit with a CPU quota can be starved while the host is idle, and nothing here says so. It compares with the same time yesterday and a week ago, so it needs 8 days of samples to know a weekly job; with less history it fires for one.
+
+`HostSwapActivity` reads `system.paging.operations` of type `major`, which counts bytes although its unit says operations (contrib v0.167.0 with gopsutil v4.26.11; the rule's comment has the path). Pages served from zswap and zero pages are not counted by the kernel as swapped in.
+
 ## How much history the forecasts need
 
 `HostFilesystemFillingUp` reads 30 minutes and looks 4 hours ahead. `HostFilesystemFullWithinDays` compares a day with the same day a week

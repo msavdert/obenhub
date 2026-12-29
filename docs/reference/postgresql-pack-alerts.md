@@ -337,7 +337,7 @@ WITH (
 
 ## PostgresConnectionStorm
 
-New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database <postgresql.database.name, looked up when the alert is sent>. Look for an application that lost its connection pool.
+New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. The most go to the database <postgresql.database.name, looked up when the alert is sent>. [or, when nothing is found: The counter is per database (dashboard panel New sessions per second).] Look for an application that lost its connection pool.
 
 **warning**, for 1m
 

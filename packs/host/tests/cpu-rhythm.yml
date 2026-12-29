@@ -1,0 +1,149 @@
+# HostCPUSaturated over a fortnight (the rhythm conditions of rules.yml). One sample a minute, two CPUs,
+# 10 % busy except where a job runs. Evaluated every 5 minutes: each number is
+# the evaluations in which the alert fired in that day.
+#   nightly  01:00-02:00 every night: news the first night only; on day 10 it runs until 05:00 and speaks
+#            again, about an hour after it should have ended
+#   weekly   five hours on day 1 and day 8: news the first time only (the week-ago condition)
+#   batch    full from the first sample: fires once, for the first day, then never
+#   became   full from 12:00 of day 9 on: fires for one day
+#   gap      the nightly job with the Collector away on day 4 and day 11: on day 5 there is no
+#            yesterday and no week to compare with and it fires; on day 12 the week-ago night is enough
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: a fortnight of jobs
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="nightly",service.instance.id="nightly",state="idle"}'
+        values: '108+108x59 6480x59 6588+108x1379 155520x59 155628+108x1379 304560x59 304668+108x1379 453600x59 453708+108x1379 602640x59 602748+108x1379 751680x59 751788+108x1379 900720x59 900828+108x1379 1049760x59 1049868+108x1379 1198800x59 1198908+108x1379 1347840x59 1347948+108x1379 1496880x239 1496988+108x1199 1626480x59 1626588+108x1379 1775520x59 1775628+108x1379 1924560x59 1924668+108x1379 2073600x59 2073708+108x1319'
+      - series: 'system.cpu.time{host.name="nightly",service.instance.id="nightly",state="user"}'
+        values: '12+12x59 840+120x59 7932+12x1379 24600+120x59 31692+12x1379 48360+120x59 55452+12x1379 72120+120x59 79212+12x1379 95880+120x59 102972+12x1379 119640+120x59 126732+12x1379 143400+120x59 150492+12x1379 167160+120x59 174252+12x1379 190920+120x59 198012+12x1379 214680+120x59 221772+12x1379 238440+120x239 267132+12x1199 281640+120x59 288732+12x1379 305400+120x59 312492+12x1379 329160+120x59 336252+12x1379 352920+120x59 360012+12x1319'
+      - series: 'system.cpu.time{host.name="weekly",service.instance.id="weekly",state="idle"}'
+        values: '108+108x1439 155520x299 155628+108x9779 1211760x299 1211868+108x9779'
+      - series: 'system.cpu.time{host.name="weekly",service.instance.id="weekly",state="user"}'
+        values: '12+12x1439 17400+120x299 53292+12x9779 170760+120x299 206652+12x9779'
+      - series: 'system.cpu.time{host.name="batch",service.instance.id="batch",state="idle"}'
+        values: '0x21599'
+      - series: 'system.cpu.time{host.name="batch",service.instance.id="batch",state="user"}'
+        values: '120+120x21599'
+      - series: 'system.cpu.time{host.name="became",service.instance.id="became",state="idle"}'
+        values: '108+108x13679 1477440x7919'
+      - series: 'system.cpu.time{host.name="became",service.instance.id="became",state="user"}'
+        values: '12+12x13679 164280+120x7919'
+      - series: 'system.cpu.time{host.name="gap",service.instance.id="gap",state="idle"}'
+        values: '108+108x59 6480x59 6588+108x1379 155520x59 155628+108x1379 304560x59 304668+108x1379 453600x59 453708+108x1319 _x180 609228+108x1319 751680x59 751788+108x1379 900720x59 900828+108x1379 1049760x59 1049868+108x1379 1198800x59 1198908+108x1379 1347840x59 1347948+108x1379 1496880x59 1496988+108x1319 _x180 1652508+108x1319 1794960x59 1795068+108x1379 1944000x59 1944108+108x1379 2093040x59 2093148+108x1319'
+      - series: 'system.cpu.time{host.name="gap",service.instance.id="gap",state="user"}'
+        values: '12+12x59 840+120x59 7932+12x1379 24600+120x59 31692+12x1379 48360+120x59 55452+12x1379 72120+120x59 79212+12x1319 _x180 103692+12x1319 119640+120x59 126732+12x1379 143400+120x59 150492+12x1379 167160+120x59 174252+12x1379 190920+120x59 198012+12x1379 214680+120x59 221772+12x1379 238440+120x59 245532+12x1319 _x180 270012+12x1319 285960+120x59 293052+12x1379 309720+120x59 316812+12x1379 333480+120x59 340572+12x1319'
+    metricsql_expr_test:
+      # day 0
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 1435m
+        exp_samples:
+          - labels: '{host.name="batch"}'
+            value: 274
+          - labels: '{host.name="gap"}'
+            value: 8
+          - labels: '{host.name="nightly"}'
+            value: 8
+      # day 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 2875m
+        exp_samples:
+          - labels: '{host.name="weekly"}'
+            value: 56
+      # day 2
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 4315m
+        exp_samples: []
+      # day 3
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 5755m
+        exp_samples: []
+      # day 4
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 7195m
+        exp_samples: []
+      # day 5
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 8635m
+        exp_samples:
+          - labels: '{host.name="gap"}'
+            value: 8
+      # day 6
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 10075m
+        exp_samples: []
+      # day 7
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 11515m
+        exp_samples: []
+      # day 8
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 12955m
+        exp_samples: []
+      # day 9
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 14395m
+        exp_samples:
+          - labels: '{host.name="became"}'
+            value: 140
+      # day 10
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 15835m
+        exp_samples:
+          - labels: '{host.name="became"}'
+            value: 135
+          - labels: '{host.name="nightly"}'
+            value: 23
+      # day 11
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 17275m
+        exp_samples: []
+      # day 12
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 18715m
+        exp_samples: []
+      # day 13
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 20155m
+        exp_samples: []
+      # day 14
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[1d])), "host.name")
+        eval_time: 21595m
+        exp_samples: []
+
+  # the same time a week ago, from an hour before to an hour after: a job on day 1 from 10:00 to 11:00
+  # runs again on day 8, on the minute or shifted
+  - name: a week ago, shifted
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="same",service.instance.id="same",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x10019 1302480x59 1302588+108x239'
+      - series: 'system.cpu.time{host.name="same",service.instance.id="same",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x10019 152040+120x59 159132+12x239'
+      - series: 'system.cpu.time{host.name="early30",service.instance.id="early30",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x9989 1299240x59 1299348+108x269'
+      - series: 'system.cpu.time{host.name="early30",service.instance.id="early30",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x9989 151680+120x59 158772+12x269'
+      - series: 'system.cpu.time{host.name="early90",service.instance.id="early90",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x9929 1292760x59 1292868+108x329'
+      - series: 'system.cpu.time{host.name="early90",service.instance.id="early90",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x9929 150960+120x59 158052+12x329'
+      - series: 'system.cpu.time{host.name="late30",service.instance.id="late30",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x10049 1305720x59 1305828+108x209'
+      - series: 'system.cpu.time{host.name="late30",service.instance.id="late30",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x10049 152400+120x59 159492+12x209'
+      - series: 'system.cpu.time{host.name="late90",service.instance.id="late90",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x10109 1312200x59 1312308+108x149'
+      - series: 'system.cpu.time{host.name="late90",service.instance.id="late90",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x10109 153120+120x59 160212+12x149'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[900m])), "host.name")
+        eval_time: 12415m
+        exp_samples:
+          - labels: '{host.name="early90"}'
+            value: 5
+          - labels: '{host.name="late90"}'
+            value: 5

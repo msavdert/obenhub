@@ -1,0 +1,116 @@
+# HostSwapActivity (rules.yml). system.paging.operations type major counts bytes (the comment at the
+# rule): 1 MiB a second is 62914560 a minute. One sample a minute.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: pages read back, over the limit for 10 minutes; not writing out, not block I/O, not a burst
+    interval: 1m
+    input_series:
+      - series: 'system.paging.operations{host.name="at-limit",service.instance.id="at-limit",direction="page_in",type="major"}'
+        values: '62914560+62914560x119'
+      - series: 'system.paging.operations{host.name="above",service.instance.id="above",direction="page_in",type="major"}'
+        values: '62976000+62976000x119'
+      - series: 'system.paging.operations{host.name="both-ways",service.instance.id="both-ways",direction="page_in",type="major"}'
+        values: '125829120+125829120x119'
+      - series: 'system.paging.operations{host.name="both-ways",service.instance.id="both-ways",direction="page_out",type="major"}'
+        values: '1887436800+1887436800x119'
+      - series: 'system.paging.operations{host.name="writes-out",service.instance.id="writes-out",direction="page_in",type="major"}'
+        values: '0x119'
+      - series: 'system.paging.operations{host.name="writes-out",service.instance.id="writes-out",direction="page_out",type="major"}'
+        values: '1887436800+1887436800x119'
+      - series: 'system.paging.operations{host.name="block-io",service.instance.id="block-io",direction="page_in",type="major"}'
+        values: '0x119'
+      - series: 'system.paging.operations{host.name="block-io",service.instance.id="block-io",direction="page_in",type="minor"}'
+        values: '12582912000+12582912000x119'
+      - series: 'system.paging.operations{host.name="noswap",service.instance.id="noswap",direction="page_in",type="major"}'
+        values: '0x119'
+      - series: 'system.paging.operations{host.name="burst5",service.instance.id="burst5",direction="page_in",type="major"}'
+        values: '0x29 125829120+125829120x4 629145600x84'
+      - series: 'system.paging.operations{host.name="burst1",service.instance.id="burst1",direction="page_in",type="major"}'
+        values: '0x29 6291456000x89'
+      - series: 'system.paging.operations{host.name="burst15",service.instance.id="burst15",direction="page_in",type="major"}'
+        values: '0x29 125829120+125829120x14 1887436800x74'
+      - series: 'system.paging.operations{host.name="pulses",service.instance.id="pulses",direction="page_in",type="major"}'
+        values: '0x1 629145600x4 1258291200x4 1887436800x4 2516582400x4 3145728000x4 3774873600x4 4404019200x4 5033164800x4 5662310400x4 6291456000x4 6920601600x4 7549747200x4 8178892800x4 8808038400x4 9437184000x4 10066329600x4 10695475200x4 11324620800x4 11953766400x4 12582912000x4 13212057600x4 13841203200x4 14470348800x4 15099494400x2'
+    alert_rule_test:
+      - eval_time: 42m
+        groupname: host
+        alertname: HostSwapActivity
+        exp_alerts:
+          - exp_labels: {host.name: above, service.instance.id: above, severity: warning}
+            exp_annotations:
+              summary: 'above reads 1.001MiB a second back from swap'
+              description: "More than 1MiB a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+          - exp_labels: {host.name: both-ways, service.instance.id: both-ways, severity: warning}
+            exp_annotations:
+              summary: 'both-ways reads 2MiB a second back from swap'
+              description: "More than 1MiB a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+          - exp_labels: {host.name: burst15, service.instance.id: burst15, severity: warning}
+            exp_annotations:
+              summary: 'burst15 reads 2MiB a second back from swap'
+              description: "More than 1MiB a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+          - exp_labels: {host.name: pulses, service.instance.id: pulses, severity: warning}
+            exp_annotations:
+              summary: 'pulses reads 2MiB a second back from swap'
+              description: "More than 1MiB a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostSwapActivity", alertstate="firing"}[2h])), "host.name")
+        eval_time: 119m
+        exp_samples:
+          - labels: '{host.name="above"}'
+            value: 109
+          - labels: '{host.name="both-ways"}'
+            value: 109
+          - labels: '{host.name="burst15"}'
+            value: 5
+          - labels: '{host.name="pulses"}'
+            value: 108
+
+  - name: a limit of 4 MiB a second
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.swap_in_rate.limit'
+        values: '4194304x60'
+      - series: 'system.paging.operations{host.name="two",service.instance.id="two",direction="page_in",type="major"}'
+        values: '125829120+125829120x59'
+      - series: 'system.paging.operations{host.name="eight",service.instance.id="eight",direction="page_in",type="major"}'
+        values: '503316480+503316480x59'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: host
+        alertname: HostSwapActivity
+        exp_alerts:
+          - exp_labels: {host.name: eight, service.instance.id: eight, severity: warning}
+            exp_annotations:
+              summary: 'eight reads 8MiB a second back from swap'
+              description: "More than 4MiB a second has been read back from swap over the last 5 minutes, for 10 minutes (system.paging.operations, type major, direction page_in: bytes). Each page read stalls the process that needs it, so queries slow down. Find who holds swap (the VmSwap lines of /proc/PID/status) and what took the memory: shared buffers and work_mem, a process that grew, another service on the host."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostswapactivity
+
+  # A fortnight in which nothing is wrong: every night five minutes of pages read back at the start of a
+  # maintenance window, a weekly job that reads back 0.5 MiB a second for five hours, a boot (the counters
+  # start again), the Collector away for three hours of swapping, and pages written out every night.
+  - name: quiet fortnight
+    interval: 1m
+    input_series:
+      - series: 'system.paging.operations{host.name="window",service.instance.id="window",direction="page_in",type="major"}'
+        values: '0x119 125829120+125829120x4 629145600x1434 754974720+125829120x4 1258291200x1434 1384120320+125829120x4 1887436800x1434 2013265920+125829120x4 2516582400x1434 2642411520+125829120x4 3145728000x1434 3271557120+125829120x4 3774873600x1434 3900702720+125829120x4 4404019200x1434 4529848320+125829120x4 5033164800x1434 5158993920+125829120x4 5662310400x1434 5788139520+125829120x4 6291456000x1434 6417285120+125829120x4 6920601600x1434 7046430720+125829120x4 7549747200x1434 7675576320+125829120x4 8178892800x1434 8304721920+125829120x4 8808038400x1434 8933867520+125829120x4 9437184000x1314'
+      - series: 'system.paging.operations{host.name="weekly",service.instance.id="weekly",direction="page_in",type="major"}'
+        values: '0x1439 31457280+31457280x299 9437184000x9779 9468641280+31457280x299 18874368000x9779'
+      - series: 'system.paging.operations{host.name="reboot",service.instance.id="reboot",direction="page_in",type="major"}'
+        values: '61440+61440x119 133201920+125829120x4 636579840+61440x1434 850513920+125829120x4 1353891840+61440x1434 1567825920+125829120x4 2071203840+61440x1314 61440+61440x119 133201920+125829120x4 636579840+61440x1434 850513920+125829120x4 1353891840+61440x1434 1567825920+125829120x4 2071203840+61440x1434 2285137920+125829120x4 2788515840+61440x1434 3002449920+125829120x4 3505827840+61440x1434 3719761920+125829120x4 4223139840+61440x1434 4437073920+125829120x4 4940451840+61440x474 61440+61440x959 184811520+125829120x4 688189440+61440x1434 902123520+125829120x4 1405501440+61440x1434 1619435520+125829120x4 2122813440+61440x1434 2336747520+125829120x4 2840125440+61440x1434 3054059520+125829120x4 3557437440+61440x1314'
+      - series: 'system.paging.operations{host.name="gap",service.instance.id="gap",direction="page_in",type="major"}'
+        values: '0x7199 _x180 566231040000x14219'
+      - series: 'system.paging.operations{host.name="writes-out",service.instance.id="writes-out",direction="page_in",type="major"}'
+        values: '0x21599'
+      - series: 'system.paging.operations{host.name="writes-out",service.instance.id="writes-out",direction="page_out",type="major"}'
+        values: '0x119 1887436800+1887436800x4 9437184000x1434 11324620800+1887436800x4 18874368000x1434 20761804800+1887436800x4 28311552000x1434 30198988800+1887436800x4 37748736000x1434 39636172800+1887436800x4 47185920000x1434 49073356800+1887436800x4 56623104000x1434 58510540800+1887436800x4 66060288000x1434 67947724800+1887436800x4 75497472000x1434 77384908800+1887436800x4 84934656000x1434 86822092800+1887436800x4 94371840000x1434 96259276800+1887436800x4 103809024000x1434 105696460800+1887436800x4 113246208000x1434 115133644800+1887436800x4 122683392000x1434 124570828800+1887436800x4 132120576000x1434 134008012800+1887436800x4 141557760000x1314'
+    metricsql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="HostSwapActivity", alertstate="firing"}[15d])
+        eval_time: 21599m
+        exp_samples: []

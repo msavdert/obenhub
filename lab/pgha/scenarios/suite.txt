@@ -10,6 +10,7 @@ filesystem-read-only
 filesystem-shutdown
 memory-pressure
 disk-saturated
+cpu-saturated
 replica-not-eligible
 replay-paused
 cluster-paused

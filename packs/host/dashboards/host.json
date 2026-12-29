@@ -394,6 +394,128 @@
       "description": "Same expression as HostMemoryAvailableLow (system.linux.memory.available over system.memory.limit). The memory-pressure scenario drives it down."
     },
     {
+      "id": 8,
+      "title": "CPU busy share (neither idle nor waiting for I/O)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "1 - sum by (host.name) (rate(system.cpu.time{state=~\"idle|wait\"}[5m])) / sum by (host.name) (rate(system.cpu.time[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.host.cpu_busy_ratio.limit or on() vector(0.95)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "HostCPUSaturated limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "The expression of HostCPUSaturated. The alert is silent when this time yesterday or a week ago was as full. The cpu-saturated scenario drives it up. A container's or a unit's own CPU limit is not seen here."
+    },
+    {
+      "id": 20,
+      "title": "Swap in and out (bytes a second)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, direction) (rate(system.paging.operations{type=\"major\"}[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{direction}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.host.swap_in_rate.limit or on() vector(1048576)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "HostSwapActivity limit (page_in)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "binBps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "system.paging.operations of type major counts bytes read back from swap (page_in) and written to it (page_out). HostSwapActivity looks at page_in only: what is written out costs a query nothing until it is read back. A host without swap stays at 0. The swap-activity scenario drives page_in up."
+    },
+    {
       "id": 17,
       "title": "Filesystem free inodes share",
       "type": "timeseries",
@@ -403,7 +525,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 20,
         "w": 12,
         "h": 8
       },
@@ -465,7 +587,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 12,
+        "y": 20,
         "w": 12,
         "h": 8
       },
@@ -544,7 +666,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -597,7 +719,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 20,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -650,7 +772,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -701,8 +823,8 @@
       "description": "system.uptime in seconds. A reset to under 300 s fires HostRebooted."
     },
     {
-      "id": 8,
-      "title": "CPU utilisation",
+      "id": 19,
+      "title": "CPU time by state",
       "type": "timeseries",
       "datasource": {
         "type": "victoriametrics-metrics-datasource",
@@ -710,7 +832,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -720,11 +842,11 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "vm"
           },
-          "expr": "sum by (host.name) (rate(system.cpu.time{state!=\"idle\"}[$__rate_interval])) / sum by (host.name) (rate(system.cpu.time[$__rate_interval]))",
+          "expr": "sum by (host.name, state) (rate(system.cpu.time{state!=\"idle\"}[$__rate_interval])) / ignoring(state) group_left() sum by (host.name) (rate(system.cpu.time[$__rate_interval]))",
           "refId": "A",
           "range": true,
           "instant": false,
-          "legendFormat": "{{host.name}}"
+          "legendFormat": "{{host.name}} {{state}}"
         }
       ],
       "fieldConfig": {
@@ -749,7 +871,7 @@
           "mode": "multi"
         }
       },
-      "description": "Non-idle share of the rate of system.cpu.time."
+      "description": "Share of the CPU time of each state but idle (system.cpu.time). wait is time idle with I/O outstanding; steal is time the hypervisor gave to others. HostCPUSaturated counts every state here except wait."
     },
     {
       "id": 9,
@@ -761,7 +883,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -809,7 +931,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -858,7 +980,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 52,
         "w": 12,
         "h": 8
       },
@@ -907,7 +1029,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 52,
         "w": 12,
         "h": 8
       },
@@ -968,7 +1090,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 60,
         "w": 12,
         "h": 8
       },
@@ -1004,7 +1126,7 @@
           "mode": "multi"
         }
       },
-      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostRebooted. Empty while the lab is healthy."
+      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostCPUSaturated, HostSwapActivity, HostRebooted. Empty while the lab is healthy."
     },
     {
       "id": 13,
@@ -1016,7 +1138,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 52,
+        "y": 60,
         "w": 12,
         "h": 8
       },
