@@ -394,6 +394,147 @@
       "description": "Same expression as HostMemoryAvailableLow (system.linux.memory.available over system.memory.limit). The memory-pressure scenario drives it down."
     },
     {
+      "id": 17,
+      "title": "Filesystem free inodes share",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, service.instance.id, mountpoint) (system.filesystem.inodes.usage{state=\"free\", type=~\"ext4|xfs|btrfs\"}) / sum by (host.name, service.instance.id, mountpoint) (system.filesystem.inodes.usage{state=~\"free|used\", type=~\"ext4|xfs|btrfs\"})",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{mountpoint}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.host.filesystem_inodes_free_ratio.limit or on() vector(0.10)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "HostFilesystemInodesLow limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Free inodes of ext4, xfs and btrfs filesystems (df -i), as HostFilesystemInodesLow computes them; on xfs that alert is silent while the free space is under the space limit. btrfs reports no inode counts and has no line. The filesystem-inodes scenario drives it to 0."
+    },
+    {
+      "id": 18,
+      "title": "Filesystem mode",
+      "type": "state-timeline",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(max by (host.name, mountpoint) (system.filesystem.usage{state=\"free\", mode=\"ro\", type=~\"ext4|xfs|btrfs\"}) > bool -1) or (max by (host.name, mountpoint) (system.filesystem.usage{state=\"free\", type=~\"ext4|xfs|btrfs\"}) > bool 1e30)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "rw",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "read-only",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "description": "Read-only or not, from the mode attribute of system.filesystem.usage (HostFilesystemReadOnly). A filesystem that the kernel stopped after an error can stay rw here (XFS always, ext4 on many kernels): see HostFilesystemShutdown."
+    },
+    {
       "id": 15,
       "title": "Time to full at the present rate (log scale)",
       "type": "timeseries",
@@ -403,7 +544,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 20,
         "w": 12,
         "h": 8
       },
@@ -456,7 +597,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 12,
+        "y": 20,
         "w": 12,
         "h": 8
       },
@@ -509,7 +650,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -569,7 +710,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 20,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -620,7 +761,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -668,7 +809,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 36,
         "w": 12,
         "h": 8
       },
@@ -717,7 +858,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -766,7 +907,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -827,7 +968,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 52,
         "w": 12,
         "h": 8
       },
@@ -875,7 +1016,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 52,
         "w": 12,
         "h": 8
       },

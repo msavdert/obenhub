@@ -82,6 +82,66 @@ Seen in the lab:
 
 - pgha: `control` (suite `pgha-20261228T082148Z-dd24260`), loaded and silent; never seen firing
 
+## HostFilesystemInodesLow
+
+Under 10 % (critical: under 5 %) of the inodes of a mounted ext4, xfs or btrfs filesystem are free. Reference: [HostFilesystemInodesLow](../reference/host-pack-alerts.md#hostfilesysteminodeslow). The alert names the host and the mount point.
+
+Look first: On the host, for the mount point in the alert: the inodes, then the directories with the most files.
+
+```bash
+df -i <mountpoint>
+du --inodes -x -d 3 <mountpoint> | sort -rn | head -20
+```
+
+An application that cannot create a file says "No space left on device", as for a full disk, while `df` shows space. ext4 fixes the number of inodes at `mkfs`, so delete files or move to a new filesystem. btrfs reports no inode counts and never fires. XFS takes inodes from free space: there the alert is silent while the free space is under the limit of [HostFilesystemSpaceLow](#hostfilesystemspacelow), which speaks instead.
+
+When the collection fails: a filesystem whose `statfs` fails has no series and no alert, the others are still reported and the Collector logs the error (the filesystem scraper of `hostmetrics`, contrib v0.167.0). A stopped Collector is [CollectorAbsent](collector.md#collectorabsent).
+
+Seen in the lab:
+
+- pgha: `filesystem-inodes` (no record yet: the first comes with the suite after the merge)
+
+## HostFilesystemReadOnly
+
+A mounted ext4, xfs or btrfs filesystem is read-only and was writable within the last 7 days. Reference: [HostFilesystemReadOnly](../reference/host-pack-alerts.md#hostfilesystemreadonly). The alert names the host and the mount point.
+
+Look first: On the host, the options and the kernel's reason.
+
+```bash
+findmnt <mountpoint>
+journalctl -k | grep -iE 'fs error|read-only|re-mounted' | tail -20
+```
+
+A switch on purpose (maintenance) fires too: silence it. The same goes for a volume that is kept read-only and made writable for a nightly job. The alert ends 7 days after the last writable sample, also when nothing was repaired. An error does not always show here: ext4 on Linux 6.12.122 and XFS stop a filesystem and leave the mount rw ([HostFilesystemShutdown](#hostfilesystemshutdown)); tried on a Debian 13 VM, 2026-12-29.
+
+When the collection fails: as for [HostFilesystemInodesLow](#hostfilesysteminodeslow). The alert ends 1 minute after the last read-only sample, so a Collector that stops ends it: [CollectorAbsent](collector.md#collectorabsent) then speaks.
+
+Seen in the lab:
+
+- pgha: `filesystem-read-only` (no record yet: the first comes with the suite after the merge)
+
+## HostFilesystemShutdown
+
+The kernel stopped a filesystem after an error: XFS shut down, or ext4 aborted its journal. Reference: [HostFilesystemShutdown](../reference/host-pack-alerts.md#hostfilesystemshutdown). A LogsQL rule (`packs/host/log-rules.yml`) on the kernel log, so it needs the `journald/obenhub-host-kernel` receiver. The alert names the host and the kernel's device name (`dm-2`, `loop0`).
+
+Look first: The kernel lines before the stop, which name the cause, and what was mounted from the device (`<host>` is the `host.name` of the alert).
+
+```logsql
+host.name:=<host> journald._TRANSPORT:=kernel syslog.identifier:=kernel _time:1h ("XFS" or "EXT4-fs" or "I/O error")
+```
+
+```bash
+lsblk -o NAME,KNAME,FSTYPE,MOUNTPOINTS
+```
+
+On some kernels (v5.14, v6.8) an ext4 error also makes the mount read-only, and [HostFilesystemReadOnly](#hostfilesystemreadonly) fires for the same fault. The alert ends 5 minutes after the line and the filesystem stays stopped: find the failing disk or the corruption, stop what uses the filesystem, unmount it, check it (`e2fsck`, `xfs_repair`) and mount it again.
+
+When the collection fails: without the kernel journal receiver nothing fires, and no alert names that. A stopped filesystem that holds the journal itself or the Collector (often `/`) probably never delivers the line (assumption, not tried): what remains then is [CollectorAbsent](collector.md#collectorabsent).
+
+Seen in the lab:
+
+- pgha: `filesystem-shutdown` (no record yet: the first comes with the suite after the merge)
+
 ## HostMemoryAvailableLow
 
 `MemAvailable` is under 10 % of the host's memory for 2 minutes. Reference: [HostMemoryAvailableLow](../reference/host-pack-alerts.md#hostmemoryavailablelow).

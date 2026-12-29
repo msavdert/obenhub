@@ -10,6 +10,9 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | --- | --- | --- | --- | --- | --- |
 | HostFilesystemSpaceLow | `obenhub.host.filesystem_free_ratio.limit` |  | 0.1 | `1` | below the limit |
 | HostFilesystemNearlyFull | `obenhub.host.filesystem_critical_ratio.limit` |  | 0.05 | `1` | below the limit |
+| HostFilesystemInodesLow | `obenhub.host.filesystem_free_ratio.limit` |  | 0.1 | `1` | at or above the limit |
+| HostFilesystemInodesLow | `obenhub.host.filesystem_inodes_free_ratio.limit` |  | 0.1 | `1` | below the limit |
+| HostFilesystemInodesLow | `obenhub.host.filesystem_inodes_critical_ratio.limit` |  | 0.05 | `1` | below the limit |
 | HostMemoryAvailableLow | `obenhub.host.memory_available_ratio.limit` |  | 0.1 | `1` | below the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 
@@ -39,6 +42,59 @@ sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{sta
 sum by (host.name, service.instance.id, mountpoint) (system.filesystem.usage{state=~"free|used", type=~"ext4|xfs|btrfs"})
   < on() group_left()
 (obenhub.host.filesystem_critical_ratio.limit or on() vector(0.05))
+```
+
+## HostFilesystemInodesLow
+
+Under 10% (unless the lab sets obenhub.host.filesystem_inodes_free_ratio.limit) of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 5% (unless the lab sets obenhub.host.filesystem_inodes_critical_ratio.limit); system.filesystem.inodes.usage). With none left no file can be created, and the error is \"No space left on device\" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.
+
+**warning**, for 2m
+
+```text
+WITH (
+  ino = system.filesystem.inodes.usage{type=~"ext4|xfs|btrfs"},
+  share = sum by (host.name, service.instance.id, mountpoint) (ino{state="free"})
+    / sum by (host.name, service.instance.id, mountpoint) (ino{state=~"free|used"}),
+  fs = system.filesystem.usage{type="xfs"},
+  xfs_free = sum by (host.name, service.instance.id, mountpoint) (fs{state="free"})
+    / sum by (host.name, service.instance.id, mountpoint) (fs{state=~"free|used"}),
+  xfs_full = xfs_free unless (xfs_free >= on() group_left() (obenhub.host.filesystem_free_ratio.limit or on() vector(0.1))),
+)
+(
+  (share < on() group_left() (obenhub.host.filesystem_inodes_free_ratio.limit or on() vector(0.1)))
+    unless
+  (share < on() group_left() (obenhub.host.filesystem_inodes_critical_ratio.limit or on() vector(0.05)))
+)
+  unless on(host.name, service.instance.id, mountpoint) xfs_full
+```
+
+**critical**, no hold time
+
+```text
+WITH (
+  ino = system.filesystem.inodes.usage{type=~"ext4|xfs|btrfs"},
+  share = sum by (host.name, service.instance.id, mountpoint) (ino{state="free"})
+    / sum by (host.name, service.instance.id, mountpoint) (ino{state=~"free|used"}),
+  fs = system.filesystem.usage{type="xfs"},
+  xfs_free = sum by (host.name, service.instance.id, mountpoint) (fs{state="free"})
+    / sum by (host.name, service.instance.id, mountpoint) (fs{state=~"free|used"}),
+  xfs_full = xfs_free unless (xfs_free >= on() group_left() (obenhub.host.filesystem_free_ratio.limit or on() vector(0.1))),
+)
+(share < on() group_left() (obenhub.host.filesystem_inodes_critical_ratio.limit or on() vector(0.05)))
+  unless on(host.name, service.instance.id, mountpoint) xfs_full
+```
+
+## HostFilesystemReadOnly
+
+A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Every write to it fails. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. Switched on purpose, for maintenance: silence the alert. It ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it stops.
+
+**critical**, for 1m
+
+```text
+WITH (fs = system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"})
+max by (host.name, service.instance.id, mountpoint) (tlast_over_time(fs{mode="ro"}[1m]))
+  > on(host.name, service.instance.id, mountpoint)
+max by (host.name, service.instance.id, mountpoint) (tlast_over_time(fs{mode="rw"}[7d]))
 ```
 
 ## HostFilesystemFillingUp
@@ -129,4 +185,16 @@ A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against Vi
 
 ```text
 _time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel "Killed process" | stats by (host.name, service.instance.id) count() oom_kills
+```
+
+## HostFilesystemShutdown
+
+The kernel log has a line in the last 5 minutes that says it stopped a filesystem: XFS shut down (\"Shutting down filesystem\" or \"has been shut down\") or ext4 aborted (\"Remounting filesystem read-only\"). Writes fail with an input/output error from then on, although the mount can still show rw and df answers. The alert ends after 5 minutes, but the filesystem does not recover by itself. Read the kernel lines before it for the cause (disk, controller, corruption), stop what uses the filesystem, unmount it, check it (e2fsck or xfs_repair) and mount it again.
+
+A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**critical**, no hold time
+
+```text
+_time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel (("XFS" ("Shutting down filesystem" or "Filesystem has been shut down")) or ("EXT4-fs" "Remounting filesystem read-only")) | extract "(<device>)" | stats by (host.name, service.instance.id, device) count() shutdowns
 ```

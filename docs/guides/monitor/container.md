@@ -168,9 +168,9 @@ handles both (it is not a file of the repository; it is the text of the heredoc
 - The Collector image has no `journalctl`, so the journald receivers of the
   host pack cannot read anything. The overlay replaces the receivers of the host
   logs pipeline by the base's `nop` (a list is replaced on merge; the pack files
-  stay untouched). The journal is therefore not collected, and the log rule
-  `HostOOMKill` (`packs/host/log-rules.yml`: journald kernel lines with
-  "Killed process") reads only the journal, so it cannot fire in this layout. No panel of the host
+  stay untouched). The journal is therefore not collected, and the log rules
+  `HostOOMKill` and `HostFilesystemShutdown` (`packs/host/log-rules.yml`: journald
+  kernel lines) read only the journal, so they cannot fire in this layout. No panel of the host
   dashboard reads it: the one panel on logs, "Delivered alert notifications",
   reads the dead-man receiver's notification log
   (`packs/host/dashboards/host.json`, its query is
