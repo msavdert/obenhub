@@ -314,7 +314,8 @@
           "alertname": {"type": "string"},
           "instance": {"type": ["string", "null"]},
           "status": {"enum": ["firing", "resolved"]},
-          "first_seen": {"$ref": "#/$defs/time"}
+          "first_seen": {"$ref": "#/$defs/time"},
+          "last_seen": {"description": "Absent in events built before 2026-12-29.", "$ref": "#/$defs/time"}
         }
       }
     },

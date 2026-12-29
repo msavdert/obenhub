@@ -506,6 +506,7 @@ UNREDACTED = frozenset(
         "application.services.no_request_since",
         "application.services.routes.no_request_since",
         "related_alerts.first_seen",
+        "related_alerts.last_seen",
     }
 )
 
@@ -1649,7 +1650,7 @@ RELATED = (
     "The alerts Alertmanager notified inside the window, of every target in the log store and not only of this one. Left "
     "out are Watchdog and every alert with the name and the instance of this one (or its name and no instance, when it "
     "has none), also on another cluster. first_seen is the first notification inside the window, not the start of the "
-    "alert. An alert that has fired since before the window is listed only when it was notified again inside it. An "
+    "alert, last_seen the last one, firing or resolved. An alert that has fired since before the window is listed only when it was notified again inside it. An "
     "empty list means that no other alert than these was notified, not that nothing else was wrong."
 )
 
@@ -1670,7 +1671,13 @@ def build_related(ep, own, start, end):
         if last >= m["last"]:
             m["last"], m["status"] = last, r["status"]
     return [
-        {"alertname": k[0], "instance": k[1], "status": v["status"], "first_seen": fmt_time(v["first"])}
+        {
+            "alertname": k[0],
+            "instance": k[1],
+            "status": v["status"],
+            "first_seen": fmt_time(v["first"]),
+            "last_seen": fmt_time(v["last"]),
+        }
         for k, v in sorted(merged.items(), key=lambda kv: (kv[1]["first"], kv[0][0], kv[0][1] or ""))
     ]
 
