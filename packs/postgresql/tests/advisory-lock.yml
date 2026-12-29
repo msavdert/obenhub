@@ -25,7 +25,7 @@ tests:
           - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: held}
             exp_annotations:
               summary: 'An idle session on held has held an advisory lock for at least 1h 6m 10s'
-              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change. The limit is one for the whole installation, not one per instance: an application that leaves a leader lock idle on purpose sends a statement on that connection more often than the limit, or the alert of its instance is silenced in Alertmanager."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
     metricsql_expr_test:
       - expr: count(count_over_time(ALERTS{alertname="PostgresAdvisoryLockHeld", service.instance.id=~"below|new"}[10m]))
@@ -67,7 +67,7 @@ tests:
           - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: over}
             exp_annotations:
               summary: 'An idle session on over has held an advisory lock for at least 1m 1s'
-              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 60 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 60 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change. The limit is one for the whole installation, not one per instance: an application that leaves a leader lock idle on purpose sends a statement on that connection more often than the limit, or the alert of its instance is silenced in Alertmanager."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
 
   - name: a limit above the default holds back what the default would fire
@@ -80,4 +80,20 @@ tests:
     metricsql_expr_test:
       - expr: count(count_over_time(ALERTS{alertname="PostgresAdvisoryLockHeld"}[10m]))
         eval_time: 10m
+        exp_samples: []
+
+  # the limit has no instance: a record with one raises it for every instance. Two records would make the
+  # expression fail (duplicate series on the right side of on()), so there is one limit per installation
+  - name: a limit recorded with an instance label is the limit of all instances
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.advisory_lock_idle_age.limit{obenhub.cluster.name="c",service.instance.id="leader"}'
+        values: '7200x40'
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="leader"}'
+        values: '3700+15x40'
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="leaked"}'
+        values: '3700+15x40'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresAdvisoryLockHeld"})
+        eval_time: 5m
         exp_samples: []

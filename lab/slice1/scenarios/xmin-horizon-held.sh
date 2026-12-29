@@ -94,7 +94,7 @@ inject() {
 after_detect() {
   local h hx snap
   h=$(holders) && hx=$(hold_xmin) || return 1
-  snap=$(vm_query "max_over_time(postgresql.snapshot.oldest_age{service.instance.id=\"pg-primary\"}[$(($(date +%s) - HOLD_T))s])")
+  snap=$(vm_query "max(max_over_time(postgresql.snapshot.oldest_age{service.instance.id=\"pg-primary\"}[$(($(date +%s) - HOLD_T))s]))")
   EXTRA_JSON=$(jq -n -c --argjson l "$LIMIT" --argjson sl "$SNAP_LIMIT" --argjson b "$BURN_JSON" --argjson h "$h" --arg hx "$hx" --arg sx "$(slot_xmin)" --arg snap "$snap" \
     '{limit_transactions: $l, snapshot_limit_seconds: $sl, consumed: $b, holder_ages_at_detect: $h, standby_session_xmin: $hx, slot_xmin: $sx,
       primary_highest_snapshot_age_seconds: ($snap|if . == "" then null else tonumber end)}') || return 1

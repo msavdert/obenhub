@@ -155,27 +155,39 @@ groups:
       # A standby takes over with its own settings. Compared with the primary of
       # its cluster are the parameters queries.yaml lists; none while no primary
       # is collected. 10 m leaves time for a change that is rolled out member by
-      # member. Scenario: standby-settings-differ (lab/slice1).
+      # member. A difference that is meant is left out by the record
+      # obenhub.postgresql.standby_setting.ignore (value 1): with only
+      # postgresql.setting.name for every standby, with obenhub.cluster.name and
+      # service.instance.id too for one member (README, "Parameters that differ on
+      # purpose"). The primary's value in the summary is an annotation query (the
+      # lookup form of scripts/packalerts.py), so it is no label and a change of it
+      # starts no new alert. Scenario: standby-settings-differ (lab/slice1).
       - alert: PostgresStandbySettingDiffers
         expr: |
           (
-            last_over_time(postgresql.setting.value[1m])
-              and on(obenhub.cluster.name, service.instance.id)
-            last_over_time(postgresql.recovery.active[1m]) == 1
+            (
+              last_over_time(postgresql.setting.value[1m])
+                and on(obenhub.cluster.name, service.instance.id)
+              last_over_time(postgresql.recovery.active[1m]) == 1
+            )
+              != on(obenhub.cluster.name, postgresql.setting.name) group_left()
+            max by (obenhub.cluster.name, postgresql.setting.name) (
+              last_over_time(postgresql.setting.value[1m])
+                and on(obenhub.cluster.name, service.instance.id)
+              last_over_time(postgresql.recovery.active[1m]) == 0
+            )
           )
-            != on(obenhub.cluster.name, postgresql.setting.name) group_left()
-          max by (obenhub.cluster.name, postgresql.setting.name) (
-            last_over_time(postgresql.setting.value[1m])
-              and on(obenhub.cluster.name, service.instance.id)
-            last_over_time(postgresql.recovery.active[1m]) == 0
-          )
+            unless on(postgresql.setting.name)
+          obenhub.postgresql.standby_setting.ignore{obenhub.cluster.name="", service.instance.id=""} == 1
+            unless on(obenhub.cluster.name, service.instance.id, postgresql.setting.name)
+          obenhub.postgresql.standby_setting.ignore == 1
         for: 10m
         labels:
           severity: warning
           obenhub.alert.kind: state
         annotations:
-          summary: '{{ (index $labels "postgresql.setting.name") }} on the standby {{ (index $labels "service.instance.id") }} is {{ printf "%.10g" $value }}, not what the primary has'
-          description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
+          summary: '{{ (index $labels "postgresql.setting.name") }} is {{ printf "%.10g" $value }} on the standby {{ (index $labels "service.instance.id") }} and {{ with query (printf `max(last_over_time(postgresql.setting.value{obenhub.cluster.name=%q,postgresql.setting.name=%q}[1m]) and on(obenhub.cluster.name,service.instance.id) last_over_time(postgresql.recovery.active{obenhub.cluster.name=%q}[1m]) == 0)` (index $labels "obenhub.cluster.name") (index $labels "postgresql.setting.name") (index $labels "obenhub.cluster.name")) }}{{ . | first | value | printf "%.10g" }} on its primary{{ else }}another value on its primary{{ end }}'
+          description: "The standby has run with another value of the parameter than its primary for 10 minutes (value in the unit of pg_settings, 1 and 0 for on and off). The alert names the standby, but the one that was changed may be the primary: compare both (name, setting, source and sourcefile in pg_settings on each). A difference that is meant is left out by the record obenhub.postgresql.standby_setting.ignore (packs/postgresql/README.md). After a failover the cluster runs with the standby's value. When max_connections, max_worker_processes, max_wal_senders, max_prepared_transactions or max_locks_per_transaction is lower on the standby than on the primary, the standby stops replaying."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbysettingdiffers
 
       # Members of a cluster on different minor releases show it only after a
@@ -421,17 +433,24 @@ groups:
           description: "A standby or logical subscriber that streams from the instance is behind by more than the limit ({{ with query \"obenhub.postgresql.replication_delay.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}300 s{{ end }}) for a minute: the value is its replay_lag in pg_stat_replication. The labels postgresql.replication.application_name and .client_address say which one."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresreplicationdelay
 
+      # postgresql.snapshot.oldest_age has one series for client transactions and
+      # one for prepared transactions (postgresql.snapshot.holder, queries.yaml).
+      # topk keeps one alert per instance, named after the kind that holds the
+      # oldest; both ages grow alike, so the label does not alternate. When the
+      # holder ends and the other kind is over the limit too, the alert resolves
+      # and a new one names the other after the hold. Without the attribute (the
+      # queries of an older version) the summary says "A transaction".
       - alert: PostgresSnapshotHeldTooLong
         expr: |
-          postgresql.snapshot.oldest_age
+          topk(1, postgresql.snapshot.oldest_age) by (k8s.namespace.name, obenhub.cluster.name, service.instance.id)
             > on() group_left()
           (obenhub.postgresql.snapshot_age.limit or on() vector(1800))
         for: 30s
         labels:
           severity: warning
         annotations:
-          summary: 'A snapshot on {{ (index $labels "service.instance.id") }} is {{ $value | humanizeDuration }} old'
-          description: "A snapshot on the instance is older than the limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session."
+          summary: '{{ if eq (index $labels "postgresql.snapshot.holder") "prepared_transaction" }}A prepared transaction{{ else if eq (index $labels "postgresql.snapshot.holder") "session" }}A client transaction{{ else }}A transaction{{ end }} on {{ (index $labels "service.instance.id") }} has held a snapshot or an xid for {{ $value | humanizeDuration }}'
+          description: "A snapshot on the instance is older than the limit ({{ with query \"obenhub.postgresql.snapshot_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1800 s{{ end }}) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
 
       # The xmin horizon held without a client transaction to blame: a replication
@@ -574,7 +593,7 @@ groups:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} gets {{ $value | printf "%.0f" }} new sessions per second'
-          description: "New sessions per second on the instance have been above {{ with query \"obenhub.postgresql.session_rate.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}20{{ end }} and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+          description: "New sessions per second on the instance have been above {{ with query \"obenhub.postgresql.session_rate.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}20{{ end }} and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. {{ with query (printf `topk(1, sum by (postgresql.database.name) (rate(postgresql.session.established{k8s.namespace.name=%q,obenhub.cluster.name=%q,service.instance.id=%q}[1m])))` (index $labels \"k8s.namespace.name\") (index $labels \"obenhub.cluster.name\") (index $labels \"service.instance.id\")) }}The most go to the database {{ . | first | label \"postgresql.database.name\" }}.{{ else }}The counter is per database (dashboard panel New sessions per second).{{ end }} Look for an application that lost its connection pool."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
 
       # Wraparound: age as a fraction of 2^31 (2147483648), the point where
@@ -714,7 +733,7 @@ groups:
           severity: warning
         annotations:
           summary: 'An idle session on {{ (index $labels "service.instance.id") }} has held an advisory lock for at least {{ $value | humanizeDuration }}'
-          description: "A session that holds an advisory lock has been idle, outside a transaction, for more than {{ with query \"obenhub.postgresql.advisory_lock_idle_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+          description: "A session that holds an advisory lock has been idle, outside a transaction, for more than {{ with query \"obenhub.postgresql.advisory_lock_idle_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change. The limit is one for the whole installation, not one per instance: an application that leaves a leader lock idle on purpose sends a statement on that connection more often than the limit, or the alert of its instance is silenced in Alertmanager."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
 
       # The shared lock table is 80 % full or more (postgresql.lock_table.entry.count
@@ -1276,18 +1295,25 @@ groups:
       # still is inside the window. Only the series with the newest sample of
       # a target counts, and the alert carries neither attribute, so the
       # renewal resolves it at the first check after the reload. With several
-      # targets of an instance the certificate with the least time left counts;
-      # a target that is taken out counts for 3 h more.
+      # targets of an instance the certificate with the least time left counts
+      # and the alert carries its tlscheck.target; of targets within 3 h of
+      # each other limitk takes one, the same at every evaluation
+      # (tests/certificate.yml): one certificate on two targets differs by the
+      # age of the last check, up to that window, when a check fails now and
+      # then, and the label must not alternate. The value can be that much above
+      # the least one. A target that is taken out counts for 3 h more.
       # Scenario: server-certificate-expiring (lab/pgha).
       - alert: PostgresCertificateExpiring
         expr: |
           WITH (
             seen = tlast_over_time(tlscheck.time_left[3h]),
-            remaining = min by (obenhub.cluster.name, service.instance.id) (
+            per_target = min by (obenhub.cluster.name, service.instance.id, tlscheck.target) (
               last_over_time(tlscheck.time_left[3h])
                 and
               (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
-            )
+            ),
+            soonest = per_target <= on(obenhub.cluster.name, service.instance.id) group_left() (min by (obenhub.cluster.name, service.instance.id) (per_target) + 10800),
+            remaining = limitk(1, soonest) by (obenhub.cluster.name, service.instance.id)
           )
           (remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="warning"} or on() vector(1209600)))
             unless
@@ -1296,7 +1322,7 @@ groups:
           severity: warning
           obenhub.alert.kind: state
         annotations:
-          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} at {{ (index $labels "tlscheck.target") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
           description: "The certificate of the server (tlscheck.time_left) has less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"warning\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}14d 0h 0m 0s{{ end }} left (critical: expired, or less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"critical\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}3d 0h 0m 0s{{ end }}). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
 
@@ -1304,26 +1330,57 @@ groups:
         expr: |
           WITH (
             seen = tlast_over_time(tlscheck.time_left[3h]),
-            remaining = min by (obenhub.cluster.name, service.instance.id) (
+            per_target = min by (obenhub.cluster.name, service.instance.id, tlscheck.target) (
               last_over_time(tlscheck.time_left[3h])
                 and
               (seen == on(obenhub.cluster.name, service.instance.id, tlscheck.target) group_left() max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (seen))
-            )
+            ),
+            soonest = per_target <= on(obenhub.cluster.name, service.instance.id) group_left() (min by (obenhub.cluster.name, service.instance.id) (per_target) + 10800),
+            remaining = limitk(1, soonest) by (obenhub.cluster.name, service.instance.id)
           )
           remaining < on() group_left() (obenhub.postgresql.certificate_expiry.limit{severity="critical"} or on() vector(259200))
         labels:
           severity: critical
         annotations:
-          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
+          summary: 'Server certificate of {{ (index $labels "service.instance.id") }} at {{ (index $labels "tlscheck.target") }} {{ if lt $value 0.0 }}has expired{{ else }}expires in {{ $value | humanizeDuration }}{{ end }}'
           description: "The certificate of the server (tlscheck.time_left) has less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"warning\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}14d 0h 0m 0s{{ end }} left (critical: expired, or less than {{ with query `obenhub.postgresql.certificate_expiry.limit{severity=\"critical\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}3d 0h 0m 0s{{ end }}). Once it expires the server goes on and sslmode=require still connects, but clients with verify-ca or verify-full fail, and a standby that verifies it should fail to reconnect (derived, not tried). Renew the files and reload PostgreSQL (SELECT pg_reload_conf()); a renewed file that was not reloaded keeps the old certificate served."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgrescertificateexpiring
+
+      # A certificate check that fails (file not readable, TLS switched off, the
+      # receiver refused) writes no series, and PostgresCertificateExpiring ends
+      # with its 3 h window. This alert takes over 5 minutes later: the target had a
+      # check in the last 7 days and none for 3 h 5 m (three at the default interval
+      # of 1 h; the 5 m are for a third one that comes late). Only for a server that was collected for more than 90 of the last
+      # 180 minutes (45 of the 2 minute steps), longer than one check interval: after
+      # a long outage the next check can be up to an hour away. An installation
+      # without the add-on has no series. TLS switched off on purpose: it ends by
+      # itself 7 days after the last check, or silence it. No obenhub.alert.kind:
+      # monitoring that is blind (ADR 0006, decision 8). No scenario: unit tests
+      # only (tests/certificate-check.yml).
+      - alert: PostgresCertificateCheckStopped
+        expr: |
+          (
+            time() - max by (obenhub.cluster.name, service.instance.id, tlscheck.target) (tlast_over_time(tlscheck.time_left[7d]))
+              > 11100
+          )
+            and on(obenhub.cluster.name, service.instance.id)
+          (count_over_time((max by (obenhub.cluster.name, service.instance.id) (present_over_time(postgresql.collection.heartbeat[2m])))[3h:2m]) > 45)
+            and on(obenhub.cluster.name, service.instance.id)
+          present_over_time(postgresql.collection.heartbeat[2m])
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No certificate check of {{ (index $labels "service.instance.id") }} at {{ (index $labels "tlscheck.target") }} has succeeded for {{ $value | humanizeDuration }}'
+          description: "The certificate check of this target (tlscheck.time_left, the add-on otelcol-certificate.yaml) succeeded within the last 7 days and not for 3 hours, while the server's heartbeat is present, so the expiry of its certificate is not watched and PostgresCertificateExpiring has ended or will not fire. Look for tls_check errors in the Collector log: a certificate file it cannot read, TLS switched off, an endpoint that refuses direct TLS, or a check interval above 1 h. Where TLS is off on purpose, silence it; it ends by itself 7 days after the last successful check."
+          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgrescertificatecheckstopped
 
       # The two metric lists below must equal queries.yaml (less the exclusions
       # listed in the script): scripts/check-series-vanished.py, mise run
       # lint:series-vanished, fails when they drift.
       # tlscheck.time_left is not watched: it comes from the optional add-on
       # otelcol-certificate.yaml, not from queries.yaml, and by default once an
-      # hour, so the 2 m window below would report it between two checks.
+      # hour, so the 2 m window below would report it between two checks
+      # (PostgresCertificateCheckStopped watches it).
       # Covers the pack and postgresqlreceiver's database.count (a canary for the
       # receiver). Every pack query returns at least one row on every node, or
       # (slots, subscriptions) none by design, so the list holds both kinds. `on(__name__)` is not honoured by binary

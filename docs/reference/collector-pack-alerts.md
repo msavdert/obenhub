@@ -32,6 +32,16 @@ label_replace(
   "obenhub.upstream", "$1", "service.instance.id", "(.+)")
 ```
 
+## CollectorSelfMetricsIntervalTooLong
+
+The Collector's own metrics (otelcol_process_uptime) have been more than 20 s apart on average over 5 minutes for 10 minutes. The alert for an absent PostgreSQL target needs three of them a minute, so above 20 s it never fires for the targets of this Collector. Set the periodic reader of service.telemetry to interval 15000, as in packs/collector/otelcol.yaml.
+
+**warning**, for 10m
+
+```text
+max by (service.instance.id) (scrape_interval(otelcol_process_uptime[5m])) > 20
+```
+
 ## CollectorUnknown
 
 An inventory entry names a Collector (obenhub.collector) that is not in obenhub.expected_collector, or has no such label, which would switch off that target's absent alerts silently. Correct the label in the lab inventory.

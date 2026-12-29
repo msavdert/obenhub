@@ -1,0 +1,61 @@
+# CollectorSelfMetricsIntervalTooLong over a quiet fortnight, a self-metric sample every 15 s and an
+# evaluation a minute: only a longer interval fires.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: restarts, a rolling update, a new and a removed Collector are silent, 30 s and 60 s fire
+    interval: 15s
+    input_series:
+      # every 15 s
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="steady"}'
+        values: '1x80639'
+      # restarts: 2 minutes, 10 minutes, 1 hour and 8 minutes down
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="restart"}'
+        values: '1x1999 _x8 1x17991 _x40 1x19959 _x240 1x19759 _x32 1x20607'
+      # a rolling update: the old pod's series ends, the new pod starts 1 minute later
+      - series: 'otelcol_process_uptime{service.name="otelcol",k8s.pod.name="old",service.instance.id="rolled"}'
+        values: '1x29999 _x50640'
+      - series: 'otelcol_process_uptime{service.name="otelcol",k8s.pod.name="new",service.instance.id="rolled"}'
+        values: '_x30004 1x50635'
+      # installed on day 8
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="new"}'
+        values: '_x40320 1x40319'
+      # removed on day 6
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="removed"}'
+        values: '1x28799 _x51840'
+      # fault: a 30 s interval from day 14
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="slow30"}'
+        values: '1x74880 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _'
+      # fault: the 60 s SDK default from day 14
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="slow60"}'
+        values: '1x74880 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3 1 _x3'
+    alert_rule_test:
+      - eval_time: 18729m
+        groupname: collector
+        alertname: CollectorSelfMetricsIntervalTooLong
+        exp_alerts: []
+      - eval_time: 18780m
+        groupname: collector
+        alertname: CollectorSelfMetricsIntervalTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, service.instance.id: slow30}
+            exp_annotations:
+              summary: 'Collector slow30 sends its self-metrics every 30 s, the rules assume 15 s'
+              description: "The Collector's own metrics (otelcol_process_uptime) have been more than 20 s apart on average over 5 minutes for 10 minutes. The alert for an absent PostgreSQL target needs three of them a minute, so above 20 s it never fires for the targets of this Collector. Set the periodic reader of service.telemetry to interval 15000, as in packs/collector/otelcol.yaml."
+              runbook_url: https://msavdert.github.io/obenhub/reference/collector-pack-alerts/#collectorselfmetricsintervaltoolong
+          - exp_labels: {severity: warning, service.instance.id: slow60}
+            exp_annotations:
+              summary: 'Collector slow60 sends its self-metrics every 60 s, the rules assume 15 s'
+              description: "The Collector's own metrics (otelcol_process_uptime) have been more than 20 s apart on average over 5 minutes for 10 minutes. The alert for an absent PostgreSQL target needs three of them a minute, so above 20 s it never fires for the targets of this Collector. Set the periodic reader of service.telemetry to interval 15000, as in packs/collector/otelcol.yaml."
+              runbook_url: https://msavdert.github.io/obenhub/reference/collector-pack-alerts/#collectorselfmetricsintervaltoolong
+    metricsql_expr_test:
+      # in the whole fortnight; a restart may be pending, its gap leaves the 5 m window before the hold ends
+      - expr: count by (service.instance.id) (count_over_time(ALERTS{alertname="CollectorSelfMetricsIntervalTooLong", alertstate="firing"}[14d]))
+        eval_time: 20159m
+        exp_samples:
+          - labels: '{service.instance.id="slow30"}'
+            value: 1
+          - labels: '{service.instance.id="slow60"}'
+            value: 1

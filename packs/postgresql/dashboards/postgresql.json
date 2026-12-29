@@ -579,7 +579,7 @@
           "refId": "A",
           "range": true,
           "instant": false,
-          "legendFormat": "oldest age"
+          "legendFormat": "{{postgresql.snapshot.holder}}"
         },
         {
           "datasource": {

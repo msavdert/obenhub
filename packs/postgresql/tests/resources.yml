@@ -27,8 +27,64 @@ tests:
               severity: warning
               service.instance.id: pg-primary
             exp_annotations:
-              summary: 'A snapshot on pg-primary is 2m 10s old'
-              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. Look for the oldest transaction in pg_stat_activity by xact_start and backend_xmin, and in pg_prepared_xacts: a prepared transaction has no session."
+              summary: 'A transaction on pg-primary has held a snapshot or an xid for 2m 10s'
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
+
+  # one series for client transactions and one for prepared transactions, one alert per instance
+  - name: the alert names the kind that holds the oldest snapshot, one alert while both are over the limit
+    interval: 15s
+    input_series:
+      # a client transaction that ends at 10m, under a prepared transaction that is older
+      - series: 'postgresql.snapshot.oldest_age{obenhub.cluster.name="c",service.instance.id="p",postgresql.snapshot.holder="session"}'
+        values: '130+15x40 0x40'
+      - series: 'postgresql.snapshot.oldest_age{obenhub.cluster.name="c",service.instance.id="p",postgresql.snapshot.holder="prepared_transaction"}'
+        values: '1000+15x80'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresSnapshotHeldTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: p, postgresql.snapshot.holder: prepared_transaction}
+            exp_annotations:
+              summary: 'A prepared transaction on p has held a snapshot or an xid for 21m 40s'
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresSnapshotHeldTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: p, postgresql.snapshot.holder: prepared_transaction}
+            exp_annotations:
+              summary: 'A prepared transaction on p has held a snapshot or an xid for 31m 40s'
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
+
+  - name: a client transaction older than the prepared one is named, and the prepared one after it ends
+    interval: 15s
+    input_series:
+      - series: 'postgresql.snapshot.oldest_age{obenhub.cluster.name="c",service.instance.id="p",postgresql.snapshot.holder="session"}'
+        values: '500+15x20 0x40'
+      - series: 'postgresql.snapshot.oldest_age{obenhub.cluster.name="c",service.instance.id="p",postgresql.snapshot.holder="prepared_transaction"}'
+        values: '200+15x60'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: postgresql
+        alertname: PostgresSnapshotHeldTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: p, postgresql.snapshot.holder: session}
+            exp_annotations:
+              summary: 'A client transaction on p has held a snapshot or an xid for 12m 20s'
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresSnapshotHeldTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: p, postgresql.snapshot.holder: prepared_transaction}
+            exp_annotations:
+              summary: 'A prepared transaction on p has held a snapshot or an xid for 11m 20s'
+              description: "A snapshot on the instance is older than the limit (120 s) for 30 seconds, which holds back the xmin horizon. The label postgresql.snapshot.holder names the kind that holds the oldest one. session: find it in pg_stat_activity by xact_start and backend_xmin. prepared_transaction: no session holds it; find it in pg_prepared_xacts, and its owner runs COMMIT PREPARED or ROLLBACK PREPARED."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgressnapshotheldtoolong
 
   - name: no snapshot data does not fire

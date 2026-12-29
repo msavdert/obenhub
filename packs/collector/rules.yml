@@ -45,6 +45,24 @@ groups:
           description: "An expected Collector (obenhub.expected_collector) has sent no self-metrics (otelcol_process_uptime) for 2 minutes, so nothing it collects is seen. Check whether the Collector process or container is running, and its upstream gateway if it sends through one."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/collector/#collectorabsent
 
+      # The engine packs gate their absent alerts on the Collector's self-metrics:
+      # PostgresTargetAbsent needs three samples of otelcol_process_uptime in 1 m,
+      # so above 20 s between samples it never fires (packs/postgresql/rules.yml).
+      # The fragment (otelcol.yaml) sends them every 15 s; the SDK default of 60 s
+      # is taken from the OpenTelemetry environment variable specification
+      # (OTEL_METRIC_EXPORT_INTERVAL, not tried on a Collector). One gap, a
+      # restart, stays in the 5 m window for less than the 10 m hold. Structural:
+      # no override series. No scenario: unit tests only.
+      - alert: CollectorSelfMetricsIntervalTooLong
+        expr: max by (service.instance.id) (scrape_interval(otelcol_process_uptime[5m])) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Collector {{ (index $labels "service.instance.id") }} sends its self-metrics every {{ $value | printf "%.0f" }} s, the rules assume 15 s'
+          description: "The Collector's own metrics (otelcol_process_uptime) have been more than 20 s apart on average over 5 minutes for 10 minutes. The alert for an absent PostgreSQL target needs three of them a minute, so above 20 s it never fires for the targets of this Collector. Set the periodic reader of service.telemetry to interval 15000, as in packs/collector/otelcol.yaml."
+          runbook_url: https://msavdert.github.io/obenhub/reference/collector-pack-alerts/#collectorselfmetricsintervaltoolong
+
       # An inventory entry whose obenhub.collector names no expected Collector
       # (a typo, or the label missing) would silently switch off that target's
       # absent alerts, because their gate matches on it. A missing label

@@ -115,7 +115,9 @@
 #
 # snapshot_oldest_age covers what has a timestamp: client transactions that
 # hold a snapshot or an xid, and prepared transactions (pg_prepared_xacts.
-# prepared). Replication slots and walsender feedback have no timestamp; they
+# prepared). One row for each of the two (row_kind snapshot, attribute
+# postgresql.snapshot.holder), 0 when none: they are ended in different ways.
+# Replication slots and walsender feedback have no timestamp; they
 # are in xmin_horizon_age, in transactions. Every backend type counts there, so
 # a walsender's backend_xmin (hot_standby_feedback) is included; the slot's own
 # xmin and catalog_xmin are read from pg_replication_slots because a physical
@@ -167,14 +169,7 @@
     )
     SELECT
       'instance' AS row_kind,
-      greatest(
-        coalesce((SELECT max(extract(epoch FROM clock_timestamp() - xact_start))
-                    FROM a
-                    WHERE (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL)
-                      AND backend_type = 'client backend'
-                      AND pid <> pg_backend_pid()), 0),
-        coalesce((SELECT max(extract(epoch FROM clock_timestamp() - prepared))
-                    FROM pg_prepared_xacts), 0))::float8 AS snapshot_oldest_age,
+      0::float8 AS snapshot_oldest_age,
       coalesce((SELECT max(age(x)) FROM (
                   SELECT backend_xmin AS x FROM a WHERE pid <> pg_backend_pid()
                   UNION ALL SELECT backend_xid FROM a WHERE pid <> pg_backend_pid()
@@ -199,20 +194,37 @@
       'none' AS "postgresql.session.state",
       'none' AS "postgresql.wait_event.type",
       'none' AS "postgresql.wait_event.name",
-      0 AS session_count
+      0 AS session_count,
+      'none' AS "postgresql.snapshot.holder"
+    UNION ALL
+    SELECT
+      'snapshot',
+      coalesce((SELECT max(extract(epoch FROM clock_timestamp() - xact_start))
+                  FROM a
+                  WHERE (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL)
+                    AND backend_type = 'client backend'
+                    AND pid <> pg_backend_pid()), 0)::float8,
+      0, 0, 0, 0, 0, 'none', 'none', 'none', 0, 'session'
+    UNION ALL
+    SELECT
+      'snapshot',
+      coalesce((SELECT max(extract(epoch FROM clock_timestamp() - prepared))
+                  FROM pg_prepared_xacts), 0)::float8,
+      0, 0, 0, 0, 0, 'none', 'none', 'none', 0, 'prepared_transaction'
     UNION ALL
     SELECT
       'session', 0, 0, 0, 0, 0, 0,
       coalesce(state, 'none'),
       coalesce(wait_event_type, 'none'),
       coalesce(wait_event, 'none'),
-      count(*)::int
+      count(*)::int,
+      'none'
     FROM a
     WHERE backend_type = 'client backend'
       AND pid <> pg_backend_pid()
     GROUP BY state, wait_event_type, wait_event
   metrics:
-    - {metric_name: postgresql.snapshot.oldest_age, value_column: snapshot_oldest_age, row_condition: {column: row_kind, value: instance}, value_type: double, data_type: gauge, unit: s, description: "Age of the oldest client transaction holding a snapshot or an xid, or of the oldest prepared transaction"}
+    - {metric_name: postgresql.snapshot.oldest_age, value_column: snapshot_oldest_age, row_condition: {column: row_kind, value: snapshot}, attribute_columns: ["postgresql.snapshot.holder"], value_type: double, data_type: gauge, unit: s, description: "Age of the oldest client transaction holding a snapshot or an xid (holder session) and of the oldest prepared transaction (holder prepared_transaction), 0 when none"}
     - {metric_name: postgresql.xmin_horizon.age, value_column: xmin_horizon_age, row_condition: {column: row_kind, value: instance}, value_type: int, data_type: gauge, unit: '{transaction}', description: "Largest age() of any xmin or xid held by a backend (walsender feedback included), a replication slot (xmin, catalog_xmin) or a prepared transaction"}
     - {metric_name: postgresql.client_connection.count, value_column: client_connection_count, row_condition: {column: row_kind, value: instance}, value_type: int, data_type: gauge, unit: '{connection}', description: "Client backends"}
     - {metric_name: postgresql.client_connection.limit, value_column: client_connection_limit, row_condition: {column: row_kind, value: instance}, value_type: int, data_type: gauge, unit: '{connection}', description: "max_connections minus reserved slots"}

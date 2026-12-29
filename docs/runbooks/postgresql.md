@@ -33,6 +33,9 @@ service.name:=postgresql user:=otel_monitor error_severity:in(ERROR,FATAL,PANIC)
 
 Form from `lab/slice1/scenarios/control.sh` (the k8s lab names the field `user_name`, `lab/k8s/scenarios/control.sh`) and `lab/pgha/scenarios/leader-killed.sh` (sort, limit, fields); run through the VictoriaLogs query endpoint `/select/logsql/query`, as `vl` in `lab/scenarios/lib-core.sh`. `$T_START` is an RFC 3339 time.
 
+Named: the target that sent no heartbeat.
+When collection fails: the signal is the missing heartbeat. A silent Collector is [CollectorAbsent](../reference/collector-pack-alerts.md#collectorabsent); one that sends its own metrics less often than every 20 s switches this alert off and is [CollectorSelfMetricsIntervalTooLong](../reference/collector-pack-alerts.md#collectorselfmetricsintervaltoolong).
+
 Seen in the lab:
 
 - slice1: `standby-stopped` (suite `slice1-20261225T014831Z-376a357`)
@@ -104,6 +107,9 @@ WHERE s.pending_restart ORDER BY s.name, f.seqno DESC;
 
 Where Patroni manages the server, a change through it is [PatroniPendingRestart](patroni.md#patronipendingrestart). This alert there means that somebody changed the parameter past Patroni.
 
+Named: the instance and the parameter.
+When collection fails: a failing settings query is [PostgresSeriesVanished](#postgresseriesvanished) through `postgresql.setting.value`, which it also returns. A role without `pg_read_all_settings` (part of `pg_monitor`; `monitoring-role-limited.sql` grants it only where the caller may) does not see the parameters that `pg_settings` shows to such members only, and nothing reports that: of those that need a restart `shared_preload_libraries`, `config_file`, `data_directory`, `external_pid_file`, `hba_file`, `hosts_file`, `ident_file`, `jit_provider` and `unix_socket_directories` (19.0, 2026-12-29).
+
 Seen in the lab:
 
 - slice1: `settings-pending-restart` (suite `slice1-20261228T134638Z-c7fc9c2`)
@@ -120,9 +126,12 @@ SELECT name, setting, unit, source, sourcefile, sourceline, pending_restart FROM
 
 `source` and `sourcefile` say where the value comes from: `ALTER SYSTEM` writes `postgresql.auto.conf`, which a base backup copies and nothing keeps the same afterwards; a value on the command line wins over both. `sourcefile` is empty without `pg_read_all_settings`. With `pending_restart` true the server already has the other value in its configuration and waits for its restart.
 
-A smaller standby that never takes over can differ on purpose: silence the alert for it.
+The alert names the standby and gives both values; the one that was changed may be the primary, so compare both. A difference that is meant (a smaller standby that never takes over) is left out by a record: [Parameters that differ on purpose](https://github.com/msavdert/obenhub/blob/main/packs/postgresql/README.md#parameters-that-differ-on-purpose).
 
 The query over `pg_settings` in `packs/postgresql/queries.yaml` lists the parameters that are compared.
+
+Named: the standby, the parameter and both values.
+When collection fails: a failing settings query is [PostgresSeriesVanished](#postgresseriesvanished); while no primary of the cluster is collected nothing is compared, and the primary is [PostgresTargetAbsent](#postgrestargetabsent).
 
 Seen in the lab:
 
@@ -271,6 +280,9 @@ A row of `pg_prepared_xacts` is a two-phase commit whose second half has not com
 
 The `snapshot_oldest_age` part of the session query of `packs/postgresql/queries.yaml`, listing sessions instead of taking the maximum.
 
+Named: the instance and, in `postgresql.snapshot.holder`, whether a client transaction (`session`) or a prepared transaction (`prepared_transaction`) holds the oldest one; the other may be over the limit too. When the named one ends and the other is still over it, this alert resolves and a new one names the other about 30 s later: the horizon was held all the time.
+When collection fails: the two series vanish and [PostgresSeriesVanished](#postgresseriesvanished) says so.
+
 Seen in the lab:
 
 - managed: `snapshot-held` (suite `managed-20261201T061111Z-facb4f4`)
@@ -347,6 +359,9 @@ The count of the `pg_stat_database.sessions` query of `packs/postgresql/queries.
 - A new job's first night, or the first hours of a working day that neither yesterday nor a week ago had (after a weekend in the first week, or a week after a holiday that followed a weekend): the same load at the same hour is silent from the next day, and one at shifting hours once the day's average carries it. A load that is meant to be this high and fits neither: raise `obenhub.postgresql.session_rate.limit`.
 
 A storm on a quiet replica stays silent below five times what a busy primary of the cluster does. A storm up to five times the usual rate stays silent too, so one that comes back the next day at the same hour is not reported again. The alert resolving does not prove that the storm ended: one that goes on enters the day's average and resolves by itself, after about five hours on a server that rarely gets new sessions. A login that fails (a wrong password, an unknown role) does not count here; see the ERROR and FATAL lines of the server log for those.
+
+Named: the instance, and in the description the database with the most new sessions of the last minute.
+When collection fails: `postgresql.session.established` vanishes and [PostgresSeriesVanished](#postgresseriesvanished) says so.
 
 Seen in the lab:
 
@@ -436,10 +451,13 @@ ORDER BY a.state_change;
 A key is a bigint or two integers; the two columns follow how the docs of `pg_locks` show each in `classid`, `objid` and `objsubid`. A negative part of a two-integer key shows as its unsigned value, -1 as 4294967295 (seen on 19.0, 2026-12-28). A key means something only in its database, and only to the application that chose it. `last_query` is the last statement, which need not be the one that took the lock.
 
 - The application lost track of the lock (a missed unlock, a task that ended and kept its connection): ask its owner, then end the holder with `SELECT pg_terminate_backend(<pid>);`. Its locks go with the session. That needs the role of the session or `pg_signal_backend`; a superuser's session needs a superuser.
-- An application that elects a leader by a session lock and leaves that session idle on purpose: raise `obenhub.postgresql.advisory_lock_idle_age.limit`, or let it send a statement now and then on that connection.
+- An application that elects a leader by a session lock and leaves that session idle on purpose: let it send a statement on that connection more often than the limit. The limit is one for the whole installation, not one per instance: a recorded `obenhub.postgresql.advisory_lock_idle_age.limit` with an instance label raises it for every instance, and a second record makes the rule fail. So raise it for all, or silence the alert of that instance in Alertmanager.
 - Behind a transaction pooler, session-level advisory locks do not work (PgBouncer, [features](https://www.pgbouncer.org/features.html): "Never" in transaction pooling): use the transaction-level functions (`pg_advisory_xact_lock`), whose locks are released at the end of the transaction.
 
 Not seen by this alert: a holder that is running a statement or is idle in a transaction (see PostgresIdleInTransaction), and a lock leaked into a pooled server connection that keeps getting statements.
+
+Named: the instance, not the session or the key; the query above finds them.
+When collection fails: the series vanishes and [PostgresSeriesVanished](#postgresseriesvanished) says so. Without `pg_read_all_stats` the state of other users' sessions is hidden, the value stays 0 and nothing reports it.
 
 Seen in the lab:
 
@@ -814,6 +832,9 @@ Then the file the server is configured to read: `SHOW ssl_cert_file;` (a relativ
 - Software that renews late by design (CloudNativePG: 7 days before the expiry by default) needs a lower warning limit.
 
 The alert resolves at the first check after the reload, by default up to one hour later.
+
+Named: the instance and, in `tlscheck.target`, the certificate that expires first.
+When collection fails: the alert ends 3 h after the last check that succeeded and [PostgresCertificateCheckStopped](../reference/postgresql-pack-alerts.md#postgrescertificatecheckstopped) takes over, which names the instance and the target and lasts until a check succeeds, for at most 7 days; TLS switched off on purpose is silenced or waited out.
 
 Seen in the lab:
 
