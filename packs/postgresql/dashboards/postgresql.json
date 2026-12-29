@@ -4727,7 +4727,7 @@
       "description": "Number of parameters. PostgresPendingRestart fires when one waits for a restart for 5 minutes (not where Patroni reports the instance), PostgresStandbySettingDiffers when one on a standby differs from the primary for 10 minutes."
     },
     {
-      "id": 246,
+      "id": 247,
       "title": "Server certificate: time left",
       "type": "timeseries",
       "datasource": {
