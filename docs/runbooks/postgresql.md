@@ -329,7 +329,7 @@ Seen in the lab:
 
 ## PostgresConnectionStorm
 
-New sessions are opened more than 20 times a second, and more than five times as often as the cluster's busiest instance did on average in the day that ended 10 minutes ago. Reference: [PostgresConnectionStorm](../reference/postgresql-pack-alerts.md#postgresconnectionstorm).
+New sessions are opened more than 20 times a second, and more than five times as often as usual. Usual is the largest of three values of the cluster's busiest instance: its highest 5 minute rate in the hour around this time yesterday, the same a week ago, and its average of the day that ended 10 minutes ago. Reference: [PostgresConnectionStorm](../reference/postgresql-pack-alerts.md#postgresconnectionstorm).
 
 Look first: On the instance named in the alert. Short sessions are easy to miss in `pg_stat_activity`, so count first by database, twice, some seconds apart, and then see who is connected.
 
@@ -344,9 +344,9 @@ GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
 The count of the `pg_stat_database.sessions` query of `packs/postgresql/queries.yaml`. When the second query does not show the client, `log_connections` writes one line per connection to the server log; switch it off again afterwards.
 
 - The application lost its pool: fix or restart it. A pooler in front of the server keeps the server's sessions open while clients come and go.
-- The first busy hours after an idle day, or an application that is meant to connect this often: raise `obenhub.postgresql.session_rate.limit`, or wait; the rate becomes its own baseline.
+- A new job's first night, or the first hours of a working day that neither yesterday nor a week ago had (after a weekend in the first week, or a week after a holiday that followed a weekend): the same load at the same hour is silent from the next day, and one at shifting hours once the day's average carries it. A load that is meant to be this high and fits neither: raise `obenhub.postgresql.session_rate.limit`.
 
-A storm on a quiet replica stays silent below five times what a busy primary of the cluster does. The alert resolving does not prove that the storm ended: one that goes on becomes part of the baseline, after about five hours on a server that rarely gets new sessions. A login that fails (a wrong password, an unknown role) does not count here; see the ERROR and FATAL lines of the server log for those.
+A storm on a quiet replica stays silent below five times what a busy primary of the cluster does. A storm up to five times the usual rate stays silent too, so one that comes back the next day at the same hour is not reported again. The alert resolving does not prove that the storm ended: one that goes on enters the day's average and resolves by itself, after about five hours on a server that rarely gets new sessions. A login that fails (a wrong password, an unknown role) does not count here; see the ERROR and FATAL lines of the server log for those.
 
 Seen in the lab:
 

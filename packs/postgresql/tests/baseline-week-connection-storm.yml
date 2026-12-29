@@ -1,0 +1,52 @@
+# PostgresConnectionStorm on an application without a pool that has office hours: 30 sessions a second Monday to
+# Friday 09:00 to 17:00, 1 otherwise. Minute 0 is Monday 00:00; a sample a minute, the rules every 10 minutes, so
+# that nine days stay quick (one file for each rule that compares with a usual value, baseline-week-*.yml).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 10m
+
+tests:
+  - name: office hours and a weekend stay silent after the first day, a storm on top of them fires
+    interval: 1m
+    input_series:
+      - series: 'postgresql.session.established{obenhub.cluster.name="office",service.instance.id="office",postgresql.database.name="app"}'
+        values: '0+60x540 34200+1800x479 896460+60x959 955800+1800x479 1818060+60x959 1877400+1800x479 2739660+60x959 2799000+1800x479 3661260+60x959 3720600+1800x479 4582860+60x3839 4815000+1800x479 5677260+60x618'
+      # the same, with a storm in office hours of the second Monday and one in the night after it
+      - series: 'postgresql.session.established{obenhub.cluster.name="fault",service.instance.id="fault",postgresql.database.name="app"}'
+        values: '0+60x540 34200+1800x479 896460+60x959 955800+1800x479 1818060+60x959 1877400+1800x479 2739660+60x959 2799000+1800x479 3661260+60x959 3720600+1800x479 4582860+60x3839 4815000+1800x119 5041200+12000x39 5511000+1800x319 6085260+60x539 6123600+6000x39 6357660+60x38'
+      # the same as office, but the first Monday is a public holiday
+      - series: 'postgresql.session.established{obenhub.cluster.name="holiday",service.instance.id="holiday",postgresql.database.name="app"}'
+        values: '0+60x1980 120600+1800x479 982860+60x959 1042200+1800x479 1904460+60x959 1963800+1800x479 2826060+60x959 2885400+1800x479 3747660+60x3839 3979800+1800x479 4842060+60x618'
+    metricsql_expr_test:
+      # the first Monday 10:00: nothing to compare with but the hours before
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 600m
+        exp_samples:
+          - labels: '{service.instance.id="office"}'
+            value: 1
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      # Tuesday 00:00 to the end of the second Monday, weekend included: not even pending. Without the week's hour
+      # (or with the day's alone) the second Monday fires
+      - expr: count(count_over_time(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="office"}[7d]))
+        eval_time: 11520m
+        exp_samples: []
+      # the second Monday 10:00: accepted, neither yesterday (Sunday) nor a week ago (the holiday) had office hours
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 10680m
+        exp_samples:
+          - labels: '{service.instance.id="holiday"}'
+            value: 1
+      # 11:20: 200 a second in office hours
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing", service.instance.id!="holiday"})
+        eval_time: 10760m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1
+      # Tuesday 02:20: 100 a second in a quiet hour, above five times the average of the day (about 15, the storm before
+      # it included)
+      - expr: count by (service.instance.id) (ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 11660m
+        exp_samples:
+          - labels: '{service.instance.id="fault"}'
+            value: 1

@@ -120,6 +120,8 @@ server log). Notable details:
 - `connection-storm` runs `pgbench -C` as `app` against database `app`: about
   60 new sessions a second from at most 10 clients, so
   `PostgresConnectionStorm` fires and `PostgresConnectionSaturation` does not.
+  A storm at this hour yesterday or a week ago keeps the alert quiet, so the
+  scenario first waits, up to 90 minutes, as `wal-spike` does.
 - `standby-settings-differ` sets `work_mem` on the standby only;
   `PostgresStandbySettingDiffers` fires after 10 minutes.
 - `extension-files-differ` makes the `plpgsql.control` of the standby offer an

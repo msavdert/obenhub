@@ -523,36 +523,48 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionsaturation
 
       # Opening a session forks a process and authenticates. An application that
-      # lost its pool does this all the time while the number of open sessions
-      # can stay low, so PostgresConnectionSaturation does not see it. Only
-      # logins that succeed are counted (tried on 19.0: a wrong password and an
-      # unknown role are not). The rate must also be five times the average of
-      # the day that ended 10 minutes ago (none counts as 0), taken from the
-      # busiest instance of the cluster: an application that always connects this
-      # often stays silent, also after a failover. The average is over time, so
-      # one database that lived for a minute barely raises it. The price: a storm
-      # on a quiet replica has to pass five times what a busy primary does; a storm
-      # that goes on enters that day and the alert resolves by itself, after about
-      # five hours when the rate was near 0 before; on a server collected for less
-      # than a day sooner, on a new one after 10 to 15 minutes. The first busy
-      # hours after an idle day fire too. 20 per second, the factor and the windows
-      # are choices, not taken from a source (slice1 rests at about 0.3).
+      # lost its pool does this all the time with few sessions open, so
+      # PostgresConnectionSaturation does not see it. Only successful logins are
+      # counted (tried on 19.0). The rate must also be five times the usual one
+      # of the cluster, the largest of its busiest instance's highest 5 minute
+      # rate around this time yesterday and a week ago and its average of the
+      # day that ended 10 minutes ago. Peaks, not PostgresWalSpike's 0.9
+      # quantile, which misses a rolling restart of 2 minutes (unit tests). The
+      # average covers a load at shifting hours that runs more than about a fifth
+      # of the day. The week needs 8 days of retention. A cluster with
+      # k8s.namespace.name on some members only has two baselines. Accepted:
+      # - a storm is silent up to five times such a peak or the average;
+      # - a storm that goes on resolves by itself after about five hours when
+      #   the rate was near 0 before, on a new server after 10 to 15 minutes;
+      # - new load fires: a job's first night; one that runs earlier than half
+      #   an hour before, or later than half an hour after, its time yesterday
+      #   or a week ago (after a clock change: once), unless the average covers
+      #   it; the first hours of a working day after idle days;
+      # - a window without data adds nothing; with none, the limit alone.
+      # 20 per second, the factor and the windows are choices, not taken from a
+      # source (slice1 rests at about 0.3).
       - alert: PostgresConnectionStorm
         expr: |
           WITH (
-            r = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[1m])),
-            r5 = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[5m])),
-            usual = max by (obenhub.cluster.name) (avg_over_time(r5[1d:5m] offset 10m))
+            r = sum by (k8s.namespace.name, obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[1m])),
+            r5 = sum by (k8s.namespace.name, obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[5m])),
+            usual = max by (k8s.namespace.name, obenhub.cluster.name) (
+              label_set(max_over_time(r5[1h:1m] offset 23h30m), "usual", "day")
+                or
+              label_set(max_over_time(r5[1h:1m] offset 167h30m), "usual", "week")
+                or
+              label_set(avg_over_time(r5[1d:5m] offset 10m), "usual", "average")
+            )
           )
           (r > on() group_left() (obenhub.postgresql.session_rate.limit or on() vector(20)))
             and
-          (r > on(obenhub.cluster.name) group_left() 5 * (usual or 0 * max by (obenhub.cluster.name) (r)))
+          (r > on(k8s.namespace.name, obenhub.cluster.name) group_left() 5 * (usual or 0 * max by (k8s.namespace.name, obenhub.cluster.name) (r)))
         for: 1m
         labels:
           severity: warning
         annotations:
           summary: '{{ (index $labels "service.instance.id") }} gets {{ $value | printf "%.0f" }} new sessions per second'
-          description: "New sessions per second on the instance have been above {{ with query \"obenhub.postgresql.session_rate.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}20{{ end }} and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+          description: "New sessions per second on the instance have been above {{ with query \"obenhub.postgresql.session_rate.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}20{{ end }} and above five times the cluster's usual rate for 1 minute. Usual is the largest of the highest 5 minute rate around this time yesterday, that around this time a week ago, and the average of the last day. Each one forks a process and authenticates. Look for an application that lost its connection pool."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
 
       # Wraparound: age as a fraction of 2^31 (2147483648), the point where
