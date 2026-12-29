@@ -2,6 +2,13 @@
 # Slugs and cycles are those of https://endoflife.date/api/v1/products/<slug>/.
 warn_days = 120
 
+# Files that state end-of-life dates themselves, compared with the same source so that they cannot drift unseen.
+[[dates]]
+name = "postgresql"
+since = 14
+files = ["packs/postgresql/rules.yml", "packs/postgresql/dashboards/postgresql.json"]
+why = "PostgresMajorVersionEndOfLife and the dashboard table of it"
+
 [[product]]
 name = "postgresql"
 cycles = ["18"]

@@ -8,6 +8,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 
 | Alert | Series | Selector | Default | Unit | Fires when the value is |
 | --- | --- | --- | --- | --- | --- |
+| PostgresMajorVersionEndOfLife | `obenhub.postgresql.end_of_life.limit` |  | 15552000 | `s` | below the limit |
 | PostgresReplayBacklog | `obenhub.postgresql.replay_backlog.limit` |  | 268435456 | `By` | above the limit |
 | PostgresReplicationDelay | `obenhub.postgresql.replication_delay.limit` |  | 300 | `s` | above the limit |
 | PostgresSnapshotHeldTooLong | `obenhub.postgresql.snapshot_age.limit` |  | 1800 | `s` | above the limit |
@@ -72,6 +73,18 @@ last_over_time(postgresql.server_processes.age[1m]) < 300
 present_over_time(postgresql.server_processes.age[1h] offset 5m)
 ```
 
+## PostgresStatisticsReset
+
+The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset.
+
+**warning**, no hold time
+
+```text
+(last_over_time(postgresql.database.stats_reset_age[1m]) >= 0 < 300)
+  and on(obenhub.cluster.name, service.instance.id)
+last_over_time(postgresql.recovery.active[1m]) == 0
+```
+
 ## PostgresPendingRestart
 
 The configuration has a new value of the parameter that only a start of the server applies, for 5 minutes. The server still runs with the old one, and the next restart, planned or not, changes it. Restart it in a maintenance window or take the change back.
@@ -122,6 +135,28 @@ max by (obenhub.cluster.name) (
     and on(obenhub.cluster.name, service.instance.id)
   last_over_time(postgresql.recovery.active[1m]) == 0
 )
+```
+
+## PostgresMajorVersionEndOfLife
+
+The major version of the server has less than 180d 0h 0m 0s (unless the lab sets obenhub.postgresql.end_of_life.limit) of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert.
+
+**warning**, no hold time
+
+```text
+WITH (
+  v = last_over_time(postgresql.server.version[10m]),
+  ends = (
+    label_set((v < 140000) * 0, "postgresql.server.major_version", "below 14", "postgresql.server.end_of_life_date", "before 2026-11-12")
+    or label_set((v >= 140000 < 150000) * 0 + 1794441600, "postgresql.server.major_version", "14", "postgresql.server.end_of_life_date", "2026-11-12")
+    or label_set((v >= 150000 < 160000) * 0 + 1825891200, "postgresql.server.major_version", "15", "postgresql.server.end_of_life_date", "2027-11-11")
+    or label_set((v >= 160000 < 170000) * 0 + 1857340800, "postgresql.server.major_version", "16", "postgresql.server.end_of_life_date", "2028-11-09")
+    or label_set((v >= 170000 < 180000) * 0 + 1888790400, "postgresql.server.major_version", "17", "postgresql.server.end_of_life_date", "2029-11-08")
+    or label_set((v >= 180000 < 190000) * 0 + 1920844800, "postgresql.server.major_version", "18", "postgresql.server.end_of_life_date", "2030-11-14")
+    or label_set((v >= 190000 < 200000) * 0 + 1952812800, "postgresql.server.major_version", "19", "postgresql.server.end_of_life_date", "2031-11-19")
+  )
+)
+(ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
 ```
 
 ## PostgresInstancesMissing

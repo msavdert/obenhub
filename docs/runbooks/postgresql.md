@@ -65,6 +65,28 @@ Seen in the lab:
 
 - slice1: `backend-killed` (suite `slice1-20261227T054803Z-515af38`)
 
+## PostgresStatisticsReset
+
+The statistics of a database on a primary were reset less than 5 minutes ago while the server ran on. Autovacuum decides by those counters, so after `pg_stat_reset()` tables wait longer for vacuum and analyze until the counts have grown again. Reference: [PostgresStatisticsReset](../reference/postgresql-pack-alerts.md#postgresstatisticsreset).
+
+Look first: how much was reset. In the database the alert names.
+
+```sql
+SELECT stats_reset FROM pg_stat_database WHERE datname = current_database();
+SELECT relname, n_dead_tup, n_mod_since_analyze, last_autovacuum, last_autoanalyze
+FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 10;
+```
+
+A reset of one table, index or function sets `stats_reset` of its database too, so the alert does not say which it was: the whole database has its counters and times empty on every table, a single reset only on one object. After a reset of the whole database run `ANALYZE` in it, as the [documentation of the function](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-STATS-FUNCTIONS) recommends; after that of one table, `ANALYZE` of that table.
+
+Find out who runs it: the functions are for superusers and those granted `EXECUTE`. Where `pg_stat_statements` is installed, the call is among its entries (`query ~ 'pg_stat_reset'`) with the user that made it. A tool or a job that resets on purpose fires every time it runs.
+
+Not this alert: a crash, a restore from a backup and a new database leave `stats_reset` empty ([PostgresRestarted](#postgresrestarted) says the crash), and `pg_stat_reset_shared()` resets cluster-wide counters that no database's `stats_reset` shows. The series is `postgresql.database.stats_reset_age` of `packs/postgresql/queries.yaml`; the dashboard panel "Time since the statistics of a database were last reset" shows it.
+
+Seen in the lab:
+
+- slice1: `statistics-reset` (written 2026-12-29, not run yet)
+
 ## PostgresPendingRestart
 
 A parameter that only a start of the server applies has a new value in the configuration, and the server still runs with the old one. Reference: [PostgresPendingRestart](../reference/postgresql-pack-alerts.md#postgrespendingrestart).
@@ -119,6 +141,8 @@ SELECT current_setting('server_version') AS version, pg_is_in_recovery() AS stan
 This is the server that runs, not the package on disk: a host whose package was upgraded keeps the old release until the server is restarted, so compare with `postgres --version` on the host. Minor releases need no dump: replace the executables, restart. Upgrade the standbys first ([warm standby, "Planning"](https://www.postgresql.org/docs/18/warm-standby.html)) and read the release notes of every release in between for steps after the upgrade. An upgrade member by member that takes longer than 10 minutes per cluster fires too: silence the alert for it.
 
 The series is `postgresql.server.version` of `packs/postgresql/queries.yaml`; the dashboard table "Versions: server and extensions" shows it per member.
+
+Related, `PostgresMajorVersionEndOfLife` (warning): the community support of the running major ends in less than 180 days (the limit `obenhub.postgresql.end_of_life.limit`) or has ended. It has no section of its own because no lab runs a major near its end, so it has unit tests only; see its [reference entry](../reference/postgresql-pack-alerts.md#postgresmajorversionendoflife). The dashboard table "Community support of the major version" shows the date per member.
 
 Seen in the lab:
 

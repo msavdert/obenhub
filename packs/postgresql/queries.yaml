@@ -398,6 +398,22 @@
     WHERE datname IS NOT NULL
   metrics:
     - {metric_name: postgresql.session.established, value_column: sessions, attribute_columns: ["postgresql.database.name"], value_type: int, data_type: sum, monotonic: true, aggregation: cumulative, unit: '{session}', description: "pg_stat_database.sessions: sessions established to the database"}
+# Since when the statistics of a database count. pg_stat_database.stats_reset (PostgreSQL 18 docs, monitoring-stats:
+# "Time at which these statistics were last reset") is set by pg_stat_reset() and also by a reset of the counters of one
+# table, index or function of the database (pg_stat_reset_single_table_counters, _single_function_counters). It is NULL
+# for a database that was never reset, for a new one (one made from a reset template too) and after a crash recovery,
+# which discards the statistics ("when starting from an unclean shutdown ... all statistics counters are reset", same
+# page) and writes no time; a clean restart keeps it; pg_stat_reset_shared() does not touch it. Measured on 15.20, 18.7
+# and 19.0 (2026-12-29); on 16.15 and 17.11 only pg_stat_reset(), the function reset, a new database, a clean restart and
+# an immediate stop; index resets not tried. A database that was never reset has no row. The row of the shared objects
+# (datname NULL) is left out.
+# pg-min: 15
+- sql: |
+    SELECT datname AS "postgresql.database.name", extract(epoch FROM clock_timestamp() - stats_reset)::float8 AS stats_reset_age
+    FROM pg_stat_database
+    WHERE datname IS NOT NULL AND stats_reset IS NOT NULL
+  metrics:
+    - {metric_name: postgresql.database.stats_reset_age, value_column: stats_reset_age, attribute_columns: ["postgresql.database.name"], value_type: double, data_type: gauge, unit: s, description: "Time since the statistics of the database were last reset (pg_stat_database.stats_reset); no series for a database that was never reset, nor after a crash recovery"}
 # WAL written since the cluster was created: the current write LSN as a byte
 # offset (an LSN is a byte position in the WAL stream and only grows; PostgreSQL
 # docs, pg_current_wal_lsn and pg_wal_lsn_diff). The source of the WAL rate

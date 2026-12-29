@@ -1,0 +1,258 @@
+# PostgresMajorVersionEndOfLife (rules.yml). The rule compares time() with the date of each major, so the tests set
+# the start of the test (start_timestamp; vmalert-tool takes none later than now). 1778889600 is 2026-05-16T00:00:00Z,
+# 180 days before 14 ends (1794441600, 2026-11-12). The dates of the majors that end later than now are pinned with a
+# limit series instead: limit = the date's epoch less the start and less 600 s, so the alert starts just after 10m.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: 14 is silent until 180 days before its date and fires after
+    start_timestamp: 1778889000
+    interval: 15s
+    input_series:
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg14"}'
+        values: '140012x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg19"}'
+        values: '190000x80'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg14, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on pg14 ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: after its date 14 has ended; a major older than the table has ended, one newer is silent
+    start_timestamp: 1794441000
+    interval: 15s
+    input_series:
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg14"}'
+        values: '140012x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg13"}'
+        values: '130023x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg96"}'
+        values: '90624x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg20"}'
+        values: '200000x80'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg14, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on pg14 ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg13, postgresql.server.major_version: 'below 14', postgresql.server.end_of_life_date: 'before 2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL below 14 on pg13 has ended: before 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg96, postgresql.server.major_version: 'below 14', postgresql.server.end_of_life_date: 'before 2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL below 14 on pg96 has ended: before 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg14, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on pg14 has ended: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg13, postgresql.server.major_version: 'below 14', postgresql.server.end_of_life_date: 'before 2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL below 14 on pg13 has ended: before 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg96, postgresql.server.major_version: 'below 14', postgresql.server.end_of_life_date: 'before 2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL below 14 on pg96 has ended: before 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: the date of 15
+    start_timestamp: 1780272000
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.end_of_life.limit'
+        values: '45618600x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '150002x80'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.server.major_version: '15', postgresql.server.end_of_life_date: '2027-11-11'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 15 on pg ends: 2027-11-11'
+              description: "The major version of the server has less than 527d 23h 50m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: the date of 16
+    start_timestamp: 1780272000
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.end_of_life.limit'
+        values: '77068200x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '160002x80'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.server.major_version: '16', postgresql.server.end_of_life_date: '2028-11-09'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 16 on pg ends: 2028-11-09'
+              description: "The major version of the server has less than 891d 23h 50m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: the date of 17
+    start_timestamp: 1780272000
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.end_of_life.limit'
+        values: '108517800x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '170002x80'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.server.major_version: '17', postgresql.server.end_of_life_date: '2029-11-08'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 17 on pg ends: 2029-11-08'
+              description: "The major version of the server has less than 1255d 23h 50m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: the date of 18
+    start_timestamp: 1780272000
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.end_of_life.limit'
+        values: '140572200x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '180002x80'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.server.major_version: '18', postgresql.server.end_of_life_date: '2030-11-14'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 18 on pg ends: 2030-11-14'
+              description: "The major version of the server has less than 1626d 23h 50m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: the date of 19; 20 has none and is silent
+    start_timestamp: 1780272000
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.end_of_life.limit'
+        values: '172540200x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '190002x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="pg20"}'
+        values: '200000x80'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts: []
+      - eval_time: 10m15s
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.server.major_version: '19', postgresql.server.end_of_life_date: '2031-11-19'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 19 on pg ends: 2031-11-19'
+              description: "The major version of the server has less than 1996d 23h 50m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+
+  - name: a gap of a restart is bridged, an upgrade resolves it at once, a member gone for 10m too
+    start_timestamp: 1794438000
+    interval: 15s
+    input_series:
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="restarting"}'
+        values: '140012x20 _x12 140012x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="upgraded"}'
+        values: '140012x20 _x12 180004x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="other",service.instance.id="gone"}'
+        values: '140012x20'
+    alert_rule_test:
+      - eval_time: 7m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: restarting, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on restarting ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: upgraded, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on upgraded ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: other, service.instance.id: gone, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on gone ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+      - eval_time: 9m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: restarting, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on restarting ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+          - exp_labels: {severity: warning, obenhub.cluster.name: other, service.instance.id: gone, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on gone ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
+      - eval_time: 16m
+        groupname: postgresql
+        alertname: PostgresMajorVersionEndOfLife
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: restarting, postgresql.server.major_version: '14', postgresql.server.end_of_life_date: '2026-11-12'}
+            exp_annotations:
+              summary: 'Community support of PostgreSQL 14 on restarting ends: 2026-11-12'
+              description: "The major version of the server has less than 180d 0h 0m 0s of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+              runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife

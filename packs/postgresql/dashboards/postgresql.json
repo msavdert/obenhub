@@ -4896,6 +4896,178 @@
         }
       ],
       "description": "Every member of the cluster: its server_version_num (180007 is 18.7) and, for the database the slow tier reads, each installed extension with the version installed (the catalog, on a standby the primary's) and the version the extension files of that host offer. Installed = offered here compares those two on the same host, not with another member: no means that this host offers another version, or none. On the primary that is usually ALTER EXTENSION UPDATE not run after a package upgrade, which fires no alert; a standby that offers another version than the primary fires PostgresStandbyExtensionDiffers. A member without extension series has one row that says so. Extensions are collected every 5 minutes."
+    },
+    {
+      "id": 249,
+      "title": "Community support of the major version",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 173,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) < 140000) * 0, \"postgresql.server.major_version\", \"below 14\", \"postgresql.server.end_of_life_date\", \"before 2026-11-12\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 140000 < 150000) * 0 + 1794441600, \"postgresql.server.major_version\", \"14\", \"postgresql.server.end_of_life_date\", \"2026-11-12\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 150000 < 160000) * 0 + 1825891200, \"postgresql.server.major_version\", \"15\", \"postgresql.server.end_of_life_date\", \"2027-11-11\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 160000 < 170000) * 0 + 1857340800, \"postgresql.server.major_version\", \"16\", \"postgresql.server.end_of_life_date\", \"2028-11-09\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 170000 < 180000) * 0 + 1888790400, \"postgresql.server.major_version\", \"17\", \"postgresql.server.end_of_life_date\", \"2029-11-08\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 180000 < 190000) * 0 + 1920844800, \"postgresql.server.major_version\", \"18\", \"postgresql.server.end_of_life_date\", \"2030-11-14\") or label_set((last_over_time(postgresql.server.version{obenhub.cluster.name=\"$cluster\"}[10m]) >= 190000 < 200000) * 0 + 1952812800, \"postgresql.server.major_version\", \"19\", \"postgresql.server.end_of_life_date\", \"2031-11-19\")) - time()",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time left"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 15552000
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Member",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "service.instance.id",
+                "postgresql.server.major_version",
+                "postgresql.server.end_of_life_date",
+                "Value"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "service.instance.id": 0,
+              "postgresql.server.major_version": 1,
+              "postgresql.server.end_of_life_date": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "service.instance.id": "Member",
+              "postgresql.server.major_version": "Major",
+              "postgresql.server.end_of_life_date": "Support ends",
+              "Value": "Time left"
+            }
+          }
+        }
+      ],
+      "description": "For every member of the cluster: the major version it runs, the date of the community's last minor release of that major (postgresql.org/support/versioning) and the time left, negative once it has passed. PostgresMajorVersionEndOfLife fires below 180 days unless the deployment sets obenhub.postgresql.end_of_life.limit. A major newer than the table has no row."
+    },
+    {
+      "id": 250,
+      "title": "Time since the statistics of a database were last reset",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 173,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "postgresql.database.stats_reset_age{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.database.name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Seconds since pg_stat_database.stats_reset of each database: pg_stat_reset(), or a reset of one table's, index's or function's counters. A database that was never reset has no line, also after a crash recovery, which discards the statistics without noting a time: no data is the usual state. PostgresStatisticsReset fires on a primary while the value is below 5 minutes."
     }
   ]
 }

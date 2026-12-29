@@ -45,6 +45,7 @@ top-query
 dropped-index
 auth-failures
 database-renamed
+statistics-reset
 backend-killed
 settings-pending-restart
 standby-settings-differ
