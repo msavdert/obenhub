@@ -8,7 +8,9 @@ the metrics of packs/postgresql/queries.yaml, less EXCLUDED, plus metrics
 of postgresqlreceiver (listed in upstream-receiver-metrics.txt). The metrics of
 queries-slow.yaml (5 m tier) must NOT be in it: its 2 m presence window is
 shorter than their interval, so they would read as vanished between samples;
-the slow tier has its own heartbeat rule. No network.
+the slow tier has its own heartbeat rule. The metrics that the scenario
+permission-revoked expects must be those of the queries that call the function
+it revokes. No network.
 """
 
 import re
@@ -22,6 +24,7 @@ RULES = ROOT / "packs/postgresql/rules.yml"
 QUERIES = ROOT / "packs/postgresql/queries.yaml"
 SLOW = ROOT / "packs/postgresql/queries-slow.yaml"
 UPSTREAM = ROOT / "packs/postgresql/upstream-receiver-metrics.txt"
+REVOKED = ROOT / "lab/slice1/scenarios/permission-revoked.sh"
 
 # Pack metrics the rule deliberately does not watch, with the reason.
 EXCLUDED = {
@@ -91,6 +94,20 @@ def expand(rx):
     return names
 
 
+def revoked_errors(queries, scenario):
+    """The metrics named in the scenario against those of the queries that call the function it revokes."""
+    function = re.search(r"REVOKE EXECUTE ON FUNCTION (\w+)\(", scenario)
+    if not function:
+        return [f"{REVOKED.name}: no REVOKE EXECUTE ON FUNCTION found"]
+    want = set()
+    for query in re.split(r"(?m)^- sql:", re.sub(r"(?m)^\s*#.*$", "", queries))[1:]:
+        if f"{function[1]}(" in query:
+            want |= set(re.findall(r"metric_name: ([\w.]+)", query))
+    named = set(re.findall(r'"(postgresql\.[\w.]+)"', scenario))
+    diff = named ^ (want - EXCLUDED)
+    return [f"{REVOKED.name} and the queries that call {function[1]}() differ: {sorted(diff)}"] if diff else []
+
+
 def main():
     text = RULES.read_text(encoding="utf-8")
     block = re.search(r"- alert: PostgresSeriesVanished\n(.*?)(?=\n      - alert: |\Z)", text, re.S)
@@ -136,6 +153,7 @@ def main():
     both = EXCLUDED & first
     if both:
         errors.append(f"EXCLUDED metrics are in the rule: {sorted(both)}")
+    errors += revoked_errors(QUERIES.read_text(encoding="utf-8"), REVOKED.read_text(encoding="utf-8"))
     for e in errors:
         print(f"check-series-vanished: {e}", file=sys.stderr)
     return 1 if errors else 0
