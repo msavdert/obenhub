@@ -193,7 +193,8 @@ error; `PostgresCollectionIntervalTooLong` fires when the samples of
 collect slower, widen every window to at least twice the new interval first.
 `PostgresTargetAbsent` also needs the Collector's own metrics every 15 s
 (`interval: 15000` of the periodic reader, as in `packs/collector/otelcol.yaml`):
-above 20 s it never fires.
+above 20 s it never fires. The optional certificate check is not one of these
+sources: every hour by default ("Server certificate").
 
 The slow tier is collected every 5 minutes (`sql_query/obenhub-postgresql-slow`, `collection_interval: 5m`) and its rules, in group `postgresql-slow`, are sized for that: `[10m]` for the latest value (two collections), `[15m]` for presence (three), `[30m]` for the interval check (six), and a `for` that is a multiple of 5 minutes, so detection takes up to one interval plus the hold (`PostgresAutovacuumOff` and `PostgresSequenceNearExhaustion` 5 m, `PostgresAutovacuumBacklog` and `PostgresAutovacuumTableDisabled` 15 m). Every rule over a slow-tier series uses `last_over_time` over such a window and does not read the series directly or rely on staleness: how long VictoriaMetrics keeps a 5 minute series as the latest value is not confirmed here. `PostgresSlowCollectionIntervalTooLong` fires when the samples of `postgresql.collection.slow_heartbeat` are on average more than 450 s apart over 30 minutes, and `PostgresSlowTierStalled` when a database that reported it in the last hour has sent none for 15 minutes. `PostgresSeriesVanished` does not watch these series: its 2 minute window is shorter than their interval (`scripts/check-series-vanished.py` fails when one is added to it). To collect the slow tier slower, widen every window of that group to at least twice the new interval first.
 
@@ -207,6 +208,36 @@ cut in the Collector as `transform/cut-secrets` in [slice1's configuration](../.
 does, after a word that holds `password`, `passwd` or `secret` and after `://`. The event source was built
 on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`, `line_num`, `statement`); CloudNativePG's names
 differ, so there it finds nothing until they are mapped.
+
+## Server certificate
+
+`otelcol-certificate.yaml` is an optional add-on of the [Collector fragment](#collector-fragment) for a server with TLS
+on: merge it after `otelcol.yaml` (one more `--config`). It is not part of the fragment because on a server without TLS
+every check fails and logs an error. SQL has no source for the expiry, so it uses the upstream `tls_check` receiver
+(tlscheckreceiver, alpha, contrib v0.167.0, in the contrib distribution): `tlscheck.time_left`, the seconds the
+certificate has left, negative after the expiry, with the certificate's issuer and common name as attributes. It does
+not verify the certificate, so an expired or self-signed one is read too. The alert is `PostgresCertificateExpiring`
+(under 14 days, critical under 3 days), the dashboard panel "Server certificate: time left".
+
+`OBENHUB_PG_CERT_TARGETS` is a YAML list, normally with one target (of several, the alert and the panel take the
+certificate with the least time left):
+
+| PostgreSQL | Target | What is read |
+| --- | --- | --- |
+| 17 and later | `[{endpoint: "db1.example.net:5432"}]` | the certificate the server serves, by direct TLS (tried on 18.7 and 19.0, 2026-12-29) |
+| 15 and 16 | `[{file_path: /path/to/server.crt}]` | the file: the Collector must reach it and read it. A renewed file that was never reloaded looks fine while the old certificate is served. PostgreSQL 16 refuses the direct TLS of an `endpoint` target (tried, 2026-12-29) |
+
+- One series for the server certificate. The receiver reported the leaf of a file that holds the leaf and then the CA
+  (tried with 0.167.0); the expiry of the CA or an intermediate is not watched.
+- Cost of a check of an `endpoint` target: one line in the server log, `LOG:  received direct SSL connection request
+  without ALPN protocol negotiation extension` (18.7 and 19.0). Hence the default interval of `1h`
+  (`OBENHUB_PG_CERT_INTERVAL`), 24 lines a day. The alert looks back 3 h, so an interval above that leaves gaps, and a
+  renewed certificate resolves it only at the next check.
+- Software that renews late by design needs a lower warning limit than 14 days. CloudNativePG 1.31.0 renews the
+  certificates it manages "with automatic renewal 7 days before expiration (within a 90-day validity period)"
+  (`docs/src/certificates.md`; `EXPIRING_CHECK_THRESHOLD`, default 7, in `operator_conf.md`, both read at v1.31.0), so
+  the default warning would fire for a week in each period: record `obenhub.postgresql.certificate_expiry.limit` with
+  `severity="warning"` below 7 days (the critical default of 3 days fits). The add-on is not wired into the Kubernetes install of this repository.
 
 ## Thresholds
 
@@ -222,6 +253,8 @@ Variables:
 | --- | --- | --- |
 | `OBENHUB_CLUSTER_NAME` | obenhub.cluster.name, unique within the backend (ADR 0006 decision 7) | `pgha` |
 | `OBENHUB_PG_CA_FILE` | CA file that verifies the server certificate | `/etc/otelcol-contrib/tls/ca.crt` |
+| `OBENHUB_PG_CERT_INTERVAL` | only `otelcol-certificate.yaml`: time between two checks, unset means `1h` | `1h` |
+| `OBENHUB_PG_CERT_TARGETS` | only `otelcol-certificate.yaml`: a YAML list, normally one target ("Server certificate") | `[{endpoint: "db1.example.net:5432"}]` |
 | `OBENHUB_PG_DATABASES` | databases the receiver connects to, a YAML list | `[postgres, app]` |
 | `OBENHUB_PG_HOST` | PostgreSQL host; also server.address | `db1.example.net` |
 | `OBENHUB_PG_INSTANCE_ID` | service.instance.id, unique within the cluster | `pgha-1` |

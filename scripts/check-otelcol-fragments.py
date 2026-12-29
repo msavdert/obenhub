@@ -6,6 +6,10 @@ Collector configurations stay hand-written, and this check fails when a lab's
 block for a pack component differs from the fragment's component in anything
 but what the rules below allow.
 
+A pack may also hold optional add-ons, packs/<pack>/otelcol-<name>.yaml: only
+receivers and pipelines, merged after the pack's fragment, whose processors they
+use. For the checks below they are part of the pack's fragment.
+
 Checks (exit 1 on any finding):
 1. every fragment is well formed: component names end in `obenhub` or
 `obenhub-<pack>`, pipelines are named `<signal>/obenhub-<pack>*` and export to
@@ -47,6 +51,7 @@ compared and is skipped.
 Usage: check-otelcol-fragments.py [--lab LABEL=PATH]... [--only]
 check-otelcol-fragments.py --env         # NAME=value dummies for validation
 check-otelcol-fragments.py --fragments   # "<fragment> <base> <vm|k8s>" lines
+check-otelcol-fragments.py --addons      # "<add-on> <base> <fragment>" lines
 --lab adds a lab configuration (the label picks the ALLOW entries and, for
 *-values.yaml, the `config:` section); --only drops the default list.
 Needs yq (mise.toml).
@@ -248,6 +253,13 @@ ALLOW = [
         "metrics/primary",
         "receivers-subset",
         "one-off overhead measurement of the 15 s tier (2026-11-07, packs/postgresql/queries.yaml at that commit); the 5 m slow tier is not part of it",
+    ),
+    (
+        "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
+        "receivers",
+        "tls_check",
+        "param:collection_interval",
+        "lab value: a check every 60 s, so that a run sees a renewed certificate within a minute (the add-on's default is 1h)",
     ),
     (
         "*",
@@ -475,8 +487,30 @@ def yq(path):
     return json.loads(out)
 
 
+def addon_files():
+    return sorted((ROOT / "packs").glob("*/otelcol-*.yaml"))
+
+
 def load_fragments():
-    return {p.parent.name: yq(p) for p in sorted((ROOT / "packs").glob("*/otelcol.yaml"))}
+    frags = {p.parent.name: yq(p) for p in sorted((ROOT / "packs").glob("*/otelcol.yaml"))}
+    for p in addon_files():
+        where = p.relative_to(ROOT)
+        fr = frags.get(p.parent.name)
+        if fr is None:
+            fail(f"{where}: an add-on of a pack that has no otelcol.yaml")
+            continue
+        add = yq(p)
+        if set(add) - {"receivers", "service"} or set(add.get("service") or {}) - {"pipelines"}:
+            fail(f"{where}: an add-on holds receivers and pipelines only")
+        for kind, dst, src in (
+            ("receiver", fr.setdefault("receivers", {}), add.get("receivers") or {}),
+            ("pipeline", fr["service"]["pipelines"], (add.get("service") or {}).get("pipelines") or {}),
+        ):
+            for cid, cfg in src.items():
+                if cid in dst:
+                    fail(f"{where}: {kind} {cid} is already in the pack's fragment")
+                dst[cid] = cfg
+    return frags
 
 
 def env_names(obj):
@@ -628,6 +662,8 @@ def classify(kind, cid, cfg):
             if top_query_receiver(cid, cfg):
                 return None
             return [("oracledb-dg", "oracledb/obenhub-oracledb-dg")]
+        if t == "tls_check":
+            return [("postgresql", "tls_check/obenhub-postgresql")]
         if t == "tcp_check":
             return [("oracledb-dg", "tcp_check/obenhub-oracledb-dg")]
         if t == "kubelet_stats":
@@ -934,6 +970,8 @@ def dummy(name):
         "OBENHUB_PG_DATABASES": "[postgres]",
         "OBENHUB_PG_SLOW_DATABASE": "postgres",
         "OBENHUB_PG_QUERY_FILE": "queries.yaml",
+        "OBENHUB_PG_CERT_TARGETS": '[{endpoint: "127.0.0.1:5432"}]',
+        "OBENHUB_PG_CERT_INTERVAL": "1h",
         "OBENHUB_HOST_JOURNAL_UNITS": "[otelcol-contrib]",
         "OBENHUB_PATRONI_SCHEME": "https",
         # nothing listens here: the startup test must not need a backend
@@ -950,6 +988,11 @@ def main():
             pack = p.parent.name
             kind = "k8s" if pack in K8S_PACKS else "vm"
             print(p.relative_to(ROOT), base_of(pack), kind)
+        return 0
+    if "--addons" in args:
+        for p in addon_files():
+            pack = p.parent.name
+            print(p.relative_to(ROOT), base_of(pack), p.parent.relative_to(ROOT) / "otelcol.yaml")
         return 0
     frags = load_fragments()
     if "--env" in args:

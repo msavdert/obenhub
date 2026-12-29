@@ -4725,6 +4725,55 @@
         }
       },
       "description": "Number of parameters. PostgresPendingRestart fires when one waits for a restart for 5 minutes (not where Patroni reports the instance), PostgresStandbySettingDiffers when one on a standby differs from the primary for 10 minutes."
+    },
+    {
+      "id": 247,
+      "title": "Server certificate: time left",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 157,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "min(last_over_time(tlscheck.time_left{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[3h]) and (tlast_over_time(tlscheck.time_left{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[3h]) == on(tlscheck.target) group_left() max by (tlscheck.target) (tlast_over_time(tlscheck.time_left{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[3h])))) / 86400",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "days left"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Days until the certificate of the server expires, negative after it (tlscheck.time_left, checked every hour by default). Empty without the certificate add-on of the pack. PostgresCertificateExpiring fires under 14 days, critical under 3."
     }
   ]
 }

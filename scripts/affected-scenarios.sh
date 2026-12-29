@@ -328,7 +328,7 @@ for f in "${changed[@]}"; do
     packs/*/tests/* | lab/*/vmalert/tests/*) out "$f" nothing ;;
     lab/scenarios/test-*.sh | lab/scenarios/test-*.py)
       out "$f" "nothing (harness self-test: mise run check, no lab suite runs it)" ;;
-    packs/*/otelcol.yaml | packs/otelcol-base.yaml)
+    packs/*/otelcol.yaml | packs/*/otelcol-*.yaml | packs/otelcol-base.yaml)
       out "$f" "nothing (Collector fragment: no lab loads it, lint:otelcol compares the labs with it)" ;;
     *)
       if comment_only "$f"; then

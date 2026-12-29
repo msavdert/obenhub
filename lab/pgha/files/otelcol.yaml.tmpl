@@ -132,6 +132,15 @@ receivers:
     timeout: 60s
     queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-sequences.yaml}
 
+  # Expiry of the server certificate (packs/postgresql/otelcol-certificate.yaml,
+  # README "Server certificate"): what this member serves, by direct TLS
+  # (PostgreSQL 17 and later); each check is one LOG line of the server. 60 s is
+  # a lab value, the add-on's default is 1h.
+  tls_check:
+    collection_interval: 60s
+    targets:
+      - endpoint: @IP@:5432
+
   # Patroni REST API /metrics over https, verified with the lab CA. Contrib has
   # no Patroni receiver, so this is the generic prometheusreceiver.
   prometheus/patroni:
@@ -304,6 +313,10 @@ service:
   pipelines:
     metrics/postgresql:
       receivers: [postgresql, sql_query, sql_query/slow]
+      processors: [memory_limiter, resource/postgresql, batch]
+      exporters: [otlp_http/gateway]
+    metrics/certificate:
+      receivers: [tls_check]
       processors: [memory_limiter, resource/postgresql, batch]
       exporters: [otlp_http/gateway]
     metrics/patroni:

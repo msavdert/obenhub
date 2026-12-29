@@ -20,4 +20,5 @@ oom-kill
 failsafe-active
 lock-blocked
 sequence-near-exhaustion
+server-certificate-expiring
 control
