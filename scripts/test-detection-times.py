@@ -47,6 +47,9 @@ class DetectionTimes(unittest.TestCase):
         (self.root / "lab/a/scenarios/suite.txt").write_text("stop\ncontrol\n")
         self.set_tables()
 
+        self.addCleanup(setattr, dt, "BOUND_OF", dt.BOUND_OF)
+        dt.BOUND_OF = {}
+
     def set_tables(self, inject_end=(), free=(), victim_down=()):
         tables = {"FROM_INJECT_END": inject_end, "NO_BOUND": free, "FROM_VICTIM_DOWN": victim_down}
         for name, value in ((name, set(rows)) for name, rows in tables.items()):
@@ -68,6 +71,18 @@ class DetectionTimes(unittest.TestCase):
         code, text = self.run_with(record("Down:x", 301))
         self.assertEqual(code, 1)
         self.assertIn("a stop: Down:x arrived 301 s after the fault, bound 300 s", text)
+
+    def test_an_alert_with_a_bound_of_its_own(self):
+        dt.BOUND_OF = {"Down": 120}
+        self.assertEqual(self.run_with(record("Down:x", 119))[0], 0)
+        code, text = self.run_with(record("Down:x", 121))
+        self.assertEqual(code, 1)
+        self.assertIn("Down:x arrived 121 s after the fault, bound 120 s", text)
+        self.assertEqual(self.run_with(record("Full:x", 299))[0], 0)
+        dt.BOUND_OF = {"Renamed": 120}
+        code, text = self.run_with(record("Down:x", 121))
+        self.assertEqual(code, 1)
+        self.assertIn("Renamed: has a bound in detection-times.py, but no pack has the alert", text)
 
     def test_counted_from_the_stop_of_the_victim(self):
         self.set_tables(victim_down={("a", "stop", "Down:*")})
