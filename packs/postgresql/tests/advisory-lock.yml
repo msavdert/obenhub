@@ -1,0 +1,83 @@
+# Tests for PostgresAdvisoryLockHeld (shared PostgreSQL pack). postgresql.advisory_lock.idle_hold_age grows by one second
+# per second while the idle holder runs no statement, so a sample every 15 s grows by 15.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a holder idle for longer than the default fires, a shorter one and one seen once are silent
+    interval: 15s
+    input_series:
+      # 3700 s at the start
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="held"}'
+        values: '3700+15x40'
+      # 2980 s at 5m, 3280 s at 10m: below the default of 3600 s
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="below"}'
+        values: '2680+15x40'
+      # one sample, above the default (the subquery carries it one step on: 2 points of the 3)
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="new"}'
+        values: '_x10 3700 _x30'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresAdvisoryLockHeld
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: held}
+            exp_annotations:
+              summary: 'An idle session on held has held an advisory lock for at least 1h 6m 10s'
+              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
+    metricsql_expr_test:
+      - expr: count(count_over_time(ALERTS{alertname="PostgresAdvisoryLockHeld", service.instance.id=~"below|new"}[10m]))
+        eval_time: 10m
+        exp_samples: []
+
+  - name: a new statement resolves the alert, and so does the release of the lock
+    interval: 15s
+    input_series:
+      # 3700 s and growing, a statement at 5m
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="statement"}'
+        values: '3700+15x19 0+15x20'
+      # released at 5m: no holder, 0
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="released"}'
+        values: '3700+15x19 0x20'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresAdvisoryLockHeld", alertstate="firing"})
+        eval_time: 4m
+        exp_samples:
+          - value: 2
+      - expr: count(ALERTS{alertname="PostgresAdvisoryLockHeld", alertstate="firing"})
+        eval_time: 6m
+        exp_samples: []
+
+  - name: a recorded limit replaces the default
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.advisory_lock_idle_age.limit{lab="x"}'
+        values: '60x40'
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="over"}'
+        values: '61x40'
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="under"}'
+        values: '59x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresAdvisoryLockHeld
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: over}
+            exp_annotations:
+              summary: 'An idle session on over has held an advisory lock for at least 1m 1s'
+              description: "A session that holds an advisory lock has been idle, outside a transaction, for more than 60 s, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
+
+  - name: a limit above the default holds back what the default would fire
+    interval: 15s
+    input_series:
+      - series: 'obenhub.postgresql.advisory_lock_idle_age.limit{lab="x"}'
+        values: '7200x40'
+      - series: 'postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name="c",service.instance.id="leader"}'
+        values: '3700+15x40'
+    metricsql_expr_test:
+      - expr: count(count_over_time(ALERTS{alertname="PostgresAdvisoryLockHeld"}[10m]))
+        eval_time: 10m
+        exp_samples: []

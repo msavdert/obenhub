@@ -1603,7 +1603,7 @@
       "gridPos": {
         "x": 0,
         "y": 52,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -1732,6 +1732,112 @@
       "description": "The longest wait for a lock (seconds) and the number of sessions waiting (right axis). The dashed line is the limit of PostgresBlockedSessions: obenhub.postgresql.lock_wait_age.limit, 120 s when the lab records none, held for 30 s. A deadlock does not show here for long: PostgreSQL aborts one session after deadlock_timeout."
     },
     {
+      "id": 246,
+      "title": "Advisory locks: longest idle holder",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 52,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "postgresql.advisory_lock.idle_hold_age{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "idle holder (s)"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.postgresql.advisory_lock_idle_age.limit or on() vector(3600)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "limit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Seconds since the last statement ended of the longest-idle session that holds an advisory lock (0 when there is none): a lower bound of how long the lock is held. A session that keeps getting statements resets it. The dashed line is the limit of PostgresAdvisoryLockHeld: obenhub.postgresql.advisory_lock_idle_age.limit, 3600 s when the lab records none, held for 45 s."
+    },
+    {
       "id": 114,
       "title": "Deadlocks in the last 5 minutes",
       "type": "timeseries",
@@ -1740,9 +1846,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 8,
+        "x": 12,
         "y": 52,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -1789,9 +1895,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 52,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [

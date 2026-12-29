@@ -125,6 +125,24 @@
 # when the session last changed state, so for an idle session it is the moment
 # it went idle. 0 when no client is idle in a transaction.
 #
+# advisory_idle_hold_age: a session-level advisory lock is held until it is
+# released or the session ends (PostgreSQL 19 docs, explicit-locking,
+# "Advisory Locks"), and pg_locks has no time of the grant (waitstart is for
+# waits, view-pg-locks). For a client session in state idle (outside a
+# transaction) that has a granted row of locktype advisory, state_change is
+# when its last statement ended, so the lock is held at least since then: the
+# value is that lower bound, the largest over the sessions, 0 when none. It is
+# not the age of the lock. Every statement of the session resets it, so a lock
+# leaked into a pooled server connection that stays busy (PgBouncer) is not
+# seen. Sessions idle in a transaction (idle_age) and running ones are not
+# counted. state of other users' sessions needs pg_read_all_stats, as idle_age
+# does. It is in this statement so that pg_stat_activity is not read again; it
+# adds one pg_locks read per collection (the pid list), besides the one of the
+# lock-wait query below. DISTINCT matters: the planner joins the list to the
+# sessions in a nested loop, and with 500 idle sessions and 111000 locks of one
+# holder the plain list ran into the role's statement_timeout of 5 s, which
+# loses every metric of this statement (239 ms with DISTINCT, 19.0, 2026-12-28).
+#
 # Client sessions by state and wait event (PostgreSQL 18 docs, monitoring-stats,
 # view pg_stat_activity; wait_event_type and wait_event are NULL while a
 # backend is not waiting, and state is NULL for a backend not yet initialised):
@@ -142,6 +160,9 @@
       SELECT pid, backend_type, state, wait_event_type, wait_event,
         xact_start, state_change, backend_xmin, backend_xid
       FROM pg_stat_activity
+    ),
+    advisory AS MATERIALIZED (
+      SELECT DISTINCT pid FROM pg_locks WHERE locktype = 'advisory' AND granted
     )
     SELECT
       'instance' AS row_kind,
@@ -168,13 +189,19 @@
                   WHERE backend_type = 'client backend'
                     AND state IN ('idle in transaction', 'idle in transaction (aborted)')
                     AND pid <> pg_backend_pid()), 0)::float8 AS idle_age,
+      coalesce((SELECT max(extract(epoch FROM clock_timestamp() - state_change))
+                  FROM a
+                  WHERE backend_type = 'client backend'
+                    AND state = 'idle'
+                    AND pid IN (SELECT pid FROM advisory)
+                    AND pid <> pg_backend_pid()), 0)::float8 AS advisory_idle_hold_age,
       'none' AS "postgresql.session.state",
       'none' AS "postgresql.wait_event.type",
       'none' AS "postgresql.wait_event.name",
       0 AS session_count
     UNION ALL
     SELECT
-      'session', 0, 0, 0, 0, 0,
+      'session', 0, 0, 0, 0, 0, 0,
       coalesce(state, 'none'),
       coalesce(wait_event_type, 'none'),
       coalesce(wait_event, 'none'),
@@ -189,6 +216,7 @@
     - {metric_name: postgresql.client_connection.count, value_column: client_connection_count, row_condition: {column: row_kind, value: instance}, value_type: int, data_type: gauge, unit: '{connection}', description: "Client backends"}
     - {metric_name: postgresql.client_connection.limit, value_column: client_connection_limit, row_condition: {column: row_kind, value: instance}, value_type: int, data_type: gauge, unit: '{connection}', description: "max_connections minus reserved slots"}
     - {metric_name: postgresql.transaction.idle_age, value_column: idle_age, row_condition: {column: row_kind, value: instance}, value_type: double, data_type: gauge, unit: s, description: "Longest time a client session has been idle in a transaction (0 when none)"}
+    - {metric_name: postgresql.advisory_lock.idle_hold_age, value_column: advisory_idle_hold_age, row_condition: {column: row_kind, value: instance}, value_type: double, data_type: gauge, unit: s, description: "Longest time since the last statement ended of an idle client session that holds an advisory lock, a lower bound of how long it holds it (0 when none)"}
     - {metric_name: postgresql.client_session.count, value_column: session_count, row_condition: {column: row_kind, value: session}, attribute_columns: ["postgresql.session.state", "postgresql.wait_event.type", "postgresql.wait_event.name"], value_type: int, data_type: gauge, unit: '{session}', description: "Client sessions by state, wait event type and wait event; 'none' where the backend has none"}
 # Wraparound: one row per database, template databases included (they are
 # frozen by autovacuum like the rest). age() and mxid_age() count transactions
@@ -208,8 +236,9 @@
 # (PostgreSQL 18 docs, view pg_locks). pg_blocking_pids() is not called here:
 # that would be one call per waiting backend, each taking the lock manager
 # partition locks, where this is one pg_locks scan (which also takes them,
-# once) per collection. Who blocks whom is log records, with at most 20 such
-# calls per run (queries-locks.yaml).
+# once) for the query; the activity query above reads pg_locks once more. Who
+# blocks whom is log records, with at most 20 such calls per run
+# (queries-locks.yaml).
 # Lock table (roadmap F5): "The shared lock table has space for
 # max_locks_per_transaction objects (e.g., tables) per server process or
 # prepared transaction; hence, no more than this many distinct objects can be

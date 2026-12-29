@@ -21,6 +21,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="warning"` | 300 | `s` | above the limit |
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="critical"` | 1800 | `s` | above the limit |
 | PostgresBlockedSessions | `obenhub.postgresql.lock_wait_age.limit` |  | 120 | `s` | above the limit |
+| PostgresAdvisoryLockHeld | `obenhub.postgresql.advisory_lock_idle_age.limit` |  | 3600 | `s` | above the limit |
 | PostgresLockTableSaturation | `obenhub.postgresql.lock_table_saturation.limit` |  | 0.8 | `1` | at or above the limit |
 | PostgresRecoveryConflicts | `obenhub.postgresql.recovery_conflicts.limit` |  | 0 | `{conflict}` | above the limit |
 | PostgresStatementLatencyRegression | `obenhub.postgresql.statement_slowdown.limit` |  | 5 | `1` | above the limit |
@@ -366,6 +367,21 @@ postgresql.lock.oldest_wait_age
 (obenhub.postgresql.lock_wait_age.limit or on() vector(120))
 ```
 
+## PostgresAdvisoryLockHeld
+
+A session that holds an advisory lock has been idle, outside a transaction, for more than 3600 s (unless the lab sets obenhub.postgresql.advisory_lock_idle_age.limit), so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change.
+
+**warning**, no hold time
+
+```text
+WITH (
+  x = min_over_time(postgresql.advisory_lock.idle_hold_age[45s:15s]),
+  n = count_over_time(postgresql.advisory_lock.idle_hold_age[45s:15s])
+)
+(x > on() group_left() (obenhub.postgresql.advisory_lock_idle_age.limit or on() vector(3600)))
+  and (n >= 3)
+```
+
 ## PostgresLockTableSaturation
 
 The shared lock table holds at least 80% (unless the lab sets obenhub.postgresql.lock_table_saturation.limit) of max_locks_per_transaction * (max_connections + max_prepared_transactions) objects for 2 minutes. At 100 % statements that need another lock fail with out of shared memory. Find the sessions holding the most locks in pg_locks (fastpath false) and what they do; raise max_locks_per_transaction (restart) if the load is legitimate.
@@ -633,9 +649,9 @@ A metric of the pack that was present in the last hour has disappeared on an ins
 **warning**, for 1m
 
 ```text
-label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
   unless on(metric, obenhub.cluster.name, service.instance.id)
-label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
   and on(obenhub.cluster.name, service.instance.id)
 present_over_time(postgresql.collection.heartbeat[2m])
 ```

@@ -30,6 +30,7 @@
 # unit obenhub.postgresql.wraparound_ratio.limit 1
 # unit obenhub.postgresql.idle_in_transaction_age.limit s
 # unit obenhub.postgresql.lock_wait_age.limit s
+# unit obenhub.postgresql.advisory_lock_idle_age.limit s
 # unit obenhub.postgresql.statement_slowdown.limit 1
 # unit obenhub.postgresql.rollback_ratio_rise.limit 1
 # unit obenhub.postgresql.load_history.limit s
@@ -572,6 +573,35 @@ groups:
           summary: 'A session on {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock'
           description: "A session has waited more than the limit ({{ with query \"obenhub.postgresql.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock. The blocker is in the lock records, where the Collector reads them (log records with postgresql.lock.role, packs/postgresql/queries-locks.yaml); else join pg_locks with pg_stat_activity or call pg_blocking_pids()."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresblockedsessions
+
+      # A session-level advisory lock is held until it is released or the session
+      # ends (PostgreSQL 19 docs, explicit-locking, "Advisory Locks"), so an
+      # application that lost track of one stops every other user of the key.
+      # Sessions that wait for it are PostgresBlockedSessions'; a caller of
+      # pg_try_advisory_lock gets false without waiting (functions-admin), skips
+      # its work and no other alert sees it. The value
+      # (postgresql.advisory_lock.idle_hold_age, queries.yaml) is the time since
+      # the last statement of an idle session that holds one ended, a lower bound
+      # of the age of the lock: a session that keeps getting statements (a busy
+      # pooled connection) is not seen. False positive: an application that elects
+      # a leader by a session lock and leaves that session idle on purpose; it
+      # raises the limit, or sends a statement now and then on that connection.
+      # 3600 s is a choice, not taken from a source. Held over 45 s like
+      # PostgresIdleInTransaction (3 points).
+      - alert: PostgresAdvisoryLockHeld
+        expr: |
+          WITH (
+            x = min_over_time(postgresql.advisory_lock.idle_hold_age[45s:15s]),
+            n = count_over_time(postgresql.advisory_lock.idle_hold_age[45s:15s])
+          )
+          (x > on() group_left() (obenhub.postgresql.advisory_lock_idle_age.limit or on() vector(3600)))
+            and (n >= 3)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'An idle session on {{ (index $labels "service.instance.id") }} has held an advisory lock for at least {{ $value | humanizeDuration }}'
+          description: "A session that holds an advisory lock has been idle, outside a transaction, for more than {{ with query \"obenhub.postgresql.advisory_lock_idle_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}3600 s{{ end }}, so it has held the lock at least that long. Others that ask for the key wait, or with pg_try_advisory_lock skip their work. Find it in pg_locks (locktype advisory) joined to pg_stat_activity, state idle, ordered by state_change."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresadvisorylockheld
 
       # The shared lock table is 80 % full or more (postgresql.lock_table.entry.count
       # over postgresql.lock_table.entry.limit, queries.yaml: distinct objects
@@ -1130,9 +1160,9 @@ groups:
       # alerts for up to an hour; that is accepted, not filtered.
       - alert: PostgresSeriesVanished
         expr: |
-          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+          label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
             unless on(metric, obenhub.cluster.name, service.instance.id)
-          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+          label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
             and on(obenhub.cluster.name, service.instance.id)
           present_over_time(postgresql.collection.heartbeat[2m])
         # Only while the target's heartbeat lives: a dead target or Collector

@@ -56,6 +56,14 @@ groups:
     rules:
       - record: obenhub.postgresql.load_history.limit
         expr: vector(300)
+  # A group of its own, as above: only this lab records it, the other labs run the
+  # pack's default of an hour. Scenarios advisory-lock-held and lock-table-saturated
+  # leave a session idle with advisory locks for longer than this.
+  - name: postgresql-advisory-lock-parameters
+    interval: 15s
+    rules:
+      - record: obenhub.postgresql.advisory_lock_idle_age.limit
+        expr: vector(60)
   # PgBouncer thresholds: lab values, chosen so the scenario fires within its limit;
   # the production default is in the pack rule (packs/pgbouncer/rules.yml).
   - name: pgbouncer-parameters
