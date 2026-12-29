@@ -5,6 +5,9 @@ patroni-down
 filesystem-filling
 filesystem-growing
 filesystem-full
+filesystem-inodes
+filesystem-read-only
+filesystem-shutdown
 memory-pressure
 disk-saturated
 replica-not-eligible

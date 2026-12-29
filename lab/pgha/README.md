@@ -140,6 +140,9 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `filesystem-filling` | `fallocate` on one replica until 7 % of `/` is available (`HostFilesystemSpaceLow`) |
 | `filesystem-growing` | one file on one replica grows by 12 MiB/s, to at most 80 % of `/` in use (`HostFilesystemFillingUp`) |
 | `filesystem-full` | a root-owned file on the leader takes all of `/` that is available to other users, and what becomes available again, until Patroni hands over (at most 15 minutes), with the client writer running (`HostFilesystemSpaceLow`, `HostFilesystemNearlyFull`, `EtcdMemberAbsent`, `PatroniPrimaryNotRunning` while the leader keeps its key, `PatroniFailoverHappened`; see below) |
+| `filesystem-inodes` | an ext4 file system of its own (in a file, at `/mnt/obenhub-fault`, on one replica) is filled with empty files until no inode is left (`HostFilesystemInodesLow`) |
+| `filesystem-read-only` | such a file system is switched with `mount -o remount,ro` (`HostFilesystemReadOnly`) |
+| `filesystem-shutdown` | such an XFS is shut down with `xfs_io`, then such an ext4 aborted through `trigger_fs_error`; both stay mounted rw (`HostFilesystemShutdown`; needs xfsprogs, which `provision.sh` installs) |
 | `memory-pressure` | a resident memory hog (`obenhub-memhog`, OOM score 1000) on one replica until MemAvailable is about 6 % of MemTotal (`HostMemoryAvailableLow`) |
 | `disk-saturated` | 64 parallel `dd bs=1M oflag=direct` loops (`obenhub-disksat`, one 256 MiB file in `/var/tmp`) on one replica keep about 62 requests in flight on its disk (measured on pgha-2, 2026-11-28; inject waits for at least 20) (`HostDiskIOSaturation`, which needs 30 minutes above 10) |
 | `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |
@@ -161,6 +164,10 @@ In `failsafe-active` the hardware watchdog did not reset the leader (one run,
 2026-12-23): same leader and timeline, no VM rebooted. From the Patroni 5.0.0
 source, the failsafe check feeds the watchdog, with a few seconds of slack in the
 first cycle without quorum (the scenario's header).
+
+The three `filesystem-inodes`, `filesystem-read-only` and `filesystem-shutdown`
+scenarios touch neither `/` nor PostgreSQL: they prove the signal, not the outage
+(`scenarios/lib-filesystem.sh`, with the transient unit that cleans up after a run that died).
 
 The nftables scenarios add one table, `inet obenhub_fault`, on the victim
 and delete it on revert; a left-over table fails the next run's precondition.

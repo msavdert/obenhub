@@ -1,10 +1,14 @@
 # Host pack
 
-`rules.yml` and `tests/` are the operating-system alerts; `log-rules.yml` is the one LogsQL rule (`HostOOMKill`, on the kernel log, evaluated by the labs' second vmalert; no unit test); `dashboards/` holds the dashboard.
+`rules.yml` and `tests/` are the operating-system alerts; `log-rules.yml` holds the LogsQL rules on the kernel log (`HostOOMKill`, `HostFilesystemShutdown`), evaluated by the labs' second vmalert, with no unit test (`vmalert-tool` takes no logs); `dashboards/` holds the dashboard.
 
 ## Thresholds
 
 Every policy threshold is a production default in the rule that a lab can override with a recorded series; the series, defaults and units are in the generated table [host-pack-alerts.md#thresholds](../../docs/reference/host-pack-alerts.md#thresholds).
+
+## What a filesystem that fails looks like
+
+The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attribute `mode`). XFS does not turn read-only: it shuts down, the mount stays `rw`, `statfs` still answers and every access gives an input/output error. ext4 with `errors=remount-ro` on Linux 6.12.122 also keeps the mount `rw` (both tried on a Debian 13 VM, 2026-12-29; read in `fs/ext4/super.c`: 5.15.180, 6.1.140 and 6.6.100 keep it too, v5.14 and v6.8 set the mount read-only, and there both alerts fire for one error; the kernels of RHEL were not read). These two reach `HostFilesystemShutdown` only through the kernel's line, so only where the host Collector reads the kernel journal, and probably not when the stopped filesystem holds that journal (assumption, not tried). Network filesystems are not covered.
 
 ## How much history the forecasts need
 

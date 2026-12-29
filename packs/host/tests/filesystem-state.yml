@@ -1,0 +1,268 @@
+# HostFilesystemInodesLow and HostFilesystemReadOnly (rules.yml). The series are those of the
+# scraper (usage: state free, used, reserved; inodes: state free, used; attribute mode), read on
+# pg-lab on 2026-12-29. The 7 day window of the read-only rule is in filesystem-state-days.yml.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: inodes, two tiers of one alert, the types looked at, and on xfs silence under the space limit
+    interval: 15s
+    input_series:
+      # 10 %, free 100 of 1000: quiet in both tiers
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/at10",type="ext4",state="free"}'
+        values: '100x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/at10",type="ext4",state="used"}'
+        values: '900x60'
+      # 8 %: warning
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/warn",type="ext4",state="free"}'
+        values: '80x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/warn",type="ext4",state="used"}'
+        values: '920x60'
+      # 5 %: not under 5 %, so warning
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/at5",type="ext4",state="free"}'
+        values: '50x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/at5",type="ext4",state="used"}'
+        values: '950x60'
+      # 0 %: critical at once, no warning
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/none",type="ext4",state="free"}'
+        values: '0x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/none",type="ext4",state="used"}'
+        values: '1000x60'
+      # btrfs reports no inode counts
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/btrfs",type="btrfs",state="free"}'
+        values: '0x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/btrfs",type="btrfs",state="used"}'
+        values: '0x60'
+      # not a type looked at
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/efi",type="vfat",state="free"}'
+        values: '0x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/efi",type="vfat",state="used"}'
+        values: '1000x60'
+      # xfs: full (3 % space), 3 % inodes: the space alerts speak, not the inode ones
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/xfull",type="xfs",state="free"}'
+        values: '30x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/xfull",type="xfs",state="used"}'
+        values: '970x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfull",type="xfs",state="free",mode="rw"}'
+        values: '30x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfull",type="xfs",state="used",mode="rw"}'
+        values: '970x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfull",type="xfs",state="reserved",mode="rw"}'
+        values: '500x60'
+      # xfs, 8 % inodes and 8 % space: under the space limit, silent
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/x8",type="xfs",state="free"}'
+        values: '80x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/x8",type="xfs",state="used"}'
+        values: '920x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/x8",type="xfs",state="free",mode="rw"}'
+        values: '80x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/x8",type="xfs",state="used",mode="rw"}'
+        values: '920x60'
+      # xfs, inodes 3 %, space 10 %: not under the space limit, critical
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/xfiles",type="xfs",state="free"}'
+        values: '30x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/xfiles",type="xfs",state="used"}'
+        values: '970x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfiles",type="xfs",state="free",mode="rw"}'
+        values: '100x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfiles",type="xfs",state="used",mode="rw"}'
+        values: '900x60'
+      # ext4, 3 % inodes and 3 % space: two causes, both speak
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/both",type="ext4",state="free"}'
+        values: '30x60'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/both",type="ext4",state="used"}'
+        values: '970x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/both",type="ext4",state="free",mode="rw"}'
+        values: '30x60'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/both",type="ext4",state="used",mode="rw"}'
+        values: '970x60'
+      # the space of another host under the same mount point does not silence
+      - series: 'system.filesystem.usage{host.name="g",service.instance.id="g",mountpoint="/xfiles",type="xfs",state="free",mode="rw"}'
+        values: '1x60'
+      - series: 'system.filesystem.usage{host.name="g",service.instance.id="g",mountpoint="/xfiles",type="xfs",state="used",mode="rw"}'
+        values: '999x60'
+    alert_rule_test:
+      # the critical tier fires at once
+      - eval_time: 30s
+        groupname: host
+        alertname: HostFilesystemInodesLow
+        exp_alerts:
+          - exp_labels: {host.name: h, service.instance.id: h, mountpoint: /none, severity: critical}
+            exp_annotations: &crit0
+              summary: 'Filesystem /none is low on inodes on h: 0% free'
+              description: 'Under 10% of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 5%; system.filesystem.inodes.usage). With none left no file can be created, and the error is "No space left on device" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+          - exp_labels: {host.name: h, service.instance.id: h, mountpoint: /xfiles, severity: critical}
+            exp_annotations: &crit3
+              summary: 'Filesystem /xfiles is low on inodes on h: 3% free'
+              description: 'Under 10% of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 5%; system.filesystem.inodes.usage). With none left no file can be created, and the error is "No space left on device" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+          - exp_labels: {host.name: h, service.instance.id: h, mountpoint: /both, severity: critical}
+            exp_annotations:
+              summary: 'Filesystem /both is low on inodes on h: 3% free'
+              description: 'Under 10% of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 5%; system.filesystem.inodes.usage). With none left no file can be created, and the error is "No space left on device" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+    metricsql_expr_test:
+      # the warning holds 2 m
+      - expr: sort_by_label(ALERTS{alertname="HostFilesystemInodesLow", alertstate="firing", severity="warning"}, "mountpoint")
+        eval_time: 1m45s
+        exp_samples: []
+      - expr: sort_by_label(ALERTS{alertname="HostFilesystemInodesLow", alertstate="firing"}, "mountpoint")
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFilesystemInodesLow", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/at5", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemInodesLow", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/both", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemInodesLow", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/none", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemInodesLow", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/warn", severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemInodesLow", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/xfiles", severity="critical"}'
+            value: 1
+      # the full xfs has its space alert
+      - expr: count(ALERTS{alertname="HostFilesystemNearlyFull", alertstate="firing", mountpoint="/xfull"})
+        eval_time: 5m
+        exp_samples:
+          - value: 1
+
+  - name: recorded limits move both inode tiers, and the space limit moves the silence on xfs
+    interval: 15s
+    input_series:
+      - series: 'obenhub.host.filesystem_inodes_free_ratio.limit'
+        values: '0.25x40'
+      - series: 'obenhub.host.filesystem_inodes_critical_ratio.limit'
+        values: '0.15x40'
+      - series: 'obenhub.host.filesystem_free_ratio.limit'
+        values: '0.25x40'
+      # 20 %: warning under 25 % (default 10 % would be quiet)
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/warn",type="ext4",state="free"}'
+        values: '200x40'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/warn",type="ext4",state="used"}'
+        values: '800x40'
+      # 12 %: critical under 15 %
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/crit",type="ext4",state="free"}'
+        values: '120x40'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/crit",type="ext4",state="used"}'
+        values: '880x40'
+      # xfs, 12 % inodes and 20 % space: under the space limit of 25 %, silent
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/x",type="xfs",state="free"}'
+        values: '120x40'
+      - series: 'system.filesystem.inodes.usage{host.name="h",service.instance.id="h",mountpoint="/x",type="xfs",state="used"}'
+        values: '880x40'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/x",type="xfs",state="free",mode="rw"}'
+        values: '200x40'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/x",type="xfs",state="used",mode="rw"}'
+        values: '800x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: host
+        alertname: HostFilesystemInodesLow
+        exp_alerts:
+          - exp_labels: {host.name: h, service.instance.id: h, mountpoint: /crit, severity: critical}
+            exp_annotations:
+              summary: 'Filesystem /crit is low on inodes on h: 12% free'
+              description: 'Under 25% of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 15%; system.filesystem.inodes.usage). With none left no file can be created, and the error is "No space left on device" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+          - exp_labels: {host.name: h, service.instance.id: h, mountpoint: /warn, severity: warning}
+            exp_annotations:
+              summary: 'Filesystem /warn is low on inodes on h: 20% free'
+              description: 'Under 25% of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under 15%; system.filesystem.inodes.usage). With none left no file can be created, and the error is "No space left on device" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow.'
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+
+  - name: read-only - a switch fires after 1 m, a switch back resolves; ro from the start, other types and other mount points do not
+    interval: 15s
+    input_series:
+      # /sw: rw to 10 m, ro to 20 m, rw again. The mode is part of the series, so the switch ends one series and starts the other
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/sw",device="/dev/sdb1",type="ext4",state="free",mode="rw"}'
+        values: '500x39 _x40 500x80'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/sw",device="/dev/sdb1",type="ext4",state="free",mode="ro"}'
+        values: '_x40 500x39 _x80'
+      # ro from the start
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/start",type="ext4",state="free",mode="ro"}'
+        values: '500x160'
+      # a switch on a type that is not looked at
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/iso",type="iso9660",state="free",mode="rw"}'
+        values: '500x39 _x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/iso",type="iso9660",state="free",mode="ro"}'
+        values: '_x40 500x120'
+      # ro on a mount point that was never writable, another one was; and on another host's mount point
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/other",type="ext4",state="free",mode="rw"}'
+        values: '500x160'
+      - series: 'system.filesystem.usage{host.name="g",service.instance.id="g",mountpoint="/start",type="ext4",state="free",mode="rw"}'
+        values: '500x160'
+      # a ro mount stacked over a rw one on the same mount point, both listed all along: no switch
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/over",device="/dev/sdc1",type="ext4",state="free",mode="rw"}'
+        values: '500x160'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/over",device="/dev/sdc2",type="ext4",state="free",mode="ro"}'
+        values: '500x160'
+      # options that name neither rw nor ro are mode unknown (getMountMode): not read-only
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/unknown",type="ext4",state="free",mode="rw"}'
+        values: '500x39 _x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/unknown",type="ext4",state="free",mode="unknown"}'
+        values: '_x40 500x120'
+      # xfs and btrfs switch too
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfs",type="xfs",state="free",mode="rw"}'
+        values: '500x39 _x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/xfs",type="xfs",state="free",mode="ro"}'
+        values: '_x40 500x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/btr",type="btrfs",state="free",mode="rw"}'
+        values: '500x39 _x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/btr",type="btrfs",state="free",mode="ro"}'
+        values: '_x40 500x120'
+      # unmounted after a switch: the series go away
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/gone",type="ext4",state="free",mode="rw"}'
+        values: '500x39 _x120'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/gone",type="ext4",state="free",mode="ro"}'
+        values: '_x40 500x20 _x100'
+      # a reboot in between (no sample for 5 m) and another device name after it
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/boot",device="/dev/sda3",type="ext4",state="free",mode="rw"}'
+        values: '500x19 _x140'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/boot",device="/dev/sdb3",type="ext4",state="free",mode="ro"}'
+        values: '_x40 500x120'
+      # a remount that is back after 30 s
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/blip",type="ext4",state="free",mode="rw"}'
+        values: '500x39 _x2 500x119'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/blip",type="ext4",state="free",mode="ro"}'
+        values: '_x40 500x1 _x120'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: host
+        alertname: HostFilesystemReadOnly
+        exp_alerts: []
+    metricsql_expr_test:
+      # held for 1 m: not yet at 10m45s
+      - expr: ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing"}
+        eval_time: 10m45s
+        exp_samples: []
+      - expr: sort_by_label(ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing"}, "mountpoint")
+        eval_time: 11m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/boot", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/btr", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/gone", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/sw", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/xfs", severity="critical"}'
+            value: 1
+      # /gone lost its series at 15 m: ended 1 m later, not after the lookbehind
+      - expr: ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing", mountpoint="/gone"}
+        eval_time: 16m30s
+        exp_samples: []
+      # /sw is rw again at 20 m: ended at the next evaluations
+      - expr: ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing", mountpoint="/sw"}
+        eval_time: 20m30s
+        exp_samples: []
+      - expr: sort_by_label(ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing"}, "mountpoint")
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/boot", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/btr", severity="critical"}'
+            value: 1
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/xfs", severity="critical"}'
+            value: 1

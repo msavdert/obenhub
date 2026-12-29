@@ -456,7 +456,7 @@ phase_collector() {
 }
 for n in $want; do phase_collector "$n"; done
 
-# Fault-scenario support: nftables (the scenarios add and delete the table
+# Fault-scenario support: xfsprogs, nftables (the scenarios add and delete the table
 # "inet obenhub_fault" themselves; Debian's default /etc/nftables.conf is
 # left alone) and the client load unit (files/load.sh), which writes as role
 # app over TLS (sslmode=require, no CA verification) to the node IP only while the node is the primary. The unit is restarted
@@ -467,6 +467,12 @@ phase_scenarios() {
     rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables
     log "$n" "installed nftables"
+  fi
+  # mkfs.xfs and xfs_io for scenarios/filesystem-shutdown.sh
+  if ! grep -q 'install ok installed' < <(rn "$n" dpkg-query -W -f '${Status}' xfsprogs 2>/dev/null); then
+    rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    rn "$n" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xfsprogs
+    log "$n" "installed xfsprogs"
   fi
   CHANGED=0
   putf "$n" /usr/local/bin/obenhub-load.sh 755 root:root "$files/load.sh"

@@ -1,0 +1,77 @@
+# HostFilesystemInodesLow, HostFilesystemReadOnly (rules.yml): the 7 day window of the read-only
+# rule, and a fortnight in which nothing is wrong. One sample a minute, so that the 1 m window of
+# the read-only rule always holds one; evaluated every 5 minutes to keep the file quick.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: ro after rw within 7 days fires, rw longer ago than that does not
+    interval: 1m
+    input_series:
+      # rw for the first hour, ro from day 6: rw was 6 days ago
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/six",type="ext4",state="free",mode="rw"}'
+        values: '500x59 _x11500'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/six",type="ext4",state="free",mode="ro"}'
+        values: '_x8640 500x2880'
+      # the same, ro from day 8
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/eight",type="ext4",state="free",mode="rw"}'
+        values: '500x59 _x11500'
+      - series: 'system.filesystem.usage{host.name="h",service.instance.id="h",mountpoint="/eight",type="ext4",state="free",mode="ro"}'
+        values: '_x11520 500x120'
+    metricsql_expr_test:
+      - expr: ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing", mountpoint="/six"}
+        eval_time: 6d0h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostFilesystemReadOnly", alertgroup="host", alertstate="firing", host.name="h", service.instance.id="h", mountpoint="/six", severity="critical"}'
+            value: 1
+      # 8 days after the last rw sample: silent
+      - expr: ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing", mountpoint="/eight"}
+        eval_time: 8d0h30m
+        exp_samples: []
+
+  # A fortnight of a host with nothing wrong: two reboots (5 minutes without samples), a volume that is
+  # mounted each night and unmounted again, a nightly job that creates and deletes very many files
+  # (inodes down to 8 % for a minute, to 40 % for an hour), a data disk whose device name changes at a
+  # reboot, and a volume that is mounted read-only every night, never writable. One other host switches
+  # to read-only on day 12, so that the empty answer for the first is not a rule that never matches.
+  - name: a quiet fortnight fires nothing
+    interval: 1m
+    input_series:
+      # / - reboots at day 3 and day 9, no samples for 5 minutes
+      - series: 'system.filesystem.usage{host.name="q",service.instance.id="q",mountpoint="/",type="ext4",state="free",mode="rw"}'
+        values: '500x4319 _x5 500x8634 _x5 500x7194'
+      - series: 'system.filesystem.inodes.usage{host.name="q",service.instance.id="q",mountpoint="/",type="ext4",state="free"}'
+        values: '900x4319 _x5 900x8634 _x5 900x7194'
+      - series: 'system.filesystem.inodes.usage{host.name="q",service.instance.id="q",mountpoint="/",type="ext4",state="used"}'
+        values: '100x4319 _x5 100x8634 _x5 100x7194'
+      # the nightly job: inodes 8 % free for one minute (at an evaluation), then 40 % for an hour, every day
+      - series: 'system.filesystem.inodes.usage{host.name="q",service.instance.id="q",mountpoint="/job",type="ext4",state="free"}'
+        values: '900x119 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378 80 400x59 900x1378'
+      - series: 'system.filesystem.inodes.usage{host.name="q",service.instance.id="q",mountpoint="/job",type="ext4",state="used"}'
+        values: '100x119 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378 920 600x59 100x1378'
+      # mounted an hour every night, always rw
+      - series: 'system.filesystem.usage{host.name="q",service.instance.id="q",mountpoint="/backup",type="ext4",state="free",mode="rw"}'
+        values: '_x120 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60'
+      # an image mounted read-only every night, never writable
+      - series: 'system.filesystem.usage{host.name="q",service.instance.id="q",mountpoint="/image",type="ext4",state="free",mode="ro"}'
+        values: '_x300 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60 _x1380 500x60'
+      # /u01: dm-2 until the reboot of day 3, dm-3 after it
+      - series: 'system.filesystem.usage{host.name="q",service.instance.id="q",mountpoint="/u01",device="/dev/dm-2",type="xfs",state="free",mode="rw"}'
+        values: '500x4319'
+      - series: 'system.filesystem.usage{host.name="q",service.instance.id="q",mountpoint="/u01",device="/dev/dm-3",type="xfs",state="free",mode="rw"}'
+        values: '_x4325 500x15834'
+      # the other host: a switch on day 12
+      - series: 'system.filesystem.usage{host.name="s",service.instance.id="s",mountpoint="/",type="ext4",state="free",mode="rw"}'
+        values: '500x17279 _x2880'
+      - series: 'system.filesystem.usage{host.name="s",service.instance.id="s",mountpoint="/",type="ext4",state="free",mode="ro"}'
+        values: '_x17280 500x2879'
+    metricsql_expr_test:
+      # every firing evaluation of the two rules in 14 days
+      - expr: sum by (host.name, alertname) (count_over_time(ALERTS{alertname=~"HostFilesystemInodesLow|HostFilesystemReadOnly", alertstate="firing", host.name="q"}[14d]))
+        eval_time: 14d
+        exp_samples: []
+      - expr: count(count_over_time(ALERTS{alertname="HostFilesystemReadOnly", alertstate="firing", host.name="s"}[14d]))
+        eval_time: 14d
+        exp_samples:
+          - value: 1

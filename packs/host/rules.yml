@@ -19,6 +19,8 @@
 # unit obenhub.host.disk_queue_depth.limit {request}
 # unit obenhub.host.filesystem_free_ratio.limit 1
 # unit obenhub.host.filesystem_critical_ratio.limit 1
+# unit obenhub.host.filesystem_inodes_free_ratio.limit 1
+# unit obenhub.host.filesystem_inodes_critical_ratio.limit 1
 # unit obenhub.host.memory_available_ratio.limit 1
 # The rules keep service.instance.id (the lab's Alertmanager groups by it) by
 # aggregating on it next to host.name; they need no other lab label.
@@ -69,6 +71,105 @@ groups:
           summary: 'Filesystem {{ (index $labels "mountpoint") }} is nearly full on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} free'
           description: "Under {{ with query \"obenhub.host.filesystem_critical_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }} of a mounted ext4, xfs or btrfs filesystem is free (system.filesystem.usage). A database whose data or WAL is on it stops when the last block is gone. Free space now, then find what grows."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemnearlyfull
+
+      # Inodes (df -i): the share of the files a filesystem can still create.
+      # system.filesystem.inodes.usage has the states free and used only, from
+      # statfs f_files and f_ffree (scraper filesystem_scraper_unix.go at
+      # contrib v0.167.0, gopsutil v4.26.11 disk_unix.go). ext4 sets the count
+      # at mkfs; btrfs reports 0 and 0, so its share is NaN and the rule is
+      # silent. XFS allocates inodes from free space (f_files follows the free
+      # blocks, xfs_fs_statfs in fs/xfs/xfs_super.c, read at Linux
+      # v6.12.122), so a full XFS shows few inodes too: on xfs the rule is
+      # silent while the same mountpoint is under the space limit of
+      # HostFilesystemSpaceLow, which names the cause. PostgreSQL says "No space
+      # left on device" (ENOSPC) for both. Two tiers of one name, the warning
+      # leaving out what the critical one holds; the warning holds for 2 m as
+      # HostFilesystemSpaceLow, the critical one fires at once as
+      # HostFilesystemNearlyFull. Not a state alert: the share moves by the
+      # minute (ADR 0006, decision 8).
+      # Scenario: filesystem-inodes (lab/pgha).
+      - alert: HostFilesystemInodesLow
+        expr: |
+          WITH (
+            ino = system.filesystem.inodes.usage{type=~"ext4|xfs|btrfs"},
+            share = sum by (host.name, service.instance.id, mountpoint) (ino{state="free"})
+              / sum by (host.name, service.instance.id, mountpoint) (ino{state=~"free|used"}),
+            fs = system.filesystem.usage{type="xfs"},
+            xfs_free = sum by (host.name, service.instance.id, mountpoint) (fs{state="free"})
+              / sum by (host.name, service.instance.id, mountpoint) (fs{state=~"free|used"}),
+            xfs_full = xfs_free unless (xfs_free >= on() group_left() (obenhub.host.filesystem_free_ratio.limit or on() vector(0.1))),
+          )
+          (
+            (share < on() group_left() (obenhub.host.filesystem_inodes_free_ratio.limit or on() vector(0.1)))
+              unless
+            (share < on() group_left() (obenhub.host.filesystem_inodes_critical_ratio.limit or on() vector(0.05)))
+          )
+            unless on(host.name, service.instance.id, mountpoint) xfs_full
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} is low on inodes on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} free'
+          description: "Under {{ with query \"obenhub.host.filesystem_inodes_free_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under {{ with query \"obenhub.host.filesystem_inodes_critical_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }}; system.filesystem.inodes.usage). With none left no file can be created, and the error is \"No space left on device\" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+
+      - alert: HostFilesystemInodesLow
+        expr: |
+          WITH (
+            ino = system.filesystem.inodes.usage{type=~"ext4|xfs|btrfs"},
+            share = sum by (host.name, service.instance.id, mountpoint) (ino{state="free"})
+              / sum by (host.name, service.instance.id, mountpoint) (ino{state=~"free|used"}),
+            fs = system.filesystem.usage{type="xfs"},
+            xfs_free = sum by (host.name, service.instance.id, mountpoint) (fs{state="free"})
+              / sum by (host.name, service.instance.id, mountpoint) (fs{state=~"free|used"}),
+            xfs_full = xfs_free unless (xfs_free >= on() group_left() (obenhub.host.filesystem_free_ratio.limit or on() vector(0.1))),
+          )
+          (share < on() group_left() (obenhub.host.filesystem_inodes_critical_ratio.limit or on() vector(0.05)))
+            unless on(host.name, service.instance.id, mountpoint) xfs_full
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} is low on inodes on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} free'
+          description: "Under {{ with query \"obenhub.host.filesystem_inodes_free_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}10%{{ end }} of the inodes of a mounted ext4, xfs or btrfs filesystem are free (critical: under {{ with query \"obenhub.host.filesystem_inodes_critical_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}5%{{ end }}; system.filesystem.inodes.usage). With none left no file can be created, and the error is \"No space left on device\" although df shows free space: read df -i. Find the directory with very many files under the mount point named in the alert. On xfs the alert is silent while the free space is under the limit of HostFilesystemSpaceLow."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesysteminodeslow
+
+      # A filesystem that was writable and now is not: the newest sample of the
+      # mount point has mode ro, is at most 1 m old and is newer than its last
+      # sample with mode rw, which lies within 7 days. mode is an attribute of
+      # system.filesystem.usage: the scraper's getMountMode reads the mount
+      # options, which gopsutil v4.26.10 and later takes from /proc/1/mountinfo
+      # as ro when either the mount or the superblock is ro. A change of mode is
+      # a new series; the times of the two are compared, because the old one is
+      # still read for some minutes, so a switch back ends the alert at once. A
+      # filesystem mounted ro from the start has no rw sample. By mount point,
+      # not device: a device renamed across a reboot (dm-2 and dm-3 both appear
+      # as /u01 on the Oracle VMs) is the same filesystem. Unmounted, the alert
+      # ends 1 m later.
+      # Not seen: the kernel that stops a filesystem after an error without
+      # making it ro. ext4 with errors=remount-ro on Linux 6.12.122 (Debian 13)
+      # logs "Remounting filesystem read-only" and keeps the mount rw (tried on
+      # pg-lab, 2026-12-29: fs/ext4/super.c of that version sets no SB_RDONLY,
+      # nor do 5.15.180, 6.1.140 and 6.6.100; v5.14 and v6.8 do, and there both
+      # alerts fire), and XFS shuts down and stays rw: HostFilesystemShutdown
+      # (log-rules.yml) reads the kernel's line for both.
+      # A switch on purpose (maintenance) fires too: silence it. So does a volume
+      # that is kept ro and made rw for a nightly job, for the rest of the day,
+      # and a ro one mounted where a rw one was within 7 days. It ends 7 days
+      # after the last rw sample, also when the filesystem still is ro.
+      # Scenario: filesystem-read-only (lab/pgha).
+      - alert: HostFilesystemReadOnly
+        expr: |
+          WITH (fs = system.filesystem.usage{state="free", type=~"ext4|xfs|btrfs"})
+          max by (host.name, service.instance.id, mountpoint) (tlast_over_time(fs{mode="ro"}[1m]))
+            > on(host.name, service.instance.id, mountpoint)
+          max by (host.name, service.instance.id, mountpoint) (tlast_over_time(fs{mode="rw"}[7d]))
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} is read-only'
+          description: "A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Every write to it fails. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. Switched on purpose, for maintenance: silence the alert. It ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it stops."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemreadonly
 
       # Time to full, however much is free now: the line through the free
       # space of the last 30 minutes and the line through the last 5 both

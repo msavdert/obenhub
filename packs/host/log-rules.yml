@@ -39,3 +39,29 @@ groups:
           summary: '{{ $value | printf "%.0f" }} process(es) killed by the OOM killer on {{ (index $labels "host.name") }} in the last 5 minutes'
           description: "The kernel log of the host has a \"Killed process\" line (global \"Out of memory\" or \"Memory cgroup out of memory\") in the last 5 minutes: the kernel killed a process because memory ran out, on the host or inside a memory cgroup. The kernel log lines name the victim, its memory use and the other candidates; /proc/vmstat oom_kill counts the kills since boot."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostoomkill
+
+      # The kernel stopped a filesystem after an error. The mount stays
+      # listed (and, on Linux 6.12, rw), statfs still answers, so no metric
+      # shows it (tried on pg-lab, Debian 13, 6.12.122, 2026-12-29).
+      # XFS prints one of two lines: "... detected at <function> (file:line).
+      # Shutting down filesystem." (xfs_do_force_shutdown, fs/xfs/xfs_fsops.c
+      # at v6.12.122; v5.14 prints the same phrase) or "Filesystem has been shut
+      # down due to log error (0x2)." (xlog_force_shutdown, fs/xfs/xfs_log.c).
+      # On pg-lab xfs_io shutdown printed the first, a real write error on a
+      # dm "error" target the second. ext4 prints "Remounting filesystem
+      # read-only" (ext4_handle_error, fs/ext4/super.c) when errors=remount-ro
+      # or a journal abort stops it; on a kernel that then also sets the mount
+      # read-only (v5.14 and v6.8 set SB_RDONLY) HostFilesystemReadOnly fires too.
+      # "EXT4-fs error" alone is not matched: with errors=continue the
+      # filesystem goes on. Device names are the kernel's (loop0, dm-2).
+      # An event: the alert ends 5 minutes after the line, the filesystem stays
+      # stopped until it is unmounted and mounted again.
+      # Scenario: filesystem-shutdown (lab/pgha).
+      - alert: HostFilesystemShutdown
+        expr: '_time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel (("XFS" ("Shutting down filesystem" or "Filesystem has been shut down")) or ("EXT4-fs" "Remounting filesystem read-only")) | extract "(<device>)" | stats by (host.name, service.instance.id, device) count() shutdowns'
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The kernel stopped the filesystem on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} after an error'
+          description: "The kernel log has a line in the last 5 minutes that says it stopped a filesystem: XFS shut down (\"Shutting down filesystem\" or \"has been shut down\") or ext4 aborted (\"Remounting filesystem read-only\"). Writes fail with an input/output error from then on, although the mount can still show rw and df answers. The alert ends after 5 minutes, but the filesystem does not recover by itself. Read the kernel lines before it for the cause (disk, controller, corruption), stop what uses the filesystem, unmount it, check it (e2fsck or xfs_repair) and mount it again."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemshutdown
