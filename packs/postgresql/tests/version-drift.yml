@@ -1,0 +1,483 @@
+# PostgresStandbyVersionDiffers (postgresql.server.version, queries.yaml) and PostgresStandbyExtensionDiffers
+# (postgresql.extension.mismatched, queries-slow.yaml, one sample every 5 minutes: series of 1m with four gaps).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: 'a standby on another minor release than its primary fires after 10 minutes; equal, no primary, another cluster and a logical subscriber do not'
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="same"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="same"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="old"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="old"}'
+        values: '180006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="d",service.instance.id="x"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="d",service.instance.id="x"}'
+        values: '180006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="d",service.instance.id="y"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="d",service.instance.id="y"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="e",service.instance.id="p"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="e",service.instance.id="p"}'
+        values: '170006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="e",service.instance.id="s"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="e",service.instance.id="s"}'
+        values: '170006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c-subscriber",service.instance.id="sub"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c-subscriber",service.instance.id="sub"}'
+        values: '150010x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="f",service.instance.id="p"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="f",service.instance.id="p"}'
+        values: '180009x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="f",service.instance.id="s"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="f",service.instance.id="s"}'
+        values: '180010x100'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old}
+            exp_annotations:
+              summary: 'The standby old runs PostgreSQL 18.6, not the release of its primary'
+              description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+          - exp_labels: {severity: warning, obenhub.cluster.name: f, service.instance.id: s}
+            exp_annotations:
+              summary: 'The standby s runs PostgreSQL 18.10, not the release of its primary'
+              description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+
+  - name: 'a switchover: equal members stay silent, the difference moves to the member that is now the standby; an upgrade resolves it'
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="a"}'
+        values: '0x19 1x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="a"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="b"}'
+        values: '1x19 0x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="b"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="m",service.instance.id="a"}'
+        values: '0x19 1x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="m",service.instance.id="a"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="m",service.instance.id="b"}'
+        values: '1x19 0x80'
+      - series: 'postgresql.server.version{obenhub.cluster.name="m",service.instance.id="b"}'
+        values: '180006x79 180007x20'
+    alert_rule_test:
+      - eval_time: 14m45s
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: a}
+            exp_annotations:
+              summary: 'The standby a runs PostgreSQL 18.7, not the release of its primary'
+              description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+      - eval_time: 20m
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts: []
+
+  - name: 'two writable members on different releases: neither is reported as a standby, a standby is compared with the newer one'
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="s",service.instance.id="a"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="s",service.instance.id="a"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="s",service.instance.id="b"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="s",service.instance.id="b"}'
+        values: '180006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="s",service.instance.id="new"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="s",service.instance.id="new"}'
+        values: '180007x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="s",service.instance.id="old"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="s",service.instance.id="old"}'
+        values: '180006x100'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: s, service.instance.id: old}
+            exp_annotations:
+              summary: 'The standby old runs PostgreSQL 18.6, not the release of its primary'
+              description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+
+  - name: 'a standby on a newer minor release than its primary, standbys first, is reported too'
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '180006x100'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x100'
+      - series: 'postgresql.server.version{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '180007x100'
+    alert_rule_test:
+      - eval_time: 9m45s
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresStandbyVersionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s}
+            exp_annotations:
+              summary: 'The standby s runs PostgreSQL 18.7, not the release of its primary'
+              description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+
+  - name: 'a standby whose extension files offer another version or none fires after 10 minutes; an update not run on any member does not'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="same"}'
+        values: '1x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="old"}'
+        values: '1x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="gone"}'
+        values: '1x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="same",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="old",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="gone",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="hstore",postgresql.extension.version="1.7",postgresql.extension.default_version="1.8"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="same",postgresql.database.name="app",postgresql.extension.name="hstore",postgresql.extension.version="1.7",postgresql.extension.default_version="1.8"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="same",postgresql.database.name="app",postgresql.extension.name="citext",postgresql.extension.version="1.6",postgresql.extension.default_version="1.5"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="other",postgresql.extension.name="citext",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="d",service.instance.id="x"}'
+        values: '1x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="d",service.instance.id="x",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="e",service.instance.id="p"}'
+        values: '0x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="e",service.instance.id="s"}'
+        values: '1x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="e",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="e",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c-subscriber",service.instance.id="sub"}'
+        values: '0x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c-subscriber",service.instance.id="sub",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.5",postgresql.extension.default_version="1.5"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby old offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby gone offer no version, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 28m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: old, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby old offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: gone, postgresql.database.name: app, postgresql.extension.name: pg_trgm}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby gone offer no version, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+
+  - name: 'files put right on the standby resolve at its next collection although the old series is still in the window'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '_x20 0 _x4 0 _x4 0'
+    alert_rule_test:
+      - eval_time: 19m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 20m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+
+  - name: 'files updated on the primary first, the standby 5 minutes later, then ALTER EXTENSION UPDATE on the primary: nothing fires'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x40'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x40'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.7"}'
+        values: '_x10 1 _x4 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.7",postgresql.extension.default_version="1.7"}'
+        values: '_x25 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.7"}'
+        values: '_x15 1 _x4 1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.7",postgresql.extension.default_version="1.7"}'
+        values: '_x27 0 _x4 0 _x4 0'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+
+  - name: 'an extension dropped on the primary leaves nothing firing: not while only the standby still reports it, and a difference ends with the series'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x40'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x40'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="hstore",postgresql.extension.version="1.8",postgresql.extension.default_version="1.8"}'
+        values: '0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="hstore",postgresql.extension.version="1.8",postgresql.extension.default_version="1.8"}'
+        values: '_x2 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '_x2 1 _x4 1 _x4 1 _x4 1'
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 22m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 26m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+
+  - name: 'a switchover: equal members stay silent, other files are reported on whichever member is the standby'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="a"}'
+        values: '0x11 1x28'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="b"}'
+        values: '1x11 0x28'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="a",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="b",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="m",service.instance.id="a"}'
+        values: '0x11 1x28'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="m",service.instance.id="b"}'
+        values: '1x11 0x28'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="m",service.instance.id="a",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="m",service.instance.id="b",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1 _x4 1'
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: b, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby b offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 13m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 21m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 22m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: m, service.instance.id: a, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '1.6'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby a offer version 1.6, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+
+  - name: 'ALTER EXTENSION UPDATE on the primary during the hold does not restart it'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x30'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.5",postgresql.extension.default_version="1.6"}'
+        values: '1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '_x5 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.5",postgresql.extension.default_version="0.9"}'
+        values: '1'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '_x7 1 _x4 1 _x4 1 _x4 1'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+      - eval_time: 20m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: s, postgresql.database.name: app, postgresql.extension.name: pg_trgm, postgresql.extension.default_version: '0.9'}
+            exp_annotations:
+              summary: 'The files of extension pg_trgm (database app) on the standby s offer version 0.9, not what the primary offers'
+              description: "For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyextensiondiffers
+
+  - name: 'a member that is gone, its last extension sample still in the window, is not reported'
+    interval: 1m
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="p"}'
+        values: '0x30'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="p",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="1.6"}'
+        values: '0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="s"}'
+        values: '1x6'
+      - series: 'postgresql.extension.mismatched{obenhub.cluster.name="c",service.instance.id="s",postgresql.database.name="app",postgresql.extension.name="pg_trgm",postgresql.extension.version="1.6",postgresql.extension.default_version="0.9"}'
+        values: '1 _x4 1'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: postgresql-slow
+        alertname: PostgresStandbyExtensionDiffers
+        exp_alerts: []

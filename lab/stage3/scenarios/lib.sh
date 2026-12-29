@@ -85,7 +85,7 @@ running_images() { compose_running_images; }
 
 # component versions recorded under "images" in runs.jsonl
 component_versions() {
-  { dc config --images 2>/dev/null | grep -v "^obenhub-"; grep -E '^FROM ' "$LAB_DIR/postgres/Dockerfile" | sed 's/^FROM //'; } | sort -u \
+  { dc config --images 2>/dev/null | grep -v "^obenhub-"; sed -n 's/^ARG PG_BASE=//p' "$LAB_DIR/postgres/Dockerfile"; } | sort -u \
     | jq -R . | jq -s -c .
 }
 

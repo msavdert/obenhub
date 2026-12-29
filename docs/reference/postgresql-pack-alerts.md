@@ -104,6 +104,26 @@ max by (obenhub.cluster.name, postgresql.setting.name) (
 )
 ```
 
+## PostgresStandbyVersionDiffers
+
+The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first.
+
+**warning**, for 10m
+
+```text
+(
+  last_over_time(postgresql.server.version[1m])
+    and on(obenhub.cluster.name, service.instance.id)
+  last_over_time(postgresql.recovery.active[1m]) == 1
+)
+  != on(obenhub.cluster.name) group_left()
+max by (obenhub.cluster.name) (
+  last_over_time(postgresql.server.version[1m])
+    and on(obenhub.cluster.name, service.instance.id)
+  last_over_time(postgresql.recovery.active[1m]) == 0
+)
+```
+
 ## PostgresInstancesMissing
 
 Fewer instances of the cluster have sent a heartbeat (postgresql.collection.heartbeat) in the last 2 minutes than obenhub.expected_instances says, while every expected Collector of its namespace is alive. An instance is down or has not been replaced; a replacement that heartbeats within about 2 minutes does not alert.
@@ -685,9 +705,9 @@ A metric of the pack that was present in the last hour has disappeared on an ins
 **warning**, for 1m
 
 ```text
-label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
   unless on(metric, obenhub.cluster.name, service.instance.id)
-label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|server[.]version|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|advisory_lock[.]idle_hold_age|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
   and on(obenhub.cluster.name, service.instance.id)
 present_over_time(postgresql.collection.heartbeat[2m])
 ```
@@ -799,6 +819,30 @@ The autovacuum or track_counts setting is off (the setting label says which), as
 label_replace(last_over_time(postgresql.autovacuum.enabled[10m]) == 0, "setting", "autovacuum", "", "")
   or
 label_replace(last_over_time(postgresql.track_counts.enabled[10m]) == 0, "setting", "track_counts", "", "")
+```
+
+## PostgresStandbyExtensionDiffers
+
+For 10 minutes the extension files on the standby's host have offered another version than those on the primary's host, or the standby has none, for an installed extension. After a failover its functions can fail or behave otherwise. Put the same package version on both hosts; after a switchover the older host can be the one that is now primary.
+
+**warning**, for 10m
+
+```text
+WITH (
+  seen = tlast_over_time(postgresql.extension.mismatched[10m]),
+  newest = last_over_time(postgresql.extension.mismatched[10m])
+    and (
+      seen == on(obenhub.cluster.name, service.instance.id, postgresql.database.name, postgresql.extension.name) group_left()
+      max by (obenhub.cluster.name, service.instance.id, postgresql.database.name, postgresql.extension.name) (seen)
+    ),
+  standby = newest and on(obenhub.cluster.name, service.instance.id) (last_over_time(postgresql.recovery.active[1m]) == 1),
+  primary = newest and on(obenhub.cluster.name, service.instance.id) (last_over_time(postgresql.recovery.active[1m]) == 0)
+)
+label_del(
+  (standby and on(obenhub.cluster.name, postgresql.database.name, postgresql.extension.name) primary)
+    unless on(obenhub.cluster.name, postgresql.database.name, postgresql.extension.name, postgresql.extension.default_version) primary,
+  "postgresql.extension.version"
+)
 ```
 
 ## PostgresAutovacuumBacklog

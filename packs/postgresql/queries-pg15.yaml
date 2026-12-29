@@ -24,12 +24,14 @@
             ELSE 0::float8 END AS replay_backlog,
       CASE WHEN pg_is_in_recovery()
             THEN (pg_get_wal_replay_pause_state() <> 'not paused')::int
-            ELSE 0 END AS replay_paused
+            ELSE 0 END AS replay_paused,
+      current_setting('server_version_num')::int AS server_version
   metrics:
     - {metric_name: postgresql.recovery.active, value_column: recovery_active, value_type: int, data_type: gauge, unit: "1", description: "1 when the server is in recovery"}
     - {metric_name: postgresql.wal_receiver.streaming, value_column: wal_receiver_streaming, value_type: int, data_type: gauge, unit: "1", description: "1 when a WAL receiver is streaming (always 0 on a primary)"}
     - {metric_name: postgresql.replay.backlog, value_column: replay_backlog, value_type: double, data_type: gauge, unit: By, description: "Received but not yet replayed WAL"}
     - {metric_name: postgresql.replay.paused, value_column: replay_paused, value_type: int, data_type: gauge, unit: "1", description: "1 when WAL replay is paused"}
+    - {metric_name: postgresql.server.version, value_column: server_version, value_type: int, data_type: gauge, unit: "1", description: "server_version_num of the running server: major * 10000 + minor, 180007 is 18.7"}
 # How long the server has been up, twice. When one process of the server dies abnormally, the postmaster survives, ends
 # every session, recovers from the WAL and starts its children again: pg_postmaster_start_time() does not move, the start
 # of the checkpointer does (kill -9 of one backend on 19.0, 2026-12-27; a killed server and a clean restart move both).

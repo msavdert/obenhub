@@ -122,6 +122,10 @@ server log). Notable details:
   `PostgresConnectionStorm` fires and `PostgresConnectionSaturation` does not.
 - `standby-settings-differ` sets `work_mem` on the standby only;
   `PostgresStandbySettingDiffers` fires after 10 minutes.
+- `extension-files-differ` makes the `plpgsql.control` of the standby offer an
+  older version (the original is kept next to it);
+  `PostgresStandbyExtensionDiffers` fires after the next slow collection plus
+  10 minutes.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,
   then checkpoints.
 - `slot-retaining-wal` holds an inactive physical slot while 640 MiB of WAL
