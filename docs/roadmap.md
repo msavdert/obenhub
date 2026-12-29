@@ -44,9 +44,6 @@ its growth over 7 days.
 
 - [ ] Statistics resets, and end of life of the major version (neither is
       collected).
-- [ ] Unused indexes: `postgresql.index.scans` is stored per index and
-      nothing reads it. A dashboard panel, and the reason for no alert
-      written down.
 
 ## 5. Detection time and the operating system
 

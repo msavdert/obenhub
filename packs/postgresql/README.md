@@ -162,7 +162,7 @@ statement text, cut after a password-like word, and may hold personal data.
 
 ## Series per table
 
-The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule of the pack reads them, and one panel does (Tables that grew most in 7 days: `postgresql.table.size`). On a database with many relations, switch them off in the receiver block of the Collector configuration:
+The upstream `postgresql` receiver's per-table metrics are enabled by default and produce one series per table (and per index for `postgresql.index.*`) with no limit: `postgresql.rows`, `postgresql.operations`, `postgresql.table.size`, `postgresql.table.vacuum.count`, `postgresql.blocks_read`, `postgresql.index.scans` and `postgresql.index.size` (ADR 0009, decision 6, read at contrib v0.165.0). No rule of the pack reads them, and two panels do: "Tables that grew most in 7 days" (`postgresql.table.size`) and "Scans in 7 days of the 100 largest indexes" (`postgresql.index.scans`, `postgresql.index.size`). On a database with many relations, switch them off in the receiver block of the Collector configuration:
 
 ```yaml
 receivers:
@@ -184,6 +184,10 @@ receivers:
 ```
 
 Not run in a lab: the `enabled: false` form is the receiver's metric setting (the same setting as the three metrics above, with `false`), unconfirmed for these seven names until a run.
+
+An index without a scan has a panel and no alert, for three reasons. The metric does not say whether the index enforces a primary key, a unique or an exclusion constraint, and such an index is needed without any scan: in slice1's store `order_lines_pkey` has 0 scans in 7 days. A job that runs once a quarter is outside every window the labs keep (15 days). And nothing about an unused index is urgent, while dropping one that is needed is a fault.
+
+Two limits of that panel. The receiver writes the table and index name without the schema, so where two schemas of one database hold the same names (one schema per tenant, for example) both land in one series and the row's scans and size are wrong, by orders of magnitude for the scans; the feature gate `receiver.postgresql.separateSchemaAttr` separates them, and the panel's groupings would then need `postgresql.schema.name` (read at contrib v0.167.0, not run). And the query reads 7 days of samples of every index of the cluster, not only of the 100 shown.
 
 ## Checks
 

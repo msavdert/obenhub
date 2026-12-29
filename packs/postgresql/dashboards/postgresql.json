@@ -5067,7 +5067,186 @@
           "mode": "multi"
         }
       },
-      "description": "Seconds since pg_stat_database.stats_reset of each database: pg_stat_reset(), or a reset of one table's, index's or function's counters. A database that was never reset has no line, also after a crash recovery, which discards the statistics without noting a time: no data is the usual state. PostgresStatisticsReset fires on a primary while the value is below 5 minutes."
+      "description": "Data only during a scenario, or where somebody has reset statistics. Seconds since pg_stat_database.stats_reset of each database: pg_stat_reset(), or a reset of one table's, index's or function's counters. A database that was never reset has no line, also after a crash recovery, which discards the statistics without noting a time: no data is the usual state. PostgresStatisticsReset fires on a primary while the value is below 5 minutes."
+    },
+    {
+      "id": 251,
+      "title": "Scans in 7 days of the 100 largest indexes",
+      "type": "table",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 181,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "WITH (size = limit_offset(100, 0, sort_desc(sort_by_label(max by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) (last_over_time(postgresql.index.size{obenhub.cluster.name=\"$cluster\"}[10m])), \"postgresql.database.name\", \"postgresql.table.name\", \"postgresql.index.name\")))) size",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "WITH (size = limit_offset(100, 0, sort_desc(sort_by_label(max by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) (last_over_time(postgresql.index.size{obenhub.cluster.name=\"$cluster\"}[10m])), \"postgresql.database.name\", \"postgresql.table.name\", \"postgresql.index.name\")))) sum by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) (increase_prometheus(postgresql.index.scans{obenhub.cluster.name=\"$cluster\"}[7d])) and on (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) size",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "WITH (size = limit_offset(100, 0, sort_desc(sort_by_label(max by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) (last_over_time(postgresql.index.size{obenhub.cluster.name=\"$cluster\"}[10m])), \"postgresql.database.name\", \"postgresql.table.name\", \"postgresql.index.name\")))) (time() - max by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) (min by (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name, service.instance.id) (tfirst_over_time(postgresql.index.scans{obenhub.cluster.name=\"$cluster\"}[7d])))) and on (obenhub.cluster.name, postgresql.database.name, postgresql.table.name, postgresql.index.name) size",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Scans in 7 days"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "0",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Size"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Collected for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Scans in 7 days",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "postgresql.database.name",
+                "postgresql.table.name",
+                "postgresql.index.name",
+                "Value #B",
+                "Value #A",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "postgresql.database.name": 0,
+              "postgresql.table.name": 1,
+              "postgresql.index.name": 2,
+              "Value #B": 3,
+              "Value #A": 4,
+              "Value #C": 5
+            },
+            "renameByName": {
+              "postgresql.database.name": "Database",
+              "postgresql.table.name": "Table",
+              "postgresql.index.name": "Index",
+              "Value #B": "Scans in 7 days",
+              "Value #A": "Size",
+              "Value #C": "Collected for"
+            }
+          }
+        }
+      ],
+      "description": "The scans of each index over the last 7 days, added up over the members of the cluster, because a standby may be the only one that uses an index. 0 is a candidate for removal, not a verdict, and has no alert: the metric does not say whether the index enforces a primary key, a unique or an exclusion constraint, which needs no scan to be of use, and a job that runs once a quarter is outside the 7 days. Collected for is the time since the first stored sample of the member collected for the shortest time; below 7 days a 0 means less, and a gap in between or a member that is not collected does not show. Only the databases the receiver connects to. Not usable where two schemas of a database have a table and an index of the same names: the receiver writes both into one series, and Scans and Size of that row are wrong. The index of a partition has a row of its own and goes only with the index of the parent. Before a drop read pg_index and pg_constraint, and idx_scan and last_idx_scan (PostgreSQL 16 and newer) of pg_stat_all_indexes on every member."
     }
   ]
 }
