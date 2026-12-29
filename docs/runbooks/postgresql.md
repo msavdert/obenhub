@@ -122,7 +122,7 @@ The series is `postgresql.server.version` of `packs/postgresql/queries.yaml`; th
 
 Seen in the lab:
 
-- stage3: `minor-version-differs` (written 2026-12-29, not run yet)
+- stage3: `minor-version-differs` (suite `stage3-20261229T104233Z-1764fdc`: replica pg-1 on 18.6 under a leader on 18.7, delivered 640 s after the start)
 
 ## PostgresStandbyExtensionDiffers
 
@@ -144,7 +144,7 @@ Not seen by this alert: extensions of other databases than the one the slow tier
 
 Seen in the lab:
 
-- slice1: `extension-files-differ` (written 2026-12-29, not run yet)
+- slice1: `extension-files-differ` (suite `slice1-20261229T101047Z-1764fdc`: the standby's files offer `plpgsql` 0.9, the primary's 1.0; delivered 776 s after the start)
 
 ## PostgresStandbyNotStreaming
 

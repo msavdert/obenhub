@@ -67,7 +67,7 @@ started before 2026-12-26; without them `control` fails for want of
 - `minor-version-differs` recreates one replica from the node image built on the
   previous minor release (`PG_BASE` of `postgres/Dockerfile`) and expects
   `PostgresStandbyVersionDiffers`. The first run builds that image and needs
-  Docker Hub and the PGDG apt repository. Not run yet.
+  Docker Hub and the PGDG apt repository.
 - Patroni is the container's main process, so stopping it stops PostgreSQL
   too. The scrape-absent scenario blocks the Collector's scrape of one
   node's REST API instead.
