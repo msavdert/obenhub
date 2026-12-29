@@ -228,3 +228,190 @@ tests:
               summary: 'postgresql.replication.synchronous_standby.required vanished on pg-primary'
               description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished
+
+  - name: a switchover of two members, the slot series end on the old primary and its count reads 0, is silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-2"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x10 0x28 _x6 0x73' # 90 s of missed samples from 10m on: the 2 m window bridges them
+      - series: 'postgresql.replication_slot.active{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="_cnpg_kc_2",postgresql.replication_slot.type="physical"}'
+        values: '1x8 _x112'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="_cnpg_kc_2",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x112'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-2"}'
+        values: '0x8 1x111'
+      - series: 'postgresql.replication_slot.active{obenhub.cluster.name="kc",service.instance.id="kc-2",postgresql.replication_slot.name="_cnpg_kc_1",postgresql.replication_slot.type="physical"}'
+        values: '_x8 1x111'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-2",postgresql.replication_slot.name="_cnpg_kc_1",postgresql.replication_slot.type="physical"}'
+        values: '_x8 0x111'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 5m15s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 11m15s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+
+  - name: a slot query that breaks while the count stays above 0 is named, whatever the count of other instances
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '2x120'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="a",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x112'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="b",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x112'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-2"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-2"}'
+        values: '0x120'
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="other",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="other",service.instance.id="kc-1"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replication_slot.retained_wal, postgresql.replication_slot.name: a, postgresql.replication_slot.type: physical}
+            exp_annotations: {summary: 'postgresql.replication_slot.retained_wal vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replication_slot.retained_wal, postgresql.replication_slot.name: b, postgresql.replication_slot.type: physical}
+            exp_annotations: {summary: 'postgresql.replication_slot.retained_wal vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+
+  - name: a count of 0 does not silence a vanished metric that is not a slot metric
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '0x120'
+      - series: 'postgresql.replay.backlog{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '0x8 _x112'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replay.backlog}
+            exp_annotations: {summary: 'postgresql.replay.backlog vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+
+  - name: the count query that breaks alone is named
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x8 _x112'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="a",postgresql.replication_slot.type="physical"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replication_slot.count}
+            exp_annotations: {summary: 'postgresql.replication_slot.count vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+
+  - name: a count that is missing does not silence the slot metrics, although its last sample was 0
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x8 0x3 _x108'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="a",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x112'
+    alert_rule_test:
+      - eval_time: 4m30s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replication_slot.count}
+            exp_annotations: {summary: 'postgresql.replication_slot.count vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+          - exp_labels: {obenhub.cluster.name: kc, severity: warning, service.instance.id: kc-1, metric: postgresql.replication_slot.retained_wal, postgresql.replication_slot.name: a, postgresql.replication_slot.type: physical}
+            exp_annotations: {summary: 'postgresql.replication_slot.retained_wal vanished on kc-1', description: "A metric of the pack that was present in the last hour has disappeared on an instance whose heartbeat is still present; the metric name is in the alert. Look for ERROR lines of the monitoring role in the PostgreSQL log and for failing queries in the Collector log.", runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresseriesvanished}
+
+  - name: a new member whose slot appears late, two samples after the count, is silent
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="postgres-2"}'
+        values: '1x8 _x12 1x99'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="postgres-2"}'
+        values: '1x8 _x12 0x11 1x87'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="postgres-2",postgresql.replication_slot.name="_cnpg_postgres_3",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x26 0x85'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 7m45s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 8m15s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 8m30s
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+
+  - name: one of two slots dropped is silent, the metric still has the other slot
+    interval: 15s
+    input_series:
+      - series: 'postgresql.collection.heartbeat{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '1x120'
+      - series: 'postgresql.replication_slot.count{obenhub.cluster.name="kc",service.instance.id="kc-1"}'
+        values: '2x8 1x111'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="a",postgresql.replication_slot.type="physical"}'
+        values: '0x120'
+      - series: 'postgresql.replication_slot.retained_wal{obenhub.cluster.name="kc",service.instance.id="kc-1",postgresql.replication_slot.name="b",postgresql.replication_slot.type="physical"}'
+        values: '0x8 _x112'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: postgresql
+        alertname: PostgresSeriesVanished
+        exp_alerts: []

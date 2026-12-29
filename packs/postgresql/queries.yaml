@@ -2,7 +2,7 @@
 # lab/slice1 and lab/stage3 (embedded with ${file:...} in each otelcol config).
 # One query per concern, so a failing query loses only its own metrics while
 # the heartbeat continues. Names follow the naming contract
-# (ADR 0006); attribute columns are dotted aliases. The slot and subscription queries return no rows where
+# (ADR 0006); attribute columns are dotted aliases. The per-slot and subscription queries return no rows where
 # there are none, so a node without them simply has no such series.
 # pg-min: 15
 - sql: SELECT 1 AS collection_heartbeat
@@ -298,6 +298,13 @@
   metrics:
     - {metric_name: postgresql.replication.synchronous_standby.required, value_column: synchronous_standby_required, value_type: int, data_type: gauge, unit: '{standby}', description: "Synchronous standbys a commit waits for, parsed from synchronous_standby_names (0 when empty, 1 for a plain list or *)"}
     - {metric_name: postgresql.replication.synchronous_standby.count, value_column: synchronous_standby_count, value_type: int, data_type: gauge, unit: '{standby}', description: "Standbys that pg_stat_replication reports as sync or quorum (0 where there are no WAL senders)"}
+# The number of replication slots, temporary ones included as in the per-slot queries below, on every node, 0 where
+# there is none. PostgresSeriesVanished reads it to tell a node that has no slot any more from a broken slot query
+# (homelab target, 2026-W52: the new standby after a switchover of a two-member CloudNativePG cluster).
+# pg-min: 15
+- sql: SELECT count(*)::int AS slot_count FROM pg_replication_slots
+  metrics:
+    - {metric_name: postgresql.replication_slot.count, value_column: slot_count, value_type: int, data_type: gauge, unit: "{slot}", description: "Rows of pg_replication_slots, temporary slots included; 0 on a server without slots"}
 # One row per replication slot, on every node. Without a slot there is
 # no series, which is no fault. The current LSN is read with
 # pg_last_wal_receive_lsn() in recovery, where pg_current_wal_lsn() errors;

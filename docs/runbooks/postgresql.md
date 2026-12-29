@@ -823,6 +823,8 @@ Seen in the lab:
 
 A metric of the pack that existed during the last hour is gone on an instance whose heartbeat is still present; the metric name is in the alert. Reference: [PostgresSeriesVanished](../reference/postgresql-pack-alerts.md#postgresseriesvanished).
 
+A `postgresql.replication_slot.*` metric is not reported while `postgresql.replication_slot.count` is 0, as on the new standby after a switchover of two members. When it is reported, the server still has slots, or the count is missing too: the query failed. A slot that was the only one and was dropped by mistake, or a logical slot that the new primary does not have after a switchover, does not fire this alert; look at the consumer (`PostgresStandbyNotStreaming`, and on 17 and later `PostgresLogicalSubscriptionNotStreaming`). No alert of the pack sees it for a subscriber on 15 or 16, for `pg_receivewal` or for a logical consumer that is not PostgreSQL.
+
 Look first: Errors of the monitoring role in the PostgreSQL log.
 
 ```logsql
