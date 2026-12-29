@@ -1,0 +1,127 @@
+# PostgresStatisticsReset (rules.yml). The series of the query are what PostgreSQL 15 to 19 give (measured 2026-12-29):
+# no sample for a database that was never reset, for a new one and after a crash recovery; the age goes on across a
+# clean restart.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a reset on the primary fires until 5 minutes old; the standby stays quiet
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="primary"}'
+        values: '0x80'
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="standby"}'
+        values: '1x80'
+      # reset at 2m: no sample before it, then 0 s; 300 s at 7m, no longer below the limit
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="primary",postgresql.database.name="app"}'
+        values: '_x8 0+15x60'
+      # reset a day ago: long past
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="primary",postgresql.database.name="old"}'
+        values: '86400+15x80'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="standby",postgresql.database.name="app"}'
+        values: '_x8 0+15x60'
+    alert_rule_test:
+      - eval_time: 1m45s
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts: []
+      - eval_time: 2m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: primary, postgresql.database.name: app}
+            exp_annotations:
+              summary: 'Statistics of database app on primary were reset 0s ago'
+              description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset
+      - eval_time: 6m45s
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: primary, postgresql.database.name: app}
+            exp_annotations:
+              summary: 'Statistics of database app on primary were reset 4m 45s ago'
+              description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset
+      - eval_time: 7m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts: []
+
+  # That a crash recovery and a new database have no sample at all is a property of the server, measured (queries.yaml).
+  - name: an old reset stays quiet across a clean restart, and so does one that a clock set back puts into the future
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="restarted"}'
+        values: '0x40 _x2 0x40'
+      # a clean restart at 10m keeps the time of a reset of an hour before
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="restarted",postgresql.database.name="app"}'
+        values: '3600+15x40 _x2 4245+15x40'
+      # the clock goes back by two hours at 10m
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="clock"}'
+        values: '0x83'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="clock",postgresql.database.name="app"}'
+        values: '3600+15x40 -2985+15x42'
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts: []
+
+  - name: a reset made before a clean restart is still said after it
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '0x40'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="pg",postgresql.database.name="app"}'
+        values: '0+15x40'
+      # restarted at 2m: the processes are younger than the reset from here on
+      - series: 'postgresql.server_processes.age{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '90000+15x7 0+15x32'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.database.name: app}
+            exp_annotations:
+              summary: 'Statistics of database app on pg were reset 3m 0s ago'
+              description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset
+
+  - name: each database of a server has its own alert, a second cluster its own gate, and no role means no alert
+    interval: 15s
+    input_series:
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="c",service.instance.id="pg"}'
+        values: '0x40'
+      # the same instance name in another cluster is a standby
+      - series: 'postgresql.recovery.active{obenhub.cluster.name="other",service.instance.id="pg"}'
+        values: '1x40'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="pg",postgresql.database.name="one"}'
+        values: '30+15x40'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="pg",postgresql.database.name="two"}'
+        values: '60+15x40'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="other",service.instance.id="pg",postgresql.database.name="one"}'
+        values: '30+15x40'
+      - series: 'postgresql.database.stats_reset_age{obenhub.cluster.name="c",service.instance.id="unknown",postgresql.database.name="one"}'
+        values: '30+15x40'
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: postgresql
+        alertname: PostgresStatisticsReset
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.database.name: one}
+            exp_annotations:
+              summary: 'Statistics of database one on pg were reset 1m 30s ago'
+              description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: pg, postgresql.database.name: two}
+            exp_annotations:
+              summary: 'Statistics of database two on pg were reset 2m 0s ago'
+              description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset

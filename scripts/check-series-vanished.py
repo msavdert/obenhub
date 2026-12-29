@@ -45,6 +45,8 @@ EXCLUDED = {
     "postgresql.replication.replay_age",
     # Standby only: a promoted standby has no row.
     "postgresql.replay.transaction_age",
+    # No row for a database never reset; a crash recovery, a restore and a dropped database take the series away.
+    "postgresql.database.stats_reset_age",
     # No series while track_io_timing (object wal: track_wal_io_timing) is off,
     # the default, so it comes and goes with a setting; postgresql.io.operation
     # of the same query is watched.

@@ -51,6 +51,7 @@
 # unit obenhub.postgresql.lock_table_saturation.limit 1
 # unit obenhub.postgresql.session_rate.limit {session}/s
 # unit obenhub.postgresql.certificate_expiry.limit s
+# unit obenhub.postgresql.end_of_life.limit s
 groups:
   - name: postgresql
     interval: 15s
@@ -105,6 +106,31 @@ groups:
           summary: 'PostgreSQL on {{ (index $labels "service.instance.id") }} started its processes {{ $value | humanizeDuration }} ago'
           description: "PostgreSQL was restarted or recovered from the crash of one of its processes less than 5 minutes ago, and every session was cut. If nobody planned it, find the reason in the server log. It resolves by itself 5 minutes after the start."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresrestarted
+
+      # pg_stat_reset() was run in a database, or the counters of one of its tables, indexes or functions were reset
+      # (queries.yaml: pg_stat_database.stats_reset, set by both). "Using pg_stat_reset() also resets counters that
+      # autovacuum uses to determine when to trigger a vacuum or an analyze. Resetting these counters can cause
+      # autovacuum to not perform necessary work, which can cause problems such as table bloat or out-dated table
+      # statistics. A database-wide ANALYZE is recommended after the statistics have been reset" (PostgreSQL 18 docs,
+      # monitoring-stats, "Statistics Functions"). Rates computed from two samples survive a reset; that is not the point.
+      # Primary only: autovacuum runs there. The reset a crash recovery makes does not fire it and needs no condition
+      # here: it leaves stats_reset NULL, so there is no row (queries.yaml; measured on 15 to 19), and
+      # PostgresRestarted says the crash. A new database has no row either. A clean restart keeps the time, so the
+      # alert runs on across one. A promoted standby keeps a value of its own, a rewound or restored server has none
+      # (tried on 19.0). Below 0 the clock of the server was set back: no alert. 300 s, as in PostgresRestarted: long enough to be delivered, and it ends by itself.
+      # The price: somebody who resets on purpose every night gets one each night, and a tool that resets single
+      # tables' counters often keeps it firing; silence it for that database. Scenario: statistics-reset (lab/slice1).
+      - alert: PostgresStatisticsReset
+        expr: |
+          (last_over_time(postgresql.database.stats_reset_age[1m]) >= 0 < 300)
+            and on(obenhub.cluster.name, service.instance.id)
+          last_over_time(postgresql.recovery.active[1m]) == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Statistics of database {{ (index $labels "postgresql.database.name") }} on {{ (index $labels "service.instance.id") }} were reset {{ $value | humanizeDuration }} ago'
+          description: "The statistics counters of the database were reset less than 5 minutes ago while the server ran on: by pg_stat_reset(), or for one table, index or function of it. Autovacuum decides by these counters, so tables wait longer for vacuum and analyze until the counts have grown again; after pg_stat_reset() the PostgreSQL documentation recommends a database-wide ANALYZE. Find out who runs it. It resolves by itself 5 minutes after the reset."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstatisticsreset
 
       # A new value of a parameter that only a start of the server applies: the
       # configuration file has it, the server does not. While Patroni says so
@@ -183,6 +209,37 @@ groups:
           summary: 'The standby {{ (index $labels "service.instance.id") }} runs PostgreSQL {{ printf "%.0f" $value | reReplaceAll "^([0-9]{2})0*([0-9]+)$" "$1.$2" }}, not the release of its primary'
           description: "The standby and the primary of its cluster have run different minor releases for 10 minutes. After a failover the release in use changes, and members on the older one lack the fixes of the later one. A primary newer than a standby may also write WAL that the standby cannot replay. Upgrade the members to one release, standbys first."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresstandbyversiondiffers
+
+      # The community supports a major version for five years; after the final release on the date below it gets no fix
+      # any more. Source of the dates: https://www.postgresql.org/support/versioning/ (read 2026-12-29; endoflife.date
+      # lists the same). scripts/check-eol.py (mise run eol, network) compares each branch, the date and its epoch at
+      # 00:00 UTC, with endoflife.date and reports a released major that has no branch; the same table is in the panel
+      # "Community support of the major version" of the dashboard and is compared too. A major older than 14 counts as
+      # ended (its own date is not listed); one newer than the table is silent. 180 days is a choice, time to plan and
+      # test a major upgrade. 10 m bridges a restart
+      # of the server without resolving and sending the warning again. Every member fires for itself. No scenario: no
+      # lab runs a major near its end; unit tests only (tests/end-of-life.yml).
+      - alert: PostgresMajorVersionEndOfLife
+        expr: |
+          WITH (
+            v = last_over_time(postgresql.server.version[10m]),
+            ends = (
+              label_set((v < 140000) * 0, "postgresql.server.major_version", "below 14", "postgresql.server.end_of_life_date", "before 2026-11-12")
+              or label_set((v >= 140000 < 150000) * 0 + 1794441600, "postgresql.server.major_version", "14", "postgresql.server.end_of_life_date", "2026-11-12")
+              or label_set((v >= 150000 < 160000) * 0 + 1825891200, "postgresql.server.major_version", "15", "postgresql.server.end_of_life_date", "2027-11-11")
+              or label_set((v >= 160000 < 170000) * 0 + 1857340800, "postgresql.server.major_version", "16", "postgresql.server.end_of_life_date", "2028-11-09")
+              or label_set((v >= 170000 < 180000) * 0 + 1888790400, "postgresql.server.major_version", "17", "postgresql.server.end_of_life_date", "2029-11-08")
+              or label_set((v >= 180000 < 190000) * 0 + 1920844800, "postgresql.server.major_version", "18", "postgresql.server.end_of_life_date", "2030-11-14")
+              or label_set((v >= 190000 < 200000) * 0 + 1952812800, "postgresql.server.major_version", "19", "postgresql.server.end_of_life_date", "2031-11-19")
+            )
+          )
+          (ends - time()) < on() group_left() (obenhub.postgresql.end_of_life.limit or on() vector(15552000))
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Community support of PostgreSQL {{ (index $labels "postgresql.server.major_version") }} on {{ (index $labels "service.instance.id") }} {{ if lt $value 0.0 }}has ended{{ else }}ends{{ end }}: {{ (index $labels "postgresql.server.end_of_life_date") }}'
+          description: "The major version of the server has less than {{ with query `obenhub.postgresql.end_of_life.limit` }}{{ . | first | value | humanizeDuration }}{{ else }}180d 0h 0m 0s{{ end }} of community support left, or none; the summary has the date and says whether it has passed. After it no minor release fixes bugs or security problems. Plan and test a major upgrade; where a provider's extended support covers the server, silence this alert."
+          runbook_url: https://msavdert.github.io/obenhub/reference/postgresql-pack-alerts/#postgresmajorversionendoflife
 
       # Targets whose names change, expected by count (obenhub.expected_instances,
       # one record per database cluster, value = number of instances). Pod
