@@ -19,9 +19,7 @@ when each of its items is. The gaps in sections 1 to 6 were found on
 stored, so an item starts by reproducing its gap. A row closes in one of two
 ways: an alert that a scenario fires, or a signal that is stored and on a
 dashboard with the reason for no alert written next to its query. Section 7
-comes first and runs beside the others, which follow in order, except that
-the row "Two slow critical paths" of section 5 comes before the rest of
-section 4 (owner, 2026-12-28).
+comes first and runs beside the others, which follow in order.
 
 ## 1. PostgreSQL: slow and failing statements, and who causes them
 
@@ -58,13 +56,6 @@ its growth over 7 days.
 
 ## 5. Detection time and the operating system
 
-- [ ] Two slow critical paths, read on 2026-12-26: a PostgreSQL instance down
-      (`PostgresTargetAbsent`, 227 s) and no writable primary
-      (`PatroniNoWritablePrimary`, 166 and 175 s). Done: both within 120 s in
-      the newest record of their scenarios, and
-      `lab:detection-times-check` holds these two to 120 s (today it has one
-      bound of 300 s for all). Connection exhaustion (118 s) is accepted
-      (owner, 2026-12-26).
 - [ ] Operating system. Five alerts today: filesystem space, available
       memory, disk queue, reboot, out-of-memory kill. Rules for CPU
       saturation, swap, inodes, I/O latency, network errors and a read-only

@@ -38,8 +38,9 @@ both modes a scenario that failed in a suite after the
 counted one keeps the lab stale until it passes again, and `lab:affected` lists
 it. `mise run lab:detection-times` prints how long each alert took to arrive in
 the runs of slice1, stage3, pgha, k8s and oracle; `mise run check` fails when a
-critical alert took longer than 300 s in the newest run of its scenario (the
-exceptions, each with its reason, are in `scripts/detection-times.py`).
+critical alert took longer than its bound in the newest run of its scenario
+(300 s, 120 s for `PostgresTargetAbsent` and `PatroniNoWritablePrimary`; the
+bounds and the exceptions, each with its reason, are in `scripts/detection-times.py`).
 
 | Lab | Topology | Where it runs | Scenarios | Evidence |
 | --- | --- | --- | --- | --- |

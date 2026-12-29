@@ -11,8 +11,8 @@ entries of FROM_INJECT_END, or minus the moment the victim's PostgreSQL stopped 
 first: the record does not say which one it was.
 
 Without --check: one line per alert, lab and scenario with the number of runs, the median, the longest and the newest.
-With --check: exit 1 when, in the newest run of a scenario, a critical alert took longer than BOUND or an alert is one
-that no pack has, and when an entry of FROM_INJECT_END or NO_BOUND matches nothing in the newest runs. Older runs are
+With --check: exit 1 when, in the newest run of a scenario, a critical alert took longer than its bound (BOUND_OF, else
+BOUND) or an alert is one that no pack has, and when an entry of FROM_INJECT_END or NO_BOUND matches nothing in the newest runs. Older runs are
 history and do not count.
 """
 
@@ -29,9 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import packalerts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-# Seconds. A target that vanished is the slowest by construction: a 2 minute window, a 1 minute hold, then the scrape,
-# the evaluation and the delivery (about 230 s in the labs). The rest is margin.
+# Seconds. A target that vanished is the slowest by construction: for most targets a 2 minute window, a 1 minute hold,
+# then the scrape, the evaluation and the delivery (about 230 s in the labs). The rest is margin.
 BOUND = 300
+# These two are held to less: PostgreSQL is down, or the cluster takes no writes.
+BOUND_OF = {"PostgresTargetAbsent": 120, "PatroniNoWritablePrimary": 120}
 # (lab, scenario, pattern of the EXPECT entry): the fault itself is the last step of inject(), after waits that have
 # nothing to do with detection, so the time counts from the end of inject().
 FROM_INJECT_END = {
@@ -136,8 +138,10 @@ def problems(times, newest, tiers):
         start = "the victim stopped" if matching(FROM_VICTIM_DOWN, *key) else "the fault"
         if name not in tiers:
             out.append(f"{lab} {scenario}: no pack has an alert {name}")
-        elif "critical" in tiers[name] and seconds > BOUND and not unbounded:
-            out.append(f"{lab} {scenario}: {entry} arrived {seconds:.0f} s after {start}, bound {BOUND} s")
+        elif "critical" in tiers[name] and seconds > (bound := BOUND_OF.get(name, BOUND)) and not unbounded:
+            out.append(f"{lab} {scenario}: {entry} arrived {seconds:.0f} s after {start}, bound {bound} s")
+    for name in sorted(BOUND_OF.keys() - tiers.keys()):
+        out.append(f"{name}: has a bound in detection-times.py, but no pack has the alert")
     for row in sorted((FROM_INJECT_END | NO_BOUND) - used):
         out.append(f"{' '.join(row)}: listed in detection-times.py, but the newest passing runs have no such alert")
     return out
