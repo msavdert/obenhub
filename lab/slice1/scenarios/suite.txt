@@ -21,6 +21,7 @@ pgbouncer-client-ramp
 idle-in-transaction
 lock-blocked
 deadlock
+advisory-lock-held
 checkpoint-pressure
 wal-spike
 temp-spill

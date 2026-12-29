@@ -348,6 +348,39 @@ Seen in the lab:
 - pgha: `lock-blocked` (suite `pgha-20261226T101720Z-f75d571`)
 - k8s: `lock-blocked` (suite `k8s-20261226T104833Z-f75d571`)
 
+## PostgresAdvisoryLockHeld
+
+A session that holds an advisory lock has been idle, outside a transaction, for more than the limit (3600 s unless the lab sets `obenhub.postgresql.advisory_lock_idle_age.limit`). Reference: [PostgresAdvisoryLockHeld](../reference/postgresql-pack-alerts.md#postgresadvisorylockheld).
+
+A session-level advisory lock is held until it is released or the session ends (PostgreSQL 19 docs, explicit-locking, "Advisory Locks"), so while the holder stays, others that ask for the key wait, or with `pg_try_advisory_lock` skip their work without waiting. The age is a lower bound: `pg_locks` has no time of the grant, so the alert counts from the end of the session's last statement.
+
+Look first: the holder, on the instance named in the alert. Without `pg_monitor` (or `pg_read_all_stats`) the state and the time of other users' sessions are empty and their statement reads `<insufficient privilege>`.
+
+```sql
+SELECT a.pid, d.datname, a.usename, a.application_name, a.client_addr, a.state,
+       clock_timestamp() - a.state_change AS since_last_statement,
+       CASE l.objsubid WHEN 1 THEN (l.classid::bigint << 32) | l.objid::bigint END AS bigint_key,
+       CASE l.objsubid WHEN 2 THEN l.classid::text || ', ' || l.objid::text END AS two_integer_key,
+       l.mode, left(a.query, 60) AS last_query
+FROM pg_locks l
+JOIN pg_stat_activity a ON a.pid = l.pid
+LEFT JOIN pg_database d ON d.oid = l.database
+WHERE l.locktype = 'advisory' AND l.granted
+ORDER BY a.state_change;
+```
+
+A key is a bigint or two integers; the two columns follow how the docs of `pg_locks` show each in `classid`, `objid` and `objsubid`. A negative part of a two-integer key shows as its unsigned value, -1 as 4294967295 (seen on 19.0, 2026-12-28). A key means something only in its database, and only to the application that chose it. `last_query` is the last statement, which need not be the one that took the lock.
+
+- The application lost track of the lock (a missed unlock, a task that ended and kept its connection): ask its owner, then end the holder with `SELECT pg_terminate_backend(<pid>);`. Its locks go with the session. That needs the role of the session or `pg_signal_backend`; a superuser's session needs a superuser.
+- An application that elects a leader by a session lock and leaves that session idle on purpose: raise `obenhub.postgresql.advisory_lock_idle_age.limit`, or let it send a statement now and then on that connection.
+- Behind a transaction pooler, session-level advisory locks do not work (PgBouncer, [features](https://www.pgbouncer.org/features.html): "Never" in transaction pooling): use the transaction-level functions (`pg_advisory_xact_lock`), whose locks are released at the end of the transaction.
+
+Not seen by this alert: a holder that is running a statement or is idle in a transaction (see PostgresIdleInTransaction), and a lock leaked into a pooled server connection that keeps getting statements.
+
+Seen in the lab:
+
+- slice1: `advisory-lock-held` (written 2026-12-28, not run yet)
+
 ## PostgresDeadlocks
 
 The deadlock counter of a database rose within 5 minutes; PostgreSQL aborted one session of each deadlock. Reference: [PostgresDeadlocks](../reference/postgresql-pack-alerts.md#postgresdeadlocks).

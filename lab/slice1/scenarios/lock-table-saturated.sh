@@ -5,6 +5,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PostgresLockTableSaturation:pg-primary")
+# the holder is idle with its advisory locks for longer than the lab's advisory_lock_idle_age limit of 60 s
+ALLOW=("PostgresAdvisoryLockHeld:pg-primary")
 DETECT_TIMEOUT=300
 RESOLVE_TIMEOUT=300
 HOLDER=slice1-lock-table-holder

@@ -141,7 +141,11 @@ server log). Notable details:
 - `lock-table-saturated` has one session take 11000 session-level advisory
   locks on the primary, 84 % of the shared lock table (128 * 102 entries);
   `PostgresLockTableSaturation` fires. Advisory locks share the pool of the
-  regular locks and are never fast-path locks.
+  regular locks and are never fast-path locks. The holder is idle, so
+  `PostgresAdvisoryLockHeld` fires too at the lab's limit (allowed).
+- `advisory-lock-held` leaves one session of database `app` idle with one
+  advisory lock; a second session's `pg_try_advisory_lock` returns false, and
+  `PostgresAdvisoryLockHeld` fires (lab limit 60 s).
 - `index-invalid` runs `CREATE UNIQUE INDEX CONCURRENTLY` on a table with a
   duplicate value in database `app`; the build fails and leaves an invalid
   index, and `PostgresInvalidIndex` fires.
