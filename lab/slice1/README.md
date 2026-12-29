@@ -117,6 +117,9 @@ server log). Notable details:
   `ALTER SYSTEM` and reloads; only a restart applies it, and
   `PostgresPendingRestart` fires after 5 minutes. The server is not
   restarted: the revert resets the parameter.
+- `connection-storm` runs `pgbench -C` as `app` against database `app`: about
+  60 new sessions a second from at most 10 clients, so
+  `PostgresConnectionStorm` fires and `PostgresConnectionSaturation` does not.
 - `standby-settings-differ` sets `work_mem` on the standby only;
   `PostgresStandbySettingDiffers` fires after 10 minutes.
 - `slot-invalidated` pushes a physical slot past `max_slot_wal_keep_size`,

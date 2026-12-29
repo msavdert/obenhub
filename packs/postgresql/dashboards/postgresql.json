@@ -766,7 +766,7 @@
       "gridPos": {
         "x": 0,
         "y": 12,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -827,6 +827,55 @@
       "description": "Client backends against max_connections minus superuser and reserved slots."
     },
     {
+      "id": 245,
+      "title": "New sessions per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 12,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (postgresql.database.name) (rate(postgresql.session.established{obenhub.cluster.name=\"$cluster\", service.instance.id=\"$instance\"}[$__rate_interval]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{postgresql.database.name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Sessions established per database (rate of pg_stat_database.sessions). Every one forks a process and authenticates, also when few are open at a time."
+    },
+    {
       "id": 8,
       "title": "Commits and rollbacks per second",
       "type": "timeseries",
@@ -835,9 +884,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 12,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [

@@ -1,0 +1,155 @@
+# Tests for PostgresConnectionStorm (shared PostgreSQL pack). A sample is 15 s, so 0+900 is 60 new sessions per second.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a storm fires on the sum over databases, a rate below the limit does not
+    interval: 15s
+    input_series:
+      # at rest for 80 minutes (about 0.3/s), then 30/s in each of two databases
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="storm",postgresql.database.name="app"}'
+        values: '0+5x320 2050+450x40'
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="storm",postgresql.database.name="other"}'
+        values: '0x320 450+450x40'
+      # 16/s after the same rest: below the default limit of 20
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="below",postgresql.database.name="app"}'
+        values: '0+5x320 1840+240x40'
+    alert_rule_test:
+      - eval_time: 80m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts: []
+      - eval_time: 83m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: storm}
+            exp_annotations:
+              summary: 'storm gets 60 new sessions per second'
+              description: "New sessions per second on the instance have been above 20 and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
+
+  - name: a storm that goes on still fires after 40 minutes
+    interval: 15s
+    input_series:
+      # four hours at rest, then 60/s
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="long",postgresql.database.name="app"}'
+        values: '0+5x960 5700+900x160'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 280m
+        exp_samples:
+          - value: 1
+
+  - name: a busy application that moves to another instance of the cluster is silent, a database of one minute hides nothing
+    interval: 15s
+    input_series:
+      # 30/s on a, after four hours on b
+      - series: 'postgresql.session.established{obenhub.cluster.name="ha",service.instance.id="a",postgresql.database.name="app"}'
+        values: '0+450x960 432000x40'
+      - series: 'postgresql.session.established{obenhub.cluster.name="ha",service.instance.id="b",postgresql.database.name="app"}'
+        values: '0+5x960 5250+450x40'
+      # at rest for four hours with a database that lived for a minute (1200 sessions), then 60/s
+      - series: 'postgresql.session.established{obenhub.cluster.name="ci",service.instance.id="ci-1",postgresql.database.name="app"}'
+        values: '0+5x960 5700+900x40'
+      - series: 'postgresql.session.established{obenhub.cluster.name="ci",service.instance.id="ci-1",postgresql.database.name="run_1"}'
+        values: '_x400 0+300x4 _x596'
+    metricsql_expr_test:
+      - expr: count(count_over_time(ALERTS{alertname="PostgresConnectionStorm", obenhub.cluster.name="ha"}[9m]))
+        eval_time: 249m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", obenhub.cluster.name="ci", alertstate="firing"})
+        eval_time: 245m
+        exp_samples:
+          - value: 1
+      # held for a minute first
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", obenhub.cluster.name="ci", alertstate="firing"})
+        eval_time: 241m
+        exp_samples: []
+
+  - name: a storm on a server collected for 20 minutes still fires after 10 (the last 10 minutes are no baseline)
+    interval: 15s
+    input_series:
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="young",postgresql.database.name="app"}'
+        values: '0+5x80 400+900x48'
+    metricsql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresConnectionStorm", alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - value: 1
+
+  - name: the same rate before and a counter reset stay silent
+    interval: 15s
+    input_series:
+      # always 60/s: its own baseline
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="always",postgresql.database.name="app"}'
+        values: '0+900x360'
+      # a restart or pg_stat_reset() after 80 minutes: the counter falls to 0 and goes on at rest
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="reset",postgresql.database.name="app"}'
+        values: '1000000+5x320 0+5x40'
+    metricsql_expr_test:
+      # "always" is pending or firing only at the start, when there is nothing before it yet
+      - expr: count(count_over_time(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="always"}[10m]))
+        eval_time: 90m
+        exp_samples: []
+      - expr: count(count_over_time(ALERTS{alertname="PostgresConnectionStorm", service.instance.id="reset"}[20m]))
+        eval_time: 90m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 81m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts: []
+      - eval_time: 90m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts: []
+
+  - name: without earlier data it fires on the limit alone
+    interval: 15s
+    input_series:
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="new",postgresql.database.name="app"}'
+        values: '0+900x40'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: new}
+            exp_annotations:
+              summary: 'new gets 60 new sessions per second'
+              description: "New sessions per second on the instance have been above 20 and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm
+
+  - name: the lab raises the limit
+    interval: 15s
+    input_series:
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="raised",postgresql.database.name="app"}'
+        values: '0+900x40'
+      - series: 'obenhub.postgresql.session_rate.limit{lab="x"}'
+        values: '100x40'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts: []
+
+  - name: the lab lowers the limit
+    interval: 15s
+    input_series:
+      # 8/s
+      - series: 'postgresql.session.established{obenhub.cluster.name="c",service.instance.id="low",postgresql.database.name="app"}'
+        values: '0+120x40'
+      - series: 'obenhub.postgresql.session_rate.limit{lab="x"}'
+        values: '5x40'
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: postgresql
+        alertname: PostgresConnectionStorm
+        exp_alerts:
+          - exp_labels: {severity: warning, obenhub.cluster.name: c, service.instance.id: low}
+            exp_annotations:
+              summary: 'low gets 8 new sessions per second'
+              description: "New sessions per second on the instance have been above 5 and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/postgresql/#postgresconnectionstorm

@@ -15,6 +15,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | PostgresXminHorizonHeld | `obenhub.postgresql.snapshot_age.limit` |  | 1800 | `s` | above the limit |
 | PostgresConnectionSaturation | `obenhub.postgresql.connection_saturation.limit` | `severity="warning"` | 0.85 | `1` | above the limit |
 | PostgresConnectionSaturation | `obenhub.postgresql.connection_saturation.limit` | `severity="critical"` | 0.95 | `1` | at or above the limit |
+| PostgresConnectionStorm | `obenhub.postgresql.session_rate.limit` |  | 20 | `{session}/s` | above the limit |
 | PostgresTransactionIdWraparound | `obenhub.postgresql.wraparound_ratio.limit` | `severity="warning"` | 0.5 | `1` | above the limit |
 | PostgresTransactionIdWraparound | `obenhub.postgresql.wraparound_ratio.limit` | `severity="critical"` | 0.75 | `1` | above the limit |
 | PostgresIdleInTransaction | `obenhub.postgresql.idle_in_transaction_age.limit` | `severity="warning"` | 300 | `s` | above the limit |
@@ -264,6 +265,23 @@ WITH (
 )
 (x >= on() group_left() (obenhub.postgresql.connection_saturation.limit{severity="critical"} or on() vector(0.95)))
   and (n >= 5)
+```
+
+## PostgresConnectionStorm
+
+New sessions per second on the instance have been above 20 (unless the lab sets obenhub.postgresql.session_rate.limit) and above five times the cluster's average of the day that ended 10 minutes ago, for 1 minute. Each one forks a process and authenticates. Look for an application that lost its connection pool.
+
+**warning**, for 1m
+
+```text
+WITH (
+  r = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[1m])),
+  r5 = sum by (obenhub.cluster.name, service.instance.id) (rate(postgresql.session.established[5m])),
+  usual = max by (obenhub.cluster.name) (avg_over_time(r5[1d:5m] offset 10m))
+)
+(r > on() group_left() (obenhub.postgresql.session_rate.limit or on() vector(20)))
+  and
+(r > on(obenhub.cluster.name) group_left() 5 * (usual or 0 * max by (obenhub.cluster.name) (r)))
 ```
 
 ## PostgresTransactionIdWraparound
@@ -615,9 +633,9 @@ A metric of the pack that was present in the last hour has disappeared on an ins
 **warning**, for 1m
 
 ```text
-label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
+label_copy(last_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[1h]) keep_metric_names, "__name__", "metric")
   unless on(metric, obenhub.cluster.name, service.instance.id)
-label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
+label_copy(present_over_time({__name__=~"postgresql[.](recovery[.]active|(postmaster|server_processes)[.]age|setting[.]value|wal_receiver[.]streaming|replay[.](backlog|paused)|snapshot[.]oldest_age|xmin_horizon[.]age|client_connection[.](count|limit)|database[.](count|xid_age|mxid_age)|transaction[.]idle_age|lock[.](waiting_session[.]count|oldest_wait_age)|lock_table[.]entry[.](count|limit)|replication[.]synchronous_standby[.](count|required)|replication_slot[.](active|retained_wal|unconfirmed_wal|wal_status|invalidated|inactive_age)|subscription[.](enabled|apply_worker_running|last_msg_age|apply_error|sync_error|conflict)|checksum[.]failure|session[.]established|io[.]operation|archiver[.](archived_file|failure|failing|ready_file[.]count)|statement[.](execution_time|call|temp_block_written|deallocation))"}[2m]) keep_metric_names, "__name__", "metric")
   and on(obenhub.cluster.name, service.instance.id)
 present_over_time(postgresql.collection.heartbeat[2m])
 ```
