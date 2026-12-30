@@ -28,6 +28,7 @@
 # unit obenhub.host.filesystem_inodes_critical_ratio.limit 1
 # unit obenhub.host.memory_available_ratio.limit 1
 # unit obenhub.host.cpu_busy_ratio.limit 1
+# unit obenhub.host.network_error_persistent_ratio.limit 1
 # unit obenhub.host.swap_in_rate.limit By/s
 # unit obenhub.host.network_error_ratio.limit 1
 # unit obenhub.host.clock_offset.limit s
@@ -162,7 +163,13 @@ groups:
       # nor do 5.15.180, 6.1.140 and 6.6.100; v5.14 and v6.8 do, and there both
       # alerts fire), and XFS shuts down and stays rw: HostFilesystemShutdown
       # (log-rules.yml) reads the kernel's line for both.
-      # A switch on purpose (maintenance) fires too: silence it. So does a volume
+      # Critical although the labels cannot tell a mount made read-only on
+      # purpose from a fault: on kernels such as 6.8 (Ubuntu 24.04; v5.14 too)
+      # an ext4 error can turn the mount ro, and when the journal is on that
+      # filesystem the kernel's line for HostFilesystemShutdown may never arrive
+      # (assumption, not tried); that alert also ends 5 minutes after the line.
+      # A mount made ro on purpose after it was rw within 7 days pages: a
+      # snapshot on a mount point used rw before, maintenance: silence it. So does a volume
       # that is kept ro and made rw for a nightly job, for the rest of the day,
       # and a ro one mounted where a rw one was within 7 days. It ends 7 days
       # after the last rw sample, also when the filesystem still is ro.
@@ -178,7 +185,7 @@ groups:
           severity: critical
         annotations:
           summary: 'Filesystem {{ (index $labels "mountpoint") }} on {{ (index $labels "host.name") }} is read-only'
-          description: "A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Every write to it fails. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. Switched on purpose, for maintenance: silence the alert. It ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it stops."
+          description: "A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Writes through this mount point fail. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. A mount made read-only on purpose after it was writable within those 7 days pages too (a snapshot on a mount point used writable before, a backup volume made writable for a nightly job, maintenance): silence the alert. It stays critical because on kernels such as 6.8 (Ubuntu 24.04; v5.14 too) an ext4 error can turn the mount read-only (errors=remount-ro, or an aborted journal), and with the journal on that filesystem the kernel's line for HostFilesystemShutdown may never arrive (assumption, not tried); that alert ends 5 minutes after the line. This alert ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it cannot write there."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemreadonly
 
       # Time to full, however much is free now: the line through the free
@@ -430,6 +437,7 @@ groups:
       # and bonds, which carry the traffic of a listed interface; wireless;
       # interfaces the operator renamed. A virtual NIC of a VM (virtio eth0,
       # en*) is listed: it is the machine's network.
+      # Errors below this tier, or with pauses, are HostNetworkErrorsPersistent's.
       # Scenario: network-errors (lab/pgha, long.txt).
       - alert: HostNetworkErrors
         expr: |
@@ -447,6 +455,45 @@ groups:
           summary: 'Network errors on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} ({{ (index $labels "direction") }}): {{ $value | humanizePercentage }} of the good packets'
           description: "For 1 hour the errors of this interface in this direction (system.network.errors over 5 minutes) have been more than {{ with query \"obenhub.host.network_error_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}1%{{ end }} of the good packets (system.network.packets), with at least 30 errors in each 5 minutes. +Inf% means that no good packet passed. The alert also ends when fewer errors arrive because less is sent: an ended alert does not show that the link is repaired. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrors
+
+      # The second tier of HostNetworkErrors, for what that one does not see: a
+      # share under 1 %, and errors that stop for more than 5 minutes. It reads
+      # the last hour's totals: errors more than 0.1 % of the good packets and at
+      # least 100 of them. A sum over an hour stays high for an hour, so one
+      # burst would fire on the sum alone: the third condition asks for errors
+      # in at least 4 five-minute steps of the last 2 hours. 0.1 %, 100, 4 steps,
+      # 2 hours and the 15 m are choices without a source; only the share has an
+      # override (obenhub.host.network_error_persistent_ratio.limit). Compared on
+      # synthetic series only (review round 2026-12-30). Known, on synthetic
+      # series: one episode of up to about 11 minutes does not fire, one of about
+      # 15 minutes or more does, two of 6 minutes within an hour and a half
+      # do; a flap of
+      # one minute an hour does not; the alert can stay up to an hour after the
+      # errors stopped.
+      # A link above 1 % fires both alerts only with at least 30 errors in each
+      # 5 minutes; with fewer, but at least 100 an hour, this one alone speaks,
+      # also far above 1 %. Both
+      # exist because HostNetworkErrors reads the share now and this one over an
+      # hour: silencing the second by the first would lose a link whose errors
+      # pause.
+      # Scenario: network-errors (lab/pgha, long.txt).
+      - alert: HostNetworkErrorsPersistent
+        expr: |
+          WITH (
+            dev = {device=~"eth[0-9]+|em[0-9]+|p[0-9]+p[0-9]+|en[a-zA-Z0-9]+|ib[a-z0-9]+"},
+            errs = sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[1h])),
+            packets = sum by (host.name, service.instance.id, device, direction) (increase(system.network.packets{dev}[1h])),
+          )
+          errs / packets > on() group_left() (obenhub.host.network_error_persistent_ratio.limit or on() vector(0.001))
+            and errs >= 100
+            and count_over_time((sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[5m])) > 0)[2h:5m]) >= 4
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Recurring network errors on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} ({{ (index $labels "direction") }}): {{ $value | humanizePercentage }} of the good packets in the last hour'
+          description: "For 15 minutes the errors of this interface in this direction over the last hour (system.network.errors) have been more than {{ with query \"obenhub.host.network_error_persistent_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}0.1%{{ end }} of the good packets (system.network.packets) and at least 100, with errors in at least 4 five minute steps of the last 2 hours. +Inf% means that no good packet passed. A link that stays above the share of HostNetworkErrors fires that alert too only with at least 30 errors in each 5 minutes; with fewer this alert alone speaks, also far above 1 %. One episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, and two of 6 minutes within an hour and a half do (synthetic series). The alert can stay up to an hour after the errors stopped. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrorspersistent
 
       # The 300 s are structural (the time from boot to the first scrape) and stay
       # literal, as the collection interval of the *CollectionIntervalTooLong rules.

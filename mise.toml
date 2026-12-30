@@ -160,6 +160,10 @@ run = [
 description = "test the scenario harness (running images, suite-wide unexpected-alert window, control sink probe, resolution from detection) against a stub VictoriaLogs and Alertmanager; no docker, no lab"
 run = "lab/scenarios/test-harness.sh"
 
+[tasks."lab:logrule-test"]
+description = "test that lib-logrule.sh (pgha) splits the two host log rules that scenarios read and refuses a changed structure; no docker, no lab"
+run = "lab/scenarios/test-logrule.sh"
+
 [tasks."lab:fault-reverts-test"]
 description = "what filesystem-full (pgha) and xmin-horizon-held (slice1) write on a node and their reverts, with stubs and mutated copies; no docker, no lab"
 run = "lab/scenarios/test-fault-reverts.sh"
@@ -372,6 +376,7 @@ depends = [
   "lab:harness-test",
   "lab:write-accounting-test",
   "lab:fault-reverts-test",
+  "lab:logrule-test",
   "lab:k8s:tools-test",
   "target:homelab:windows-test",
   "agent:event-test",

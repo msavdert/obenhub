@@ -25,6 +25,7 @@ synchronous-standby-cut
 leader-killed
 switchover
 oom-kill
+file-descriptors
 failsafe-active
 lock-blocked
 sequence-near-exhaustion

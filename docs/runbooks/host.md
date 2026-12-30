@@ -112,7 +112,9 @@ findmnt <mountpoint>
 journalctl -k | grep -iE 'fs error|read-only|re-mounted' | tail -20
 ```
 
-A switch on purpose (maintenance) fires too: silence it. The same goes for a volume that is kept read-only and made writable for a nightly job. The alert ends 7 days after the last writable sample, also when nothing was repaired. An error does not always show here: ext4 on Linux 6.12.122 and XFS stop a filesystem and leave the mount rw ([HostFilesystemShutdown](#hostfilesystemshutdown)); tried on a Debian 13 VM, 2026-12-29.
+A mount made read-only on purpose after it was writable within 7 days pages too: a snapshot on a mount point used writable before, a backup volume made writable for a nightly job, maintenance. Silence it.
+
+It stays critical because on kernels such as 6.8 (Ubuntu 24.04; v5.14 too) an ext4 error can turn the mount read-only, and when the journal is on that filesystem the kernel's line for [HostFilesystemShutdown](#hostfilesystemshutdown) may never arrive (assumption, not tried). That alert also ends 5 minutes after the line. The alert ends 7 days after the last writable sample, also when nothing was repaired. An error does not always show here: ext4 on Linux 6.12.122 and XFS stop a filesystem and leave the mount rw ([HostFilesystemShutdown](#hostfilesystemshutdown)); tried on a Debian 13 VM, 2026-12-29.
 
 When the collection fails: as for [HostFilesystemInodesLow](#hostfilesysteminodeslow). The alert ends 1 minute after the last read-only sample, so a Collector that stops ends it: [CollectorAbsent](collector.md#collectorabsent) then speaks.
 
@@ -316,9 +318,9 @@ Seen in the lab:
 
 - pgha: `oom-kill` (suite `pgha-20261130T053909Z-a08712a`)
 
-### Running out of file descriptors
+## HostOutOfFileDescriptors
 
-No lab scenario fires it. Reference: [HostOutOfFileDescriptors](../reference/host-pack-alerts.md#hostoutoffiledescriptors). The kernel said the system-wide limit of open files is reached, or PostgreSQL said it is out of file descriptors, in the last 5 minutes. The alert names the machine, not the process that holds the files. Where the host's data has no cluster name (the pack's own Collector fragment sets none), the kernel's line and PostgreSQL's give one alert each.
+Reference: [HostOutOfFileDescriptors](../reference/host-pack-alerts.md#hostoutoffiledescriptors). The kernel said the system-wide limit of open files is reached, or PostgreSQL said it is out of file descriptors, in the last 5 minutes. The alert names the machine, not the process that holds the files. Where the host's data has no cluster name (the pack's own Collector fragment sets none), the kernel's line and PostgreSQL's give one alert each.
 
 Look first: The line itself, then on the host.
 
@@ -336,7 +338,11 @@ PostgreSQL's line says which limit: "Too many open files in system" is the host'
 
 When the collection fails: the rule reads logs, so it needs the kernel journal of the host Collector and PostgreSQL's server log in VictoriaLogs. The alert ends 5 minutes after the last line, whether or not the shortage is over, and a shortage can pass with no line (the kernel repeats its line only at a new high of open files). Silence is no proof of room: no metric says how many files are open.
 
-Both lines were fired into the rule on a scratch Debian 13 VM (2026-12-29); no lab has seen it.
+Both lines were fired into the rule on a scratch Debian 13 VM (2026-12-29). The lab scenario writes the two lines by hand: it shows the path from the logs to the alert, not a real shortage.
+
+Seen in the lab:
+
+- pgha: `file-descriptors` (added 2026-12-30, no run on record yet)
 
 ## HostNetworkErrors
 
@@ -356,6 +362,20 @@ When the collection fails: without `system.network.errors` or `system.network.pa
 Seen in the lab:
 
 - pgha: `network-errors` (suite `pgha-20261230T032403Z-d4086b4`, delivered after 3663 s, an hour of it the rule's `for`; it is not in the full suite and runs on request)
+
+## HostNetworkErrorsPersistent
+
+Errors of an interface in one direction that stay or come back: for 15 minutes the last hour's errors were more than 0.1 % of its good packets and at least 100, with errors in at least 4 five minute steps of the last 2 hours. Reference: [HostNetworkErrorsPersistent](../reference/host-pack-alerts.md#hostnetworkerrorspersistent). The share, the counts and the times are choices without a source.
+
+Look first and read the counters as for [HostNetworkErrors](#hostnetworkerrors). Then find when the errors come (the dashboard panel Network errors): a link that loses frames all the time points to hardware, errors at one hour of the day to load (a backup).
+
+A link that stays above 1 % fires both alerts only with at least 30 errors in each 5 minutes; with fewer, but at least 100 an hour, this alert alone speaks, also far above 1 %. Both exist because the first reads the share now and this one over an hour: silencing this one by the first would lose a link whose errors pause. On synthetic series one episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, two of 6 minutes within an hour and a half do, and one minute of errors an hour does not. It can stay up to an hour after the errors stopped.
+
+When the collection fails: as for [HostNetworkErrors](#hostnetworkerrors).
+
+Seen in the lab:
+
+- pgha: `network-errors` (the scenario expects it since 2026-12-30, no run with it on record yet; it runs on request)
 
 ## HostClockOffset
 

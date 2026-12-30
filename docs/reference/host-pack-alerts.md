@@ -17,6 +17,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | HostSwapActivity | `obenhub.host.swap_in_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 | HostNetworkErrors | `obenhub.host.network_error_ratio.limit` |  | 0.01 | `1` | above the limit |
+| HostNetworkErrorsPersistent | `obenhub.host.network_error_persistent_ratio.limit` |  | 0.001 | `1` | above the limit |
 | HostCPUSaturated | `obenhub.host.cpu_busy_ratio.limit` |  | 0.95 | `1` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_latency.limit` |  | 0.05 | `s` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_latency_ceiling.limit` |  | 1 | `s` | above the limit |
@@ -94,7 +95,7 @@ WITH (
 
 ## HostFilesystemReadOnly
 
-A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Every write to it fails. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. Switched on purpose, for maintenance: silence the alert. It ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it stops.
+A mounted ext4, xfs or btrfs filesystem is read-only now and was writable within the last 7 days (system.filesystem.usage, attribute mode). Writes through this mount point fail. Read the kernel log for an error (dmesg, or journalctl -k) and findmnt for the options. A mount made read-only on purpose after it was writable within those 7 days pages too (a snapshot on a mount point used writable before, a backup volume made writable for a nightly job, maintenance): silence the alert. It stays critical because on kernels such as 6.8 (Ubuntu 24.04; v5.14 too) an ext4 error can turn the mount read-only (errors=remount-ro, or an aborted journal), and with the journal on that filesystem the kernel's line for HostFilesystemShutdown may never arrive (assumption, not tried); that alert ends 5 minutes after the line. This alert ends 7 days after the last sample that was writable, also when nothing was repaired. A database whose data or WAL is on it cannot write there.
 
 **critical**, for 1m
 
@@ -200,6 +201,23 @@ WITH (
 )
 errs / packets > on() group_left() (obenhub.host.network_error_ratio.limit or on() vector(0.01))
   and errs >= 30
+```
+
+## HostNetworkErrorsPersistent
+
+For 15 minutes the errors of this interface in this direction over the last hour (system.network.errors) have been more than 0.1% (unless the lab sets obenhub.host.network_error_persistent_ratio.limit) of the good packets (system.network.packets) and at least 100, with errors in at least 4 five minute steps of the last 2 hours. +Inf% means that no good packet passed. A link that stays above the share of HostNetworkErrors fires that alert too only with at least 30 errors in each 5 minutes; with fewer this alert alone speaks, also far above 1 %. One episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, and two of 6 minutes within an hour and a half do (synthetic series). The alert can stay up to an hour after the errors stopped. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC.
+
+**warning**, for 15m
+
+```text
+WITH (
+  dev = {device=~"eth[0-9]+|em[0-9]+|p[0-9]+p[0-9]+|en[a-zA-Z0-9]+|ib[a-z0-9]+"},
+  errs = sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[1h])),
+  packets = sum by (host.name, service.instance.id, device, direction) (increase(system.network.packets{dev}[1h])),
+)
+errs / packets > on() group_left() (obenhub.host.network_error_persistent_ratio.limit or on() vector(0.001))
+  and errs >= 100
+  and count_over_time((sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[5m])) > 0)[2h:5m]) >= 4
 ```
 
 ## HostRebooted
@@ -351,7 +369,7 @@ _time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel (("XFS" ("Shuttin
 
 ## HostOutOfFileDescriptors
 
-In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open. More in docs/runbooks/host.md, under \"Running out of file descriptors\".
+In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open. More in docs/runbooks/host.md.
 
 A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
 

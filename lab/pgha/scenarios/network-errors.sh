@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario network-errors: on one replica, an interface of its own that counts errors: an ipip tunnel enobfault0 (the name is chosen so that HostNetworkErrors' device filter takes it) whose outer address 192.0.2.1 (documentation range) has an unreachable route, pinged ten times a second. Every packet is one transmit error and none is sent (tried on a scratch Debian 13 VM, 2026-12-29: 200 pings, 200 errors, 0 packets; a veth pair with netem corrupt counted none). eth0 and the cluster's traffic are not touched, so this proves the signal and not an outage. All of it is one transient unit (obenhub-nicfault) whose ExecStopPost deletes the interface and the route, and unloads ipip if the run loaded it, also after RuntimeMaxSec=5400 of a run that died (it must exceed the inject wait plus DETECT_TIMEOUT). Inject refuses when the interface or a route to either address exists. HostNetworkErrors needs 1 hour of "for", so detection takes about 63 minutes; for that reason it is in long.txt and not in the suite. Expect HostNetworkErrors for that node, transmit, and nothing else. The unit was tried on a scratch Debian 13 VM (2026-12-29); the scenario passed on pgha (2026-12-30 UTC, d4086b4).
+# Scenario network-errors: on one replica, an interface of its own that counts errors: an ipip tunnel enobfault0 (the name is chosen so that HostNetworkErrors' device filter takes it) whose outer address 192.0.2.1 (documentation range) has an unreachable route, pinged ten times a second. Every packet is one transmit error and none is sent (tried on a scratch Debian 13 VM, 2026-12-29: 200 pings, 200 errors, 0 packets; a veth pair with netem corrupt counted none). eth0 and the cluster's traffic are not touched, so this proves the signal and not an outage. All of it is one transient unit (obenhub-nicfault) whose ExecStopPost deletes the interface and the route, and unloads ipip if the run loaded it, also after RuntimeMaxSec=5400 of a run that died (it must exceed the inject wait plus DETECT_TIMEOUT). Inject refuses when the interface or a route to either address exists. HostNetworkErrors needs 1 hour of "for", so detection takes about 63 minutes; for that reason it is in long.txt and not in the suite. HostNetworkErrorsPersistent fires for the same fault earlier (about 35 minutes by the model, not yet run) and reads the last hour, so it ends only about an hour after the revert: RESOLVE_TIMEOUT allows for that. Expect both for that node, transmit, and nothing else. The unit was tried on a scratch Debian 13 VM (2026-12-29); the scenario passed on pgha (2026-12-30 UTC, d4086b4).
 # shellcheck disable=SC1091,SC2034,SC2016
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -10,6 +10,7 @@ OUTER=192.0.2.1
 LOCAL=198.51.100.1
 PEER=198.51.100.2
 DETECT_TIMEOUT=4500
+RESOLVE_TIMEOUT=4500
 EXPECT=()
 VICTIM=""
 LEADER=""
@@ -36,7 +37,7 @@ inject() {
   if rn "$VICTIM" test -d /sys/module/ipip; then unload=false; fi
   TL_BEFORE=$(timeline)
   log "starting $UNIT on $VICTIM: $DEV counts a transmit error for each of ten pings a second"
-  EXPECT=("HostNetworkErrors:$VICTIM")
+  EXPECT=("HostNetworkErrorsPersistent:$VICTIM" "HostNetworkErrors:$VICTIM")
   rn "$VICTIM" systemd-run --quiet --collect --unit="$UNIT" -p RuntimeMaxSec=5400 \
     -p "ExecStopPost=/bin/sh -c 'ip link del $DEV; ip route del unreachable $OUTER/32; if $unload; then modprobe -r ipip; fi; true'" \
     bash -ec 'ip link add "$1" type ipip remote "$2"
@@ -47,12 +48,15 @@ inject() {
   wait_until 180 "the store has errors of $DEV on $VICTIM" errors_counted || return 1
 }
 after_detect() {
-  local leader tl devices
+  local leader tl devices recurring
   leader=$(leader_name)
   tl=$(timeline)
   devices=$(curl -fsS "$VM/api/v1/query" --data-urlencode "query=last_over_time(ALERTS{alertname=\"HostNetworkErrors\",alertstate=\"firing\",service.instance.id=\"$VICTIM\"}[2m])" |
     jq -r '[.data.result[].metric | .device + ":" + .direction] | sort | join(" ")') || devices=unknown
-  EXTRA_JSON=$(jq -n -c --arg v "$VICTIM" --arg l "$LEADER" --arg d "$devices" '{victim: $v, leader: $l, firing: $d}')
+  recurring=$(curl -fsS "$VM/api/v1/query" --data-urlencode "query=last_over_time(ALERTS{alertname=\"HostNetworkErrorsPersistent\",alertstate=\"firing\",service.instance.id=\"$VICTIM\"}[2m])" |
+    jq -r '[.data.result[].metric | .device + ":" + .direction] | sort | join(" ")') || recurring=unknown
+  EXTRA_JSON=$(jq -n -c --arg v "$VICTIM" --arg l "$LEADER" --arg d "$devices" --arg r "$recurring" '{victim: $v, leader: $l, firing: $d, persistent_firing: $r}')
+  [ "$recurring" = "$DEV:transmit" ] || { FAILS+=("HostNetworkErrorsPersistent firing for '$recurring', not $DEV:transmit"); return 1; }
   [ "$devices" = "$DEV:transmit" ] || { FAILS+=("HostNetworkErrors firing for '$devices', not $DEV:transmit"); return 1; }
   [ "$leader" = "$LEADER" ] && [ "$tl" = "$TL_BEFORE" ] || { FAILS+=("leader or timeline changed: $LEADER/$TL_BEFORE to $leader/$tl"); return 1; }
   [ "$(psql_n "$VICTIM" -c 'SELECT 1')" = 1 ] || { FAILS+=("PostgreSQL on $VICTIM not answering"); return 1; }
