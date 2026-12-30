@@ -37,7 +37,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # Seconds. A target that vanished is the slowest by construction: for most targets a 2 minute window, a 1 minute hold,
 # then the scrape, the evaluation and the delivery (about 230 s in the labs). The rest is margin.
 BOUND = 300
-# These two are held to less: PostgreSQL is down, or the cluster takes no writes.
+# These two are held to less: PostgreSQL is down, or the cluster takes no writes (while every member reports; with one
+# missing the rule waits 45 s longer on purpose, packs/patroni/rules.yml, and no scenario runs that case).
 BOUND_OF = {"PostgresTargetAbsent": 120, "PatroniNoWritablePrimary": 120}
 RUNS = 3  # the median of this many passing runs is held to the bound: one slow run does not fail the check
 # A rule made faster on purpose: the runs before the change measured another rule and are left out of the median (they

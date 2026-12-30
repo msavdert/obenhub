@@ -20,15 +20,30 @@ groups:
   - name: patroni
     interval: 15s
     rules:
-      # No node reports itself as the primary. In a failover the leader key
-      # expires after ttl (30 s), then the election and the promotion follow
-      # (measured in the leader-killed scenario). The 45 s hold leaves no margin:
-      # in the leader-killed runs of stage3-20261229T004833Z-c8c95e0 and
+      # No node reports itself as the primary. Two holds (owner, 2026-12-29):
+      # - every member of the inventory reports and none is primary (etcd quorum
+      #   lost): no failover comes to end it, fires after "for", 45 s. A gap of
+      #   that kind that does end by itself was 30 s long (pgha, 2026-12-27 07:32);
+      # - a member is missing (a failover can be running): the condition counts
+      #   only once no member has reported primary for 1 m (45 s without one
+      #   after the 15 s scrape that last saw one), then "for": about 90 s from
+      #   the first scrape without a primary.
+      # In the leader-killed runs of stage3-20261229T004833Z-c8c95e0 and
       # pgha-20261229T011744Z-c8c95e0, failovers Patroni handled, no member
-      # reported primary for 40 s and 45 s (stored metrics, 5 s steps), one
-      # evaluation from firing. quorum-lost holds the condition for 180 s or
-      # more. A failover that leaves the cluster without a primary for longer
-      # than the hold raises this alert.
+      # reported primary for 40 s and 45 s with one member missing (stored
+      # metrics, 5 s steps), one evaluation from a 45 s hold.
+      # Missing (silent_member): an expected Patroni member without a
+      # patroni_primary sample in 30 s, two scrapes, so one lost scrape does not
+      # count and a member that just died counts before "for" is over. A cluster
+      # without obenhub.expected_scrape has no missing member: 45 s for all.
+      # The owner's 120 s to delivery hold for the first case. In the second it is
+      # about 135 to 150 s (88 s on stage3 and 105 s on pgha in quorum-lost, plus
+      # the 45 s; calculated, no scenario runs it).
+      # Known: with a member missing, a primary that comes and goes for one scrape
+      # in every 75 to 105 s never fires (tried on made-up series); a name in the
+      # inventory that no series has keeps the cluster in the second case.
+      # One rule, not two: two rules with the same labels would resolve one
+      # while the other fires, and the notifications would flap.
       # Silent while there is no Patroni data at all (the target alerts own
       # that case). Also silent while the most recent known primary is a member
       # whose Collector is dead: its patroni_primary goes stale, so the live
@@ -44,7 +59,11 @@ groups:
       - alert: PatroniNoWritablePrimary
         expr: |
           WITH (
-            last_primary = tlast_over_time((patroni_primary == 1)[1d:15s])
+            last_primary = tlast_over_time((patroni_primary == 1)[1d:15s]),
+            silent_member = obenhub.expected_scrape{service.name="patroni"}
+              unless on(obenhub.cluster.name, service.instance.id)
+            last_over_time(patroni_primary[30s]),
+            recent_primary = max_over_time(patroni_primary[1m]) == 1
           )
           sum by (obenhub.cluster.name) (patroni_primary) == 0
             unless on(obenhub.cluster.name)
@@ -63,6 +82,8 @@ groups:
               >= on(obenhub.cluster.name) group_left
             max by (obenhub.cluster.name) (last_primary)
           )
+            unless on(obenhub.cluster.name)
+          (recent_primary and on(obenhub.cluster.name) silent_member)
         for: 45s
         labels:
           severity: critical

@@ -348,6 +348,34 @@ def scenarios(c1, c2):
             ),
         ],
     )
+    # The two holds of PatroniNoWritablePrimary: the leader is demoted after 5m
+    # (first scrape without a primary at 5m15s). Every member reports: 45 s. pgha-2's
+    # Collector stopped at 2m, its member is missing: 90 s.
+    demoted = [(1, 20), (0, n - 20)]
+    out += scenario(
+        "every member reports and the leader is demoted after 5m: PatroniNoWritablePrimary after 45 s",
+        {
+            1: {"prim": demoted, "col": alive},
+            2: {"prim": zeros, "col": alive},
+            3: {"prim": zeros, "col": alive},
+        },
+        [
+            ([345], {}),
+            ([360], {"PatroniNoWritablePrimary": [no_primary()]}),
+        ],
+    )
+    out += scenario(
+        "pgha-2's Collector stopped and the leader is demoted after 5m: PatroniNoWritablePrimary after 90 s",
+        {
+            1: {"prim": demoted, "col": alive},
+            2: {"prim": [(0, 8), ("_", n - 8)], "col": [(1, 8), ("_", n - 8)]},
+            3: {"prim": zeros, "col": alive},
+        },
+        [
+            ([360, 390], {"CollectorAbsent": [c2]}),
+            ([405, 600], {"CollectorAbsent": [c2], "PatroniNoWritablePrimary": [no_primary()]}),
+        ],
+    )
     # S1: switchover pgha-1 -> pgha-2 at 5m, then pgha-2's Collector stops at
     # 15m: the most recent primary is the dead one, so quiet but its CollectorAbsent.
     gone_at_15m = {"prim": [(0, 20), (1, 40), ("_", 60)], "col": [(1, 60), ("_", 60)]}
@@ -442,7 +470,7 @@ def build():
     after_stop = [270, 300, 360, 420]
     # patroni_primary of a stopped leader leaves the 5 m lookback about 5 m
     # after its last sample; without the suppression the replicas alone would
-    # then sum to 0 and fire after for: 90s, so the leader's case runs to 18m30s.
+    # then sum to 0 and fire after the hold, so the leader's case runs to 18m30s.
     long_run = [150 + 30 * i for i in range(33)]
     out += case(
         "node 2 Collector stopped and node 1 Patroni scrape failing with its heartbeat present: "
