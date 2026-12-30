@@ -16,6 +16,12 @@ The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attri
 
 `HostSwapActivity` reads `system.paging.operations` of type `major`, which counts bytes although its unit says operations (contrib v0.167.0 with gopsutil v4.26.11; the rule's comment has the path). Pages served from zswap and zero pages are not counted by the kernel as swapped in.
 
+## Disk latency
+
+`HostDiskLatencyHigh` reads the mean time of a read or write per whole disk, `system.disk.operation_time` over `system.disk.operations`, needs at least one operation a second in that direction, and compares with the same time yesterday and a week ago; above 1 s it fires whatever the past was. Flushes are not reported on their own: since Linux 5.5 (`Documentation/ABI/testing/procfs-diskstats`) the kernel counts them in fields of their own (16 and 17 in the numbering of `Documentation/admin-guide/iostats.rst`), and the disk scraper reads neither (contrib v0.167.0 with gopsutil v4.26.11, `disk/disk_linux.go`: up to field 11). The request of an fsync that asks for a flush is counted as a write too, though, with its wait in the write time. On a Debian 13 VM (virtio disk, kernel 6.12.122, 2026-12-29) 1446 fsyncs with nothing to write counted 1446 writes of 245 ms together beside 1446 flushes of 239 ms. So a slow WAL fsync raises the write mean, but many fast writes beside it can hide it.
+
+`HostDiskStalled` covers the other end, a disk that stops: busy more than 90 % of the time (`system.disk.io_time`) and fewer than two reads and writes a second, over 2 minutes and for 2 more. It compares with no history. Discards (fields 12 to 15) are not read either, so a discard of about 4 minutes or more on an otherwise idle disk looks the same as a stall.
+
 ## How much history the forecasts need
 
 `HostFilesystemFillingUp` reads 30 minutes and looks 4 hours ahead. `HostFilesystemFullWithinDays` compares a day with the same day a week

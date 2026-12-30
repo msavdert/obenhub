@@ -217,6 +217,78 @@ Seen in the lab:
 
 - pgha: `disk-saturated` (suite `pgha-20261128T040758Z-8b8aa66`)
 
+## HostDiskLatencyHigh
+
+For 15 minutes the mean time of a read or a write on a whole disk was above 50 ms and more than three times what it was around this time yesterday and a week ago, or above 1 s whatever it was then, with at least one such operation a second. Reference: [HostDiskLatencyHigh](../reference/host-pack-alerts.md#hostdisklatencyhigh). The alert names the host, the device and the direction, not a process. A disk that completes almost nothing is [HostDiskStalled](#hostdiskstalled), a long queue [HostDiskIOSaturation](#hostdiskiosaturation).
+
+Look first: On the host, the requests and the mean time of each kind over 10 seconds, then the kernel's lines.
+
+```bash
+d=<device>
+a=($(cat /sys/block/$d/stat)); sleep 10; b=($(cat /sys/block/$d/stat))
+mean() { n=$(( b[$1] - a[$1] )); echo "$n requests, $(( n > 0 ? (b[$2] - a[$2]) / n : 0 )) ms each"; }
+echo "read: $(mean 0 3); write: $(mean 4 7); flush: $(mean 15 16)"
+journalctl -k | grep -iE "$d|I/O error|timeout|hung|reset" | tail -20
+```
+
+Reads and writes are what the metric is made of (fields 1 and 4, 5 and 8 of the device's `stat`, Linux `Documentation/admin-guide/iostats.rst`). Flushes (fields 16 and 17) are not collected on their own, but the request of an fsync that asks for a flush is counted as a write too, with its wait in the write time. On a Debian 13 VM (virtio disk, kernel 6.12.122, 2026-12-29) 1446 fsyncs with nothing to write counted 1446 writes of 245 ms together beside 1446 flushes of 239 ms. Among many fast writes a slow flush hardly moves the mean, so read the flush line above when commits are slow and this alert is silent.
+
+Then compare with what PostgreSQL measured for the same instance (`postgresql.io.operation_time`, `pg_stat_io`; needs `track_io_timing`, and for the object `wal` `track_wal_io_timing`, which the labs leave off):
+
+```promql
+sum by (device, direction) (rate(system.disk.operation_time{service.instance.id="<instance>", device="<device>"}[5m]))
+  / sum by (device, direction) (rate(system.disk.operations{service.instance.id="<instance>", device="<device>"}[5m]))
+
+sum by (postgresql.io.backend_group, postgresql.io.operation) (rate(postgresql.io.operation_time{service.instance.id="<instance>", postgresql.io.object="relation"}[5m]))
+  / sum by (postgresql.io.backend_group, postgresql.io.operation) (rate(postgresql.io.operation{service.instance.id="<instance>", postgresql.io.object="relation"}[5m]))
+```
+
+- The disk's time includes the wait in the block layer's queue. High latency with few requests in flight (panel Disk queue depth) points at the device or the path to it: a failing drive, a cloud volume at its limit, a storage network. High latency with many requests in flight means requests wait behind others: find who does the I/O, as for [HostDiskIOSaturation](#hostdiskiosaturation).
+- PostgreSQL reads and writes through the OS page cache unless direct I/O is turned on (PostgreSQL 18 docs, developer options, `debug_io_direct`), so its read and write times do not have to follow the disk's: a cached read takes microseconds whatever the disk does, and a write can return before the disk has it. A slow disk shows there in reads that miss the cache and in `fsync`.
+- PostgreSQL slow and the disk fast: the time is spent above the device (a filesystem, a cgroup's I/O limit, writeback of the page cache) or on another disk than the one you read (assumption, not tried in a lab).
+
+When it ends, and an alert that ended does not say the disk is fast again (look at the panel Disk latency):
+
+- after about a day, because the slow disk is then what was there yesterday (not above the limit of 1 s, which looks at no history);
+- when HostDiskIOSaturation takes over: the queue above its limit for that alert's whole 30 minutes;
+- when the disk gets so slow that less than one operation a second completes: then HostDiskStalled speaks, if the disk is also busy all the time.
+
+What counts as usual is a mean that the disk reached in 10 minutes of the two hours around this time yesterday, or a week ago, not in a row. A nightly or weekly job with slow reads at the same hour and of similar length fires the first time only, unless its mean is above 1 s: then it fires every time. A job that moves by more than an hour a day fires each day (40 minutes of slow reads, 3 hours later each day, do). A slow spell at this hour yesterday delays today's alert until it has left the two hours. A lab that sets `obenhub.host.disk_latency.limit` above 1 s has to raise `obenhub.host.disk_latency_ceiling.limit` too. A disk that appears under a new name has no history and is news again.
+
+Not seen: a disk that gets slower day by day (10 ms, doubled daily) is never three times what it was yesterday. Only the limit of 1 s reports it (`obenhub.host.disk_latency_ceiling.limit`); until then only the dashboard panel shows it.
+
+When the collection fails: without `system.disk.operation_time` or `system.disk.operations` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent).
+
+Seen in the lab:
+
+- pgha: `disk-latency` (no record yet: the first comes with the suite after the merge)
+
+## HostDiskStalled
+
+For 2 minutes a whole disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second, both directions together and measured over 2 minutes: what waits on it does not come back. Reference: [HostDiskStalled](../reference/host-pack-alerts.md#hostdiskstalled). The alert names the host and the device.
+
+Look first: On the host, the kernel's lines, the path to the device and the processes that wait.
+
+```bash
+d=<device>
+dmesg -T | grep -iE "$d|I/O error|timeout|reset|hung|blocked for more" | tail -30
+readlink -f /sys/block/$d; cat /sys/block/$d/device/state /sys/block/$d/inflight
+ps -eo pid,stat,wchan:32,cmd | awk '$2 ~ /^D/'
+```
+
+`inflight` is the number of reads and of writes that wait in the device. The path that `readlink` prints names the controller and the bus; behind it are the cable, the volume or the storage network.
+
+- A database that hangs on this disk may not fail over by itself (assumption, not tried: the process that decides can go on while PostgreSQL waits for the disk). Look at the primary (`patronictl list`, whether a write commits) and be ready to fail over by hand.
+- A discard (`fstrim`, `blkdiscard`) that runs for about 4 minutes or more on an otherwise idle disk looks the same, because discards are counted in fields the scraper does not read: look for that process first.
+- Not seen: a disk that refuses every request at once is not busy (then the filesystem's alerts and PostgreSQL's errors speak); a stall that is over within about 4 minutes; a disk that stalls while two operations a second or more still complete (then HostDiskLatencyHigh, after 15 minutes); a multipath device with every path down that queues its requests (`queue_if_no_path`), because they wait in `dm-N`, which neither alert reads, while its `sd` paths are idle (reasoning, not tried). If the stalled disk is the one the host runs from, the Collector may stop too, and [CollectorAbsent](collector.md#collectorabsent) is what you see (assumption, not tried).
+- With more than 10 requests in flight for 30 minutes, HostDiskIOSaturation fires beside it.
+
+When the collection fails: without `system.disk.io_time` or `system.disk.operations` nothing fires and a firing alert ends.
+
+Seen in the lab:
+
+- pgha: `disk-stalled` (no record yet: the first comes with the suite after the merge)
+
 ## HostOOMKill
 
 The kernel's OOM killer killed a process on the host in the last 5 minutes, either because the host ran out of memory or inside a memory cgroup (a unit with `MemoryMax`, a container). Reference: [HostOOMKill](../reference/host-pack-alerts.md#hostoomkill). A LogsQL rule (`packs/host/log-rules.yml`) on the kernel log in VictoriaLogs, so it needs the host Collector's `journald/obenhub-host-kernel` receiver.

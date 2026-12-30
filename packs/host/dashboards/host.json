@@ -980,8 +980,8 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 52,
-        "w": 12,
+        "y": 60,
+        "w": 24,
         "h": 8
       },
       "targets": [
@@ -1018,6 +1018,67 @@
         }
       },
       "description": "Rate of system.disk.io."
+    },
+    {
+      "id": 21,
+      "title": "Disk latency (mean time of a read or write)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operation_time{device=~\"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m])) / (sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operations{device=~\"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m])) > 0)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{device}} {{direction}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.host.disk_latency.limit or on() vector(0.05)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "HostDiskLatencyHigh limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "system.disk.operation_time over system.disk.operations over 5 minutes, per whole disk and direction: the wait in the queue included, flushes not on their own. HostDiskLatencyHigh (packs/host/rules.yml) needs it above the limit for 15 minutes with at least one such operation a second, and three times its usual level or above 1 s; a line with fewer operations than that says little. Compare with the requests in flight beside it. The disk-latency scenario drives it up."
     },
     {
       "id": 14,
@@ -1090,7 +1151,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 68,
         "w": 12,
         "h": 8
       },
@@ -1126,7 +1187,7 @@
           "mode": "multi"
         }
       },
-      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostCPUSaturated, HostSwapActivity, HostRebooted. Empty while the lab is healthy."
+      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostDiskLatencyHigh, HostCPUSaturated, HostSwapActivity, HostRebooted. Empty while the lab is healthy."
     },
     {
       "id": 13,
@@ -1138,7 +1199,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 60,
+        "y": 68,
         "w": 12,
         "h": 8
       },
