@@ -21,8 +21,8 @@ tests:
         exp_alerts:
           - exp_labels: {host.name: dead, service.instance.id: dead, device: sda, severity: critical}
             exp_annotations:
-              summary: 'sda of dead is busy 100% of the time and completes almost nothing'
-              description: "For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
+              summary: 'sda of dead completes almost nothing while requests wait on it'
+              description: "For 2 minutes requests waited on the disk and it completed fewer than two reads and writes a second (system.disk.operations over 2 minutes). Requests waited: a request was in flight more than 90 % of the time (system.disk.io_time), or at least one was pending at every sample (system.disk.pending_operations). What waits on the disk does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskstalled
   - name: less than one operation a second in both directions together, busy above 0.9, whole disks only
     interval: 15s
@@ -290,4 +290,70 @@ tests:
         eval_time: 1800s
         exp_samples:
           - labels: '{host.name="between"}'
+            value: 1
+
+  # Linux 5.0 to 5.17: the busy time stands still while requests hang, so only the pending count speaks.
+  #   hung     4 pending, no operation ends: fires
+  #   idle     nothing pending, nothing ends: silent
+  #   drains   the queue empties once in every 2 minutes (every 8th sample): silent
+  #   trickle  one operation a second, a request pending every other sample: silent
+  #   queued   4 pending and 10 operations a second end: silent
+  - name: a flat busy time and the pending count
+    interval: 15s
+    input_series:
+      - series: 'system.disk.io_time{host.name="hung",service.instance.id="hung",device="sda"}'
+        values: '100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100'
+      - series: 'system.disk.pending_operations{host.name="hung",service.instance.id="hung",device="sda"}'
+        values: '4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4'
+      - series: 'system.disk.operations{host.name="hung",service.instance.id="hung",device="sda",direction="read"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.operations{host.name="hung",service.instance.id="hung",device="sda",direction="write"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.io_time{host.name="idle",service.instance.id="idle",device="sda"}'
+        values: '100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100'
+      - series: 'system.disk.pending_operations{host.name="idle",service.instance.id="idle",device="sda"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+      - series: 'system.disk.operations{host.name="idle",service.instance.id="idle",device="sda",direction="read"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.operations{host.name="idle",service.instance.id="idle",device="sda",direction="write"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.io_time{host.name="drains",service.instance.id="drains",device="sda"}'
+        values: '100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100'
+      - series: 'system.disk.pending_operations{host.name="drains",service.instance.id="drains",device="sda"}'
+        values: '4 4 4 4 4 4 4 0 4 4 4 4 4 4 4 0 4 4 4 4 4 4 4 0 4 4 4 4 4 4 4 0 4 4 4 4 4 4 4 0 4'
+      - series: 'system.disk.operations{host.name="drains",service.instance.id="drains",device="sda",direction="read"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.operations{host.name="drains",service.instance.id="drains",device="sda",direction="write"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000'
+      - series: 'system.disk.io_time{host.name="trickle",service.instance.id="trickle",device="sda"}'
+        values: '100 101.5 103 104.5 106 107.5 109 110.5 112 113.5 115 116.5 118 119.5 121 122.5 124 125.5 127 128.5 130 131.5 133 134.5 136 137.5 139 140.5 142 143.5 145 146.5 148 149.5 151 152.5 154 155.5 157 158.5 160'
+      - series: 'system.disk.pending_operations{host.name="trickle",service.instance.id="trickle",device="sda"}'
+        values: '0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0'
+      - series: 'system.disk.operations{host.name="trickle",service.instance.id="trickle",device="sda",direction="read"}'
+        values: '1000 1007.5 1015 1022.5 1030 1037.5 1045 1052.5 1060 1067.5 1075 1082.5 1090 1097.5 1105 1112.5 1120 1127.5 1135 1142.5 1150 1157.5 1165 1172.5 1180 1187.5 1195 1202.5 1210 1217.5 1225 1232.5 1240 1247.5 1255 1262.5 1270 1277.5 1285 1292.5 1300'
+      - series: 'system.disk.operations{host.name="trickle",service.instance.id="trickle",device="sda",direction="write"}'
+        values: '1000 1007.5 1015 1022.5 1030 1037.5 1045 1052.5 1060 1067.5 1075 1082.5 1090 1097.5 1105 1112.5 1120 1127.5 1135 1142.5 1150 1157.5 1165 1172.5 1180 1187.5 1195 1202.5 1210 1217.5 1225 1232.5 1240 1247.5 1255 1262.5 1270 1277.5 1285 1292.5 1300'
+      - series: 'system.disk.io_time{host.name="queued",service.instance.id="queued",device="sda"}'
+        values: '100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100'
+      - series: 'system.disk.pending_operations{host.name="queued",service.instance.id="queued",device="sda"}'
+        values: '4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4'
+      - series: 'system.disk.operations{host.name="queued",service.instance.id="queued",device="sda",direction="read"}'
+        values: '1000 1075 1150 1225 1300 1375 1450 1525 1600 1675 1750 1825 1900 1975 2050 2125 2200 2275 2350 2425 2500 2575 2650 2725 2800 2875 2950 3025 3100 3175 3250 3325 3400 3475 3550 3625 3700 3775 3850 3925 4000'
+      - series: 'system.disk.operations{host.name="queued",service.instance.id="queued",device="sda",direction="write"}'
+        values: '1000 1075 1150 1225 1300 1375 1450 1525 1600 1675 1750 1825 1900 1975 2050 2125 2200 2275 2350 2425 2500 2575 2650 2725 2800 2875 2950 3025 3100 3175 3250 3325 3400 3475 3550 3625 3700 3775 3850 3925 4000'
+    alert_rule_test:
+      - eval_time: 600s
+        groupname: host
+        alertname: HostDiskStalled
+        exp_alerts:
+          - exp_labels: {host.name: hung, service.instance.id: hung, device: sda, severity: critical}
+            exp_annotations:
+              summary: 'sda of hung completes almost nothing while requests wait on it'
+              description: "For 2 minutes requests waited on the disk and it completed fewer than two reads and writes a second (system.disk.operations over 2 minutes). Requests waited: a request was in flight more than 90 % of the time (system.disk.io_time), or at least one was pending at every sample (system.disk.pending_operations). What waits on the disk does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskstalled
+    metricsql_expr_test:
+      - expr: sum by (host.name, device) (count_over_time(ALERTS{alertname="HostDiskStalled", alertstate="firing"}[15s]))
+        eval_time: 300s
+        exp_samples:
+          - labels: '{host.name="hung", device="sda"}'
             value: 1

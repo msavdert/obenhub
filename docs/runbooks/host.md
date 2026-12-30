@@ -174,7 +174,7 @@ SELECT pid, usename, datname, state, wait_event_type, now() - query_start AS run
 
 `%cpu` of `ps` is the average over the life of a process; `top` shows the present one. The load average is no measure of this: it also counts processes that wait for the disk. The top statements of the PostgreSQL dashboard say which statements used the time.
 
-A nightly or weekly job that fills the machine fires the first time only: 10 full minutes around the same time yesterday or a week ago keep it silent. One that fires again runs more than about an hour longer than then, started more than an hour earlier or later, or runs in another rhythm, such as every second day. A host that stays full is reported for the first day and then no more, so an alert that ended by itself does not say the CPU is free: look at the panel CPU busy share. A container or a unit with a CPU quota can be starved while the host is idle; this alert does not see it.
+A nightly or weekly job that fills the machine fires the first time only: 10 full minutes around the same time yesterday or a week ago keep it silent. One that fires again runs more than about an hour longer than then, started more than an hour earlier or later, or runs in another rhythm, such as every second day. A host that stays full is reported for the first day and then no more, so an alert that ended by itself does not say the CPU is free: look at the panel CPU busy share. The 10 minutes silence it whatever today looks like: a host with 10 or more full minutes in most hours is not reported again however long a fault lasts, and one load of 10 minutes yesterday can end the alert for up to about two hours in the middle of a fault (synthetic series, 2026-12-30; to be fixed, see the roadmap). A container or a unit with a CPU quota can be starved while the host is idle; this alert does not see it.
 
 When the collection fails: without `system.cpu.time` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent). After a gap or with less than 8 days of retention there is no history to compare with, and a usual job fires.
 
@@ -265,7 +265,7 @@ Seen in the lab:
 
 ## HostDiskStalled
 
-For 2 minutes a whole disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second, both directions together and measured over 2 minutes: what waits on it does not come back. Reference: [HostDiskStalled](../reference/host-pack-alerts.md#hostdiskstalled). The alert names the host and the device.
+For 2 minutes requests waited on a whole disk and it completed fewer than two reads and writes a second, both directions together and measured over 2 minutes: what waits on it does not come back. Requests waited means a request in flight more than 90 % of the time (`system.disk.io_time`), or at least one pending at every sample (`system.disk.pending_operations`), which is what sees a hang on Linux 5.0 to 5.17, where the busy time does not advance while requests hang (read in the kernel source, not run on such a kernel). Reference: [HostDiskStalled](../reference/host-pack-alerts.md#hostdiskstalled). The alert names the host and the device.
 
 Look first: On the host, the kernel's lines, the path to the device and the processes that wait.
 
@@ -279,11 +279,12 @@ ps -eo pid,stat,wchan:32,cmd | awk '$2 ~ /^D/'
 `inflight` is the number of reads and of writes that wait in the device. The path that `readlink` prints names the controller and the bus; behind it are the cable, the volume or the storage network.
 
 - A database that hangs on this disk may not fail over by itself (assumption, not tried: the process that decides can go on while PostgreSQL waits for the disk). Look at the primary (`patronictl list`, whether a write commits) and be ready to fail over by hand.
+- The pending count is seen at the samples only: a slow disk that completes fewer than two operations a second and has a request at every sample fires although it is not busy all the time (synthetic series: 1.5 operations a second, 70 % busy, about half a second an operation). That is reported on purpose.
 - A discard (`fstrim`, `blkdiscard`) that runs for about 4 minutes or more on an otherwise idle disk looks the same, because discards are counted in fields the scraper does not read: look for that process first.
 - Not seen: a disk that refuses every request at once is not busy (then the filesystem's alerts and PostgreSQL's errors speak); a stall that is over within about 4 minutes; a disk that stalls while two operations a second or more still complete (then HostDiskLatencyHigh, after 15 minutes); a multipath device with every path down that queues its requests (`queue_if_no_path`), because they wait in `dm-N`, which neither alert reads, while its `sd` paths are idle (reasoning, not tried). If the stalled disk is the one the host runs from, the Collector may stop too, and [CollectorAbsent](collector.md#collectorabsent) is what you see (assumption, not tried).
 - With more than 10 requests in flight for 30 minutes, HostDiskIOSaturation fires beside it.
 
-When the collection fails: without `system.disk.io_time` or `system.disk.operations` nothing fires and a firing alert ends.
+When the collection fails: without `system.disk.operations`, or without both `system.disk.io_time` and `system.disk.pending_operations`, nothing fires and a firing alert ends.
 
 Seen in the lab:
 

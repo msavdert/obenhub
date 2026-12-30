@@ -335,11 +335,21 @@ groups:
       # A disk that stops, or nearly: requests wait and almost none ends.
       # HostDiskLatencyHigh has no mean to speak of then, and
       # HostDiskIOSaturation needs more than 10 requests in flight. The signal:
-      # the share of time with a request in flight, rate(system.disk.io_time) (a
-      # counter of seconds, metadata.yaml at v0.167.0; diskstats field 10),
-      # above 0.9 while fewer than two reads and writes a second end, both
+      # requests wait while fewer than two reads and writes a second end, both
       # directions together: with two or more, one direction has the one a second
       # that HostDiskLatencyHigh needs, so no slow disk falls between the two.
+      # "Requests wait" is one of two: the share of time with a request in
+      # flight, rate(system.disk.io_time) (a counter of seconds, metadata.yaml at
+      # v0.167.0; diskstats field 10), above 0.9; or at least one request pending
+      # at every sample of the window, system.disk.pending_operations (a gauge
+      # with the attribute device, on by default: diskscraper documentation.md at
+      # v0.167.0; diskstats field 9).
+      # Which kernel needs which: diskstats_show in block/genhd.c calls
+      # update_io_ticks for a device with requests in flight at v5.18 and v6.12,
+      # so the busy time advances while they hang; it does not at v5.0, v5.15 and
+      # v5.17 (read at those tags of torvalds/linux). There only the pending
+      # count sees a disk that completes nothing. No such kernel was run: both
+      # labs run 6.12.
       # Busy that long with so little done, a request waited about half a second
       # or more. On a Debian 13 VM (6.12.122,
       # 2026-12-29) a disk that took 20 s an operation added 15 s of busy time
@@ -357,6 +367,14 @@ groups:
       # No baseline: no time of day makes this usual. 0.9, two a second and
       # 2 minutes are choices, constants without a lab record: the data asks
       # for no override.
+      # A disk with a request always pending and fewer than two ends a second for
+      # about 4 minutes is the fault this alert is for. The one other case known
+      # is the discard below (by reasoning, not tried for the pending count).
+      # The pending count is seen at the samples only: a slow disk that completes
+      # fewer than two operations a second and has a request at every sample
+      # fires although it is not busy all the time (synthetic series: 1.5 a
+      # second, busy 70 %), about half a second an operation. That is reported
+      # on purpose.
       # Not told apart: discards are counted in fields the scraper does not
       # read, so a disk busy with discards alone for about 4 minutes (a very
       # long fstrim or blkdiscard on an otherwise idle disk) looks the same
@@ -370,15 +388,19 @@ groups:
           WITH (
             dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
           )
-          (sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+          (
+            (sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+              or
+            (sum by (host.name, service.instance.id, device) (min_over_time(system.disk.pending_operations{dev}[2m])) >= 1)
+          )
             and
           (sum by (host.name, service.instance.id, device) (rate(system.disk.operations{dev}[2m])) < 2)
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: '{{ (index $labels "device") }} of {{ (index $labels "host.name") }} is busy {{ $value | humanizePercentage }} of the time and completes almost nothing'
-          description: "For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
+          summary: '{{ (index $labels "device") }} of {{ (index $labels "host.name") }} completes almost nothing while requests wait on it'
+          description: "For 2 minutes requests waited on the disk and it completed fewer than two reads and writes a second (system.disk.operations over 2 minutes). Requests waited: a request was in flight more than 90 % of the time (system.disk.io_time), or at least one was pending at every sample (system.disk.pending_operations). What waits on the disk does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskstalled
 
       # Errors a network interface counts: bad frames received, transmit
@@ -472,6 +494,10 @@ groups:
       # it compares with was full. The same holds for a fault that returns at
       # the same hour. A time without history (a new store, a gap, less
       # retention than a week) silences nothing.
+      # Known fault, 2026-12-30: the 10 minutes silence whatever today looks
+      # like, so 10 full minutes in most hours mute the host for good, and one
+      # load yesterday ends a sent alert for up to about two hours in the middle
+      # of a fault (docs/runbooks/host.md; docs/roadmap.md, section 5).
       # On a one-core host one busy process is the whole host.
       # A cgroup's limit is not the host's: a limited container or unit can be
       # starved with the host idle, and this alert does not see it.
