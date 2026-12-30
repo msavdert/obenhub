@@ -52,15 +52,9 @@ Closed on 2026-12-30. `HostClockUnsynchronised` has unit tests only and
 `HostOutOfFileDescriptors` was fired on a scratch VM, by no lab scenario;
 open files have no metric (the reason is in `packs/host/README.md`).
 
-From the review of 2026-12-30:
-
-- [ ] `HostCPUSaturated` compares today with yesterday and last week by a count
-      that says nothing about today: a host with 10 full minutes in most hours is
-      muted for good, and a load of yesterday ends the alert in the middle of a
-      fault. Two versions failed their audit (one kept the second defect, one
-      let a nightly job hide a fault of the morning). Done: a rule chosen from
-      a table of rhythms and faults written before the rule, with
-      `cpu-saturated` and `control` on pgha.
+- [x] From the review of 2026-12-30: `HostCPUSaturated` weighs today's full
+      minutes against yesterday's and last week's before it stays silent. What
+      it still hides is in the runbook.
 
 ## 6. Oracle
 
@@ -74,19 +68,21 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
       `V$PDBS`, sessions get ORA-01109 and no alert fires (seen on 26ai
       Free, 2026-11-02). To settle: 19c, the monitoring account's access, no
       alert for `PDB$SEED`, a mounted standby, a database closed on purpose.
-- [ ] Statements, waits and blockers. The receiver's `db.server.top_query`
-      event is enabled in the lab, `db.server.query_sample` is not. Wait
-      samples and the blocking session as events, after an amendment of
-      ADR 0009 and a written reading of what sampling `V$SESSION` needs in
-      licences.
-- [ ] Account and session limits seen in real incidents: sessions of one
+- [ ] Backups: level 0 and level 1 told apart.
+- [ ] Backups: a site that backs up on the standby (`OracleBackupMissing` would
+      be false there).
+- [ ] Backups: the age of the last restore validation.
+- [ ] Statements and blockers. The receiver's `db.server.top_query` event is
+      enabled in the lab, `db.server.query_sample` is not. The blocking session
+      as an event, after an amendment of ADR 0009.
+- [ ] Wait samples as events. Waits for the owner: a written reading of what
+      sampling `V$SESSION` needs in licences.
+- [ ] Waits for the owner's pick: account and session limits seen in real
+      incidents: sessions of one
       user against the profile limit, a locked account retried in a storm,
       accounts in plain `LOCKED` state (`OracleApplicationAccountNotOpen`
       leaves that state out on purpose). The owner picks which before one is
       built.
-- [ ] Backups: level 0 and level 1 told apart, a site that backs up on the
-      standby (`OracleBackupMissing` would be false there), the age of the
-      last restore validation.
 - [ ] Primary signals follow a failover (owner, 2026-12-20). The three
       primary-only `sql_query` receivers do, through the role service
       `OBENHUB_PRIMARY`; the `oracledb` receiver still reads the host it
@@ -248,6 +244,17 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   a crash loop slower than about one restart in 5 minutes with the process up
   in between is not reported, and the receiver opens its bus connection once,
   at start
+- `HostNetworkErrors` fires nothing for a link with fewer than 1 % errors, or
+  whose errors pause for more than 5 minutes in the hour
+- `HostClockOffset` fires nothing for an offset that chronyd slews away within
+  ten minutes (below about 50 s at its default rate, calculated from chrony's
+  documentation, not measured); the lab holds 0.5 s only because the scenario's
+  chronyd may not correct
+- `HostFilesystemReadOnly` cannot tell a mount made read-only on purpose from
+  one the kernel changed
+- A unit that a timer starts must not be listed for `HostUnitFailed`: it reads
+  "activating" while it runs, so a job of 30 minutes fires (unit test of the
+  review of 2026-12-30)
 - Open files are not measured: `HostOutOfFileDescriptors` reads what the
   kernel and PostgreSQL log when an open fails. The kernel's line needs a
   finite `fs.file-max` and is not repeated; other programs at their own limit
