@@ -1,0 +1,518 @@
+# HostDiskLatencyHigh (rules.yml): the fault, its limits and the handover to HostDiskIOSaturation. One sample
+# a minute, 600 operations a minute unless said; a counter pair per disk and direction. The rhythms over
+# days are in disk-latency-rhythm.yml.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: a write that becomes slow, with its annotations
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="db",service.instance.id="db",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="db",service.instance.id="db",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="db",service.instance.id="db",device="sda",direction="read"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="db",service.instance.id="db",device="sda",direction="read"}'
+        values: '2.4+2.4x119'
+    alert_rule_test:
+      - eval_time: 50m
+        groupname: host-load
+        alertname: HostDiskLatencyHigh
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, device: sda, direction: write, severity: warning}
+            exp_annotations:
+              summary: 'writes on sda of db take 200ms on average'
+              description: "For 15 minutes the mean time of one operation on this disk over 5 minutes, reads and writes apart (system.disk.operation_time over system.disk.operations, the wait in the queue included), has been above 0.05 s and more than three times what it was around this time yesterday and a week ago, or above 1 s whatever it was then, with at least one such operation a second. The alert also ends when HostDiskIOSaturation takes over, and when less than one operation a second completes (then HostDiskStalled speaks, if the disk is busy all the time). Read the kernel log for I/O errors and resets, check the storage behind the disk (a volume at its throughput or IOPS limit, a failing drive, a path), and compare with the latency PostgreSQL measured (runbook)."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdisklatencyhigh
+  - name: directions, for, floor, limit and whole disks only
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="read",service.instance.id="read",device="sda",direction="read"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="read",service.instance.id="read",device="sda",direction="read"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="both",service.instance.id="both",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="both",service.instance.id="both",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="both",service.instance.id="both",device="sda",direction="read"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="both",service.instance.id="both",device="sda",direction="read"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="short",service.instance.id="short",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="short",service.instance.id="short",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x9 1274.4+2.4x79'
+      - series: 'system.disk.operations{host.name="long",service.instance.id="long",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="long",service.instance.id="long",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x29 3674.4+2.4x59'
+      - series: 'system.disk.operations{host.name="under",service.instance.id="under",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="under",service.instance.id="under",device="sda",direction="write"}'
+        values: '2.4+2.4x29 100.8+28.8x89'
+      - series: 'system.disk.operations{host.name="over",service.instance.id="over",device="sda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="over",service.instance.id="over",device="sda",direction="write"}'
+        values: '2.4+2.4x29 103.2+31.2x89'
+      - series: 'system.disk.operations{host.name="one-a-second",service.instance.id="one-a-second",device="sda",direction="write"}'
+        values: '60+60x119'
+      - series: 'system.disk.operation_time{host.name="one-a-second",service.instance.id="one-a-second",device="sda",direction="write"}'
+        values: '0.24+0.24x29 19.2+12x89'
+      - series: 'system.disk.operations{host.name="less-than-one",service.instance.id="less-than-one",device="sda",direction="write"}'
+        values: '57+57x119'
+      - series: 'system.disk.operation_time{host.name="less-than-one",service.instance.id="less-than-one",device="sda",direction="write"}'
+        values: '0.228+0.228x29 18.24+11.4x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="vda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="vda",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="xvda",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="xvda",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="hdb",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="hdb",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="nvme0n1",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="nvme0n1",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="mmcblk0",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="mmcblk0",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="dm-0",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="dm-0",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="sda1",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="sda1",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="sr0",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="sr0",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="loop0",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="loop0",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="nvme0n1p1",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="nvme0n1p1",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+      - series: 'system.disk.operations{host.name="names",service.instance.id="names",device="md0",direction="write"}'
+        values: '600+600x119'
+      - series: 'system.disk.operation_time{host.name="names",service.instance.id="names",device="md0",direction="write"}'
+        values: '2.4+2.4x29 192+120x89'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 45m
+        exp_samples: []
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 55m
+        exp_samples:
+          - labels: '{host.name="both", device="sda", direction="read"}'
+            value: 1
+          - labels: '{host.name="both", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="long", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="hdb", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="mmcblk0", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="nvme0n1", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="vda", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="xvda", direction="write"}'
+            value: 1
+          - labels: '{host.name="one-a-second", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="over", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="read", device="sda", direction="read"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 90m
+        exp_samples:
+          - labels: '{host.name="both", device="sda", direction="read"}'
+            value: 1
+          - labels: '{host.name="both", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="hdb", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="mmcblk0", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="nvme0n1", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="vda", direction="write"}'
+            value: 1
+          - labels: '{host.name="names", device="xvda", direction="write"}'
+            value: 1
+          - labels: '{host.name="one-a-second", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="over", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="read", device="sda", direction="read"}'
+            value: 1
+  - name: one cause and one alert, the queue hands over to HostDiskIOSaturation
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="few",service.instance.id="few",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="few",service.instance.id="few",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x119'
+      - series: 'system.disk.operations{host.name="full",service.instance.id="full",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="full",service.instance.id="full",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x119'
+      - series: 'system.disk.operations{host.name="crossing",service.instance.id="crossing",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="crossing",service.instance.id="crossing",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x119'
+      - series: 'system.disk.operations{host.name="later",service.instance.id="later",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="later",service.instance.id="later",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x119'
+      - series: 'system.disk.weighted_io_time{host.name="few",service.instance.id="few",device="sda"}'
+        values: '240+240x149'
+      - series: 'system.disk.weighted_io_time{host.name="full",service.instance.id="full",device="sda"}'
+        values: '240+240x29 11040+3840x119'
+      - series: 'system.disk.weighted_io_time{host.name="crossing",service.instance.id="crossing",device="sda"}'
+        values: '240+240x29 8040+840x5 12480+240x5 14520+840x5 18960+240x5 21000+840x5 25440+240x5 27480+840x5 31920+240x5 33960+840x5 38400+240x5 40440+840x5 44880+240x5 46920+840x5 51360+240x5 53400+840x5 57840+240x5 59880+840x5 64320+240x5 66360+840x5 70800+240x5'
+      - series: 'system.disk.weighted_io_time{host.name="later",service.instance.id="later",device="sda"}'
+        values: '240+240x79 23040+3840x69'
+      - series: 'system.disk.operations{host.name="young",service.instance.id="young",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="young",service.instance.id="young",device="sda",direction="write"}'
+        values: '120+120x149'
+      - series: 'system.disk.weighted_io_time{host.name="young",service.instance.id="young",device="sda"}'
+        values: '3840+3840x149'
+      - series: 'system.disk.operations{host.name="very-slow-full",service.instance.id="very-slow-full",device="sda",direction="write"}'
+        values: '1920+1920x149'
+      - series: 'system.disk.operation_time{host.name="very-slow-full",service.instance.id="very-slow-full",device="sda",direction="write"}'
+        values: '7.68+7.68x29 4070.4+3840x119'
+      - series: 'system.disk.weighted_io_time{host.name="very-slow-full",service.instance.id="very-slow-full",device="sda"}'
+        values: '240+240x29 11040+3840x119'
+      - series: 'system.disk.operations{host.name="two-disks",service.instance.id="two-disks",device="sda",direction="write"}'
+        values: '600+600x149'
+      - series: 'system.disk.operation_time{host.name="two-disks",service.instance.id="two-disks",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x119'
+      - series: 'system.disk.weighted_io_time{host.name="two-disks",service.instance.id="two-disks",device="sda"}'
+        values: '240+240x149'
+      - series: 'system.disk.weighted_io_time{host.name="two-disks",service.instance.id="two-disks",device="sdb"}'
+        values: '240+240x29 11040+3840x119'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 22m
+        exp_samples:
+          - labels: '{host.name="young", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 55m
+        exp_samples:
+          - labels: '{host.name="crossing", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="few", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="full", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="later", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="two-disks", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="very-slow-full", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostDiskIOSaturation", alertstate="firing"}[30s])), "host.name")
+        eval_time: 55m
+        exp_samples:
+          - labels: '{host.name="young"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 65m
+        exp_samples:
+          - labels: '{host.name="crossing", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="few", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="later", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="two-disks", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostDiskIOSaturation", alertstate="firing"}[30s])), "host.name")
+        eval_time: 65m
+        exp_samples:
+          - labels: '{host.name="full"}'
+            value: 1
+          - labels: '{host.name="two-disks"}'
+            value: 1
+          - labels: '{host.name="very-slow-full"}'
+            value: 1
+          - labels: '{host.name="young"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 95m
+        exp_samples:
+          - labels: '{host.name="crossing", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="few", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="later", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="two-disks", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 115m
+        exp_samples:
+          - labels: '{host.name="crossing", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="few", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="two-disks", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostDiskIOSaturation", alertstate="firing"}[30s])), "host.name")
+        eval_time: 115m
+        exp_samples:
+          - labels: '{host.name="full"}'
+            value: 1
+          - labels: '{host.name="later"}'
+            value: 1
+          - labels: '{host.name="two-disks"}'
+            value: 1
+          - labels: '{host.name="very-slow-full"}'
+            value: 1
+          - labels: '{host.name="young"}'
+            value: 1
+  - name: queues that HostDiskIOSaturation never reports are reported by the latency
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="recurring",service.instance.id="recurring",device="sda",direction="write"}'
+        values: '600+600x389'
+      - series: 'system.disk.operation_time{host.name="recurring",service.instance.id="recurring",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x359'
+      - series: 'system.disk.weighted_io_time{host.name="recurring",service.instance.id="recurring",device="sda"}'
+        values: '240+240x29 8040+840x24 28200+0x2 29040+840x24 49200+0x2 50040+840x24 70200+0x2 71040+840x24 91200+0x2 92040+840x24 112200+0x2 113040+840x24 133200+0x2 134040+840x24 154200+0x2 155040+840x24 175200+0x2 176040+840x24 196200+0x2 197040+840x24 217200+0x2 218040+840x24 238200+0x2 239040+840x24 259200+0x2 260040+840x23'
+      - series: 'system.disk.operations{host.name="short-and-hard",service.instance.id="short-and-hard",device="sda",direction="write"}'
+        values: '600+600x29 18768+768x24 37800+600x334'
+      - series: 'system.disk.operation_time{host.name="short-and-hard",service.instance.id="short-and-hard",device="sda",direction="write"}'
+        values: '2.4+2.4x29 3912+3840x24 96074.4+2.4x334'
+      - series: 'system.disk.weighted_io_time{host.name="short-and-hard",service.instance.id="short-and-hard",device="sda"}'
+        values: '240+240x29 11040+3840x24 103440+240x334'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 50m
+        exp_samples:
+          - labels: '{host.name="recurring", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="short-and-hard", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 150m
+        exp_samples:
+          - labels: '{host.name="recurring", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 385m
+        exp_samples:
+          - labels: '{host.name="recurring", device="sda", direction="write"}'
+            value: 1
+      - expr: sum(count_over_time(ALERTS{alertname="HostDiskIOSaturation", alertstate="firing"}[389m]))
+        eval_time: 389m
+        exp_samples: []
+  - name: a lab limit of 300 ms
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.disk_latency.limit'
+        values: '0.3+0x89'
+      - series: 'system.disk.operations{host.name="under-lab-limit",service.instance.id="under-lab-limit",device="sda",direction="write"}'
+        values: '600+600x89'
+      - series: 'system.disk.operation_time{host.name="under-lab-limit",service.instance.id="under-lab-limit",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x59'
+      - series: 'system.disk.operations{host.name="over-lab-limit",service.instance.id="over-lab-limit",device="sda",direction="write"}'
+        values: '600+600x89'
+      - series: 'system.disk.operation_time{host.name="over-lab-limit",service.instance.id="over-lab-limit",device="sda",direction="write"}'
+        values: '2.4+2.4x29 312+240x59'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 60m
+        exp_samples:
+          - labels: '{host.name="over-lab-limit", device="sda", direction="write"}'
+            value: 1
+  - name: a lab limit of 10 ms
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.disk_latency.limit'
+        values: '0.01+0x89'
+      - series: 'system.disk.operations{host.name="fast-array",service.instance.id="fast-array",device="sda",direction="write"}'
+        values: '600+600x89'
+      - series: 'system.disk.operation_time{host.name="fast-array",service.instance.id="fast-array",device="sda",direction="write"}'
+        values: '0.6+0.6x29 30+12x59'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 60m
+        exp_samples:
+          - labels: '{host.name="fast-array", device="sda", direction="write"}'
+            value: 1
+  - name: a lab queue limit moves the handover too
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.disk_queue_depth.limit'
+        values: '100+0x89'
+      - series: 'system.disk.operations{host.name="deep",service.instance.id="deep",device="sda",direction="write"}'
+        values: '600+600x89'
+      - series: 'system.disk.operation_time{host.name="deep",service.instance.id="deep",device="sda",direction="write"}'
+        values: '2.4+2.4x29 192+120x59'
+      - series: 'system.disk.weighted_io_time{host.name="deep",service.instance.id="deep",device="sda"}'
+        values: '240+240x29 11040+3840x59'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 80m
+        exp_samples:
+          - labels: '{host.name="deep", device="sda", direction="write"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostDiskIOSaturation", alertstate="firing"}[30s])), "host.name")
+        eval_time: 80m
+        exp_samples: []
+  - name: the ceiling of 1 s
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.disk_latency.limit'
+        values: '100+0x89'
+      - series: 'system.disk.operations{host.name="under-ceiling",service.instance.id="under-ceiling",device="sda",direction="write"}'
+        values: '120+120x89'
+      - series: 'system.disk.operation_time{host.name="under-ceiling",service.instance.id="under-ceiling",device="sda",direction="write"}'
+        values: '0.48+0.48x29 128.4+114x59'
+      - series: 'system.disk.operations{host.name="over-ceiling",service.instance.id="over-ceiling",device="sda",direction="write"}'
+        values: '120+120x89'
+      - series: 'system.disk.operation_time{host.name="over-ceiling",service.instance.id="over-ceiling",device="sda",direction="write"}'
+        values: '0.48+0.48x29 146.4+132x59'
+      - series: 'system.disk.operations{host.name="over-ceiling-under-floor",service.instance.id="over-ceiling-under-floor",device="sda",direction="write"}'
+        values: '57+57x89'
+      - series: 'system.disk.operation_time{host.name="over-ceiling-under-floor",service.instance.id="over-ceiling-under-floor",device="sda",direction="write"}'
+        values: '0.228+0.228x29 120.84+114x59'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 60m
+        exp_samples:
+          - labels: '{host.name="over-ceiling", device="sda", direction="write"}'
+            value: 1
+  - name: a lab ceiling of 3 s
+    interval: 1m
+    input_series:
+      - series: 'obenhub.host.disk_latency.limit'
+        values: '100+0x89'
+      - series: 'obenhub.host.disk_latency_ceiling.limit'
+        values: '3+0x89'
+      - series: 'system.disk.operations{host.name="under-lab-ceiling",service.instance.id="under-lab-ceiling",device="sda",direction="write"}'
+        values: '120+120x89'
+      - series: 'system.disk.operation_time{host.name="under-lab-ceiling",service.instance.id="under-lab-ceiling",device="sda",direction="write"}'
+        values: '0.48+0.48x29 254.4+240x59'
+      - series: 'system.disk.operations{host.name="over-lab-ceiling",service.instance.id="over-lab-ceiling",device="sda",direction="write"}'
+        values: '120+120x89'
+      - series: 'system.disk.operation_time{host.name="over-lab-ceiling",service.instance.id="over-lab-ceiling",device="sda",direction="write"}'
+        values: '0.48+0.48x29 494.4+480x59'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 60m
+        exp_samples:
+          - labels: '{host.name="over-lab-ceiling", device="sda", direction="write"}'
+            value: 1
+  - name: usual is this time yesterday
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="under-three-times",service.instance.id="under-three-times",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="under-three-times",service.instance.id="under-three-times",device="sda",direction="write"}'
+        values: '18+18x1529 27593.4+53.4x39'
+      - series: 'system.disk.operations{host.name="over-three-times",service.instance.id="over-three-times",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="over-three-times",service.instance.id="over-three-times",device="sda",direction="write"}'
+        values: '18+18x1529 27595.2+55.2x39'
+      - series: 'system.disk.operations{host.name="seen-five-minutes",service.instance.id="seen-five-minutes",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="seen-five-minutes",service.instance.id="seen-five-minutes",device="sda",direction="write"}'
+        values: '2.4+2.4x99 312+72x4 602.4+2.4x1424 4092+72x39'
+      - series: 'system.disk.operations{host.name="seen-twenty-minutes",service.instance.id="seen-twenty-minutes",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="seen-twenty-minutes",service.instance.id="seen-twenty-minutes",device="sda",direction="write"}'
+        values: '2.4+2.4x99 312+72x19 1682.4+2.4x1409 5136+72x39'
+      - series: 'system.disk.operations{host.name="seen-at-another-hour",service.instance.id="seen-at-another-hour",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="seen-at-another-hour",service.instance.id="seen-at-another-hour",device="sda",direction="write"}'
+        values: '2.4+2.4x399 1032+72x59 5282.4+2.4x1069 7920+72x39'
+      - series: 'system.disk.operations{host.name="seen-under-the-floor",service.instance.id="seen-under-the-floor",device="sda",direction="write"}'
+        values: '600+600x99 60030+30x39 61800+600x1429'
+      - series: 'system.disk.operation_time{host.name="seen-under-the-floor",service.instance.id="seen-under-the-floor",device="sda",direction="write"}'
+        values: '2.4+2.4x99 246+6x39 482.4+2.4x1389 3936+120x39'
+      - series: 'system.disk.operations{host.name="seen-briefly-on-an-idle-disk",service.instance.id="seen-briefly-on-an-idle-disk",device="sda",direction="write"}'
+        values: '30+30x99 3600+600x4 6030+30x1424 49350+600x39'
+      - series: 'system.disk.operation_time{host.name="seen-briefly-on-an-idle-disk",service.instance.id="seen-briefly-on-an-idle-disk",device="sda",direction="write"}'
+        values: '0.12+0.12x99 84+72x4 372.12+0.12x1424 615+72x39'
+      - series: 'system.disk.operations{host.name="seen-reading",service.instance.id="seen-reading",device="sda",direction="read"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="seen-reading",service.instance.id="seen-reading",device="sda",direction="read"}'
+        values: '2.4+2.4x99 312+72x19 1682.4+2.4x1449'
+      - series: 'system.disk.operations{host.name="seen-reading",service.instance.id="seen-reading",device="sda",direction="write"}'
+        values: '600+600x1569'
+      - series: 'system.disk.operation_time{host.name="seen-reading",service.instance.id="seen-reading",device="sda",direction="write"}'
+        values: '2.4+2.4x1529 3744+72x39'
+      - series: 'system.disk.operations{host.name="always-over-ceiling",service.instance.id="always-over-ceiling",device="sda",direction="write"}'
+        values: '120+120x1569'
+      - series: 'system.disk.operation_time{host.name="always-over-ceiling",service.instance.id="always-over-ceiling",device="sda",direction="write"}'
+        values: '180+180x1569'
+      - series: 'system.disk.operations{host.name="always-under-ceiling",service.instance.id="always-under-ceiling",device="sda",direction="write"}'
+        values: '120+120x1569'
+      - series: 'system.disk.operation_time{host.name="always-under-ceiling",service.instance.id="always-under-ceiling",device="sda",direction="write"}'
+        values: '108+108x1529 165358.8+118.8x39'
+      - series: 'system.disk.operations{host.name="just-over-ceiling",service.instance.id="just-over-ceiling",device="sda",direction="write"}'
+        values: '120+120x1569'
+      - series: 'system.disk.operation_time{host.name="just-over-ceiling",service.instance.id="just-over-ceiling",device="sda",direction="write"}'
+        values: '108+108x1529 165362.4+122.4x39'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 1560m
+        exp_samples:
+          - labels: '{host.name="always-over-ceiling", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="just-over-ceiling", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="over-three-times", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="seen-at-another-hour", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="seen-briefly-on-an-idle-disk", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="seen-five-minutes", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="seen-reading", device="sda", direction="write"}'
+            value: 1
+          - labels: '{host.name="seen-under-the-floor", device="sda", direction="write"}'
+            value: 1
+  - name: ten minutes at this time yesterday, not in a row, are usual
+    interval: 1m
+    input_series:
+      - series: 'system.disk.operations{host.name="five-minutes-yesterday",service.instance.id="five-minutes-yesterday",device="sda",direction="write"}'
+        values: '30+30x99 3600+600x4 6030+30x1424 49350+600x13 57180+30x25'
+      - series: 'system.disk.operation_time{host.name="five-minutes-yesterday",service.instance.id="five-minutes-yesterday",device="sda",direction="write"}'
+        values: '0.12+0.12x99 84+72x4 372.12+0.12x1424 615+72x13 1551.12+0.12x25'
+      - series: 'system.disk.operations{host.name="six-minutes-yesterday",service.instance.id="six-minutes-yesterday",device="sda",direction="write"}'
+        values: '30+30x99 3600+600x5 6630+30x1423 49920+600x13 57750+30x25'
+      - series: 'system.disk.operation_time{host.name="six-minutes-yesterday",service.instance.id="six-minutes-yesterday",device="sda",direction="write"}'
+        values: '0.12+0.12x99 84+72x5 444.12+0.12x1423 686.88+72x13 1623+0.12x25'
+      - series: 'system.disk.operations{host.name="eight-minutes-yesterday",service.instance.id="eight-minutes-yesterday",device="sda",direction="write"}'
+        values: '30+30x99 3600+600x7 7830+30x1421 51060+600x13 58890+30x25'
+      - series: 'system.disk.operation_time{host.name="eight-minutes-yesterday",service.instance.id="eight-minutes-yesterday",device="sda",direction="write"}'
+        values: '0.12+0.12x99 84+72x7 588.12+0.12x1421 830.64+72x13 1766.76+0.12x25'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostDiskLatencyHigh", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 1546m
+        exp_samples:
+          - labels: '{host.name="five-minutes-yesterday", device="sda", direction="write"}'
+            value: 1

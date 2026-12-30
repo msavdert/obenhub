@@ -276,6 +276,15 @@ diagnostics for a user interface, not signals for a metrics pipeline.
 See [ADR 0003](adr/0003-receiver-strategy.md), decision 3. Each candidate is
 checked against existing upstream issues before work starts.
 
+- [ ] `hostmetricsreceiver` disk scraper: no flush and no discard metrics. The
+      discard (fields 12 to 15) and flush (16 and 17) counters of
+      `/proc/diskstats`, as `iostats.rst` numbers them, are not parsed by
+      gopsutil v4.26.11 (`disk/disk_linux.go` reads up to field 11) and so not
+      recorded by the scraper at contrib v0.167.0 (`diskscraper`,
+      `metadata.yaml`: reads and writes only). For it `HostDiskLatencyHigh`
+      sees a slow flush only mixed into the write time, and `HostDiskStalled`
+      cannot tell a long discard from a stall. Needs a change in gopsutil and
+      then in contrib; not checked against upstream issues
 - [ ] `postgresqlreceiver`: replication slot metrics from
       `pg_replication_slots`, version-gated (evidence: slice1 scenarios
       `physical-slot-inactive`, `slot-invalidated`). Issue

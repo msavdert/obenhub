@@ -17,6 +17,8 @@
 # Units of the limit series, read by scripts/gen-pack-alerts.py for
 # docs/reference/host-pack-alerts.md:
 # unit obenhub.host.disk_queue_depth.limit {request}
+# unit obenhub.host.disk_latency.limit s
+# unit obenhub.host.disk_latency_ceiling.limit s
 # unit obenhub.host.filesystem_free_ratio.limit 1
 # unit obenhub.host.filesystem_critical_ratio.limit 1
 # unit obenhub.host.filesystem_inodes_free_ratio.limit 1
@@ -305,10 +307,12 @@ groups:
       # (system.disk.io_time): a multi-queue virtual disk stays below 100 %
       # under any load, and pgha's client load alone holds it at 51-55 %; not
       # the average latency either (system.disk.operation_time over
-      # system.disk.operations): it leaves out flushes, and the lab's normal
-      # highest values (8.6 ms pgha, 14 to 60 ms oracle) were above what a
-      # synchronous load produced (4 to 6 ms). Both measured on pgha-2 on
-      # 2026-11-28, lab/pgha/scenarios/disk-saturated.sh.
+      # system.disk.operations): the lab's normal highest values (8.6 ms pgha,
+      # 14 to 60 ms oracle) were above what a synchronous load produced (4 to
+      # 6 ms). Both measured on pgha-2 on 2026-11-28,
+      # lab/pgha/scenarios/disk-saturated.sh. A device that is slow with few
+      # requests in flight is HostDiskLatencyHigh (group host-load), one that
+      # stops is HostDiskStalled.
       - alert: HostDiskIOSaturation
         expr: |
           sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_time{device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"}[5m]))
@@ -321,6 +325,55 @@ groups:
           summary: '{{ (index $labels "device") }} on {{ (index $labels "host.name") }} had {{ $value | printf "%.1f" }} requests in flight on average over the last 5 minutes'
           description: "A whole disk had more than {{ with query \"obenhub.host.disk_queue_depth.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}10{{ end }} requests in flight on average for 30 minutes (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz). Requests queue faster than the disk completes them, so each one waits longer: find the process doing the I/O, then compare the disk's throughput with what it can deliver."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskiosaturation
+
+      # A disk that stops, or nearly: requests wait and almost none ends.
+      # HostDiskLatencyHigh has no mean to speak of then, and
+      # HostDiskIOSaturation needs more than 10 requests in flight. The signal:
+      # the share of time with a request in flight, rate(system.disk.io_time) (a
+      # counter of seconds, metadata.yaml at v0.167.0; diskstats field 10),
+      # above 0.9 while fewer than two reads and writes a second end, both
+      # directions together: with two or more, one direction has the one a second
+      # that HostDiskLatencyHigh needs, so no slow disk falls between the two.
+      # Busy that long with so little done, a request waited about half a second
+      # or more. On a Debian 13 VM (6.12.122,
+      # 2026-12-29) a disk that took 20 s an operation added 15 s of busy time
+      # in every 15 s while 4 operations ended in 20 s.
+      # The busy share alone says little on a virtual disk (the comment at
+      # HostDiskIOSaturation): in 13 days of pgha and oracle to 2026-12-29 a
+      # 2 minute share reached 97 %, with 268 operations a second, and with fewer
+      # than two a second 25 % at the most (0.38 a second). A disk busy with
+      # fsyncs counts them as writes (above), and a disk that spins up is busy
+      # for seconds.
+      # A critical alert has 300 s from fault to delivery. A window and a `for:`
+      # of 2 minutes, in this group of 15 s: at most 255 s from the stop to the
+      # firing, and about 30 s for evaluation delay and delivery. The
+      # window holds some 7 samples, so a missed one changes nothing.
+      # No baseline: no time of day makes this usual. 0.9, two a second and
+      # 2 minutes are choices, constants without a lab record: the data asks
+      # for no override.
+      # Not told apart: discards are counted in fields the scraper does not
+      # read, so a disk busy with discards alone for about 4 minutes (a very
+      # long fstrim or blkdiscard on an otherwise idle disk) looks the same
+      # (same VM: 17 discards in 15 s, 15.3 s of busy time, no read or write;
+      # its weekly fstrim of 30 GiB on 2026-12-28 took 5 s).
+      # With more than HostDiskIOSaturation's limit in flight that alert joins
+      # after 30 minutes.
+      # Scenario: disk-stalled (lab/pgha).
+      - alert: HostDiskStalled
+        expr: |
+          WITH (
+            dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
+          )
+          (sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+            and
+          (sum by (host.name, service.instance.id, device) (rate(system.disk.operations{dev}[2m])) < 2)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ (index $labels "device") }} of {{ (index $labels "host.name") }} is busy {{ $value | humanizePercentage }} of the time and completes almost nothing'
+          description: "For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskstalled
 
       # The 300 s are structural (the time from boot to the first scrape) and stay
       # literal, as the collection interval of the *CollectionIntervalTooLong rules.
@@ -392,6 +445,86 @@ groups:
           summary: 'No CPU left on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} busy'
           description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
+
+      # A slow device with few requests in flight (a failing disk, a throttled
+      # cloud volume, a storage path) stays under HostDiskIOSaturation's limit.
+      # The signal is the mean time of an operation, per whole disk (the same
+      # filter) and direction: rate(system.disk.operation_time) over
+      # rate(system.disk.operations), diskstats fields 4 and 8 over 1 and 5
+      # (milliseconds from the allocation of a request to its end: Linux
+      # Documentation/admin-guide/iostats.rst; gopsutil v4.26.11
+      # disk/disk_linux.go, contrib v0.167.0 diskscraper). Flushes have fields
+      # of their own (16, 17) that the scraper does not read, but the request of
+      # an fsync that asks for one is also counted as a write, with its wait in
+      # the write time (Linux 6.12.122, virtio disk, 2026-12-29: 1446 fsyncs
+      # with nothing to write counted 1446 writes of 245 ms together beside 1446
+      # flushes of 239 ms; blk_account_io_done in block/blk-mq.c at v6.12 leaves
+      # out the flush itself and counts the request that asked for it). So a slow flush is in the write mean, beside the
+      # other writes. Discards (fields 12 to 15) are in neither.
+      # 50 ms, 1 s, one operation a second, a factor of 3 and 15 minutes are
+      # choices. In the pgha and oracle stores for 12 days to 2026-12-29,
+      # fault-injection windows included, the highest 5 minute mean with at
+      # least one operation a second in that direction was 39 ms, and no mean
+      # stayed above 20 ms for more than 6 minutes but in the disk-saturated
+      # injection of 2026-12-25 (35 minutes, at most 29 ms). Below that floor the
+      # mean reached 416 ms (reads) and 81 ms (writes), which is why the floor is
+      # there. So a device so slow that less than one operation a second ends is
+      # not seen here: HostDiskStalled, when it is busy all the time.
+      # Usual: a mean that the device reached in 10 minutes of the two hours
+      # around this time yesterday, or a week ago, not in a row, as
+      # HostCPUSaturated counts; minutes under the floor count as 0. The count
+      # needs today's value inside a subquery, so it is written as the 10th
+      # highest of the 120 minutes (quantile 0.9244; with minutes missing after a
+      # Collector gap it takes fewer than 10, which delays an alert at most). So a nightly or weekly job
+      # with slow reads is news once, a disk that was always slow (HDD, network
+      # storage) is news on its first day in the store only, and a disk that
+      # became slow is reported for about a day. A new device has no history
+      # and the limit alone applies. No average of the last day
+      # (PostgresConnectionStorm has one): it would end the report of a slow
+      # disk after some hours. Known repeats: a job that moves by more than an
+      # hour a day (40 minutes of slow reads, 3 hours later each day, fire each
+      # day) or runs every second day. A slow spell at this hour yesterday
+      # delays today's alert until it leaves the window. A limit set above the
+      # ceiling needs a higher ceiling too.
+      # The ceiling: above 1 s the mean fires whatever it was before, a job at the
+      # same hour each day too, and does not end after a day. A disk
+      # that gets slower day by day (10 ms, doubled daily) is never three times
+      # yesterday's: below 1 s only the dashboard shows it. The 12 days never
+      # came near (39 ms).
+      # One cause, one alert: silent once the queue has been above
+      # HostDiskIOSaturation's limit for that alert's whole 30 minutes, when it
+      # speaks. Until then this alert may fire and then end. A count of 30
+      # minutes above, not the lowest value: a new disk, or one back after a
+      # gap, is not silenced before the other can fire.
+      # Scenario: disk-latency (lab/pgha).
+      - alert: HostDiskLatencyHigh
+        expr: |
+          WITH (
+            dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
+            ops = sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operations{dev}[5m])),
+            mean = sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operation_time{dev}[5m])) / ops
+              and (ops >= 1),
+            level = mean or 0 * ops,
+          )
+          (
+            (mean > on() group_left() (obenhub.host.disk_latency.limit or on() vector(0.05)))
+              unless
+            (mean <= 3 * quantile_over_time(0.9244, level[2h:1m] offset 23h))
+              unless
+            (mean <= 3 * quantile_over_time(0.9244, level[2h:1m] offset 167h))
+              or
+            (mean > on() group_left() (obenhub.host.disk_latency_ceiling.limit or on() vector(1)))
+          )
+            unless on(host.name, service.instance.id, device)
+          (count_over_time((sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_time{dev}[5m]))
+            > on() group_left() (obenhub.host.disk_queue_depth.limit or on() vector(10)))[30m:1m]) >= 30)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ (index $labels "direction") }}s on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} take {{ $value | humanizeDuration }} on average'
+          description: "For 15 minutes the mean time of one operation on this disk over 5 minutes, reads and writes apart (system.disk.operation_time over system.disk.operations, the wait in the queue included), has been above {{ with query \"obenhub.host.disk_latency.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.05 s{{ end }} and more than three times what it was around this time yesterday and a week ago, or above {{ with query \"obenhub.host.disk_latency_ceiling.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1 s{{ end }} whatever it was then, with at least one such operation a second. The alert also ends when HostDiskIOSaturation takes over, and when less than one operation a second completes (then HostDiskStalled speaks, if the disk is busy all the time). Read the kernel log for I/O errors and resets, check the storage behind the disk (a volume at its throughput or IOPS limit, a failing drive, a path), and compare with the latency PostgreSQL measured (runbook)."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdisklatencyhigh
 
   # Evaluated every 5 minutes: each evaluation reads 8 days of samples.
   - name: host-forecast

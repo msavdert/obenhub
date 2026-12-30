@@ -17,6 +17,9 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | HostSwapActivity | `obenhub.host.swap_in_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 | HostCPUSaturated | `obenhub.host.cpu_busy_ratio.limit` |  | 0.95 | `1` | above the limit |
+| HostDiskLatencyHigh | `obenhub.host.disk_latency.limit` |  | 0.05 | `s` | above the limit |
+| HostDiskLatencyHigh | `obenhub.host.disk_latency_ceiling.limit` |  | 1 | `s` | above the limit |
+| HostDiskLatencyHigh | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 
 ## HostFilesystemSpaceLow
 
@@ -161,6 +164,21 @@ sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_ti
 (obenhub.host.disk_queue_depth.limit or on() vector(10))
 ```
 
+## HostDiskStalled
+
+For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same.
+
+**critical**, for 2m
+
+```text
+WITH (
+  dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
+)
+(sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+  and
+(sum by (host.name, service.instance.id, device) (rate(system.disk.operations{dev}[2m])) < 2)
+```
+
 ## HostRebooted
 
 system.uptime of the host is under 5 minutes: it booted just now, whatever the reason (watchdog, power, operator). Check the host's boot log for the cause and the services that did not come back.
@@ -189,6 +207,34 @@ full(busy)
 (count_over_time(full(busy)[2h:1m] offset 23h) >= 10)
   unless on(host.name, service.instance.id)
 (count_over_time(full(busy)[2h:1m] offset 167h) >= 10)
+```
+
+## HostDiskLatencyHigh
+
+For 15 minutes the mean time of one operation on this disk over 5 minutes, reads and writes apart (system.disk.operation_time over system.disk.operations, the wait in the queue included), has been above 0.05 s (unless the lab sets obenhub.host.disk_latency.limit) and more than three times what it was around this time yesterday and a week ago, or above 1 s (unless the lab sets obenhub.host.disk_latency_ceiling.limit) whatever it was then, with at least one such operation a second. The alert also ends when HostDiskIOSaturation takes over, and when less than one operation a second completes (then HostDiskStalled speaks, if the disk is busy all the time). Read the kernel log for I/O errors and resets, check the storage behind the disk (a volume at its throughput or IOPS limit, a failing drive, a path), and compare with the latency PostgreSQL measured (runbook).
+
+**warning**, for 15m
+
+```text
+WITH (
+  dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
+  ops = sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operations{dev}[5m])),
+  mean = sum by (host.name, service.instance.id, device, direction) (rate(system.disk.operation_time{dev}[5m])) / ops
+    and (ops >= 1),
+  level = mean or 0 * ops,
+)
+(
+  (mean > on() group_left() (obenhub.host.disk_latency.limit or on() vector(0.05)))
+    unless
+  (mean <= 3 * quantile_over_time(0.9244, level[2h:1m] offset 23h))
+    unless
+  (mean <= 3 * quantile_over_time(0.9244, level[2h:1m] offset 167h))
+    or
+  (mean > on() group_left() (obenhub.host.disk_latency_ceiling.limit or on() vector(1)))
+)
+  unless on(host.name, service.instance.id, device)
+(count_over_time((sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_time{dev}[5m]))
+  > on() group_left() (obenhub.host.disk_queue_depth.limit or on() vector(10)))[30m:1m]) >= 30)
 ```
 
 ## HostFilesystemFullWithinDays
