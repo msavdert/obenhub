@@ -190,7 +190,7 @@ When the collection fails: without `system.cpu.time` nothing fires and a firing 
 
 Seen in the lab:
 
-- pgha: `cpu-saturated` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 1274 s)
+- pgha: `cpu-saturated` (suite `pgha-20261230T180214Z-ca57310`, delivered after 1287 s)
 
 ## HostSwapActivity
 
