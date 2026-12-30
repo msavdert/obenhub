@@ -7,7 +7,9 @@
 # OBENHUB_HOST_UNITS is a YAML list of unit names or systemctl patterns. Name a
 # unit as `systemctl status` does: an alias gives no series (on Debian
 # chrony.service, not chronyd.service), and neither does a unit that systemd has
-# not loaded (both tried). Set but empty, the variable means every service of the
+# not loaded (both tried). Do not list a unit that a timer starts: a oneshot job
+# reads "activating" while it runs, so a run of more than about 5 minutes fires
+# HostUnitFailed (README.md, "systemd units"). Set but empty, the variable means every service of the
 # host (126 on that VM): leave it out instead. The service user needs no rights; it must be known to
 # the bus, which a DynamicUser was not (same VM).
 receivers:

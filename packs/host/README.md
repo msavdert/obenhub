@@ -32,12 +32,14 @@ The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attri
 
 | Receiver | Decision | Reason |
 | --- | --- | --- |
-| `chrony` (beta) | used, over `udp://127.0.0.1:323` | asks the running chronyd and needs no rights; the unix socket is closed to the Collector's service user |
+| `chrony` (beta; its metrics development) | used, over `udp://127.0.0.1:323` | asks the running chronyd and needs no rights; the unix socket is closed to the Collector's service user |
 | `ntp` | not used | asks a time server, at most every 30 minutes, and says nothing about what keeps this host's clock |
 
 ## systemd units
 
 `HostUnitFailed` needs the add-on [`otelcol-systemd.yaml`](otelcol-systemd.yaml): add it as one more `--config` after `otelcol.yaml` on a host with systemd, and name the units in `OBENHUB_HOST_UNITS`. Without the system bus the Collector does not start. The connection is opened once, at start (contrib v0.167.0, `systemdreceiver/scraper.go`): when the connection breaks (a restart of the bus daemon) the unit series stop until the Collector restarts, which only its log says (tried, 2026-12-29). A service of `Type=oneshot` with `RemainAfterExit=yes` stays active whatever happens to the processes it started: only a failed start is seen.
+
+Do not list a unit that a timer starts (a job), by name or through a pattern. A `oneshot` service without `RemainAfterExit` reads "activating" for as long as it runs, which `HostUnitFailed` counts like the wait before a restart, so a run of more than about 5 minutes fires every time (a nightly job of 30 minutes did with synthetic series, tried on 2026-12-30, no test in this repository).
 
 | Receiver | Decision | Reason |
 | --- | --- | --- |

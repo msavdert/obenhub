@@ -214,7 +214,7 @@ min by (host.name, service.instance.id) (system.uptime) < 300
 
 ## HostCPUSaturated
 
-For 15 minutes more than 95% (unless the lab sets obenhub.host.cpu_busy_ratio.limit) of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is <the value, looked up when the alert is sent> % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database. [or, when nothing is found: Steal is under 10 % of the CPU time.]
+For 15 minutes more than 95% (unless the lab sets obenhub.host.cpu_busy_ratio.limit) of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries can wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is <the value, looked up when the alert is sent> % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database. [or, when nothing is found: Steal is under 10 % of the CPU time.]
 
 **warning**, for 15m
 
@@ -275,7 +275,7 @@ last_over_time(
 
 ## HostClockUnsynchronised
 
-For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset.
+For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under \"A clock that is not synchronised\".
 
 **warning**, for 30m
 
@@ -351,7 +351,7 @@ _time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel (("XFS" ("Shuttin
 
 ## HostOutOfFileDescriptors
 
-In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open.
+In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open. More in docs/runbooks/host.md, under \"Running out of file descriptors\".
 
 A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
 

@@ -4,7 +4,8 @@
 # its own that is slow: the kernel module scsi_debug makes a real sdX in RAM (64 MiB, inquiry strings
 # obenhub / slow-disk), so the root disk and PostgreSQL's data are never written. A transient unit
 # (SD_UNIT) loads the module and runs two streams of 4 KiB direct reads and two of 4 KiB direct writes
-# on the raw device, 4 requests in flight.
+# on the raw device, 4 requests in flight. Where the delay is set on a running disk (disk-stalled), the
+# streams first run SD_HISTORY seconds without it, so that the disk has a healthy past in the store.
 # What the check before a write covers: the unit's shell asks before every dd (100 requests) that
 # /dev/<name> is a block device with the vendor and model of the test disk, and dd has conv=nocreat,
 # so a node that is gone does not become a file in /dev. It does not cover a name that another disk
@@ -18,6 +19,7 @@
 SD_UNIT=obenhub-slowdisk
 SD_MAX_DISKS=8
 SD_MAX_SECONDS=2700
+SD_HISTORY=180
 VICTIM=""
 LEADER=""
 DEV=""
@@ -31,8 +33,12 @@ SD_OFFLINE='for s in /sys/block/sd*; do [ "$(tr -d " " <"$s/device/vendor")" = o
 SD_UNLOAD="[ -d /sys/module/scsi_debug ] || exit 0; $SD_OURS || exit 1; $SD_OFFLINE; for i in \$(seq 180); do modprobe -r scsi_debug 2>/dev/null && exit 0; [ -d /sys/module/scsi_debug ] || exit 0; sleep 1; done; exit 1"
 
 # the unit's shell: $1 the device, $2 the number of disks, $3 the delay of an answer in nanoseconds,
-# $4 a delay in seconds to set once the disk is there (0: none; $3 is then 0, so that the disk is
-# found quickly). The delay must stay under the SCSI timeout, or the kernel would reset the device.
+# $4 a delay in seconds to set once the disk is there (0: none), $5 for how long the streams run before
+# that (only with $4; $3 is then the delay of a healthy disk, small enough that the disk is found
+# quickly, and it keeps the streams from taking the CPUs of the node). The streams of the history end
+# by themselves before the delay is written, because scsi_debug refuses the write (EBUSY) while
+# commands are queued (delay_store, drivers/scsi/scsi_debug.c at Linux v6.12.122). The delay must stay
+# under the SCSI timeout, or the kernel would reset the device.
 SD_LOAD='modprobe scsi_debug dev_size_mb=64 add_host="$2" ndelay="$3" inq_vendor=obenhub inq_product=slow-disk || exit 1
   udevadm settle
   dev=$1
@@ -43,6 +49,16 @@ SD_LOAD='modprobe scsi_debug dev_size_mb=64 add_host="$2" ndelay="$3" inq_vendor
     [ "$timeout" -ge $(($4 + 5)) ] || { echo "the SCSI timeout of $dev is $timeout s, too near a delay of $4 s" >&2; exit 1; }
     hz=$(sed -n "s/^CONFIG_HZ=//p" "/boot/config-$(uname -r)")
     [ "$hz" -gt 0 ] || exit 1
+    end=$((SECONDS + $5))
+    pids=""
+    for i in 0 1; do
+      (while ours && [ "$SECONDS" -lt "$end" ]; do dd if=/dev/zero of="/dev/$dev" bs=4k count=100 seek=$((i * 1000)) oflag=direct conv=notrunc,nocreat status=none || exit 1; done) &
+      pids="$pids $!"
+      (while ours && [ "$SECONDS" -lt "$end" ]; do dd if="/dev/$dev" of=/dev/null bs=4k count=100 skip=$((i * 1000)) iflag=direct status=none || exit 1; done) &
+      pids="$pids $!"
+    done
+    for p in $pids; do wait "$p" || { echo "a stream of the history failed" >&2; exit 1; }; done
+    ours || { echo "/dev/$dev is no longer the test disk: not setting the delay" >&2; exit 1; }
     for i in $(seq 30); do echo $(($4 * hz)) >/sys/bus/pseudo/drivers/scsi_debug/delay && break; sleep 1; done
     [ "$(cat /sys/bus/pseudo/drivers/scsi_debug/delay)" = $(($4 * hz)) ] || { echo "the delay could not be set" >&2; exit 1; }
   fi
@@ -97,7 +113,7 @@ slowdisk_start() {
   log "starting $SD_UNIT on $VICTIM, leader $LEADER: $DISKS scsi_debug disk(s), load on $DEV"
   # ":" keeps systemd from expanding $ in the command
   rn "$VICTIM" systemd-run --quiet --expand-environment=no --unit="$SD_UNIT" -p "RuntimeMaxSec=$SD_MAX_SECONDS" -p TimeoutStopSec=300 \
-    -p "ExecStopPost=:/bin/sh -c '$(systemd_word "$SD_UNLOAD")'" bash -c "$SD_LOAD" sh "$DEV" "$DISKS" "$1" "$2"
+    -p "ExecStopPost=:/bin/sh -c '$(systemd_word "$SD_UNLOAD")'" bash -c "$SD_LOAD" sh "$DEV" "$DISKS" "$1" "$2" "$SD_HISTORY"
 }
 
 # disk_stat: reads, read ms, writes, write ms, busy ms and weighted ms of the test disk (fields 1, 4,

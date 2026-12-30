@@ -54,7 +54,8 @@ inject() {
 after_detect() {
   local used
   rn "$OBSERVER_HOST" systemctl is-active --quiet "$UNIT" || { FAILS+=("$UNIT is not running any more"); return 1; }
-  used=$(rn "$OBSERVER_HOST" systemctl show -p MemorySwapCurrent --value "$UNIT")
+  # from the cgroup: systemd 252 and 253 have no MemorySwapCurrent property (src/core/dbus-unit.c), the record had null
+  used=$(rn "$OBSERVER_HOST" sh -c 'cat "/sys/fs/cgroup$(systemctl show -p ControlGroup --value "$1")/memory.swap.current"' sh "$UNIT")
   [[ $used =~ ^[0-9]+$ ]] || used=null
   EXTRA_JSON=$(jq -n -c --arg h "$OBSERVER_HOST" --argjson s "$used" '{victim: $h, unit_swap_bytes_at_detect: $s}')
   observer_active || { FAILS+=("the observer is not running any more"); return 1; }

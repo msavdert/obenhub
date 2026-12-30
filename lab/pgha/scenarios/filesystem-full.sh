@@ -126,7 +126,8 @@ inject() {
   client_error_seen || { FAILS+=("no client write failed during the fault: it did not reach PostgreSQL"); return 1; }
   EXPECT=("HostFilesystemSpaceLow:$VICTIM" "HostFilesystemNearlyFull:$VICTIM" "EtcdMemberAbsent:$VICTIM")
   # HostUnitFailed: etcd exits on the full filesystem and systemd starts it again every 5 s (etcd.service
-  # Restart=on-failure), so its restarts pass 3 (inferred from the unit file; not yet seen in a run)
+  # Restart=on-failure), so its restarts pass 3. Delivered in the one run recorded since the rule exists
+  # (suite pgha-20261230T032403Z-d4086b4); allowed, not expected, until more runs show that it fires each time
   ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM" "PostgresRestarted:$VICTIM" "HostUnitFailed:$VICTIM")
   for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresStandbyNotStreaming:$n"); done
   local kept=0
