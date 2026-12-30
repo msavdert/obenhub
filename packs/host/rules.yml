@@ -522,7 +522,7 @@ groups:
           severity: warning
         annotations:
           summary: 'No CPU left on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} busy'
-          description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
+          description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries can wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
 
       # A slow device with few requests in flight (a failing disk, a throttled
@@ -545,7 +545,9 @@ groups:
       # fault-injection windows included, the highest 5 minute mean with at
       # least one operation a second in that direction was 39 ms, and no mean
       # stayed above 20 ms for more than 6 minutes but in the disk-saturated
-      # injection of 2026-12-25 (35 minutes, at most 29 ms). Below that floor the
+      # injection of 2026-12-25 (35 minutes, at most 29 ms). In that of
+      # 2026-12-30 (pgha-2, sda, writes) it was above 30 ms for 33 minutes and
+      # reached 44 ms, so the scenario allows this alert. Below that floor the
       # mean reached 416 ms (reads) and 81 ms (writes), which is why the floor is
       # there. So a device so slow that less than one operation a second ends is
       # not seen here: HostDiskStalled, when it is busy all the time.
@@ -606,10 +608,11 @@ groups:
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdisklatencyhigh
 
       # The clock, from chronyd's "tracking" report (chrony receiver, contrib
-      # v0.167.0, beta). ntp.time.correction is chronyc's "System time": how far
-      # the system clock still is from NTP time, which chronyd is slewing away
-      # (chrony 4.6.1, doc/chronyc.adoc, tracking). ntp.time.last_offset is the
-      # offset measured at the last update. 10 minutes is the "for" of
+      # v0.167.0: the receiver is beta for metrics, each of its metrics is
+      # development, metadata.yaml). ntp.time.correction is chronyc's "System
+      # time": how far the system clock still is from NTP time, which chronyd is
+      # slewing away (chrony 4.6.1, doc/chronyc.adoc, tracking).
+      # ntp.time.last_offset is the offset measured at the last update. 10 minutes is the "for" of
       # NodeClockSkewDetected in node_exporter's node-mixin (commit c6e43ff, as
       # above), whose limit is 50 ms; 100 ms is a choice. Only reports of a
       # synchronised chronyd are read, and the last one is held for 40 minutes:
@@ -676,7 +679,7 @@ groups:
           severity: warning
         annotations:
           summary: 'The clock of {{ (index $labels "host.name") }} is not being synchronised: {{ if eq $value 1.0 }}chronyd says so{{ else if eq $value 2.0 }}no update for 2 hours{{ else }}chronyd gives no offset{{ end }}'
-          description: "For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset."
+          description: "For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under \"A clock that is not synchronised\"."
           runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised
 
       # A systemd unit that does not stay up (systemd receiver, contrib v0.167.0,

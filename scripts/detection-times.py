@@ -41,11 +41,14 @@ BOUND = 300
 # missing the rule waits 45 s longer on purpose, packs/patroni/rules.yml, and no scenario runs that case).
 BOUND_OF = {"PostgresTargetAbsent": 120, "PatroniNoWritablePrimary": 120}
 RUNS = 3  # the median of this many passing runs is held to the bound: one slow run does not fail the check
-# A rule made faster on purpose: the runs before the change measured another rule and are left out of the median (they
+# A rule made faster on purpose, or a scenario that measures something else since: the runs before the change measured another rule and are left out of the median (they
 # stay in it while there is no run since). Compared with the time of the run, not its commit. Both: #480, commit c8c95e0, which shortened their windows and `for:`.
+# HostDiskStalled: until this time its scenario stalled a disk that was new to the store, which is detected sooner than one
+# with a past (SD_HISTORY in lab/pgha/scenarios/lib-slowdisk.sh).
 RULE_CHANGED = {
     "PostgresTargetAbsent": "2026-12-28T23:32:21Z",
     "PatroniNoWritablePrimary": "2026-12-28T23:32:21Z",
+    "HostDiskStalled": "2026-12-30T19:30:00Z",
 }
 # Critical alerts that no record has, each with the reason its source gives.
 NOT_FIRED = {

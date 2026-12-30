@@ -298,7 +298,7 @@ When the collection fails: without `system.disk.operations`, or without both `sy
 
 Seen in the lab:
 
-- pgha: `disk-stalled` (suite `pgha-20261230T171135Z-a175137`, delivered after 187 s)
+- pgha: `disk-stalled` (suite `pgha-20261230T171135Z-a175137`, delivered after 187 s, on a disk that was new to the store; with a healthy past expect about 4 to 5 minutes, calculated, not yet run)
 
 ## HostOOMKill
 
@@ -370,6 +370,10 @@ journalctl -u chrony --since -1h    # chronyd on RHEL
 ```
 
 The correction is measured against the sources chronyd has selected. A clock that follows one wrong source reads as right: only `chronyc sources` with several independent sources, or another host, shows that.
+
+Not seen: an offset that chronyd slews away. Its default `maxslewrate` is 83333.333 ppm, a twelfth of a second each second (chrony 4.6.1, `doc/chrony.conf.adoc`), so at the fastest X seconds are gone in 12 X seconds, and an offset below about 50 s can be gone before the 10 minutes are over (calculated, not measured; [known gaps](../roadmap.md#known-gaps-accepted-for-now)). An offset that chronyd steps (`makestep` in its configuration) does not last either. A silent alert does not say the clock was never wrong: `chronyc tracking` shows the last offset.
+
+`chronyc makestep` is the answer when the alert stays, the sources are right and the wrong time does more harm than a jump: chronyd drops the rest of the slew and sets the clock at once (chrony 4.6.1, `doc/chronyc.adoc`). The same page warns that certain software is seriously affected by such jumps. On a running database, assumptions, none tried here: after a jump backwards, later commits and log lines carry earlier times than earlier ones, which misleads a `recovery_target_time` and a reading of the log; jobs scheduled by the wall clock can run twice or, after a jump forwards, not at all. Prefer to step a primary in a maintenance window, or after a switchover.
 
 What a wrong clock breaks here:
 
