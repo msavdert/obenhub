@@ -344,7 +344,7 @@ When the collection fails: without `system.network.errors` or `system.network.pa
 
 Seen in the lab:
 
-- pgha: `network-errors` (no record yet; it takes over an hour, is not in the suite and runs on request)
+- pgha: `network-errors` (suite `pgha-20261230T032403Z-d4086b4`, delivered after 3663 s, an hour of it the rule's `for`; it is not in the full suite and runs on request)
 
 ## HostClockOffset
 
@@ -371,7 +371,7 @@ When the collection fails: if chronyd stops or says it is not synchronised, the 
 
 Seen in the lab:
 
-- pgha: `clock-offset` (no record yet: the first comes with the suite after the merge)
+- pgha: `clock-offset` (suite `pgha-20261230T032403Z-d4086b4`, delivered after 702 s)
 
 ### A clock that is not synchronised
 
@@ -403,7 +403,7 @@ When the collection fails: a unit that systemd has not loaded has no series, and
 
 Seen in the lab:
 
-- pgha: `unit-failed` (no record yet: the first comes with the suite after the merge)
+- pgha: `unit-failed` (suite `pgha-20261230T032403Z-d4086b4`, delivered after 128 s)
 
 ## HostRebooted
 

@@ -48,15 +48,9 @@ alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 
 ## 5. Detection time and the operating system
 
-Five alerts on the operating system today: filesystem space, available
-memory, disk queue, reboot, out-of-memory kill. In this order:
-
-- [x] Inodes exhausted, and a filesystem remounted read-only: both stop a
-      database the way a full disk does.
-- [x] CPU saturation and swap activity.
-- [x] I/O latency per device.
-- [ ] Network errors; clock offset, systemd unit state and file descriptors
-      collected, each with its receiver decision.
+Closed on 2026-12-30. `HostClockUnsynchronised` has unit tests only and
+`HostOutOfFileDescriptors` was fired on a scratch VM, by no lab scenario;
+open files have no metric (the reason is in `packs/host/README.md`).
 
 ## 6. Oracle
 
