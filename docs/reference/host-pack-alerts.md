@@ -169,7 +169,7 @@ sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_ti
 
 ## HostDiskStalled
 
-For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same.
+For 2 minutes requests waited on the disk and it completed fewer than two reads and writes a second (system.disk.operations over 2 minutes). Requests waited: a request was in flight more than 90 % of the time (system.disk.io_time), or at least one was pending at every sample (system.disk.pending_operations). What waits on the disk does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same.
 
 **critical**, for 2m
 
@@ -177,7 +177,11 @@ For 2 minutes the disk had a request in flight more than 90 % of the time and co
 WITH (
   dev = {device=~"sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+"},
 )
-(sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+(
+  (sum by (host.name, service.instance.id, device) (rate(system.disk.io_time{dev}[2m])) > 0.9)
+    or
+  (sum by (host.name, service.instance.id, device) (min_over_time(system.disk.pending_operations{dev}[2m])) >= 1)
+)
   and
 (sum by (host.name, service.instance.id, device) (rate(system.disk.operations{dev}[2m])) < 2)
 ```

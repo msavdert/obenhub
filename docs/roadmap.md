@@ -52,6 +52,16 @@ Closed on 2026-12-30. `HostClockUnsynchronised` has unit tests only and
 `HostOutOfFileDescriptors` was fired on a scratch VM, by no lab scenario;
 open files have no metric (the reason is in `packs/host/README.md`).
 
+From the review of 2026-12-30:
+
+- [ ] `HostCPUSaturated` compares today with yesterday and last week by a count
+      that says nothing about today: a host with 10 full minutes in most hours is
+      muted for good, and a load of yesterday ends the alert in the middle of a
+      fault. Two versions failed their audit (one kept the second defect, one
+      let a nightly job hide a fault of the morning). Done: a rule chosen from
+      a table of rhythms and faults written before the rule, with
+      `cpu-saturated` and `control` on pgha.
+
 ## 6. Oracle
 
 The proven topology is one 19c CDB primary with a mounted standby, broker
