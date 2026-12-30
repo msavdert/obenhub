@@ -305,6 +305,64 @@ Seen in the lab:
 
 - pgha: `oom-kill` (suite `pgha-20261130T053909Z-a08712a`)
 
+## HostNetworkErrors
+
+For 1 hour more than 1 % of an interface's packets in one direction were errors, at least 30 in each 5 minutes. Reference: [HostNetworkErrors](../reference/host-pack-alerts.md#hostnetworkerrors). The alert names the host, the interface and the direction, not the peer or the connections that suffer.
+
+Look first: On the host, the interface's counters by kind, then the driver's own.
+
+```bash
+ip -s -s link show dev <device>
+ethtool -S <device> | grep -iE 'err|crc|drop|miss'
+```
+
+Received errors point to what arrives (cable, port, the far end, a hypervisor's bridge), transmit errors to what cannot be sent (carrier, the NIC, its driver). Dropped packets are on the dashboard and fire nothing: a received packet that no protocol listens to is counted there too (`include/uapi/linux/if_link.h` at v6.12, `rx_dropped`). TCP retransmissions are not collected.
+
+When the collection fails: without `system.network.errors` or `system.network.packets` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent). The alert also ends when less is sent, so an ended one does not show that the link is repaired.
+
+Seen in the lab:
+
+- pgha: `network-errors` (no record yet; it takes over an hour, is not in the suite and runs on request)
+
+## HostClockOffset
+
+For 10 minutes chronyd's remaining correction of the system clock was above 100 ms. Reference: [HostClockOffset](../reference/host-pack-alerts.md#hostclockoffset). The alert names the host, not what moved the clock.
+
+Look first: On the host.
+
+```bash
+chronyc tracking
+chronyc sources -v
+journalctl -u chrony --since -1h    # chronyd on RHEL
+```
+
+The correction is measured against the sources chronyd has selected. A clock that follows one wrong source reads as right: only `chronyc sources` with several independent sources, or another host, shows that.
+
+What a wrong clock breaks here:
+
+- Time stamps. A log record's time is what the origin clock said (OpenTelemetry [logs data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-timestamp)), and the host Collector stamps its metric points with the same clock, so events of this host line up wrongly with those of the others.
+- Certificate checks. A certificate is valid at a time, the verifier's (RFC 5280, section 6.1.3 (a)(2)): a clock far off can refuse a good certificate or accept an expired one.
+- Point-in-time recovery. A commit record carries the primary's wall-clock time (`xact_time`, `src/backend/access/transam/xact.c`), and `recovery_target_time` is compared with it (`xlogrecovery.c`; PostgreSQL `REL_18_STABLE`, read 2026-12-29). A target time taken from another clock stops at another commit.
+- Patroni: not its leader lock. Patroni 5.0.0 times its TTL with `time.monotonic()` (`patroni/ha.py`), and etcd 3.7.5 builds a lease's expiry from `time.Now()` and reads it with `time.Until()` (`server/lease/lease.go`), which Go measures on the monotonic clock. A scheduled switchover or restart does follow the wall clock (`should_run_scheduled_action` in `ha.py`).
+
+When the collection fails: if chronyd stops or says it is not synchronised, the last offset is held for 40 minutes and [HostClockUnsynchronised](#a-clock-that-is-not-synchronised) follows. A host without the chrony receiver, or with another time client such as `systemd-timesyncd`, has no clock signal at all.
+
+Seen in the lab:
+
+- pgha: `clock-offset` (no record yet: the first comes with the suite after the merge)
+
+### A clock that is not synchronised
+
+The alert [HostClockUnsynchronised](../reference/host-pack-alerts.md#hostclockunsynchronised); no lab scenario fires it, its rule has unit tests. It says in its summary which of three things it saw for 30 minutes:
+
+| Summary | What is known | Look at |
+| --- | --- | --- |
+| chronyd says so | chronyd reports `Not synchronised`: no source since its start, sources that disagree, or something else stepped the clock | `chronyc sources -v`, the log of chronyd |
+| no update for 2 hours | chronyd still reports itself synchronised, and `ntp.time.last_offset` has not changed: what sources that stop answering look like | `chronyc sources`: the column `Reach` is 0; firewall, DNS, the time servers |
+| chronyd gives no offset | the Collector had an offset within the last 7 days and has none now, while `system.uptime` arrives | `systemctl status chrony`; `ss -ulpn` for 127.0.0.1:323; the Collector's log |
+
+The clock then runs on its last frequency and drifts, and no series says by how much. A host that never had a chronyd the Collector reached is not reported, and neither is one whose chronyd serves its own clock without a source (`local stratum`, an offset of exactly 0). Where `maxpoll` is 14 or more the second case fires without a fault, with 13 after one missed update. After 7 days without an offset the third case ends by itself, whether chrony was removed on purpose or not.
+
 ## HostRebooted
 
 The host booted less than 5 minutes ago, whatever the reason. Reference: [HostRebooted](../reference/host-pack-alerts.md#hostrebooted).

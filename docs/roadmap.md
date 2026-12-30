@@ -226,6 +226,14 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   behind it is (`PostgresReplicationDelay` needs a WAL receiver since #447)
 - Split-brain alerts (`PatroniMultiplePrimaries`,
   `PostgresMultiplePrimaries`) are unit-tested only, never induced in a lab
+- TCP retransmissions and listen overflows of a host are not collected (the
+  upstream candidate below); dropped packets are on the dashboard and fire
+  nothing
+- The clock is known only where chronyd runs and the Collector has the chrony
+  receiver (`packs/host/otelcol-clock.yaml`): a host with `systemd-timesyncd`,
+  or one whose chronyd never answered, has no clock alert. Sources that stop
+  answering are reported after about 2.5 hours, because chronyd keeps calling
+  itself synchronised. `HostClockUnsynchronised` has unit tests only
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
 - Dropping the last subscription on purpose fires `PostgresSeriesVanished`
@@ -285,6 +293,15 @@ checked against existing upstream issues before work starts.
       sees a slow flush only mixed into the write time, and `HostDiskStalled`
       cannot tell a long discard from a stall. Needs a change in gopsutil and
       then in contrib; not checked against upstream issues
+- [ ] `hostmetricsreceiver` network scraper: no TCP retransmissions and no
+      listen overflows. It reads interface counters, TCP connection states and
+      conntrack (contrib v0.167.0, `networkscraper/network_scraper.go`); not
+      checked against upstream issues
+- [ ] `chronyreceiver`: the reference time of chronyd's tracking report (the
+      time of its last update) is read by the client and not recorded (contrib
+      v0.167.0, `scraper.go`, `internal/chrony/util.go`). For it
+      `HostClockUnsynchronised` can only infer lost sources from an unchanged
+      `ntp.time.last_offset`; not checked against upstream issues
 - [ ] `postgresqlreceiver`: replication slot metrics from
       `pg_replication_slots`, version-gated (evidence: slice1 scenarios
       `physical-slot-inactive`, `slot-invalidated`). Issue

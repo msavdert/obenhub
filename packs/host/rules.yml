@@ -9,6 +9,8 @@
 # service.instance.id from the Collector's resource attributes. The memory
 # metrics are off by default and are enabled in the Collector config
 # (lab/pgha/files/otelcol.yaml.tmpl); system.disk.weighted_io_time is on by default.
+# The two clock alerts read the chrony receiver, which is not part of
+# hostmetrics: packs/host/otelcol-clock.yaml.
 # Thresholds (C4): a production default in
 # the rule and an optional lab parameter, the recorded series
 # obenhub.host.*.limit (ADR 0006), always written as
@@ -26,6 +28,8 @@
 # unit obenhub.host.memory_available_ratio.limit 1
 # unit obenhub.host.cpu_busy_ratio.limit 1
 # unit obenhub.host.swap_in_rate.limit By/s
+# unit obenhub.host.network_error_ratio.limit 1
+# unit obenhub.host.clock_offset.limit s
 # The rules keep service.instance.id (the lab's Alertmanager groups by it) by
 # aggregating on it next to host.name; they need no other lab label.
 groups:
@@ -375,6 +379,51 @@ groups:
           description: "For 2 minutes the disk had a request in flight more than 90 % of the time and completed fewer than two reads and writes a second (system.disk.io_time and system.disk.operations over 2 minutes): what waits on it does not return. Read the kernel log (dmesg: I/O errors, timeouts, resets, hung tasks) and check the path to the device (controller, cable, volume, storage network). A database that hangs on it may not fail over by itself: check the primary and be ready to fail over by hand. A very long discard (fstrim, blkdiscard) on an otherwise idle disk looks the same."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdiskstalled
 
+      # Errors a network interface counts: bad frames received, transmit
+      # problems (Linux include/uapi/linux/if_link.h at v6.12, rx_errors and
+      # tx_errors of rtnl_link_stats64; /proc/net/dev prints them as errs,
+      # net/core/net-procfs.c; gopsutil v4.26.11 net/net_linux.go and contrib
+      # v0.167.0 networkscraper read that file as system.network.errors).
+      # system.network.packets counts the good packets only, so the share is
+      # errors over good packets, and an interface that passes none has an
+      # infinite one. Dropped packets do not alert: rx_dropped also counts
+      # packets "not processed, e.g. due to lack of resources or unsupported
+      # protocol" (the same header), so traffic nobody listens to raises it.
+      # 1 % and 1 h are NodeNetworkReceiveErrs and NodeNetworkTransmitErrs of
+      # node_exporter's node-mixin (docs/node-mixin/alerts/alerts.libsonnet,
+      # commit c6e43ff0230c20abfd84f2b5d92adb8eea4b5c88, Apache-2.0, its
+      # LICENSE file). The 5 minute window (the mixin's is 2 minutes) and at
+      # least 30 errors in it (one every 10 s) are choices: a few errors on an
+      # idle interface are a large share and no news. So one burst does not
+      # fire, errors that pause for more than 5 minutes never do, and errors at
+      # under 30 in 5 minutes are only on the dashboard. All counters were 0 in
+      # the pgha store (12 days) and the oracle store (14 days) to 2026-12-29
+      # (eth0 and lo), so no threshold was learned from them.
+      # Devices, listed by name: eth*, em*, p<slot>p<port> (biosdevname) and en*
+      # (Ethernet, systemd's predictable names too), ib* (InfiniBand). Left out: lo; bridges, veth,
+      # tunnels and the other virtual interfaces of containers and overlays,
+      # one for each container or network; VLAN interfaces (a name with a dot)
+      # and bonds, which carry the traffic of a listed interface; wireless;
+      # interfaces the operator renamed. A virtual NIC of a VM (virtio eth0,
+      # en*) is listed: it is the machine's network.
+      # Scenario: network-errors (lab/pgha, long.txt).
+      - alert: HostNetworkErrors
+        expr: |
+          WITH (
+            dev = {device=~"eth[0-9]+|em[0-9]+|p[0-9]+p[0-9]+|en[a-zA-Z0-9]+|ib[a-z0-9]+"},
+            errs = sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[5m])),
+            packets = sum by (host.name, service.instance.id, device, direction) (increase(system.network.packets{dev}[5m])),
+          )
+          errs / packets > on() group_left() (obenhub.host.network_error_ratio.limit or on() vector(0.01))
+            and errs >= 30
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Network errors on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} ({{ (index $labels "direction") }}): {{ $value | humanizePercentage }} of the good packets'
+          description: "For 1 hour the errors of this interface in this direction (system.network.errors over 5 minutes) have been more than {{ with query \"obenhub.host.network_error_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}1%{{ end }} of the good packets (system.network.packets), with at least 30 errors in each 5 minutes. +Inf% means that no good packet passed. The alert also ends when fewer errors arrive because less is sent: an ended alert does not show that the link is repaired. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrors
+
       # The 300 s are structural (the time from boot to the first scrape) and stay
       # literal, as the collection interval of the *CollectionIntervalTooLong rules.
       # The host booted less than 5 m ago: a reset of any kind (watchdog, power,
@@ -525,6 +574,80 @@ groups:
           summary: '{{ (index $labels "direction") }}s on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} take {{ $value | humanizeDuration }} on average'
           description: "For 15 minutes the mean time of one operation on this disk over 5 minutes, reads and writes apart (system.disk.operation_time over system.disk.operations, the wait in the queue included), has been above {{ with query \"obenhub.host.disk_latency.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.05 s{{ end }} and more than three times what it was around this time yesterday and a week ago, or above {{ with query \"obenhub.host.disk_latency_ceiling.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}1 s{{ end }} whatever it was then, with at least one such operation a second. The alert also ends when HostDiskIOSaturation takes over, and when less than one operation a second completes (then HostDiskStalled speaks, if the disk is busy all the time). Read the kernel log for I/O errors and resets, check the storage behind the disk (a volume at its throughput or IOPS limit, a failing drive, a path), and compare with the latency PostgreSQL measured (runbook)."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostdisklatencyhigh
+
+      # The clock, from chronyd's "tracking" report (chrony receiver, contrib
+      # v0.167.0, beta). ntp.time.correction is chronyc's "System time": how far
+      # the system clock still is from NTP time, which chronyd is slewing away
+      # (chrony 4.6.1, doc/chronyc.adoc, tracking). ntp.time.last_offset is the
+      # offset measured at the last update. 10 minutes is the "for" of
+      # NodeClockSkewDetected in node_exporter's node-mixin (commit c6e43ff, as
+      # above), whose limit is 50 ms; 100 ms is a choice. Only reports of a
+      # synchronised chronyd are read, and the last one is held for 40 minutes:
+      # a chronyd that stops, or says it is not synchronised, knows nothing
+      # about the offset, and HostClockUnsynchronised takes over after its 30
+      # minutes, so a clock last seen wrong stays reported in between. A large
+      # offset that chronyd corrects within 10 minutes fires nothing; chronyd
+      # steps or slews as its configuration says (makestep, maxslewrate), so
+      # most offsets are short.
+      # Scenario: clock-offset (lab/pgha).
+      - alert: HostClockOffset
+        expr: |
+          last_over_time(
+            max by (host.name, service.instance.id) (abs(ntp.time.correction{leap.status!="unsynchronised"}))[40m:1m]
+          ) > on() group_left() (obenhub.host.clock_offset.limit or on() vector(0.1))
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The clock of {{ (index $labels "host.name") }} is {{ $value | humanizeDuration }} off NTP time'
+          description: "For 10 minutes chronyd's remaining correction of the system clock (ntp.time.correction) has been above {{ with query \"obenhub.host.clock_offset.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}0.1 s{{ end }}. Timestamps of logs, metrics and commits on this host are wrong by about that much. The alert ends when chronyd reports a smaller correction; if chronyd stops or is not synchronised, the last value is held for 40 minutes and HostClockUnsynchronised follows. chronyc tracking and chronyc sources on the host show the source; a clock that does not come back points to the hypervisor or a second program setting the time."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostclockoffset
+
+      # Nothing keeps the clock right. Three ways, one alert, the value says
+      # which (1, 2, 3):
+      # 1. chronyd says "Not synchronised": since its start no source was
+      #    selected, or the sources stopped agreeing ("no majority") or the
+      #    clock was stepped by something else (chrony 4.6.1, sources.c and
+      #    reference.c, REF_SetUnsynchronised).
+      # 2. It has not updated the clock for 2 hours: ntp.time.last_offset has
+      #    not changed. Needed because chronyd whose sources all stop answering
+      #    keeps "Normal" ("Can't synchronise: no selectable sources" in its log
+      #    does not change the leap status: sources.c, unselect_selected_source;
+      #    seen on a Debian 13 VM, 2026-12-29: 300 s after the source was gone,
+      #    leap status Normal, offset and reference time unchanged). chronyd
+      #    polls a source at least every 1024 s by default (maxpoll 10,
+      #    doc/chrony.conf.adoc), so 2 hours are about seven missed updates; a
+      #    choice. With the hold a gap of 2 h 30 min fires: maxpoll 14 (4.6 h)
+      #    always does, 13 (2.3 h) after one missed update, 12 after two.
+      #    An offset of exactly 0 is left out: a chronyd that serves its own clock
+      #    on purpose ("local stratum", no source) reports it for ever (tried on
+      #    the same VM), so that host has no alert when it should have a source.
+      #    MetricsQL's changes() counts the first sample of a new series as a
+      #    change, so it takes 2 hours of history to be 0.
+      # 3. The offset stopped arriving: it was there in the last 7 days, is not
+      #    now, and the host's system.uptime still arrives. A host where chronyd
+      #    never answered the Collector is not reported. Removing chrony or the
+      #    receiver on purpose fires for 7 days.
+      # 30 minutes is a choice. Unit tests only for this alert.
+      - alert: HostClockUnsynchronised
+        expr: |
+          WITH (
+            corr = ntp.time.correction,
+            offsets = max by (host.name, service.instance.id) (ntp.time.last_offset),
+            said = group by (host.name, service.instance.id) (corr{leap.status="unsynchronised"}),
+            frozen = group by (host.name, service.instance.id) (changes(offsets[2h:1m]) == 0 and offsets != 0),
+            gone = (group by (host.name, service.instance.id) (last_over_time(corr[7d]))
+              and group by (host.name, service.instance.id) (system.uptime))
+              unless group by (host.name, service.instance.id) (corr),
+          )
+          said or (frozen * 2) or (gone * 3)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The clock of {{ (index $labels "host.name") }} is not being synchronised: {{ if eq $value 1.0 }}chronyd says so{{ else if eq $value 2.0 }}no update for 2 hours{{ else }}chronyd gives no offset{{ end }}'
+          description: "For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset."
+          runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised
 
   # Evaluated every 5 minutes: each evaluation reads 8 days of samples.
   - name: host-forecast

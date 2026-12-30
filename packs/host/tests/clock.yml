@@ -1,0 +1,180 @@
+# HostClockOffset and HostClockUnsynchronised (rules.yml). One sample a minute, evaluated every minute. A
+# fortnight without a fault and the end after 7 days are in clock-quiet.yml. ntp.time.last_offset changes
+# with every update of chronyd; here it changes every minute unless a test says that the updates stop.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: an offset of half a second from minute 20, either sign, and the time to fire
+    interval: 1m
+    input_series:
+      - series: 'ntp.time.correction{host.name="slow",service.instance.id="slow",leap.status="normal"}'
+        values: '0.00001x19 -0.5x60'
+      - series: 'ntp.time.correction{host.name="fast",service.instance.id="fast",leap.status="normal"}'
+        values: '0.00001x19 0.5x60'
+      - series: 'ntp.time.correction{host.name="limit",service.instance.id="limit",leap.status="normal"}'
+        values: '0.1x80'
+      - series: 'ntp.time.correction{host.name="over",service.instance.id="over",leap.status="insert_second"}'
+        values: '0.101x80'
+      # 9 minutes above the limit, then corrected
+      - series: 'ntp.time.correction{host.name="short",service.instance.id="short",leap.status="normal"}'
+        values: '0.00001x19 0.5x8 0.00001x51'
+      - series: 'ntp.time.last_offset{host.name="fast",service.instance.id="fast",leap.status="normal"}'
+        values: '0.000001+0.000001x80'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostClockOffset", alertstate="firing"}[30s])), "host.name")
+        eval_time: 29m
+        exp_samples:
+          - labels: '{host.name="over"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostClockOffset", alertstate="firing"}[30s])), "host.name")
+        eval_time: 30m
+        exp_samples:
+          - labels: '{host.name="fast"}'
+            value: 1
+          - labels: '{host.name="over"}'
+            value: 1
+          - labels: '{host.name="slow"}'
+            value: 1
+  - name: the annotations of the offset
+    interval: 1m
+    input_series:
+      - series: 'ntp.time.correction{host.name="db",service.instance.id="db",leap.status="normal"}'
+        values: '-0.5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: host-load
+        alertname: HostClockOffset
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, severity: warning}
+            exp_annotations:
+              summary: 'The clock of db is 500ms off NTP time'
+              description: "For 10 minutes chronyd's remaining correction of the system clock (ntp.time.correction) has been above 0.1 s. Timestamps of logs, metrics and commits on this host are wrong by about that much. The alert ends when chronyd reports a smaller correction; if chronyd stops or is not synchronised, the last value is held for 40 minutes and HostClockUnsynchronised follows. chronyc tracking and chronyc sources on the host show the source; a clock that does not come back points to the hypervisor or a second program setting the time."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostclockoffset
+  - name: a lab's limit replaces the default
+    interval: 1m
+    input_series:
+      - {series: 'obenhub.host.clock_offset.limit', values: '1x60'}
+      - {series: 'ntp.time.correction{host.name="half",service.instance.id="half",leap.status="normal"}', values: '0.5x60'}
+      - {series: 'ntp.time.correction{host.name="two",service.instance.id="two",leap.status="normal"}', values: '2x60'}
+    metricsql_expr_test:
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostClockOffset", alertstate="firing"}[30s]))
+        eval_time: 50m
+        exp_samples:
+          - labels: '{host.name="two"}'
+            value: 1
+  - name: chronyd stops while the clock is wrong, and one of the two alerts speaks all the time
+    interval: 1m
+    input_series:
+      # offset 0.5 s from the start, the last report at minute 40
+      - {series: 'ntp.time.correction{host.name="stops",service.instance.id="stops",leap.status="normal"}', values: '0.5x40'}
+      - {series: 'ntp.time.last_offset{host.name="stops",service.instance.id="stops",leap.status="normal"}', values: '0.000001+0.000001x40'}
+      - {series: 'system.uptime{host.name="stops",service.instance.id="stops"}', values: '1000+60x150'}
+      # the same with a chronyd that restarts without its sources and says so with a correction of 0
+      - {series: 'ntp.time.correction{host.name="unsync",service.instance.id="unsync",leap.status="normal"}', values: '0.5x40'}
+      - {series: 'ntp.time.correction{host.name="unsync",service.instance.id="unsync",leap.status="unsynchronised"}', values: '_x40 0x110'}
+      - {series: 'system.uptime{host.name="unsync",service.instance.id="unsync"}', values: '1000+60x150'}
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts: []
+    metricsql_expr_test:
+      # minutes without either alert between the first offset alert (10) and minute 140: none
+      - expr: count_over_time((sum by (host.name) (ALERTS{alertstate="firing", alertname=~"HostClock.*"}))[130m:1m])
+        eval_time: 140m
+        exp_samples:
+          - labels: '{host.name="stops"}'
+            value: 130
+          - labels: '{host.name="unsync"}'
+            value: 130
+      - expr: sum by (host.name, alertname) (count_over_time(ALERTS{alertstate="firing", alertname=~"HostClock.*"}[30s]))
+        eval_time: 70m
+        exp_samples:
+          - labels: '{alertname="HostClockOffset", host.name="stops"}'
+            value: 1
+          - labels: '{alertname="HostClockOffset", host.name="unsync"}'
+            value: 1
+          - labels: '{alertname="HostClockUnsynchronised", host.name="unsync"}'
+            value: 1
+      - expr: sum by (host.name, alertname) (count_over_time(ALERTS{alertstate="firing", alertname=~"HostClock.*"}[30s]))
+        eval_time: 100m
+        exp_samples:
+          - labels: '{alertname="HostClockUnsynchronised", host.name="stops"}'
+            value: 1
+          - labels: '{alertname="HostClockUnsynchronised", host.name="unsync"}'
+            value: 1
+  - name: chronyd says it is not synchronised, from minute 10
+    interval: 1m
+    input_series:
+      - {series: 'ntp.time.correction{host.name="db",service.instance.id="db",leap.status="normal"}', values: '0x9'}
+      - {series: 'ntp.time.correction{host.name="db",service.instance.id="db",leap.status="unsynchronised"}', values: '_x10 0x80'}
+    alert_rule_test:
+      - eval_time: 39m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, severity: warning}
+            exp_annotations:
+              summary: 'The clock of db is not being synchronised: chronyd says so'
+              description: &unsync "For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset."
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised
+  - name: the updates stop at minute 60 while chronyd says it is synchronised
+    interval: 1m
+    input_series:
+      - {series: 'ntp.time.correction{host.name="db",service.instance.id="db",leap.status="normal"}', values: '0.00001x300'}
+      - {series: 'ntp.time.last_offset{host.name="db",service.instance.id="db",leap.status="normal"}', values: '0.000001+0.000001x59 0.00006x240'}
+      # "local stratum" without a source: 0 for ever, on purpose
+      - {series: 'ntp.time.correction{host.name="own-clock",service.instance.id="own-clock",leap.status="normal"}', values: '0x300'}
+      - {series: 'ntp.time.last_offset{host.name="own-clock",service.instance.id="own-clock",leap.status="normal"}', values: '0x300'}
+      # an update every 110 minutes is still an update
+      - {series: 'ntp.time.correction{host.name="rare",service.instance.id="rare",leap.status="normal"}', values: '0.00001x400'}
+      - {series: 'ntp.time.last_offset{host.name="rare",service.instance.id="rare",leap.status="normal"}', values: '0.000001x109 0.000002x109 0.000003x109 0.000004x70'}
+    alert_rule_test:
+      # less than 2 hours of history: "not changed" means nothing yet
+      - eval_time: 60m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts: []
+      - eval_time: 208m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts: []
+      - eval_time: 209m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, severity: warning}
+            exp_annotations:
+              summary: 'The clock of db is not being synchronised: no update for 2 hours'
+              description: *unsync
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised
+  - name: the offset stops arriving at minute 60
+    interval: 1m
+    input_series:
+      - {series: 'ntp.time.correction{host.name="chrony",service.instance.id="chrony",leap.status="normal"}', values: '0.00001x60'}
+      - {series: 'system.uptime{host.name="chrony",service.instance.id="chrony"}', values: '1000+60x200'}
+      # the whole Collector stops: CollectorAbsent, not this
+      - {series: 'ntp.time.correction{host.name="collector",service.instance.id="collector",leap.status="normal"}', values: '0.00001x60'}
+      - {series: 'system.uptime{host.name="collector",service.instance.id="collector"}', values: '1000+60x60'}
+      # a host that never had a chronyd the Collector reached
+      - {series: 'system.uptime{host.name="none",service.instance.id="none"}', values: '1000+60x200'}
+    alert_rule_test:
+      - eval_time: 90m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: host-load
+        alertname: HostClockUnsynchronised
+        exp_alerts:
+          - exp_labels: {host.name: chrony, service.instance.id: chrony, severity: warning}
+            exp_annotations:
+              summary: 'The clock of chrony is not being synchronised: chronyd gives no offset'
+              description: *unsync
+              runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised

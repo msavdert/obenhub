@@ -220,6 +220,15 @@ receivers:
       # opentelemetry-collector-contrib. HostRebooted reads it.
       system: {}
 
+  # The state of chronyd (HostClockOffset, HostClockUnsynchronised), over its
+  # command port on localhost: packs/host/otelcol-clock.yaml.
+  chrony:
+    endpoint: udp://127.0.0.1:323
+    collection_interval: 30s
+    metrics:
+      ntp.skew:
+        enabled: false
+
   # Multiple filter options are combined with AND (journaldreceiver README, "Multiple
   # filtering options"), so units and the kernel ring buffer are two receivers.
   # The service user reads the journal through SupplementaryGroups=
@@ -329,6 +338,10 @@ service:
       exporters: [otlp_http/gateway]
     metrics/host:
       receivers: [host_metrics]
+      processors: [memory_limiter, resource_detection/system, resource/host, batch]
+      exporters: [otlp_http/gateway]
+    metrics/clock:
+      receivers: [chrony]
       processors: [memory_limiter, resource_detection/system, resource/host, batch]
       exporters: [otlp_http/gateway]
     logs/postgresql:

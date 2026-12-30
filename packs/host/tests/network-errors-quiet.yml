@@ -1,0 +1,24 @@
+# HostNetworkErrors (rules.yml) stays silent over a fortnight: errors in one burst a day, and a constant
+# share under the limit. One sample a minute, evaluated every 5 minutes.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: a fortnight with the odd error
+    interval: 1m
+    input_series:
+      # 200 errors in one minute once a day, and 3 errors a minute all the time on an interface with
+      # 600 good packets a minute (0.5 %)
+      - series: 'system.network.errors{host.name="db",service.instance.id="db",device="eth0",direction="receive"}'
+        values: '0x719 200x1439 400x1439 600x1439 800x1439 1000x1439 1200x1439 1400x1439 1600x1439 1800x1439 2000x1439 2200x1439 2400x1439 2600x1439 2800x719'
+      - series: 'system.network.packets{host.name="db",service.instance.id="db",device="eth0",direction="receive"}'
+        values: '0+600x20160'
+      - series: 'system.network.errors{host.name="db",service.instance.id="db",device="eth0",direction="transmit"}'
+        values: '0+3x20160'
+      - series: 'system.network.packets{host.name="db",service.instance.id="db",device="eth0",direction="transmit"}'
+        values: '0+600x20160'
+    alert_rule_test:
+      - {eval_time: 1d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
+      - {eval_time: 7d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
+      - {eval_time: 14d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
