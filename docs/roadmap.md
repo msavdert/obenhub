@@ -54,7 +54,7 @@ memory, disk queue, reboot, out-of-memory kill. In this order:
 - [x] Inodes exhausted, and a filesystem remounted read-only: both stop a
       database the way a full disk does.
 - [x] CPU saturation and swap activity.
-- [ ] I/O latency per device.
+- [x] I/O latency per device.
 - [ ] Network errors; clock offset, systemd unit state and file descriptors
       collected, each with its receiver decision.
 
@@ -152,7 +152,12 @@ row to sections 1 to 6 or gets a written no.
       report's own call in the recorded cost, a planned incident that the lab
       lock does not hide, and a limit of runs per alert. Done: seven consecutive
       days in which every delivered alert has a report with its cost
-      recorded, and the owner has graded them. In the labs the agent's
+      recorded, and the owner has graded them. A grade is the owner's words
+      in two parts, mechanism and origin; two planned faults a day come from
+      a vetted list with a kind per scenario, Acme-side incidents included,
+      and a percentage is read from 20 graded faults on (owner, 2026-12-29;
+      the list is not written yet, today the draw takes any slice1 scenario
+      that expects an alert). In the labs the agent's
       tools may read raw SQL text; on the homelab the first stage has no
       tools, only the event, whose SQL literals are masked (owner,
       2026-12-26).

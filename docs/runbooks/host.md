@@ -99,7 +99,7 @@ When the collection fails: a filesystem whose `statfs` fails has no series and n
 
 Seen in the lab:
 
-- pgha: `filesystem-inodes` (no record yet: the first comes with the suite after the merge)
+- pgha: `filesystem-inodes` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 35 s)
 
 ## HostFilesystemReadOnly
 
@@ -118,7 +118,7 @@ When the collection fails: as for [HostFilesystemInodesLow](#hostfilesysteminode
 
 Seen in the lab:
 
-- pgha: `filesystem-read-only` (no record yet: the first comes with the suite after the merge)
+- pgha: `filesystem-read-only` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 127 s)
 
 ## HostFilesystemShutdown
 
@@ -140,7 +140,7 @@ When the collection fails: without the kernel journal receiver nothing fires, an
 
 Seen in the lab:
 
-- pgha: `filesystem-shutdown` (no record yet: the first comes with the suite after the merge)
+- pgha: `filesystem-shutdown` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 83 s)
 
 ## HostMemoryAvailableLow
 
@@ -180,7 +180,7 @@ When the collection fails: without `system.cpu.time` nothing fires and a firing 
 
 Seen in the lab:
 
-- pgha: `cpu-saturated` (no record yet: the first comes with the suite after the merge)
+- pgha: `cpu-saturated` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 1274 s)
 
 ## HostSwapActivity
 
@@ -199,7 +199,7 @@ When the collection fails: without `system.paging.operations` nothing fires and 
 
 Seen in the lab:
 
-- oracle: `swap-activity` (no record yet: the first comes with the suite after the merge)
+- oracle: `swap-activity` (suite `oracle-20261229T225059Z-f4a40b9`, delivered after 684 s)
 
 ## HostDiskIOSaturation
 
@@ -261,7 +261,7 @@ When the collection fails: without `system.disk.operation_time` or `system.disk.
 
 Seen in the lab:
 
-- pgha: `disk-latency` (no record yet: the first comes with the suite after the merge)
+- pgha: `disk-latency` (suite `pgha-20261230T005937Z-2ef0d3a`, delivered after 1026 s)
 
 ## HostDiskStalled
 
@@ -287,7 +287,7 @@ When the collection fails: without `system.disk.io_time` or `system.disk.operati
 
 Seen in the lab:
 
-- pgha: `disk-stalled` (no record yet: the first comes with the suite after the merge)
+- pgha: `disk-stalled` (suite `pgha-20261230T005937Z-2ef0d3a`, delivered after 184 s)
 
 ## HostOOMKill
 
