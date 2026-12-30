@@ -29,7 +29,7 @@ set -euo pipefail
 HOST="${PGLAB_HOST:-pg-lab}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-ebpf-instrumentation extractVersion=^v(?<version>.+)$
-OBI_VERSION=1.0.0
+OBI_VERSION=1.0.1
 # assumption: the PGDG package revision as seen on pg-lab on 2026-11-07
 PGBOUNCER_VERSION=1.26.1-1.pgdg13+1
 
