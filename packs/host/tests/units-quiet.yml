@@ -1,0 +1,33 @@
+# HostUnitFailed (rules.yml): a fortnight without a fault, one sample a minute, evaluated every 2 minutes. A reboot on
+# day 3, upgrades with 5 minutes of "activating", single crashes with their automatic restart, two within ten
+# minutes on day 8, one crash an hour on day 2, a unit stopped for a day, a restart count that is there when the
+# series appears and one that goes back to 0, a nightly oneshot job of 4 minutes, a failure reset after 3 minutes,
+# the Collector away for 3 hours on day 10.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 2m
+
+tests:
+  - name: a fortnight
+    interval: 1m
+    input_series:
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="patroni.service",systemd.unit.active_state="activating"}'
+        values: '0x846 1 0x1438 1 0x1438 1 0x831 1x1 0x2044 1 0x1438 1 0x711 1x4 0x5041 1 0x771 _x180 0x1926 1 0x1438 1 0x711 1x4 0x1315'
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="patroni.service",systemd.unit.active_state="failed"}'
+        values: '0x14579 _x180 0x5400'
+      - series: 'systemd.service.restarts{host.name="db",service.instance.id="db",systemd.unit.name="patroni.service"}'
+        values: '0x846 1x1439 2x1439 3x832 0x2046 1x1439 2x4012 3x5 4x1740 5x772 _x180 5x1926 6x1439 7x2033'
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="worker.service",systemd.unit.active_state="inactive"}'
+        values: '_x1440 0x5759 1x1439 0x5939 _x180 0x5400'
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="worker.service",systemd.unit.active_state="failed"}'
+        values: '_x1440 0x13139 _x180 0x5400'
+      - series: 'systemd.service.restarts{host.name="db",service.instance.id="db",systemd.unit.name="worker.service"}'
+        values: '_x1440 16x1469 17x59 18x59 19x59 20x59 21x59 22x59 23x59 24x59 25x59 26x59 27x59 28x59 29x59 30x59 31x59 32x59 33x59 34x59 35x59 36x59 37x59 38x59 39x59 40x8729 0x1559 _x180 0x5400'
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="backup.service",systemd.unit.active_state="activating"}'
+        values: '0x59 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x1435 1x3 0x115 _x180 0x1139 1x3 0x1435 1x3 0x1435 1x3 0x1376'
+      - series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="report.service",systemd.unit.active_state="failed"}'
+        values: '0x6119 1x2 0x8456 _x180 0x5400'
+    metricsql_expr_test:
+      - expr: sum(count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[14d]))
+        eval_time: 14d
+        exp_samples: []

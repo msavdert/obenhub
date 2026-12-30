@@ -16,7 +16,8 @@
 # listed in its docstring and its ALLOW table.
 #
 # A pack's optional add-on (packs/<pack>/otelcol-<name>.yaml) is validated and
-# started merged after base and fragment.
+# started merged after base and fragment; the host pack's systemd add-on is only
+# validated, because the contrib image has no D-Bus system bus.
 #
 # The host install, deploy/collector/otelcol-tls.yaml merged after base, collector,
 # host and postgresql fragments, is validated and started once as well.
@@ -143,6 +144,10 @@ while read -r f base kind; do
 done < <(python3 -I scripts/check-otelcol-fragments.py --fragments)
 while read -r f base frag; do
   validate "$f (+ $base, $frag)" "$PWD/$base" "$PWD/$frag" "$PWD/$f"
+  if [ "$f" = packs/host/otelcol-systemd.yaml ]; then
+    echo "note $f: validated only (no D-Bus system bus in the image, the receiver cannot start)"
+    continue
+  fi
   smoke "$f (+ $base, $frag)" "$PWD/$base" "$(startable "$frag")" "$PWD/$f"
 done < <(python3 -I scripts/check-otelcol-fragments.py --addons)
 # The host install (deploy/collector, README in deploy/): the config files in the

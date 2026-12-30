@@ -22,6 +22,7 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | HostDiskLatencyHigh | `obenhub.host.disk_latency_ceiling.limit` |  | 1 | `s` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
 | HostClockOffset | `obenhub.host.clock_offset.limit` |  | 0.1 | `s` | above the limit |
+| HostUnitFailed | `obenhub.host.unit_restarts.limit` |  | 3 | `{restart}` | at or above the limit |
 
 ## HostFilesystemSpaceLow
 
@@ -286,6 +287,21 @@ WITH (
 said or (frozen * 2) or (gone * 3)
 ```
 
+## HostUnitFailed
+
+The unit has been failed or activating for most of the last 10 minutes (systemd.unit.state), or systemd restarted it 3 (unless the lab sets obenhub.host.unit_restarts.limit) times or more within 10 minutes (systemd.service.restarts). On the host: systemctl status and journalctl -u for that unit. The alert ends a few minutes after the unit runs again or is stopped on purpose, about 10 minutes after the last of the restarts; it also ends when systemd unloads the unit (systemctl reset-failed of a transient or disabled unit), running or not. A crash loop slower than about one restart in 5 minutes, with the process up in between, is not reported.
+
+**warning**, no hold time
+
+```text
+sum_over_time((
+  sum by (host.name, service.instance.id, systemd.unit.name) (systemd.unit.state{systemd.unit.active_state=~"failed|activating"})
+)[10m:1m]) > 5
+or
+sum by (host.name, service.instance.id, systemd.unit.name) (increase_prometheus(systemd.service.restarts[10m]))
+  >= on() group_left() (obenhub.host.unit_restarts.limit or on() vector(3))
+```
+
 ## HostFilesystemFullWithinDays
 
 In the last 7 days a mounted ext4, xfs or btrfs filesystem lost at least as much free space as it has left (system.filesystem.usage, the median of a day against that of a week earlier), not in one day alone and still in the last 3 days. At that rate it is full within 7 days, unless a clean-up that is neither daily nor weekly is due. The median does not see a nightly peak that grows. Find what grows: for a PostgreSQL host the panels Database size, Database growth and Tables that grew most of the PostgreSQL dashboard, then the server log and old backups. Remove or partition data, or order space. More in docs/runbooks/host.md, A filesystem that fills within days.
@@ -326,4 +342,16 @@ A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against Vi
 
 ```text
 _time:5m journald._TRANSPORT:=kernel syslog.identifier:=kernel (("XFS" ("Shutting down filesystem" or "Filesystem has been shut down")) or ("EXT4-fs" "Remounting filesystem read-only")) | extract "(<device>)" | stats by (host.name, service.instance.id, device) count() shutdowns
+```
+
+## HostOutOfFileDescriptors
+
+In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open.
+
+A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against VictoriaLogs.
+
+**warning**, no hold time
+
+```text
+_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG (state_code:=53000 or sql_state_code:=53000) "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines
 ```

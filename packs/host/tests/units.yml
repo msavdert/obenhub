@@ -1,0 +1,187 @@
+# HostUnitFailed (rules.yml). One sample every 30 s, the interval of the
+# systemd receiver in packs/host/otelcol-systemd.yaml, evaluated every minute.
+# The fortnight without a fault is in units-quiet.yml. The receiver sends one
+# 0/1 point per active_state; the series left out here are 0 and not read.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  # minute 10 is sample 20
+  - name: failed for good and stopped on purpose, and the time to fire
+    interval: 30s
+    input_series:
+      - {series: 'systemd.unit.state{host.name="dead",service.instance.id="dead",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '0x19 1x100'}
+      - {series: 'systemd.unit.state{host.name="dead",service.instance.id="dead",systemd.unit.name="a.service",systemd.unit.active_state="active"}', values: '1x19 0x100'}
+      # stopped: inactive, not failed
+      - {series: 'systemd.unit.state{host.name="stopped",service.instance.id="stopped",systemd.unit.name="a.service",systemd.unit.active_state="inactive"}', values: '1x120'}
+      - {series: 'systemd.unit.state{host.name="stopped",service.instance.id="stopped",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '0x120'}
+      # "activating" at five minute marks (10 to 14), then up: a restart or an upgrade
+      - {series: 'systemd.unit.state{host.name="five",service.instance.id="five",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x19 1x9 0x90'}
+      # at six marks (10 to 15)
+      - {series: 'systemd.unit.state{host.name="six",service.instance.id="six",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x19 1x10 0x89'}
+      # half "failed", half "activating": the two states count together
+      - {series: 'systemd.unit.state{host.name="mixed",service.instance.id="mixed",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '0x19 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1'}
+      - {series: 'systemd.unit.state{host.name="mixed",service.instance.id="mixed",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x19 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x1 1x1'}
+      # deactivating (a slow stop) says nothing
+      - {series: 'systemd.unit.state{host.name="stopping",service.instance.id="stopping",systemd.unit.name="a.service",systemd.unit.active_state="deactivating"}', values: '1x120'}
+    metricsql_expr_test:
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s]))
+        eval_time: 14m
+        exp_samples: []
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 15m
+        exp_samples:
+          - labels: '{host.name="dead"}'
+            value: 1
+          - labels: '{host.name="mixed"}'
+            value: 1
+          - labels: '{host.name="six"}'
+            value: 1
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[60m]) > 0) > bool 0
+        eval_time: 60m
+        exp_samples:
+          - labels: '{host.name="dead"}'
+            value: 1
+          - labels: '{host.name="mixed"}'
+            value: 1
+          - labels: '{host.name="six"}'
+            value: 1
+
+  - name: automatic restarts, the two signs hand over, and an old count says nothing
+    interval: 30s
+    input_series:
+      # a fast crash loop from minute 10: activating at every sample
+      - {series: 'systemd.unit.state{host.name="fast",service.instance.id="fast",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x19 1x60'}
+      - {series: 'systemd.service.restarts{host.name="fast",service.instance.id="fast",systemd.unit.name="a.service"}', values: '0x19 6+6x60'}
+      # up most of the time, one restart every 2 minutes from minute 10
+      - {series: 'systemd.unit.state{host.name="slow",service.instance.id="slow",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x80'}
+      - {series: 'systemd.service.restarts{host.name="slow",service.instance.id="slow",systemd.unit.name="a.service"}', values: '0x19 1x3 2x3 3x3 4x3 5x3 6x3 7x3 8x3 9x3 10x3 11x3 12x3 13x3 14x3 15x3'}
+      # every 4 minutes, and every 5 minutes
+      - {series: 'systemd.service.restarts{host.name="four",service.instance.id="four",systemd.unit.name="a.service"}', values: '0x19 1x7 2x7 3x7 4x7 5x7 6x7 7x7 8x7'}
+      - {series: 'systemd.service.restarts{host.name="five",service.instance.id="five",systemd.unit.name="a.service"}', values: '0x19 1x9 2x9 3x9 4x9 5x9 6x9'}
+      # one crash and one automatic restart, and twice in a row
+      - {series: 'systemd.unit.state{host.name="once",service.instance.id="once",systemd.unit.name="a.service",systemd.unit.active_state="activating"}', values: '0x19 1 0x60'}
+      - {series: 'systemd.service.restarts{host.name="once",service.instance.id="once",systemd.unit.name="a.service"}', values: '0x19 1x60'}
+      - {series: 'systemd.service.restarts{host.name="twice",service.instance.id="twice",systemd.unit.name="a.service"}', values: '0x19 1x1 2x60'}
+      # a count that is there when the series appears, and one that goes back to 0
+      - {series: 'systemd.service.restarts{host.name="old",service.instance.id="old",systemd.unit.name="a.service"}', values: '_x20 7x60'}
+      - {series: 'systemd.service.restarts{host.name="reset",service.instance.id="reset",systemd.unit.name="a.service"}', values: '7x40 0x40'}
+      # five restarts within a minute, then the start limit: failed for good
+      - {series: 'systemd.unit.state{host.name="limit",service.instance.id="limit",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '0x21 1x58'}
+      - {series: 'systemd.service.restarts{host.name="limit",service.instance.id="limit",systemd.unit.name="a.service"}', values: '0x19 2 5x60'}
+    metricsql_expr_test:
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s]))
+        eval_time: 9m
+        exp_samples: []
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 10m
+        exp_samples:
+          - labels: '{host.name="fast"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 11m
+        exp_samples:
+          - labels: '{host.name="fast"}'
+            value: 1
+          - labels: '{host.name="limit"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 14m
+        exp_samples:
+          - labels: '{host.name="fast"}'
+            value: 1
+          - labels: '{host.name="limit"}'
+            value: 1
+          - labels: '{host.name="slow"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 18m
+        exp_samples:
+          - labels: '{host.name="fast"}'
+            value: 1
+          - labels: '{host.name="four"}'
+            value: 1
+          - labels: '{host.name="limit"}'
+            value: 1
+          - labels: '{host.name="slow"}'
+            value: 1
+      # the loop that reached its start limit: one alert from minute 11 to the end, without a gap
+      - expr: sum(count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing", host.name="limit"}[30m]))
+        eval_time: 40m
+        exp_samples:
+          - labels: '{}'
+            value: 30
+      # never: one or two restarts, one every 5 minutes, an old or a reset count
+      - expr: sum(count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing", host.name=~"five|once|twice|old|reset"}[40m]))
+        eval_time: 40m
+        exp_samples: []
+
+  - name: when the alert ends
+    interval: 30s
+    input_series:
+      # failed from minute 0, running again from minute 20
+      - {series: 'systemd.unit.state{host.name="back",service.instance.id="back",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '1x39 0x40'}
+      # failed from minute 0, unloaded at minute 20 (reset-failed of a transient unit): no series
+      - {series: 'systemd.unit.state{host.name="gone",service.instance.id="gone",systemd.unit.name="a.service",systemd.unit.active_state="failed"}', values: '1x39'}
+      # three restarts at minutes 10, 11 and 12, then up
+      - {series: 'systemd.service.restarts{host.name="stopped",service.instance.id="stopped",systemd.unit.name="a.service"}', values: '0x19 1x1 2x1 3x56'}
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 19m
+        exp_samples:
+          - labels: '{host.name="back"}'
+            value: 1
+          - labels: '{host.name="gone"}'
+            value: 1
+          - labels: '{host.name="stopped"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 20m
+        exp_samples:
+          - labels: '{host.name="back"}'
+            value: 1
+          - labels: '{host.name="gone"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 23m
+        exp_samples:
+          - labels: '{host.name="back"}'
+            value: 1
+          - labels: '{host.name="gone"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 24m
+        exp_samples:
+          - labels: '{host.name="gone"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s])), "host.name")
+        eval_time: 25m
+        exp_samples: []
+  - name: the annotations
+    interval: 30s
+    input_series:
+      - {series: 'systemd.unit.state{host.name="db",service.instance.id="db",systemd.unit.name="patroni.service",systemd.unit.active_state="failed"}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: host-load
+        alertname: HostUnitFailed
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, systemd.unit.name: patroni.service, severity: warning}
+            exp_annotations:
+              summary: 'Unit patroni.service on db does not stay up'
+              description: "The unit has been failed or activating for most of the last 10 minutes (systemd.unit.state), or systemd restarted it 3 times or more within 10 minutes (systemd.service.restarts). On the host: systemctl status and journalctl -u for that unit. The alert ends a few minutes after the unit runs again or is stopped on purpose, about 10 minutes after the last of the restarts; it also ends when systemd unloads the unit (systemctl reset-failed of a transient or disabled unit), running or not. A crash loop slower than about one restart in 5 minutes, with the process up in between, is not reported."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostunitfailed
+
+  - name: a lab's limit for the restarts replaces the default
+    interval: 30s
+    input_series:
+      - {series: 'obenhub.host.unit_restarts.limit', values: '8x60'}
+      - {series: 'systemd.service.restarts{host.name="few",service.instance.id="few",systemd.unit.name="a.service"}', values: '0x19 3x40'}
+      - {series: 'systemd.service.restarts{host.name="many",service.instance.id="many",systemd.unit.name="a.service"}', values: '0x19 9x40'}
+    metricsql_expr_test:
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostUnitFailed", alertstate="firing"}[30s]))
+        eval_time: 15m
+        exp_samples:
+          - labels: '{host.name="many"}'
+            value: 1

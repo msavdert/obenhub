@@ -283,6 +283,13 @@ ALLOW = [
         "the systemd units to follow differ per machine",
     ),
     (
+        "*",
+        "receivers",
+        "systemd*",
+        "param:units",
+        "the systemd units to watch differ per machine",
+    ),
+    (
         "lab/oracle/files/otelcol-obs.yaml",
         "pipelines",
         "metrics/standby",
@@ -651,6 +658,8 @@ def classify(kind, cid, cfg):
             return [("host", "host_metrics/obenhub-host")]
         if t == "chrony":
             return [("host", "chrony/obenhub-host")]
+        if t == "systemd":
+            return [("host", "systemd/obenhub-host")]
         if t == "journald":
             if "dg-observer" in json.dumps(cfg):
                 return None
@@ -975,6 +984,7 @@ def dummy(name):
         "OBENHUB_PG_CERT_TARGETS": '[{endpoint: "127.0.0.1:5432"}]',
         "OBENHUB_PG_CERT_INTERVAL": "1h",
         "OBENHUB_HOST_JOURNAL_UNITS": "[otelcol-contrib]",
+        "OBENHUB_HOST_UNITS": "[otelcol-contrib.service]",
         "OBENHUB_PATRONI_SCHEME": "https",
         # nothing listens here: the startup test must not need a backend
         "OBENHUB_GATEWAY_ENDPOINT": "http://127.0.0.1:4318",

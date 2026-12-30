@@ -1,6 +1,6 @@
 # Host pack
 
-`rules.yml` and `tests/` are the operating-system alerts; `log-rules.yml` holds the LogsQL rules on the kernel log (`HostOOMKill`, `HostFilesystemShutdown`), evaluated by the labs' second vmalert, with no unit test (`vmalert-tool` takes no logs); `dashboards/` holds the dashboard.
+`rules.yml` and `tests/` are the operating-system alerts; `log-rules.yml` holds the LogsQL rules on the logs (`HostOOMKill` and `HostFilesystemShutdown` on the kernel log, `HostOutOfFileDescriptors` on it and on PostgreSQL's server log), evaluated by the labs' second vmalert, with no unit test (`vmalert-tool` takes no logs); `dashboards/` holds the dashboard.
 
 ## Thresholds
 
@@ -35,6 +35,18 @@ The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attri
 | `chrony` (beta) | used, over `udp://127.0.0.1:323` | asks the running chronyd and needs no rights; the unix socket is closed to the Collector's service user |
 | `ntp` | not used | asks a time server, at most every 30 minutes, and says nothing about what keeps this host's clock |
 
+## systemd units
+
+`HostUnitFailed` needs the add-on [`otelcol-systemd.yaml`](otelcol-systemd.yaml): add it as one more `--config` after `otelcol.yaml` on a host with systemd, and name the units in `OBENHUB_HOST_UNITS`. Without the system bus the Collector does not start. The connection is opened once, at start (contrib v0.167.0, `systemdreceiver/scraper.go`): when the connection breaks (a restart of the bus daemon) the unit series stop until the Collector restarts, which only its log says (tried, 2026-12-29). A service of `Type=oneshot` with `RemainAfterExit=yes` stays active whatever happens to the processes it started: only a failed start is seen.
+
+| Receiver | Decision | Reason |
+| --- | --- | --- |
+| `systemd` (alpha) | used, opt-in, listed units only | the state of a unit and systemd's own count of automatic restarts, over D-Bus without rights; its CPU and memory metrics are off, nothing reads them |
+
+## File descriptors
+
+Not collected as a metric: the hostmetrics scrapers read neither `/proc/sys/fs/file-nr` nor a process's limit, `process.open_file_descriptors` of other users' processes needs root (assumption, from how `/proc/<pid>/fd` is protected; not tried with the scraper), and a count without its limit is no alert. `HostOutOfFileDescriptors` reads what the kernel and PostgreSQL log when an open fails for it. The kernel's line needs a finite `fs.file-max` (systemd sets the maximum at boot) and comes once, not for each failed open; a program that hits its own limit and is not PostgreSQL is not seen.
+
 ## How much history the forecasts need
 
 `HostFilesystemFillingUp` reads 30 minutes and looks 4 hours ahead. `HostFilesystemFullWithinDays` compares a day with the same day a week
@@ -52,4 +64,5 @@ Variables:
 | --- | --- | --- |
 | `OBENHUB_HOST_INSTANCE_ID` | service.instance.id, the machine name | `pgha-1` |
 | `OBENHUB_HOST_JOURNAL_UNITS` | systemd units whose journal is collected, a YAML list | `[patroni, etcd, otelcol-contrib]` |
+| `OBENHUB_HOST_UNITS` | with `otelcol-systemd.yaml`: systemd units whose state is watched, a YAML list of names or patterns; the Collector does not start without it, and set but empty it means every service | `[patroni.service, etcd.service, chrony.service]` |
 | `OBENHUB_SERVICE_NAMESPACE` | service.namespace of every series | `obenhub-lab` |

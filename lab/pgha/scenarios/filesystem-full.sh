@@ -38,6 +38,8 @@ WTABLE=obenhub_fault.filesystem_full_writes
 #   (never seen down): PatroniFailoverHappened and the same consequences with any other node as the new leader, since a handover can still happen before the revert removes the file.
 EXPECT=()
 ALLOW=()
+# HostUnitFailed (allowed below) is active for about 10 minutes after etcd's last restart
+SETTLE_TIMEOUT=900
 VICTIM="" OLD="" TL0="" FAULT_T="" FAULT_EPOCH="" STARTED="" FINALIZED="" OUTCOME="" COURSE="" DECIDED_S=null
 BEFORE_JSON=null TRACE_JSON="[]" EXTRA_JSON=null
 declare -A BOOT0=()
@@ -123,7 +125,9 @@ inject() {
   DECIDED_S=$(awk -v a="$FAULT_EPOCH" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b - a}')
   client_error_seen || { FAILS+=("no client write failed during the fault: it did not reach PostgreSQL"); return 1; }
   EXPECT=("HostFilesystemSpaceLow:$VICTIM" "HostFilesystemNearlyFull:$VICTIM" "EtcdMemberAbsent:$VICTIM")
-  ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM" "PostgresRestarted:$VICTIM")
+  # HostUnitFailed: etcd exits on the full filesystem and systemd starts it again every 5 s (etcd.service
+  # Restart=on-failure), so its restarts pass 3 (inferred from the unit file; not yet seen in a run)
+  ALLOW=("PostgresTargetAbsent:$VICTIM" "PostgresServerPanic:$VICTIM" "PostgresRestarted:$VICTIM" "HostUnitFailed:$VICTIM")
   for n in "${NODES[@]}"; do [ "$n" = "$VICTIM" ] || ALLOW+=("PostgresStandbyNotStreaming:$n"); done
   local kept=0
   awk -v l="$KEPT_MAX" -v k="$KEPT_SECONDS" 'BEGIN{exit !(l >= k)}' && kept=1

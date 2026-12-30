@@ -305,6 +305,28 @@ Seen in the lab:
 
 - pgha: `oom-kill` (suite `pgha-20261130T053909Z-a08712a`)
 
+### Running out of file descriptors
+
+No lab scenario fires it. Reference: [HostOutOfFileDescriptors](../reference/host-pack-alerts.md#hostoutoffiledescriptors). The kernel said the system-wide limit of open files is reached, or PostgreSQL said it is out of file descriptors, in the last 5 minutes. The alert names the machine, not the process that holds the files. Where the host's data has no cluster name (the pack's own Collector fragment sets none), the kernel's line and PostgreSQL's give one alert each.
+
+Look first: The line itself, then on the host.
+
+```logsql
+service.instance.id:=<instance> _time:1h ("file-max limit" or "out of file descriptors") | fields _time, _msg
+```
+
+```bash
+cat /proc/sys/fs/file-nr /proc/sys/fs/file-max      # open, unused, limit
+for p in /proc/[0-9]*; do echo "$(sudo ls "$p/fd" 2>/dev/null | wc -l) ${p#/proc/}"; done | sort -rn | head
+cat /proc/<pid>/limits
+```
+
+PostgreSQL's line says which limit: "Too many open files in system" is the host's (`fs.file-max`), "Too many open files" the process's own (`ulimit -n` of the service, `LimitNOFILE`); lower `max_files_per_process` or raise the limit. PostgreSQL closes files of its own and retries, so statements may still succeed.
+
+When the collection fails: the rule reads logs, so it needs the kernel journal of the host Collector and PostgreSQL's server log in VictoriaLogs. The alert ends 5 minutes after the last line, whether or not the shortage is over, and a shortage can pass with no line (the kernel repeats its line only at a new high of open files). Silence is no proof of room: no metric says how many files are open.
+
+Both lines were fired into the rule on a scratch Debian 13 VM (2026-12-29); no lab has seen it.
+
 ## HostNetworkErrors
 
 For 1 hour more than 1 % of an interface's packets in one direction were errors, at least 30 in each 5 minutes. Reference: [HostNetworkErrors](../reference/host-pack-alerts.md#hostnetworkerrors). The alert names the host, the interface and the direction, not the peer or the connections that suffer.
@@ -362,6 +384,26 @@ The alert [HostClockUnsynchronised](../reference/host-pack-alerts.md#hostclockun
 | chronyd gives no offset | the Collector had an offset within the last 7 days and has none now, while `system.uptime` arrives | `systemctl status chrony`; `ss -ulpn` for 127.0.0.1:323; the Collector's log |
 
 The clock then runs on its last frequency and drifts, and no series says by how much. A host that never had a chronyd the Collector reached is not reported, and neither is one whose chronyd serves its own clock without a source (`local stratum`, an offset of exactly 0). Where `maxpoll` is 14 or more the second case fires without a fault, with 13 after one missed update. After 7 days without an offset the third case ends by itself, whether chrony was removed on purpose or not.
+
+## HostUnitFailed
+
+A listed systemd unit was failed or activating for most of the last 10 minutes, or systemd restarted it 3 times or more within 10 minutes. Reference: [HostUnitFailed](../reference/host-pack-alerts.md#hostunitfailed). The alert names the host and the unit, not why it fails.
+
+Look first: On the host.
+
+```bash
+systemctl status <unit>
+systemctl show <unit> -p ActiveState -p SubState -p Result -p NRestarts
+journalctl -u <unit> --since -30min
+```
+
+`failed` for good: read the journal, repair, then `systemctl reset-failed <unit>` and start it. `activating` with `auto-restart`: a crash loop, the journal has the reason each time. A start that only takes long (a recovery) is also `activating`. What the unit runs has its own alerts where it matters: [PostgreSQL](postgresql.md), [Patroni](patroni.md), [etcd](etcd.md), [CollectorAbsent](collector.md#collectorabsent), [HostClockUnsynchronised](#a-clock-that-is-not-synchronised).
+
+When the collection fails: a unit that systemd has not loaded has no series, and nothing fires for it (a name with a typing mistake or an alias stays silent: check the panel after adding one). Without `systemd.unit.state` and `systemd.service.restarts` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent), and a Collector that runs while its connection to the bus is gone shows only in its log. A `oneshot` unit with `RemainAfterExit=yes` reads active after its start whatever becomes of its processes. The alert also ends when the unit is stopped on purpose or reset, so an ended one does not show that the unit runs.
+
+Seen in the lab:
+
+- pgha: `unit-failed` (no record yet: the first comes with the suite after the merge)
 
 ## HostRebooted
 
