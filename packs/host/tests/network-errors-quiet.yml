@@ -1,5 +1,5 @@
 # HostNetworkErrors (rules.yml) stays silent over a fortnight: errors in one burst a day, and a constant
-# share under the limit. One sample a minute, evaluated every 5 minutes.
+# share under its limit. HostNetworkErrorsPersistent reports the constant share and not the burst. One sample a minute, evaluated every 5 minutes.
 rule_files:
   - ../rules.yml
 evaluation_interval: 5m
@@ -22,3 +22,12 @@ tests:
       - {eval_time: 1d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
       - {eval_time: 7d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
       - {eval_time: 14d, groupname: host, alertname: HostNetworkErrors, exp_alerts: []}
+    metricsql_expr_test:
+      - expr: sum by (direction) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[5m]))
+        eval_time: 1d
+        exp_samples:
+          - labels: '{direction="transmit"}'
+            value: 1
+      - expr: count(count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", direction="receive"}[14d]))
+        eval_time: 14d
+        exp_samples: []

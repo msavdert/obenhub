@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
-# Scenario filesystem-shutdown: on one replica, two filesystems in a file of their own, one after the other at /mnt/obenhub-fault (lib-filesystem.sh: never / and nothing of PostgreSQL, so this proves the signal and not the outage), are stopped by the kernel: an XFS of 300 MiB (the smallest mkfs.xfs makes) by xfs_io -x -c shutdown, then an ext4 of 64 MiB with errors=remount-ro by /sys/fs/ext4/<loop>/trigger_fs_error, which fails that filesystem only. In both the mount stays rw and statfs answers, so only the kernel's line shows it; the run asserts that the store has the line of each, that a file can no longer be created, and records the mount options after the ext4 abort. Expect HostFilesystemShutdown (packs/host/log-rules.yml, vmalert-logs) for that node and nothing else; it ends 5 minutes after the last line. Needs xfsprogs (provision.sh, phase scenarios). Inject first clears a leftover on every node; revert unmounts, deletes and checks; the unit obenhub-fsloop does the same for a run that died.
+# Scenario filesystem-shutdown: on one replica, two filesystems in a file of their own, one after the other at /mnt/obenhub-fault (lib-filesystem.sh: never / and nothing of PostgreSQL, so this proves the signal and not the outage), are stopped by the kernel: an XFS of 300 MiB (the smallest mkfs.xfs makes) by xfs_io -x -c shutdown, then an ext4 of 64 MiB with errors=remount-ro by /sys/fs/ext4/<loop>/trigger_fs_error, which fails that filesystem only. In both the mount stays rw and statfs answers, so only the kernel's line shows it; the run asserts that the store has a line matching each half of the rule's filter (read from the rule, lib-logrule.sh), that a file can no longer be created, and records the mount options after the ext4 abort. Expect HostFilesystemShutdown (packs/host/log-rules.yml, vmalert-logs) for that node and nothing else; it ends 5 minutes after the last line. Needs xfsprogs (provision.sh, phase scenarios). Inject first clears a leftover on every node; revert unmounts, deletes and checks; the unit obenhub-fsloop does the same for a run that died.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/lib-filesystem.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-logrule.sh"
 
 EXPECT=()
 VICTIM=""
 EXTRA_JSON=null
-XFS_LINE='"XFS" ("Shutting down filesystem" or "Filesystem has been shut down")'
-EXT4_LINE='"EXT4-fs" "Remounting filesystem read-only"'
+XFS_HALF=""
+EXT4_HALF=""
 
-# kernel_lines FILTER: the victim's kernel lines of this run in VictoriaLogs that match, counted
-kernel_lines() { vl_count "service.instance.id:=$VICTIM _time:>$T_INJECT journald._TRANSPORT:=kernel syslog.identifier:=kernel $1"; }
-line_stored() { local n; n=$(kernel_lines "$1") && [ "$n" -gt 0 ]; }
+# line_stored FILTER: the store has a line of the victim from this run that matches one half of the rule
+line_stored() { local n; n=$(vl_count "service.instance.id:=$VICTIM _time:>$T_INJECT $1") && [ "$n" -gt 0 ]; }
 
 inject() {
-  local dev opts
+  local dev opts halves
+  halves=$(log_rule_halves HostFilesystemShutdown) || { log "refusing: cannot read the rule's two filters"; return 1; }
+  { read -r XFS_HALF && read -r EXT4_HALF; } <<<"$halves" || return 1
+  [[ $XFS_HALF == *'"XFS"'* && $EXT4_HALF == *'"EXT4-fs"'* ]] || { log "refusing: the rule's halves are not XFS then EXT4"; return 1; }
   fs_clear_all || { log "refusing: could not clear a leftover $FS_UNIT unit, $FS_IMG or $FS_MNT"; return 1; }
   VICTIM=$(first_replica)
   [ -n "$VICTIM" ] || return 1
@@ -33,7 +36,7 @@ inject() {
     case "$#:$2:$3" in 3:xfs:/dev/loop*) xfs_io -x -c shutdown "$1" ;; *) echo "not our XFS: ${2:-nothing} ${3:-mounted}" >&2; exit 1 ;; esac' \
     sh "$FS_MNT" || return 1
   fs_cannot_create "$VICTIM" "Input/output error" || { FAILS+=("creating a file on the shut down XFS does not fail with an input/output error"); return 1; }
-  wait_until 90 "the XFS line of $VICTIM in VictoriaLogs" line_stored "$XFS_LINE" || { FAILS+=("the kernel's XFS shutdown line did not reach VictoriaLogs"); return 1; }
+  wait_until 90 "the XFS line of $VICTIM in VictoriaLogs" line_stored "$XFS_HALF" || { FAILS+=("the kernel's XFS shutdown line did not reach VictoriaLogs"); return 1; }
   rn "$VICTIM" umount "$FS_MNT" && rn "$VICTIM" rm -f "$FS_IMG" || return 1
 
   fs_make "$VICTIM" 64 errors=remount-ro mkfs.ext4 -q -F || return 1
@@ -43,7 +46,7 @@ inject() {
   # shellcheck disable=SC2016
   rn "$VICTIM" sh -c 'echo obenhub-lab >"/sys/fs/ext4/$1/trigger_fs_error"' sh "${dev#/dev/}" || return 1
   fs_cannot_create "$VICTIM" "Input/output error" || { FAILS+=("creating a file on the aborted ext4 does not fail with an input/output error"); return 1; }
-  wait_until 90 "the ext4 line of $VICTIM in VictoriaLogs" line_stored "$EXT4_LINE" || { FAILS+=("the kernel's ext4 line did not reach VictoriaLogs"); return 1; }
+  wait_until 90 "the ext4 line of $VICTIM in VictoriaLogs" line_stored "$EXT4_HALF" || { FAILS+=("the kernel's ext4 line did not reach VictoriaLogs"); return 1; }
   opts=$(rn "$VICTIM" findmnt -no OPTIONS "$FS_MNT") || return 1
   EXTRA_JSON=$(jq -n -c --arg v "$VICTIM" --arg d "$dev" --arg o "$opts" '{victim: $v, ext4_device: $d, ext4_mount_options_after_abort: $o}')
   log "both lines stored; ext4 mount options after the abort: $opts"

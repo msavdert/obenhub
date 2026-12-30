@@ -1,0 +1,180 @@
+# HostNetworkErrorsPersistent (rules.yml): the faults the tier of HostNetworkErrors does not see, its known
+# price and what stays quiet. One sample a minute; 600 good packets a minute unless said.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: lasting and recurring errors
+    interval: 1m
+    input_series:
+      - series: 'system.network.errors{host.name="half",service.instance.id="half",device="eth0",direction="receive"}'
+        values: '3+3x359'
+      - series: 'system.network.packets{host.name="half",service.instance.id="half",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="lull",service.instance.id="lull",device="eth0",direction="receive"}'
+        values: '18+18x53 972+0x5 990+18x53 1944+0x5 1962+18x53 2916+0x5 2934+18x53 3888+0x5 3906+18x53 4860+0x5 4878+18x53 5832+0x5'
+      - series: 'system.network.packets{host.name="lull",service.instance.id="lull",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="backup",service.instance.id="backup",device="eth0",direction="receive"}'
+        values: '0+0x59 30+30x49 1500+0x249'
+      - series: 'system.network.packets{host.name="backup",service.instance.id="backup",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="twenty",service.instance.id="twenty",device="eth0",direction="receive"}'
+        values: '0+0x59 30+30x19 600+0x279'
+      - series: 'system.network.packets{host.name="twenty",service.instance.id="twenty",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="twice",service.instance.id="twice",device="eth0",direction="receive"}'
+        values: '0+0x59 30+30x9 300+0x29 330+30x9 600+0x249'
+      - series: 'system.network.packets{host.name="twice",service.instance.id="twice",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="gone",service.instance.id="gone",device="eth0",direction="receive"}'
+        values: '0+600x119 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+      - series: 'system.network.packets{host.name="gone",service.instance.id="gone",device="eth0",direction="receive"}'
+        values: '0+0x119 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+    alert_rule_test:
+      - eval_time: 55m
+        groupname: host
+        alertname: HostNetworkErrors
+        exp_alerts: []
+      - eval_time: 55m
+        groupname: host
+        alertname: HostNetworkErrorsPersistent
+        exp_alerts:
+          - exp_labels: {host.name: gone, service.instance.id: gone, device: eth0, direction: receive, severity: warning}
+            exp_annotations:
+              summary: 'Recurring network errors on eth0 of gone (receive): +Inf% of the good packets in the last hour'
+              description: "For 15 minutes the errors of this interface in this direction over the last hour (system.network.errors) have been more than 0.1% of the good packets (system.network.packets) and at least 100, with errors in at least 4 five minute steps of the last 2 hours. +Inf% means that no good packet passed. A link that stays above the share of HostNetworkErrors fires that alert too only with at least 30 errors in each 5 minutes; with fewer this alert alone speaks, also far above 1 %. One episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, and two of 6 minutes within an hour and a half do (synthetic series). The alert can stay up to an hour after the errors stopped. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrorspersistent
+          - exp_labels: {host.name: half, service.instance.id: half, device: eth0, direction: receive, severity: warning}
+            exp_annotations:
+              summary: 'Recurring network errors on eth0 of half (receive): 0.5% of the good packets in the last hour'
+              description: "For 15 minutes the errors of this interface in this direction over the last hour (system.network.errors) have been more than 0.1% of the good packets (system.network.packets) and at least 100, with errors in at least 4 five minute steps of the last 2 hours. +Inf% means that no good packet passed. A link that stays above the share of HostNetworkErrors fires that alert too only with at least 30 errors in each 5 minutes; with fewer this alert alone speaks, also far above 1 %. One episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, and two of 6 minutes within an hour and a half do (synthetic series). The alert can stay up to an hour after the errors stopped. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrorspersistent
+          - exp_labels: {host.name: lull, service.instance.id: lull, device: eth0, direction: receive, severity: warning}
+            exp_annotations:
+              summary: 'Recurring network errors on eth0 of lull (receive): 2.893% of the good packets in the last hour'
+              description: "For 15 minutes the errors of this interface in this direction over the last hour (system.network.errors) have been more than 0.1% of the good packets (system.network.packets) and at least 100, with errors in at least 4 five minute steps of the last 2 hours. +Inf% means that no good packet passed. A link that stays above the share of HostNetworkErrors fires that alert too only with at least 30 errors in each 5 minutes; with fewer this alert alone speaks, also far above 1 %. One episode of up to about 11 minutes does not fire, one of about 15 minutes or more does, and two of 6 minutes within an hour and a half do (synthetic series). The alert can stay up to an hour after the errors stopped. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrorspersistent
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 100m
+        exp_samples:
+          - labels: '{host.name="backup"}'
+            value: 1
+          - labels: '{host.name="gone"}'
+            value: 1
+          - labels: '{host.name="half"}'
+            value: 1
+          - labels: '{host.name="lull"}'
+            value: 1
+          - labels: '{host.name="twenty"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 150m
+        exp_samples:
+          - labels: '{host.name="backup"}'
+            value: 1
+          - labels: '{host.name="gone"}'
+            value: 1
+          - labels: '{host.name="half"}'
+            value: 1
+          - labels: '{host.name="lull"}'
+            value: 1
+          - labels: '{host.name="twice"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 200m
+        exp_samples:
+          - labels: '{host.name="half"}'
+            value: 1
+          - labels: '{host.name="lull"}'
+            value: 1
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 350m
+        exp_samples:
+          - labels: '{host.name="half"}'
+            value: 1
+          - labels: '{host.name="lull"}'
+            value: 1
+
+  - name: no recurring fault
+    interval: 1m
+    input_series:
+      - series: 'system.network.errors{host.name="burst",service.instance.id="burst",device="eth0",direction="receive"}'
+        values: '0+0x59 100000+0x299'
+      - series: 'system.network.packets{host.name="burst",service.instance.id="burst",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="eleven",service.instance.id="eleven",device="eth0",direction="receive"}'
+        values: '0+0x60 30+30x10 330+0x287'
+      - series: 'system.network.packets{host.name="eleven",service.instance.id="eleven",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="flap",service.instance.id="flap",device="eth0",direction="receive"}'
+        values: '0+0x29 500+0x59 1000+0x59 1500+0x59 2000+0x59 2500+0x59 3000+0x29'
+      - series: 'system.network.packets{host.name="flap",service.instance.id="flap",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="handful",service.instance.id="handful",device="eth0",direction="receive"}'
+        values: '8+0x4 16+0x4 24+0x4 32+0x4 40+0x4 48+0x4 56+0x4 64+0x4 72+0x4 80+0x4 88+0x4 96+0x4 104+0x4 112+0x4 120+0x4 128+0x4 136+0x4 144+0x4 152+0x4 160+0x4 168+0x4 176+0x4 184+0x4 192+0x4 200+0x4 208+0x4 216+0x4 224+0x4 232+0x4 240+0x4 248+0x4 256+0x4 264+0x4 272+0x4 280+0x4 288+0x4 296+0x4 304+0x4 312+0x4 320+0x4 328+0x4 336+0x4 344+0x4 352+0x4 360+0x4 368+0x4 376+0x4 384+0x4 392+0x4 400+0x4 408+0x4 416+0x4 424+0x4 432+0x4 440+0x4 448+0x4 456+0x4 464+0x4 472+0x4 480+0x4 488+0x4 496+0x4 504+0x4 512+0x4 520+0x4 528+0x4 536+0x4 544+0x4 552+0x4 560+0x4 568+0x4 576+0x4'
+      - series: 'system.network.packets{host.name="handful",service.instance.id="handful",device="eth0",direction="receive"}'
+        values: '2+2x359'
+      - series: 'system.network.errors{host.name="reset",service.instance.id="reset",device="eth0",direction="receive"}'
+        values: '500000+0x119 0+0x239'
+      - series: 'system.network.packets{host.name="reset",service.instance.id="reset",device="eth0",direction="receive"}'
+        values: '90000000+600x119 0+600x239'
+      - series: 'system.network.errors{host.name="new",service.instance.id="new",device="eth0",direction="receive"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 500000+0x299'
+      - series: 'system.network.packets{host.name="new",service.instance.id="new",device="eth0",direction="receive"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 90000000+600x299'
+      - series: 'system.network.errors{host.name="low",service.instance.id="low",device="eth0",direction="receive"}'
+        values: '3+3x359'
+      - series: 'system.network.packets{host.name="low",service.instance.id="low",device="eth0",direction="receive"}'
+        values: '6000+6000x359'
+    metricsql_expr_test:
+      - expr: count(count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[6h]))
+        eval_time: 359m
+        exp_samples: []
+
+  - name: the share near 0.1 %, and the devices
+    interval: 1m
+    input_series:
+      - series: 'system.network.errors{host.name="under",service.instance.id="under",device="eth0",direction="receive"}'
+        values: '8+8x359'
+      - series: 'system.network.packets{host.name="under",service.instance.id="under",device="eth0",direction="receive"}'
+        values: '10000+10000x359'
+      - series: 'system.network.errors{host.name="over",service.instance.id="over",device="eth0",direction="receive"}'
+        values: '15+15x359'
+      - series: 'system.network.packets{host.name="over",service.instance.id="over",device="eth0",direction="receive"}'
+        values: '10000+10000x359'
+      - series: 'system.network.errors{host.name="virtual",service.instance.id="virtual",device="veth12ab",direction="receive"}'
+        values: '30+30x359'
+      - series: 'system.network.packets{host.name="virtual",service.instance.id="virtual",device="veth12ab",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="virtual",service.instance.id="virtual",device="lo",direction="receive"}'
+        values: '30+30x359'
+      - series: 'system.network.packets{host.name="virtual",service.instance.id="virtual",device="lo",direction="receive"}'
+        values: '600+600x359'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 100m
+        exp_samples:
+          - labels: '{host.name="over"}'
+            value: 1
+
+  - name: a lab's limit replaces the default
+    interval: 1m
+    input_series:
+      - {series: 'obenhub.host.network_error_persistent_ratio.limit', values: '0.01x359'}
+      - series: 'system.network.errors{host.name="half",service.instance.id="half",device="eth0",direction="receive"}'
+        values: '3+3x359'
+      - series: 'system.network.packets{host.name="half",service.instance.id="half",device="eth0",direction="receive"}'
+        values: '600+600x359'
+      - series: 'system.network.errors{host.name="two",service.instance.id="two",device="eth0",direction="receive"}'
+        values: '12+12x359'
+      - series: 'system.network.packets{host.name="two",service.instance.id="two",device="eth0",direction="receive"}'
+        values: '600+600x359'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostNetworkErrorsPersistent", alertstate="firing"}[30s])), "host.name")
+        eval_time: 100m
+        exp_samples:
+          - labels: '{host.name="two"}'
+            value: 1

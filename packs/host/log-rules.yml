@@ -26,8 +26,10 @@ groups:
       # memory-cgroup text was seen on a pgha VM, Debian 13 kernel, in the
       # oom-kill scenario on 2026-11-29; the host-wide text was not
       # exercised). The kernel logs it at KERN_ERR. The stream filter keeps
-      # user-space lines quoting the text out, but root can still write a
-      # tagless line to /dev/kmsg that reads as a kernel record.
+      # user-space lines quoting the text out, but root can still write a line
+      # with the prefix "kernel: " to /dev/kmsg that reads as a kernel record
+      # (a line without the prefix gets no syslog identifier: seen with
+      # systemd 255 on Ubuntu 24.04, 2026-12-30).
       # One OOM kill in the last 5 minutes on a host: a process was killed
       # without anyone asking, which is a fault whatever the victim was. A
       # warning, not a page: whether the host is still healthy depends on the
@@ -89,7 +91,9 @@ groups:
       #   is not matched.
       # Both texts fired this rule on a Debian 13 VM (journald and file_log
       # receivers of contrib v0.167.0, VictoriaLogs v1.54.0, vmalert v1.156.0,
-      # 2026-12-29; the lab's pins are newer). No lab scenario.
+      # 2026-12-29; the lab's pins are newer).
+      # Scenario: file-descriptors (lab/pgha), both lines written by hand: the
+      # signal, no real shortage.
       # By cluster and instance (ADR 0006, decision 7). Both lines of one
       # machine are one alert where the host's data carries the cluster name and
       # the same instance (pgha does). The pack's own fragment sets no cluster on
@@ -103,5 +107,5 @@ groups:
           severity: warning
         annotations:
           summary: 'Out of file descriptors on {{ (index $labels "service.instance.id") }}'
-          description: "In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open. More in docs/runbooks/host.md, under \"Running out of file descriptors\"."
-          runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostoutoffiledescriptors
+          description: "In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open. More in docs/runbooks/host.md."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostoutoffiledescriptors

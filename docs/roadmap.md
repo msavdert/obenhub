@@ -49,7 +49,8 @@ alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 ## 5. Detection time and the operating system
 
 Closed on 2026-12-30. `HostClockUnsynchronised` has unit tests only and
-`HostOutOfFileDescriptors` was fired on a scratch VM, by no lab scenario;
+`HostOutOfFileDescriptors` was fired on a scratch VM, and its pgha scenario,
+which writes the two lines by hand, has no run on record;
 open files have no metric (the reason is in `packs/host/README.md`).
 
 - [x] From the review of 2026-12-30: `HostCPUSaturated` weighs today's full
@@ -245,7 +246,9 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   in between is not reported, and the receiver opens its bus connection once,
   at start
 - `HostNetworkErrors` fires nothing for a link with fewer than 1 % errors, or
-  whose errors pause for more than 5 minutes in the hour
+  whose errors pause for more than 5 minutes in the hour.
+  `HostNetworkErrorsPersistent` covers most of that, not errors under 0.1 % of
+  the packets or under 100 an hour, nor a flap of one minute an hour
 - `HostClockOffset` fires nothing for an offset that chronyd slews away within
   ten minutes (below about 50 s at its default rate, calculated from chrony's
   documentation, not measured); the lab holds 0.5 s only because the scenario's
@@ -258,7 +261,8 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
 - Open files are not measured: `HostOutOfFileDescriptors` reads what the
   kernel and PostgreSQL log when an open fails. The kernel's line needs a
   finite `fs.file-max` and is not repeated; other programs at their own limit
-  are not seen. The rule has no lab scenario
+  are not seen. The pgha scenario `file-descriptors` writes the two lines by
+  hand: no real shortage was made in a lab
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
 - Dropping the last subscription on purpose fires `PostgresSeriesVanished`
