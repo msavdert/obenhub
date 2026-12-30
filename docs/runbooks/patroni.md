@@ -16,6 +16,15 @@ From `ptl` in `lab/pgha/scenarios/lib.sh` (as the postgres user on a node; the s
 
 No member of the cluster reports `patroni_primary` 1, so the cluster cannot take writes. Reference: [PatroniNoWritablePrimary](../reference/patroni-pack-alerts.md#patroninowritableprimary).
 
+How long it takes, by what the members report (`packs/patroni/rules.yml`; times as its unit tests pin them, `packs/patroni/tests/no-writable-primary.yml`):
+
+- Every member of the inventory (`obenhub.expected_scrape`) reports and none is primary, as when etcd loses quorum: no failover comes to end it, the alert fires after 45 s and arrives within 120 s of the fault.
+- A member is missing (no `patroni_primary` for 30 s), so a failover can be running: about 90 s after the first scrape without a primary, so it arrives some 135 to 150 s after the fault (calculated from the recorded runs, no scenario runs it). Quorum lost together with a database node, where etcd runs on the same machines, is this case.
+- A member that has been gone for days keeps its cluster at 90 s, a quorum loss included: bring it back, or take it out of the inventory if it was removed on purpose. A name in the inventory that no member reports under does the same.
+- A missing member that comes back without the primary role ends the longer hold: the alert fires 45 s after its return, at 90 s at the latest.
+- With a member missing, a primary that comes and goes every minute or two may never fire this alert: look at the panel of roles and at `PatroniFailoverHappened`.
+- A cluster with no `obenhub.expected_scrape` series has no missing member: 45 s in every case, so a routine failover that takes longer pages too.
+
 Look first: Members and roles, with `patronictl list` (see the top of this page).
 
 Look first: The DCS behind it.

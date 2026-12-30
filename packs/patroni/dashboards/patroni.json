@@ -43,7 +43,7 @@
           "instant": false
         }
       ],
-      "description": "Nodes reporting themselves as primary (patroni_primary). 0 for longer than 90 s fires PatroniNoWritablePrimary.",
+      "description": "Nodes reporting themselves as primary (patroni_primary). 0 for 45 s fires PatroniNoWritablePrimary, about 90 s while a member of the inventory is missing.",
       "fieldConfig": {
         "defaults": {
           "mappings": [

@@ -4772,6 +4772,275 @@ tests:
               description: "No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroninowritableprimary
 
+  - name: "every member reports and the leader is demoted after 5m: PatroniNoWritablePrimary after 45 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-gateway"}'
+        values: '1x120'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-1"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-1"}'
+        values: '1x20 0x100'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-2"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-2"}'
+        values: '1x120'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-2"}'
+        values: '1x120'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-2"}'
+        values: '1x120'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-2"}'
+        values: '0x120'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-3"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-3"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 5m45s
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts: []
+      - eval_time: 5m45s
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 5m45s
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 5m45s
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 5m45s
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 5m45s
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: pgha}
+            exp_annotations:
+              summary: Cluster pgha has no writable primary
+              description: "No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroninowritableprimary
+
+  - name: "pgha-2's Collector stopped and the leader is demoted after 5m: PatroniNoWritablePrimary after 90 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-gateway"}'
+        values: '1x120'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-1"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-1"}'
+        values: '1x120'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-1"}'
+        values: '1x20 0x100'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-2"}'
+        values: '1x8 _x112'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-2"}'
+        values: '1x8 _x112'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-2"}'
+        values: '1x8 _x112'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-2"}'
+        values: '1x8 _x112'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-2"}'
+        values: '0x8 _x112'
+      - series: 'otelcol_process_uptime{service.name="otelcol",service.instance.id="otelcol-pgha-3"}'
+        values: '1x120'
+      - series: 'postgresql.collection.heartbeat{service.name="postgresql",obenhub.cluster.name="pgha",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'up{service.name="patroni",obenhub.cluster.name="pgha",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'up{service.name="etcd",obenhub.cluster.name="pgha-etcd",service.instance.id="pgha-3"}'
+        values: '1x120'
+      - series: 'patroni_primary{service.name="patroni",obenhub.cluster.name="pgha",scope="pgha",service.instance.id="pgha-3"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.instance.id: otelcol-pgha-2
+              obenhub.upstream: otelcol-gateway
+            exp_annotations:
+              summary: Collector otelcol-pgha-2 reports no self-metrics
+              description: "An expected Collector (obenhub.expected_collector) has sent no self-metrics (otelcol_process_uptime) for 2 minutes, so nothing it collects is seen. Check whether the Collector process or container is running, and its upstream gateway if it sends through one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/collector/#collectorabsent
+      - eval_time: 6m
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts: []
+      - eval_time: 6m30s
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.instance.id: otelcol-pgha-2
+              obenhub.upstream: otelcol-gateway
+            exp_annotations:
+              summary: Collector otelcol-pgha-2 reports no self-metrics
+              description: "An expected Collector (obenhub.expected_collector) has sent no self-metrics (otelcol_process_uptime) for 2 minutes, so nothing it collects is seen. Check whether the Collector process or container is running, and its upstream gateway if it sends through one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/collector/#collectorabsent
+      - eval_time: 6m30s
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m30s
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m30s
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 6m30s
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 6m30s
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts: []
+      - eval_time: 6m45s
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.instance.id: otelcol-pgha-2
+              obenhub.upstream: otelcol-gateway
+            exp_annotations:
+              summary: Collector otelcol-pgha-2 reports no self-metrics
+              description: "An expected Collector (obenhub.expected_collector) has sent no self-metrics (otelcol_process_uptime) for 2 minutes, so nothing it collects is seen. Check whether the Collector process or container is running, and its upstream gateway if it sends through one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/collector/#collectorabsent
+      - eval_time: 6m45s
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m45s
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 6m45s
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 6m45s
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 6m45s
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: pgha}
+            exp_annotations:
+              summary: Cluster pgha has no writable primary
+              description: "No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroninowritableprimary
+      - eval_time: 10m
+        groupname: collector
+        alertname: CollectorAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service.namespace: obenhub-lab
+              service.instance.id: otelcol-pgha-2
+              obenhub.upstream: otelcol-gateway
+            exp_annotations:
+              summary: Collector otelcol-pgha-2 reports no self-metrics
+              description: "An expected Collector (obenhub.expected_collector) has sent no self-metrics (otelcol_process_uptime) for 2 minutes, so nothing it collects is seen. Check whether the Collector process or container is running, and its upstream gateway if it sends through one."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/collector/#collectorabsent
+      - eval_time: 10m
+        groupname: postgresql
+        alertname: PostgresTargetAbsent
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: patroni
+        alertname: PatroniTargetAbsent
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: etcd
+        alertname: EtcdMemberAbsent
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: etcd
+        alertname: EtcdInsufficientMembers
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: patroni
+        alertname: PatroniNoWritablePrimary
+        exp_alerts:
+          - exp_labels: {severity: critical, obenhub.cluster.name: pgha}
+            exp_annotations:
+              summary: Cluster pgha has no writable primary
+              description: "No member of the cluster reports patroni_primary 1, so the cluster cannot take writes. Check patronictl list and the DCS."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/patroni/#patroninowritableprimary
+
   - name: "S1 switchover, then the new leader's Collector stops: only its CollectorAbsent"
     interval: 15s
     input_series:

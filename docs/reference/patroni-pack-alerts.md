@@ -19,7 +19,11 @@ No member of the cluster reports patroni_primary 1, so the cluster cannot take w
 
 ```text
 WITH (
-  last_primary = tlast_over_time((patroni_primary == 1)[1d:15s])
+  last_primary = tlast_over_time((patroni_primary == 1)[1d:15s]),
+  silent_member = obenhub.expected_scrape{service.name="patroni"}
+    unless on(obenhub.cluster.name, service.instance.id)
+  last_over_time(patroni_primary[30s]),
+  recent_primary = max_over_time(patroni_primary[1m]) == 1
 )
 sum by (obenhub.cluster.name) (patroni_primary) == 0
   unless on(obenhub.cluster.name)
@@ -38,6 +42,8 @@ sum by (obenhub.cluster.name) (patroni_primary) == 0
     >= on(obenhub.cluster.name) group_left
   max by (obenhub.cluster.name) (last_primary)
 )
+  unless on(obenhub.cluster.name)
+(recent_primary and on(obenhub.cluster.name) silent_member)
 ```
 
 ## PatroniPrimaryNotRunning

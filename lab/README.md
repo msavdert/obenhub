@@ -44,7 +44,7 @@ it. `mise run lab:detection-times` prints how long each alert took to arrive in
 the runs of slice1, stage3, pgha, k8s and oracle; `mise run check` fails when a
 critical alert took longer than its bound in the median of the last three passing
 runs of its scenario (300 s, 120 s for `PostgresTargetAbsent` and
-`PatroniNoWritablePrimary`; the slowest of them is printed beside it; runs from before a
+`PatroniNoWritablePrimary` while every member reports; the slowest of them is printed beside it; runs from before a
 change of the rule do not count, and a regression fails it with its second run), or when a
 critical alert is in no passing record and has no reason (the bounds, exceptions
 and reasons are in `scripts/detection-times.py`).
