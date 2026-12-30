@@ -22,6 +22,19 @@ The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attri
 
 `HostDiskStalled` covers the other end, a disk that stops: busy more than 90 % of the time (`system.disk.io_time`) and fewer than two reads and writes a second, over 2 minutes and for 2 more. It compares with no history. Discards (fields 12 to 15) are not read either, so a discard of about 4 minutes or more on an otherwise idle disk looks the same as a stall.
 
+## Network errors
+
+`HostNetworkErrors` reads `system.network.errors` against `system.network.packets` per interface and direction, on Ethernet and InfiniBand interfaces (`eth*`, `em*`, `p<slot>p<port>`, `en*`, `ib*`); the rule's comment says what is left out and why. Dropped packets fire nothing. TCP retransmissions and listen overflows are not collected: the hostmetrics network scraper reads interface counters, TCP connection states and conntrack (contrib v0.167.0, `networkscraper/network_scraper.go`).
+
+## The clock
+
+`HostClockOffset` and `HostClockUnsynchronised` need the add-on [`otelcol-clock.yaml`](otelcol-clock.yaml): add it as one more `--config` after `otelcol.yaml` on a host that runs chronyd. A host with `systemd-timesyncd` has no clock signal.
+
+| Receiver | Decision | Reason |
+| --- | --- | --- |
+| `chrony` (beta) | used, over `udp://127.0.0.1:323` | asks the running chronyd and needs no rights; the unix socket is closed to the Collector's service user |
+| `ntp` | not used | asks a time server, at most every 30 minutes, and says nothing about what keeps this host's clock |
+
 ## How much history the forecasts need
 
 `HostFilesystemFillingUp` reads 30 minutes and looks 4 hours ahead. `HostFilesystemFullWithinDays` compares a day with the same day a week

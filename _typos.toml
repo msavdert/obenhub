@@ -8,6 +8,8 @@ extend-ignore-re = [
   'commit `?[0-9a-f]{7,40}`?',
   # suite ids end in the short sha of the tree they ran on: oracle-20261206T131600Z-abd8e63
   '[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}',
+  # setpriv's option for inheritable capabilities
+  '--inh-caps',
 ]
 
 [default.extend-words]

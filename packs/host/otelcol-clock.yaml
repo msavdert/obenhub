@@ -1,0 +1,28 @@
+# Optional add-on of the host pack's fragment: the state of chronyd
+# (HostClockOffset, HostClockUnsynchronised). Only for a host that runs
+# chronyd: where nothing answers on 127.0.0.1:323 the Collector starts and
+# stays up, but logs "Error scraping metrics" at every interval (tried with
+# contrib v0.167.0 on a Debian 13 VM, 2026-12-29), and no metric counts it.
+# Merged after otelcol.yaml, whose processors and resource identity it uses.
+# Upstream receiver chronyreceiver (beta, contrib v0.167.0): what `chronyc
+# tracking` shows, asked over chronyd's command port. The receiver's default
+# is the unix socket, which the Collector's service user cannot reach (tried:
+# "permission denied" at start, the Collector does not start). ntpreceiver is
+# not used: it asks a time server over the network, at most every 30 minutes
+# (its README and config.go at v0.167.0), and says nothing about what keeps
+# this host's clock.
+receivers:
+  chrony/obenhub-host:
+    endpoint: udp://127.0.0.1:323
+    collection_interval: 30s
+    metrics:
+      # on by default, read by nothing here
+      ntp.skew:
+        enabled: false
+
+service:
+  pipelines:
+    metrics/obenhub-host-clock:
+      receivers: [chrony/obenhub-host]
+      processors: [memory_limiter/obenhub, resource_detection/obenhub-host, resource/obenhub-host, batch/obenhub]
+      exporters: [otlp_http/obenhub]

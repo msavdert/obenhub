@@ -1142,6 +1142,215 @@
       "description": "Same expression as HostDiskIOSaturation in packs/host/rules.yml (rate of system.disk.weighted_io_time over 5 minutes, iostat's aqu-sz, whole disks only); the alert needs it above the limit for 30 minutes. The disk-saturated scenario drives it up."
     },
     {
+      "id": 22,
+      "title": "Network errors (a second)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, device, direction) (rate(system.network.errors{device!=\"lo\"}[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{device}} {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Rate of system.network.errors over 5 minutes, loopback excluded: bad frames received and transmit problems. HostNetworkErrors reads the Ethernet and InfiniBand devices only and needs more than 1 % of the good packets, at least 30 errors in 5 minutes, for 1 hour. The network-errors scenario drives it up."
+    },
+    {
+      "id": 23,
+      "title": "Network packets dropped (a second)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 68,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, device, direction) (rate(system.network.dropped{device!=\"lo\"}[5m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{device}} {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Rate of system.network.dropped over 5 minutes, loopback excluded. No alert reads it: received packets are also dropped when no protocol listens to them. A rise together with a loaded host points to buffers that fill."
+    },
+    {
+      "id": 24,
+      "title": "Clock offset (chronyd)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 76,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (host.name) (abs(ntp.time.correction))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "obenhub.host.clock_offset.limit or on() vector(0.1)",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "HostClockOffset limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "ntp.time.correction, chronyd's remaining correction of the system clock (chronyc tracking, System time), absolute. HostClockOffset needs it above the limit for 10 minutes. Needs the chrony receiver (packs/host/otelcol-clock.yaml). The clock-offset scenario drives it up."
+    },
+    {
+      "id": 25,
+      "title": "Offset at the last clock update (chronyd)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 76,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (host.name, leap.status) (ntp.time.last_offset)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{leap.status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "ntp.time.last_offset with chronyd's leap status. It changes with every update of the clock: a flat line means no update, which HostClockUnsynchronised reports after 2 hours, as it does a status of unsynchronised."
+    },
+    {
       "id": 12,
       "title": "Alerts firing",
       "type": "timeseries",
@@ -1151,7 +1360,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 84,
         "w": 12,
         "h": 8
       },
@@ -1187,7 +1396,7 @@
           "mode": "multi"
         }
       },
-      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostDiskLatencyHigh, HostCPUSaturated, HostSwapActivity, HostRebooted. Empty while the lab is healthy."
+      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostDiskLatencyHigh, HostCPUSaturated, HostSwapActivity, HostNetworkErrors, HostClockOffset, HostClockUnsynchronised, HostRebooted. Empty while the lab is healthy."
     },
     {
       "id": 13,
@@ -1199,7 +1408,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 68,
+        "y": 84,
         "w": 12,
         "h": 8
       },

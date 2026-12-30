@@ -13,6 +13,7 @@ disk-saturated
 disk-latency
 disk-stalled
 cpu-saturated
+clock-offset
 replica-not-eligible
 replay-paused
 cluster-paused

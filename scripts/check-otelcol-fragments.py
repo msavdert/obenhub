@@ -649,6 +649,8 @@ def classify(kind, cid, cfg):
             return None
         if t == "host_metrics":
             return [("host", "host_metrics/obenhub-host")]
+        if t == "chrony":
+            return [("host", "chrony/obenhub-host")]
         if t == "journald":
             if "dg-observer" in json.dumps(cfg):
                 return None

@@ -103,7 +103,7 @@ and `mon/vmalert/inventory.yml` (the Collectors and nodes this lab expects).
 The Grafana instance provisions the Patroni dashboard
 ([patroni.json](../../packs/patroni/dashboards/patroni.json)) and the
 shared host dashboard, `packs/host/dashboards/host.json` (filesystem,
-memory, uptime, CPU, load, network, disk; the host alerts' expressions) and the
+memory, uptime, CPU, load, network, disk, clock; the host alerts' expressions) and the
 shared PostgreSQL dashboard
 ([postgresql.json](../../packs/postgresql/dashboards/postgresql.json)).
 `mise run lab:pgha:panels` runs the queries of all three dashboards against the live Grafana.
@@ -118,7 +118,8 @@ lab:host:rules-test`) reads the series of the Collector's hostmetrics receiver
 (`host_metrics` in the config). The two
 memory metrics it needs are off by default and enabled in
 `files/otelcol.yaml.tmpl`, as is the `system` scraper for `system.uptime`
-(`HostRebooted`, uptime below 300 s).
+(`HostRebooted`, uptime below 300 s). The `chrony` receiver reads each node's
+chronyd over `udp://127.0.0.1:323` (`packs/host/otelcol-clock.yaml`).
 
 ## Fault scenarios
 
@@ -148,6 +149,8 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `disk-latency` | a disk of its own on one replica that answers every command after 200 ms (`scsi_debug`, 64 MiB in RAM, needs that module of the node's kernel) under two streams of 4 KiB direct reads and two of writes (`obenhub-slowdisk`), about 4 requests in flight (`HostDiskLatencyHigh` alone, both directions, about 17 minutes; a new device name each run within 8 days) |
 | `disk-stalled` | such a disk that takes 20 s for every command, under the same four streams (`HostDiskStalled` alone: busy all the time, about 0.2 operations a second; within 5 minutes; it reads the disk's SCSI timeout first) |
 | `cpu-saturated` | one busy loop per CPU in a unit with `CPUWeight=idle` (`obenhub-cpuhog`) on one replica, never the leader, so everything else keeps its time (`HostCPUSaturated`, about 20 minutes; inject refuses when both replicas were full around this time yesterday or a week ago, where the rule is silent) |
+| `clock-offset` | the chronyd of one replica is stopped and a second one, with `-x` and so without control of the clock, answers on its command port that the clock is 0.5 s off (`obenhub-clockfault`, which starts chrony again when it ends) (`HostClockOffset`, about 11 minutes) |
+| `network-errors` | an ipip tunnel of its own on one replica, `enobfault0`, whose far end has no route, is pinged ten times a second (`obenhub-nicfault`): a transmit error each (`HostNetworkErrors`, about 63 minutes; in `scenarios/long.txt`, not in the suite, run it by name) |
 | `oom-kill` | a transient unit (`obenhub-oomhog`, `MemoryMax=64M`, OOM score 1000) on one replica writes 256 MiB and is OOM-killed inside its memory cgroup; host MemAvailable stays high (`HostOOMKill`, a LogsQL rule on the kernel log) |
 | `replica-not-eligible` | nftables drops tcp 5432 between one replica and the leader, 100 MB written |
 | `replay-paused` | `pg_wal_replay_pause()` on one replica, cluster paused |

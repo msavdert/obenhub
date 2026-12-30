@@ -1,0 +1,155 @@
+# HostNetworkErrors (rules.yml): the fault, its two limits, the hour of "for" and the devices. One sample a
+# minute; 600 good packets a minute unless said. A fortnight of harmless
+# errors is in network-errors-quiet.yml.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: receive errors from minute 10, and the time to fire
+    interval: 1m
+    input_series:
+      - series: 'system.network.errors{host.name="db",service.instance.id="db",device="eth0",direction="receive"}'
+        values: '0x10 12+12x119'
+      - series: 'system.network.packets{host.name="db",service.instance.id="db",device="eth0",direction="receive"}'
+        values: '600+600x130'
+      - series: 'system.network.errors{host.name="db",service.instance.id="db",device="eth0",direction="transmit"}'
+        values: '0x130'
+      - series: 'system.network.packets{host.name="db",service.instance.id="db",device="eth0",direction="transmit"}'
+        values: '600+600x130'
+    alert_rule_test:
+      # the fifth 5 minute window with 30 errors is at minute 13, then 1 hour
+      - eval_time: 72m
+        groupname: host
+        alertname: HostNetworkErrors
+        exp_alerts: []
+      - eval_time: 73m
+        groupname: host
+        alertname: HostNetworkErrors
+        exp_alerts:
+          - exp_labels: {host.name: db, service.instance.id: db, device: eth0, direction: receive, severity: warning}
+            exp_annotations:
+              summary: 'Network errors on eth0 of db (receive): 2% of the good packets'
+              description: "For 1 hour the errors of this interface in this direction (system.network.errors over 5 minutes) have been more than 1% of the good packets (system.network.packets), with at least 30 errors in each 5 minutes. +Inf% means that no good packet passed. The alert also ends when fewer errors arrive because less is sent: an ended alert does not show that the link is repaired. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostnetworkerrors
+  - name: share, count, no good packet, and what is no lasting error
+    interval: 1m
+    input_series:
+      # 6 of 600 is 1 %, not more than it; 7 of 600 is more
+      - series: 'system.network.errors{host.name="at-share",service.instance.id="at-share",device="eth0",direction="receive"}'
+        values: '0+6x130'
+      - series: 'system.network.packets{host.name="at-share",service.instance.id="at-share",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      - series: 'system.network.errors{host.name="over-share",service.instance.id="over-share",device="eth0",direction="receive"}'
+        values: '0+7x130'
+      - series: 'system.network.packets{host.name="over-share",service.instance.id="over-share",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      # a large share of an idle interface: 25 errors in 5 minutes are under the floor, 30 are not
+      - series: 'system.network.errors{host.name="few",service.instance.id="few",device="eth0",direction="receive"}'
+        values: '0+5x130'
+      - series: 'system.network.packets{host.name="few",service.instance.id="few",device="eth0",direction="receive"}'
+        values: '0+30x130'
+      - series: 'system.network.errors{host.name="enough",service.instance.id="enough",device="eth0",direction="receive"}'
+        values: '0+6x130'
+      - series: 'system.network.packets{host.name="enough",service.instance.id="enough",device="eth0",direction="receive"}'
+        values: '0+30x130'
+      # every frame fails: no good packet at all
+      - series: 'system.network.errors{host.name="dead",service.instance.id="dead",device="eth0",direction="transmit"}'
+        values: '0+20x130'
+      - series: 'system.network.packets{host.name="dead",service.instance.id="dead",device="eth0",direction="transmit"}'
+        values: '1000x130'
+      # one burst of 100000 errors
+      - series: 'system.network.errors{host.name="burst",service.instance.id="burst",device="eth0",direction="receive"}'
+        values: '0x10 100000x120'
+      - series: 'system.network.packets{host.name="burst",service.instance.id="burst",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      # bursts 10 minutes apart never fire, bursts 4 minutes apart do
+      - series: 'system.network.errors{host.name="sparse",service.instance.id="sparse",device="eth0",direction="receive"}'
+        values: '0x9 1000x9 2000x9 3000x9 4000x9 5000x9 6000x9 7000x9 8000x9 9000x9 10000x9 11000x9 12000x9'
+      - series: 'system.network.packets{host.name="sparse",service.instance.id="sparse",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      - series: 'system.network.errors{host.name="often",service.instance.id="often",device="eth0",direction="receive"}'
+        values: '0x3 1000x3 2000x3 3000x3 4000x3 5000x3 6000x3 7000x3 8000x3 9000x3 10000x3 11000x3 12000x3 13000x3 14000x3 15000x3 16000x3 17000x3 18000x3 19000x3 20000x3 21000x3 22000x3 23000x3 24000x3 25000x3 26000x3 27000x3 28000x3 29000x3 30000x3 31000x3'
+      - series: 'system.network.packets{host.name="often",service.instance.id="often",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      # errors that are old: new to the store with a large count, then a reboot
+      - series: 'system.network.errors{host.name="old",service.instance.id="old",device="eth0",direction="receive"}'
+        values: '500000x60 0x70'
+      - series: 'system.network.packets{host.name="old",service.instance.id="old",device="eth0",direction="receive"}'
+        values: '90000000+600x60 0+600x69'
+      # dropped packets alone say nothing
+      - series: 'system.network.dropped{host.name="dropped",service.instance.id="dropped",device="eth0",direction="receive"}'
+        values: '0+600x130'
+      - series: 'system.network.errors{host.name="dropped",service.instance.id="dropped",device="eth0",direction="receive"}'
+        values: '0x130'
+      - series: 'system.network.packets{host.name="dropped",service.instance.id="dropped",device="eth0",direction="receive"}'
+        values: '0+600x130'
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostNetworkErrors", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 100m
+        exp_samples:
+          - labels: '{host.name="dead", device="eth0", direction="transmit"}'
+            value: 1
+          - labels: '{host.name="enough", device="eth0", direction="receive"}'
+            value: 1
+          - labels: '{host.name="often", device="eth0", direction="receive"}'
+            value: 1
+          - labels: '{host.name="over-share", device="eth0", direction="receive"}'
+            value: 1
+
+  - name: listed devices only
+    interval: 1m
+    input_series:
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="enp1s0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="enp1s0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="enP2p1s0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="enP2p1s0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="em1",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="em1",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="p2p1",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="p2p1",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="ib0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="ib0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="lo",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="lo",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="veth12ab",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="veth12ab",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="docker0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="docker0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="br-1f2e",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="br-1f2e",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="eth0.100",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="eth0.100",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="bond0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="bond0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="h",service.instance.id="h",device="tunl0",direction="transmit"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="h",service.instance.id="h",device="tunl0",direction="transmit"}', values: '0+600x90'}
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostNetworkErrors", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 90m
+        exp_samples:
+          - labels: '{host.name="h", device="em1", direction="receive"}'
+            value: 1
+          - labels: '{host.name="h", device="enP2p1s0", direction="receive"}'
+            value: 1
+          - labels: '{host.name="h", device="enp1s0", direction="receive"}'
+            value: 1
+          - labels: '{host.name="h", device="ib0", direction="receive"}'
+            value: 1
+          - labels: '{host.name="h", device="p2p1", direction="receive"}'
+            value: 1
+
+  - name: a lab's limit replaces the default
+    interval: 1m
+    input_series:
+      - {series: 'obenhub.host.network_error_ratio.limit', values: '0.05x90'}
+      - {series: 'system.network.errors{host.name="two",service.instance.id="two",device="eth0",direction="receive"}', values: '0+12x90'}
+      - {series: 'system.network.packets{host.name="two",service.instance.id="two",device="eth0",direction="receive"}', values: '0+600x90'}
+      - {series: 'system.network.errors{host.name="ten",service.instance.id="ten",device="eth0",direction="receive"}', values: '0+60x90'}
+      - {series: 'system.network.packets{host.name="ten",service.instance.id="ten",device="eth0",direction="receive"}', values: '0+600x90'}
+    metricsql_expr_test:
+      - expr: sort_by_label(sum by (host.name, device, direction) (count_over_time(ALERTS{alertname="HostNetworkErrors", alertstate="firing"}[30s])), "host.name", "device", "direction")
+        eval_time: 90m
+        exp_samples:
+          - labels: '{host.name="ten", device="eth0", direction="receive"}'
+            value: 1

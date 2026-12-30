@@ -16,10 +16,12 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | HostMemoryAvailableLow | `obenhub.host.memory_available_ratio.limit` |  | 0.1 | `1` | below the limit |
 | HostSwapActivity | `obenhub.host.swap_in_rate.limit` |  | 1048576 | `By/s` | above the limit |
 | HostDiskIOSaturation | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
+| HostNetworkErrors | `obenhub.host.network_error_ratio.limit` |  | 0.01 | `1` | above the limit |
 | HostCPUSaturated | `obenhub.host.cpu_busy_ratio.limit` |  | 0.95 | `1` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_latency.limit` |  | 0.05 | `s` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_latency_ceiling.limit` |  | 1 | `s` | above the limit |
 | HostDiskLatencyHigh | `obenhub.host.disk_queue_depth.limit` |  | 10 | `{request}` | above the limit |
+| HostClockOffset | `obenhub.host.clock_offset.limit` |  | 0.1 | `s` | above the limit |
 
 ## HostFilesystemSpaceLow
 
@@ -179,6 +181,22 @@ WITH (
 (sum by (host.name, service.instance.id, device) (rate(system.disk.operations{dev}[2m])) < 2)
 ```
 
+## HostNetworkErrors
+
+For 1 hour the errors of this interface in this direction (system.network.errors over 5 minutes) have been more than 1% (unless the lab sets obenhub.host.network_error_ratio.limit) of the good packets (system.network.packets), with at least 30 errors in each 5 minutes. +Inf% means that no good packet passed. The alert also ends when fewer errors arrive because less is sent: an ended alert does not show that the link is repaired. Look at the interface's own counters (ip -s -s link show, ethtool -S) and then at the cable, the port, the NIC and its driver, or, in a VM, at the hypervisor's bridge and NIC.
+
+**warning**, for 1h
+
+```text
+WITH (
+  dev = {device=~"eth[0-9]+|em[0-9]+|p[0-9]+p[0-9]+|en[a-zA-Z0-9]+|ib[a-z0-9]+"},
+  errs = sum by (host.name, service.instance.id, device, direction) (increase(system.network.errors{dev}[5m])),
+  packets = sum by (host.name, service.instance.id, device, direction) (increase(system.network.packets{dev}[5m])),
+)
+errs / packets > on() group_left() (obenhub.host.network_error_ratio.limit or on() vector(0.01))
+  and errs >= 30
+```
+
 ## HostRebooted
 
 system.uptime of the host is under 5 minutes: it booted just now, whatever the reason (watchdog, power, operator). Check the host's boot log for the cause and the services that did not come back.
@@ -235,6 +253,37 @@ WITH (
   unless on(host.name, service.instance.id, device)
 (count_over_time((sum by (host.name, service.instance.id, device) (rate(system.disk.weighted_io_time{dev}[5m]))
   > on() group_left() (obenhub.host.disk_queue_depth.limit or on() vector(10)))[30m:1m]) >= 30)
+```
+
+## HostClockOffset
+
+For 10 minutes chronyd's remaining correction of the system clock (ntp.time.correction) has been above 0.1 s (unless the lab sets obenhub.host.clock_offset.limit). Timestamps of logs, metrics and commits on this host are wrong by about that much. The alert ends when chronyd reports a smaller correction; if chronyd stops or is not synchronised, the last value is held for 40 minutes and HostClockUnsynchronised follows. chronyc tracking and chronyc sources on the host show the source; a clock that does not come back points to the hypervisor or a second program setting the time.
+
+**warning**, for 10m
+
+```text
+last_over_time(
+  max by (host.name, service.instance.id) (abs(ntp.time.correction{leap.status!="unsynchronised"}))[40m:1m]
+) > on() group_left() (obenhub.host.clock_offset.limit or on() vector(0.1))
+```
+
+## HostClockUnsynchronised
+
+For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset.
+
+**warning**, for 30m
+
+```text
+WITH (
+  corr = ntp.time.correction,
+  offsets = max by (host.name, service.instance.id) (ntp.time.last_offset),
+  said = group by (host.name, service.instance.id) (corr{leap.status="unsynchronised"}),
+  frozen = group by (host.name, service.instance.id) (changes(offsets[2h:1m]) == 0 and offsets != 0),
+  gone = (group by (host.name, service.instance.id) (last_over_time(corr[7d]))
+    and group by (host.name, service.instance.id) (system.uptime))
+    unless group by (host.name, service.instance.id) (corr),
+)
+said or (frozen * 2) or (gone * 3)
 ```
 
 ## HostFilesystemFullWithinDays

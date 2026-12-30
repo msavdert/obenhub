@@ -84,7 +84,8 @@ otelcol-contrib \
 ```
 
 Add the `otelcol.yaml` of `pgbouncer`, `patroni`, `etcd` or `pgbackrest`
-before the TLS overlay, which comes last because it replaces the
+(and `packs/host/otelcol-clock.yaml` on a host that runs chronyd, for the
+clock alerts) before the TLS overlay, which comes last because it replaces the
 self-telemetry reader of the collector pack. `mise run lint:otelcol`
 validates and starts exactly this combination (from the repository paths).
 
