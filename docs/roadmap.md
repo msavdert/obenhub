@@ -51,9 +51,9 @@ alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 Five alerts on the operating system today: filesystem space, available
 memory, disk queue, reboot, out-of-memory kill. In this order:
 
-- [ ] Inodes exhausted, and a filesystem remounted read-only: both stop a
+- [x] Inodes exhausted, and a filesystem remounted read-only: both stop a
       database the way a full disk does.
-- [ ] CPU saturation and swap activity.
+- [x] CPU saturation and swap activity.
 - [ ] I/O latency per device.
 - [ ] Network errors; clock offset, systemd unit state and file descriptors
       collected, each with its receiver decision.
