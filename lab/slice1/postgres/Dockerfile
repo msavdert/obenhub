@@ -5,7 +5,7 @@
 # version (2.60.0 checked 2026-11-13). The package moved to 2.60.1 on
 # 2026-11-22 and to 2.60.2 on 2026-12-22; the exporter image still bundles
 # 2.60.0 (same minor).
-FROM postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
+FROM postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
 
 # renovate: datasource=deb depName=pgbackrest
 ARG PGBACKREST_VERSION=2.60.2-1.pgdg13+1
