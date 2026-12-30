@@ -1,0 +1,35 @@
+# Optional add-on of the host pack's fragment: the state of named systemd units
+# (HostUnitFailed). Only for a host with systemd and D-Bus: without the system
+# bus the receiver fails at start and the Collector does not start (tried with
+# contrib v0.167.0 on a Debian 13 VM, 2026-12-29), so this is a file of its own.
+# Merged after otelcol.yaml, whose processors and resource identity it uses.
+# Upstream receiver systemdreceiver (alpha, contrib v0.167.0, scraper.go).
+# OBENHUB_HOST_UNITS is a YAML list of unit names or systemctl patterns. Name a
+# unit as `systemctl status` does: an alias gives no series (on Debian
+# chrony.service, not chronyd.service), and neither does a unit that systemd has
+# not loaded (both tried). Set but empty, the variable means every service of the
+# host (126 on that VM): leave it out instead. The service user needs no rights; it must be known to
+# the bus, which a DynamicUser was not (same VM).
+receivers:
+  systemd/obenhub-host:
+    collection_interval: 30s
+    # unset: the empty list, which the receiver refuses ("no units configured")
+    units: ${env:OBENHUB_HOST_UNITS:-[]}
+    metrics:
+      # on by default, read by nothing here
+      systemd.service.cpu.time:
+        enabled: false
+      systemd.service.memory.usage:
+        enabled: false
+      systemd.service.memory.usage.max:
+        enabled: false
+      # NRestarts of a service: the sign of a crash loop that is mostly "active"
+      systemd.service.restarts:
+        enabled: true
+
+service:
+  pipelines:
+    metrics/obenhub-host-systemd:
+      receivers: [systemd/obenhub-host]
+      processors: [memory_limiter/obenhub, resource_detection/obenhub-host, resource/obenhub-host, batch/obenhub]
+      exporters: [otlp_http/obenhub]

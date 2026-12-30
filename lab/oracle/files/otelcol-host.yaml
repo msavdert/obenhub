@@ -48,6 +48,20 @@ receivers:
       ntp.skew:
         enabled: false
 
+  # The state of named units (HostUnitFailed), over D-Bus: packs/host/otelcol-systemd.yaml.
+  systemd:
+    collection_interval: 30s
+    units: [oracle-db.service, dg-observer@cdb19.service, dg-observer@cdb19b.service, chronyd.service, otelcol-contrib.service]
+    metrics:
+      systemd.service.cpu.time:
+        enabled: false
+      systemd.service.memory.usage:
+        enabled: false
+      systemd.service.memory.usage.max:
+        enabled: false
+      systemd.service.restarts:
+        enabled: true
+
   # Multiple filter options are combined with AND (journaldreceiver README), so units and
   # the kernel ring buffer are two receivers. The service user reads the
   # journal through SupplementaryGroups=systemd-journal (systemd drop-in).
@@ -119,6 +133,10 @@ service:
       exporters: [otlp_http/gateway]
     metrics/clock:
       receivers: [chrony]
+      processors: [memory_limiter, resource_detection/system, resource/host, batch]
+      exporters: [otlp_http/gateway]
+    metrics/systemd:
+      receivers: [systemd]
       processors: [memory_limiter, resource_detection/system, resource/host, batch]
       exporters: [otlp_http/gateway]
     logs/host:

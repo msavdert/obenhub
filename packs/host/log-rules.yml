@@ -9,7 +9,8 @@
 # syslog.identifier:=kernel, host.name, service.instance.id; the kernel text
 # is _msg. journald._TRANSPORT:=kernel alone also holds systemd's own lines
 # (written through /dev/kmsg), hence the identifier filter: a user-space log
-# that quotes an OOM line does not fire the alert.
+# that quotes an OOM line does not fire the alert. HostOutOfFileDescriptors
+# also reads the PostgreSQL server log (see the rule).
 groups:
   - name: host-logs
     type: vlogs
@@ -65,3 +66,42 @@ groups:
           summary: 'The kernel stopped the filesystem on {{ (index $labels "device") }} of {{ (index $labels "host.name") }} after an error'
           description: "The kernel log has a line in the last 5 minutes that says it stopped a filesystem: XFS shut down (\"Shutting down filesystem\" or \"has been shut down\") or ext4 aborted (\"Remounting filesystem read-only\"). Writes fail with an input/output error from then on, although the mount can still show rw and df answers. The alert ends after 5 minutes, but the filesystem does not recover by itself. Read the kernel lines before it for the cause (disk, controller, corruption), stop what uses the filesystem, unmount it, check it (e2fsck or xfs_repair) and mount it again."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostfilesystemshutdown
+
+      # A process could not open a file. No metric carries it: the hostmetrics
+      # scrapers read neither /proc/sys/fs/file-nr nor a process's limit, and a
+      # count of open descriptors without its limit is no alert. Two lines:
+      # - the kernel's "VFS: file-max limit <n> reached" (pr_info,
+      #   fs/file_table.c at v5.14 and v6.12): the system-wide fs.file-max.
+      #   systemd sets it to the kernel's maximum at boot (bump_file_max,
+      #   src/core/main.c, v252 and v257; 9223372036854775807 on a Debian 13
+      #   VM), so the line needs a limit set afterwards, as Oracle's install
+      #   requirements do (fs.file-max 6815744, Database 19c installation guide
+      #   for Linux, "Minimum Parameter Settings for Installation"). The kernel
+      #   prints it only when more files are open than at its last such line,
+      #   so a later shortage since the boot can pass in silence;
+      # - PostgreSQL's "out of file descriptors: <error>; release and retry"
+      #   (LOG, SQLSTATE 53000, src/backend/storage/file/fd.c, REL_18_STABLE):
+      #   the system-wide limit or the process's own (ulimit -n). Read in the
+      #   server log stream of the PostgreSQL pack (service.name postgresql);
+      #   CloudNativePG names the code sql_state_code. Any role can write such
+      #   a line with RAISE LOG, as root can write the kernel's to /dev/kmsg.
+      #   The FATAL at server start ("insufficient file descriptors available")
+      #   is not matched.
+      # Both texts fired this rule on a Debian 13 VM (journald and file_log
+      # receivers of contrib v0.167.0, VictoriaLogs v1.54.0, vmalert v1.156.0,
+      # 2026-12-29; the lab's pins are newer). No lab scenario.
+      # By cluster and instance (ADR 0006, decision 7). Both lines of one
+      # machine are one alert where the host's data carries the cluster name and
+      # the same instance (pgha does). The pack's own fragment sets no cluster on
+      # host data: there the kernel's line and PostgreSQL's are two alerts.
+      # An event: the alert ends 5 minutes after the last line, whether or not
+      # the shortage is over. A warning: PostgreSQL retries after closing a file
+      # of its own, other programs may fail without any line here.
+      - alert: HostOutOfFileDescriptors
+        expr: '_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG (state_code:=53000 or sql_state_code:=53000) "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines'
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Out of file descriptors on {{ (index $labels "service.instance.id") }}'
+          description: "In the last 5 minutes the kernel logged \"VFS: file-max limit ... reached\" (the system-wide fs.file-max is used up: opens fail for every process without CAP_SYS_ADMIN), or PostgreSQL logged \"out of file descriptors\" (the system-wide limit, or the process's own, see the error text in the line). On the host: cat /proc/sys/fs/file-nr and file-max; ls /proc/PID/fd and /proc/PID/limits for the processes that hold many; lsof for what they hold. Then raise the limit or close what leaks. The alert ends 5 minutes after the last line, not when the shortage ends: the kernel does not repeat its line for every failed open."
+          runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostoutoffiledescriptors

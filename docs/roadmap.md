@@ -239,6 +239,15 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
   or one whose chronyd never answered, has no clock alert. Sources that stop
   answering are reported after about 2.5 hours, because chronyd keeps calling
   itself synchronised. `HostClockUnsynchronised` has unit tests only
+- A systemd unit is watched only when it is listed and loaded
+  (`packs/host/otelcol-systemd.yaml`): an alias or a misspelt name is silent,
+  a crash loop slower than about one restart in 5 minutes with the process up
+  in between is not reported, and the receiver opens its bus connection once,
+  at start
+- Open files are not measured: `HostOutOfFileDescriptors` reads what the
+  kernel and PostgreSQL log when an open fails. The kernel's line needs a
+  finite `fs.file-max` and is not repeated; other programs at their own limit
+  are not seen. The rule has no lab scenario
 - Dashboard metric names are checked only against a running lab
   (`mise run lab:<lab>:panels`)
 - Dropping the last subscription on purpose fires `PostgresSeriesVanished`
@@ -307,6 +316,11 @@ checked against existing upstream issues before work starts.
       v0.167.0, `scraper.go`, `internal/chrony/util.go`). For it
       `HostClockUnsynchronised` can only infer lost sources from an unchanged
       `ntp.time.last_offset`; not checked against upstream issues
+- [ ] `systemdreceiver`: the connection to D-Bus is opened in `start()` only,
+      so after a lost connection (a restart of the bus daemon) the receiver
+      gives no units until the Collector restarts (contrib v0.167.0,
+      `scraper.go`; tried); and a listed unit that is not loaded gives no series, so a
+      misspelt or removed unit is silent. Not checked against upstream issues
 - [ ] `postgresqlreceiver`: replication slot metrics from
       `pg_replication_slots`, version-gated (evidence: slice1 scenarios
       `physical-slot-inactive`, `slot-invalidated`). Issue

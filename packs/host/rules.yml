@@ -11,6 +11,7 @@
 # (lab/pgha/files/otelcol.yaml.tmpl); system.disk.weighted_io_time is on by default.
 # The two clock alerts read the chrony receiver, which is not part of
 # hostmetrics: packs/host/otelcol-clock.yaml.
+# HostUnitFailed reads the systemd receiver: packs/host/otelcol-systemd.yaml.
 # Thresholds (C4): a production default in
 # the rule and an optional lab parameter, the recorded series
 # obenhub.host.*.limit (ADR 0006), always written as
@@ -30,6 +31,7 @@
 # unit obenhub.host.swap_in_rate.limit By/s
 # unit obenhub.host.network_error_ratio.limit 1
 # unit obenhub.host.clock_offset.limit s
+# unit obenhub.host.unit_restarts.limit {restart}
 # The rules keep service.instance.id (the lab's Alertmanager groups by it) by
 # aggregating on it next to host.name; they need no other lab label.
 groups:
@@ -648,6 +650,44 @@ groups:
           summary: 'The clock of {{ (index $labels "host.name") }} is not being synchronised: {{ if eq $value 1.0 }}chronyd says so{{ else if eq $value 2.0 }}no update for 2 hours{{ else }}chronyd gives no offset{{ end }}'
           description: "For 30 minutes one of three things holds: chronyd reports \"Not synchronised\" (no source selected since its start, sources that disagree, or a step by something else); or it has not updated the clock for 2 hours, which is how sources that stop answering look, while it still reports itself synchronised; or the offset it gave the Collector within the last 7 days no longer arrives while the host's other metrics do (chronyd stopped, or does not answer on 127.0.0.1:323; after 7 days the alert ends by itself). The clock then drifts, and nothing measures by how much. On the host: systemctl status chrony (chronyd on RHEL), chronyc tracking, chronyc sources, and the firewall or DNS between it and its time servers. More in docs/runbooks/host.md, under HostClockOffset."
           runbook_url: https://msavdert.github.io/obenhub/reference/host-pack-alerts/#hostclockunsynchronised
+
+      # A systemd unit that does not stay up (systemd receiver, contrib v0.167.0,
+      # alpha: packs/host/otelcol-systemd.yaml). Only the units the operator
+      # listed. Two signs, either is enough:
+      # - failed or activating (the wait between two automatic restarts is
+      #   "activating", sub-state auto-restart) at 6 of the last 10 minute
+      #   marks: a unit that failed for good fires after about 5 minutes; a
+      #   restart or an upgrade that takes less does not, a start that takes
+      #   longer does;
+      # - 3 or more automatic restarts (NRestarts, systemd.service.restarts)
+      #   within 10 minutes: a loop whose process runs longer than RestartSec
+      #   reads "active" at most samples (a unit that exits after 20 s with
+      #   RestartSec=2 did on a Debian 13 VM, 2026-12-29). increase_prometheus
+      #   counts what grew inside the window only, so an old count that appears
+      #   with a new series, or goes back to 0, adds nothing.
+      # Time to fire: 5 minutes for a failed unit, and with the sample that
+      # shows the third restart (unit tests; 5.4 minutes and 83 s on that VM
+      # with real units). 6 of 10 and 3 restarts are choices. A warning: what the units here run
+      # has its own alerts where it is urgent (PostgreSQL, Patroni and etcd
+      # targets, CollectorAbsent, HostClockUnsynchronised); this one names the
+      # unit. Not seen: a loop slower than about one restart in 5 minutes that
+      # is mostly active (the unit tests have 4 minutes firing and 5 not), and
+      # a unit that is inactive (stopped, or exited without a restart).
+      # Scenario: unit-failed (lab/pgha).
+      - alert: HostUnitFailed
+        expr: |
+          sum_over_time((
+            sum by (host.name, service.instance.id, systemd.unit.name) (systemd.unit.state{systemd.unit.active_state=~"failed|activating"})
+          )[10m:1m]) > 5
+          or
+          sum by (host.name, service.instance.id, systemd.unit.name) (increase_prometheus(systemd.service.restarts[10m]))
+            >= on() group_left() (obenhub.host.unit_restarts.limit or on() vector(3))
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Unit {{ (index $labels "systemd.unit.name") }} on {{ (index $labels "host.name") }} does not stay up'
+          description: "The unit has been failed or activating for most of the last 10 minutes (systemd.unit.state), or systemd restarted it {{ with query \"obenhub.host.unit_restarts.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}3{{ end }} times or more within 10 minutes (systemd.service.restarts). On the host: systemctl status and journalctl -u for that unit. The alert ends a few minutes after the unit runs again or is stopped on purpose, about 10 minutes after the last of the restarts; it also ends when systemd unloads the unit (systemctl reset-failed of a transient or disabled unit), running or not. A crash loop slower than about one restart in 5 minutes, with the process up in between, is not reported."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostunitfailed
 
   # Evaluated every 5 minutes: each evaluation reads 8 days of samples.
   - name: host-forecast

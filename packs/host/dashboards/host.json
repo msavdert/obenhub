@@ -1351,6 +1351,104 @@
       "description": "ntp.time.last_offset with chronyd's leap status. It changes with every update of the clock: a flat line means no update, which HostClockUnsynchronised reports after 2 hours, as it does a status of unsynchronised."
     },
     {
+      "id": 26,
+      "title": "systemd units failed or activating",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "sum by (host.name, systemd.unit.name) (systemd.unit.state{systemd.unit.active_state=~\"failed|activating\"})",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{systemd.unit.name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "1 while a listed unit is failed or activating (the wait between two automatic restarts counts as activating), 0 otherwise. HostUnitFailed needs 1 at 6 of 10 minute marks, or 3 automatic restarts in 10 minutes. A unit that is not loaded has no line. Needs the systemd receiver (packs/host/otelcol-systemd.yaml)."
+    },
+    {
+      "id": 27,
+      "title": "systemd automatic restarts (NRestarts)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 84,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (host.name, systemd.unit.name) (systemd.service.restarts)",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{host.name}} {{systemd.unit.name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "description": "Restarts that systemd made by itself (systemd.service.restarts). It goes back to 0 when the unit is started by hand or the host boots. A line that climbs is a crash loop, also while the unit reads active."
+    },
+    {
       "id": 12,
       "title": "Alerts firing",
       "type": "timeseries",
@@ -1360,7 +1458,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 92,
         "w": 12,
         "h": 8
       },
@@ -1396,7 +1494,7 @@
           "mode": "multi"
         }
       },
-      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostDiskLatencyHigh, HostCPUSaturated, HostSwapActivity, HostNetworkErrors, HostClockOffset, HostClockUnsynchronised, HostRebooted. Empty while the lab is healthy."
+      "description": "Data only during a scenario. ALERTS series written by vmalert, HostFilesystemSpaceLow, HostMemoryAvailableLow, HostDiskIOSaturation, HostDiskLatencyHigh, HostCPUSaturated, HostSwapActivity, HostNetworkErrors, HostClockOffset, HostClockUnsynchronised, HostUnitFailed, HostRebooted. Empty while the lab is healthy."
     },
     {
       "id": 13,
@@ -1408,7 +1506,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 84,
+        "y": 92,
         "w": 12,
         "h": 8
       },

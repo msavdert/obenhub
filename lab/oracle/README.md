@@ -179,9 +179,14 @@ shows the receiver would work there, it does not add it to the lab.
 One otelcol-contrib per VM (ADR 0008 decision 2), each started with two
 configuration files that the Collector merges:
 [files/otelcol-host.yaml](files/otelcol-host.yaml) on all three (host metrics,
-chronyd's state over `udp://127.0.0.1:323`, the journal of `oracle-db` and the
-Collector itself, the kernel ring buffer, the exporter to the gateway over
-mutual TLS, self-metrics for `CollectorAbsent`) and one per-VM file:
+chronyd's state over `udp://127.0.0.1:323`, the state of the `oracle-db`,
+observer, `chronyd` and Collector units over D-Bus, the journal of `oracle-db`
+and the Collector itself, the kernel ring buffer, the exporter to the gateway over
+mutual TLS, self-metrics for `CollectorAbsent`) and one per-VM file. `oracle-db`
+and `dg-observer@` are `Type=oneshot` with `RemainAfterExit=yes`, so
+`HostUnitFailed` sees a start that fails, not a database or an observer that dies
+later (the Oracle alerts do); an observer that waits long for its databases after
+a boot can fire it:
 
 | VM | Per-VM file | Adds |
 | --- | --- | --- |
