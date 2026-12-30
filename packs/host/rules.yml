@@ -483,21 +483,22 @@ groups:
       # reached 66 on the 2 CPUs of pgha-1). 95 % and 15 minutes are choices; in 12 days
       # of pgha and 14 of oracle to 2026-12-29 the 5 minute share never passed
       # 90 %, so the stored data does not tell one hold from another.
-      # Rhythms: silent when the same time yesterday, or a week ago (from an
-      # hour before to an hour after), had 10 minutes above the limit, in a row or
-      # not: fewer than today's 15, so that a job whose length or load varies a
-      # little is not news on its longer nights.
-      # So a nightly or weekly job that fills the machine is news once; one
-      # that now runs more than about an hour longer than then, or starts more
-      # than an hour earlier or later, fires. A host that is always full fires
-      # once, for the first day, and is silent after that, until neither time
-      # it compares with was full. The same holds for a fault that returns at
-      # the same hour. A time without history (a new store, a gap, less
-      # retention than a week) silences nothing.
-      # Known fault, 2026-12-30: the 10 minutes silence whatever today looks
-      # like, so 10 full minutes in most hours mute the host for good, and one
-      # load yesterday ends a sent alert for up to about two hours in the middle
-      # of a fault (docs/runbooks/host.md; docs/roadmap.md, section 5).
+      # Rhythms: the full minutes (above the limit) of the last 2 hours against
+      # those of the 4 hours around them yesterday, and a week ago: today's
+      # window moved back and widened by an hour on each side. It is silent while
+      # the other window had 10 or more and today has no more than it, for either
+      # of the two, each with its own count. No factor, which would lengthen
+      # every gap, and no longer window, which forgets the time of day (with 6
+      # hours a nightly job hid a fault of the morning). So a usual job is news
+      # once and stays silent when it moves by up to an hour.
+      # Accepted, figures in docs/runbooks/host.md (synthetic series): a job that
+      # takes longer than then can fire near its end; a fault soon after or
+      # before a usual long job or a load of yesterday is reported later; 34
+      # loaded minutes in every hour hide a fault; and about 120 full minutes in
+      # the 4 hours of yesterday or a week ago can end a sent alert in the middle
+      # of a fault. A fault that returns at the same hour is silenced like a job.
+      # A time without history (a new store, a gap, less retention than a week)
+      # silences nothing.
       # On a one-core host one busy process is the whole host.
       # A cgroup's limit is not the host's: a limited container or unit can be
       # starved with the host idle, and this alert does not see it.
@@ -509,18 +510,19 @@ groups:
             busy = 1 - sum by (host.name, service.instance.id) (rate(cpu{state=~"idle|wait"}[5m]))
               / sum by (host.name, service.instance.id) (rate(cpu[5m])),
             full(x) = x > on() group_left() (obenhub.host.cpu_busy_ratio.limit or on() vector(0.95)),
+            today = count_over_time(full(busy)[2h:1m]),
           )
           full(busy)
             unless on(host.name, service.instance.id)
-          (count_over_time(full(busy)[2h:1m] offset 23h) >= 10)
+          (today <= on(host.name, service.instance.id) (count_over_time(full(busy)[4h:1m] offset 23h) >= 10))
             unless on(host.name, service.instance.id)
-          (count_over_time(full(busy)[2h:1m] offset 167h) >= 10)
+          (today <= on(host.name, service.instance.id) (count_over_time(full(busy)[4h:1m] offset 167h) >= 10))
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: 'No CPU left on {{ (index $labels "host.name") }}: {{ $value | humanizePercentage }} busy'
-          description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
+          description: "For 15 minutes more than {{ with query \"obenhub.host.cpu_busy_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}95%{{ end }} of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. {{ with query (printf `round(100 * sum(rate(system.cpu.time{state=\"steal\",host.name=%q,service.instance.id=%q}[15m])) / sum(rate(system.cpu.time{host.name=%q,service.instance.id=%q}[15m]))) >= 10` (index $labels \"host.name\") (index $labels \"service.instance.id\") (index $labels \"host.name\") (index $labels \"service.instance.id\")) }}Steal is {{ . | first | value | printf \"%.10g\" }} % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database.{{ else }}Steal is under 10 % of the CPU time.{{ end }}"
           runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
 
       # A slow device with few requests in flight (a failing disk, a throttled

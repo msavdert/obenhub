@@ -12,7 +12,7 @@ The metrics show a filesystem that is read-only (`HostFilesystemReadOnly`, attri
 
 ## CPU and swap
 
-`HostCPUSaturated` sees the host's CPUs, not a limit on them: a container or a unit with a CPU quota can be starved while the host is idle, and nothing here says so. It compares with the same time yesterday and a week ago, so it needs 8 days of samples to know a weekly job; with less history it fires for one.
+`HostCPUSaturated` sees the host's CPUs, not a limit on them: a container or a unit with a CPU quota can be starved while the host is idle, and nothing here says so. It compares the full minutes of the last 2 hours with those of the 4 hours around them yesterday and a week ago, so it needs 8 days of samples to know a weekly job; with less history it fires for one. What that can hide, and when a sent alert ends early, is in the [runbook](../../docs/runbooks/host.md#hostcpusaturated).
 
 `HostSwapActivity` reads `system.paging.operations` of type `major`, which counts bytes although its unit says operations (contrib v0.167.0 with gopsutil v4.26.11; the rule's comment has the path). Pages served from zswap and zero pages are not counted by the kernel as swapped in.
 
