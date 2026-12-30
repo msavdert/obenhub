@@ -119,17 +119,23 @@ smoke() { # <label> <base file> <fragment file> [<add-on>]: start the Collector,
   docker rm -f "$name" >/dev/null 2>&1 || true
 }
 
+# startable FRAGMENT: the path of what the contrib image can start. It has no journalctl, so the
+# journald receivers cannot start in it: the host fragment goes without its logs pipeline
+# (hostmetrics and the processors stay).
+yq 'del(.service.pipelines."logs/obenhub-host")' packs/host/otelcol.yaml >"$tmp/host-without-logs.yaml"
+startable() {
+  if [ "$1" = packs/host/otelcol.yaml ]; then
+    echo "note $1: started without logs/obenhub-host (no journalctl in the image)" >&2
+    echo "$tmp/host-without-logs.yaml"
+  else
+    echo "$PWD/$1"
+  fi
+}
+
 while read -r f base kind; do
   validate "$f (+ $base)" "$PWD/$base" "$PWD/$f"
   if [ "$kind" = vm ]; then
-    frag="$PWD/$f"
-    if [ "$f" = packs/host/otelcol.yaml ]; then
-      # the contrib image has no journalctl, so the journald receivers cannot start in it:
-      # the host fragment is started without its logs pipeline (hostmetrics and the processors)
-      yq 'del(.service.pipelines."logs/obenhub-host")' "$f" >"$tmp/host-without-logs.yaml"
-      frag="$tmp/host-without-logs.yaml"
-      echo "note $f: started without logs/obenhub-host (no journalctl in the image)"
-    fi
+    frag=$(startable "$f")
     smoke "$f (+ $base)" "$PWD/$base" "$frag"
   else
     echo "note $f: Kubernetes fragment, validated only (no startup test outside a cluster)"
@@ -137,7 +143,7 @@ while read -r f base kind; do
 done < <(python3 -I scripts/check-otelcol-fragments.py --fragments)
 while read -r f base frag; do
   validate "$f (+ $base, $frag)" "$PWD/$base" "$PWD/$frag" "$PWD/$f"
-  smoke "$f (+ $base, $frag)" "$PWD/$base" "$PWD/$frag" "$PWD/$f"
+  smoke "$f (+ $base, $frag)" "$PWD/$base" "$(startable "$frag")" "$PWD/$f"
 done < <(python3 -I scripts/check-otelcol-fragments.py --addons)
 # The host install (deploy/collector, README in deploy/): the config files in the
 # order the README gives them, base, collector, host, postgresql and the
@@ -158,8 +164,7 @@ if docker run --rm --user "$(id -u):$(id -g)" -e OBENHUB_NAMESPACE=dummy \
 else
   echo "FAIL deploy/compose/otelcol-gateway.yaml" >&2; cat "$tmp/out" >&2; failed=1
 fi
-yq 'del(.service.pipelines."logs/obenhub-host")' packs/host/otelcol.yaml >"$tmp/deploy-host.yaml"
-deploy_files=("$PWD/packs/otelcol-base.yaml" "$PWD/packs/collector/otelcol.yaml" "$tmp/deploy-host.yaml"
+deploy_files=("$PWD/packs/otelcol-base.yaml" "$PWD/packs/collector/otelcol.yaml" "$tmp/host-without-logs.yaml"
   "$PWD/packs/postgresql/otelcol.yaml" "$PWD/deploy/collector/otelcol-tls.yaml")
 deploy_mounts=() deploy_args=()
 for i in "${!deploy_files[@]}"; do
