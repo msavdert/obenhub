@@ -453,7 +453,7 @@
           "mode": "multi"
         }
       },
-      "description": "The expression of HostCPUSaturated. The alert is silent when this time yesterday or a week ago was as full. The cpu-saturated scenario drives it up. A container's or a unit's own CPU limit is not seen here."
+      "description": "The expression of HostCPUSaturated. The alert is silent while the last 2 hours have no more full minutes than the 4 hours around them yesterday or a week ago, if those had 10 or more. The cpu-saturated scenario drives it up. A container's or a unit's own CPU limit is not seen here."
     },
     {
       "id": 20,

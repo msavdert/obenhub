@@ -75,22 +75,22 @@ tests:
           - exp_labels: {host.name: at96, service.instance.id: at96, severity: warning}
             exp_annotations:
               summary: 'No CPU left on at96: 96% busy'
-              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
           - exp_labels: {host.name: mixed, service.instance.id: mixed, severity: warning}
             exp_annotations:
               summary: 'No CPU left on mixed: 99% busy'
-              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
           - exp_labels: {host.name: reset, service.instance.id: reset, severity: warning}
             exp_annotations:
               summary: 'No CPU left on reset: 100% busy'
-              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
           - exp_labels: {host.name: steal, service.instance.id: steal, severity: warning}
             exp_annotations:
               summary: 'No CPU left on steal: 99% busy'
-              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is 39 % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database."
+              description: "For 15 minutes more than 95% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is 39 % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
     metricsql_expr_test:
       - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[2h])), "host.name")
@@ -107,7 +107,7 @@ tests:
           - labels: '{host.name="steal"}'
             value: 104
 
-  - name: the same time yesterday, from an hour before to an hour after, silences
+  - name: the same time yesterday, from an hour before to an hour after, silences no more than it had
     interval: 1m
     input_series:
       - series: 'system.cpu.time{host.name="same",service.instance.id="same",state="idle"}'
@@ -171,22 +171,27 @@ tests:
             value: 41
           - labels: '{host.name="same"}'
             value: 41
-      # today
+      # today: silent while the 4 hours of yesterday around the last 2 had 10 full minutes or more and the last 2
+      # have no more. y13 (a job of 13 minutes yesterday, under 10 full minutes of the 5 minute share) had too
+      # few; y14 (14 minutes, then 60 today), holed (about 30, then 60) and longer (60, then 180) have more;
+      # late90, 90 minutes later than yesterday, does not
       - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[900m])), "host.name")
         eval_time: 2339m
         exp_samples:
           - labels: '{host.name="back"}'
             value: 41
           - labels: '{host.name="early90"}'
-            value: 24
-          - labels: '{host.name="late90"}'
-            value: 25
+            value: 41
+          - labels: '{host.name="holed"}'
+            value: 17
           - labels: '{host.name="longer"}'
-            value: 55
+            value: 105
           - labels: '{host.name="new"}'
             value: 41
           - labels: '{host.name="y13"}'
             value: 41
+          - labels: '{host.name="y14"}'
+            value: 31
 
   - name: a limit of 0.5, today and in the comparison with yesterday
     interval: 1m
@@ -213,7 +218,7 @@ tests:
           - exp_labels: {host.name: new60, service.instance.id: new60, severity: warning}
             exp_annotations:
               summary: 'No CPU left on new60: 60% busy'
-              description: "For 15 minutes more than 50% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
+              description: "For 15 minutes more than 50% of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is under 10 % of the CPU time."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/host/#hostcpusaturated
     metricsql_expr_test:
       - expr: sort_by_label(sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing"}[900m])), "host.name")

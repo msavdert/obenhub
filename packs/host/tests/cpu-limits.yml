@@ -1,0 +1,190 @@
+# HostCPUSaturated (rules.yml): faults beside loads of yesterday and of every hour, and two known limits.
+# cpu-jobs.yml has the usual jobs.
+# Synthetic series: one sample and one evaluation a minute, two CPUs, 10 % busy except where loaded.
+# Every check is on day 2 (from minute 2880), so yesterday's 4 hours have history; there is no week to compare
+# with. A loaded minute is not yet a full one (5 minute share): 12 loaded minutes are 8 full ones.
+#   loadN                 full from 13:00 to 20:00, a load of N minutes yesterday about 14:05, more than an hour
+#                         after the fault's clock time: reported at the usual minute 19, no gap
+#   before60              the same fault, the load of 60 minutes yesterday at 13:50: reported after 75 minutes
+#   after60               a load of 60 minutes yesterday at 10:00, a fault from 12:00 to 15:00: after 75 minutes
+#   after180atHH          a nightly job of 180 minutes at 01:00, a fault of 180 minutes from HH:00
+#   hourlyN               N loaded minutes every hour, a six hour fault from 13:00
+#   limit40h  KNOWN LIMIT 40 loaded minutes every hour: a six hour fault is never reported
+#   limit180  KNOWN LIMIT a load of 180 minutes yesterday from 14:05 ends the sent alert in the middle of a fault
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: faults beside loads of yesterday and of every hour, known limits
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="load20",service.instance.id="load20",state="idle"}'
+        values: '108+108x2289 247320x19 247428+108x1349 393120x419 393228+108x239'
+      - series: 'system.cpu.time{host.name="load20",service.instance.id="load20",state="user"}'
+        values: '12+12x2289 27600+120x19 29892+12x1349 46200+120x419 96492+12x239'
+      - series: 'system.cpu.time{host.name="load40",service.instance.id="load40",state="idle"}'
+        values: '108+108x2289 247320x39 247428+108x1329 390960x419 391068+108x239'
+      - series: 'system.cpu.time{host.name="load40",service.instance.id="load40",state="user"}'
+        values: '12+12x2289 27600+120x39 32292+12x1329 48360+120x419 98652+12x239'
+      - series: 'system.cpu.time{host.name="load60",service.instance.id="load60",state="idle"}'
+        values: '108+108x2283 246672x59 246780+108x1315 388800x419 388908+108x239'
+      - series: 'system.cpu.time{host.name="load60",service.instance.id="load60",state="user"}'
+        values: '12+12x2283 27528+120x59 34620+12x1315 50520+120x419 100812+12x239'
+      - series: 'system.cpu.time{host.name="load120",service.instance.id="load120",state="idle"}'
+        values: '108+108x2283 246672x119 246780+108x1255 382320x419 382428+108x239'
+      - series: 'system.cpu.time{host.name="load120",service.instance.id="load120",state="user"}'
+        values: '12+12x2283 27528+120x119 41820+12x1255 57000+120x419 107292+12x239'
+      - series: 'system.cpu.time{host.name="after180at05",service.instance.id="after180at05",state="idle"}'
+        values: '108+108x59 6480x179 6588+108x1259 142560x179 142668+108x1259 278640x179 278748+108x59 285120x179 285228+108x959'
+      - series: 'system.cpu.time{host.name="after180at05",service.instance.id="after180at05",state="user"}'
+        values: '12+12x59 840+120x179 22332+12x1259 37560+120x179 59052+12x1259 74280+120x179 95772+12x59 96600+120x179 118092+12x959'
+      - series: 'system.cpu.time{host.name="after180at07",service.instance.id="after180at07",state="idle"}'
+        values: '108+108x59 6480x179 6588+108x1259 142560x179 142668+108x1259 278640x179 278748+108x179 298080x179 298188+108x839'
+      - series: 'system.cpu.time{host.name="after180at07",service.instance.id="after180at07",state="user"}'
+        values: '12+12x59 840+120x179 22332+12x1259 37560+120x179 59052+12x1259 74280+120x179 95772+12x179 98040+120x179 119532+12x839'
+      - series: 'system.cpu.time{host.name="hourly12",service.instance.id="hourly12",state="idle"}'
+        values: '0x11 108+108x47 5184x11 5292+108x47 10368x11 10476+108x47 15552x11 15660+108x47 20736x11 20844+108x47 25920x11 26028+108x47 31104x11 31212+108x47 36288x11 36396+108x47 41472x11 41580+108x47 46656x11 46764+108x47 51840x11 51948+108x47 57024x11 57132+108x47 62208x11 62316+108x47 67392x11 67500+108x47 72576x11 72684+108x47 77760x11 77868+108x47 82944x11 83052+108x47 88128x11 88236+108x47 93312x11 93420+108x47 98496x11 98604+108x47 103680x11 103788+108x47 108864x11 108972+108x47 114048x11 114156+108x47 119232x11 119340+108x47 124416x11 124524+108x47 129600x11 129708+108x47 134784x11 134892+108x47 139968x11 140076+108x47 145152x11 145260+108x47 150336x11 150444+108x47 155520x11 155628+108x47 160704x11 160812+108x47 165888x11 165996+108x47 171072x11 171180+108x47 176256x11 176364+108x47 181440x11 181548+108x47 186624x11 186732+108x47 191808x11 191916+108x47 196992x11 197100+108x47 202176x11 202284+108x47 207360x11 207468+108x47 212544x11 212652+108x47 217728x11 217836+108x47 222912x11 223020+108x47 228096x11 228204+108x47 233280x11 233388+108x47 238464x11 238572+108x47 243648x11 243756+108x47 248832x11 248940+108x47 254016x11 254124+108x47 259200x11 259308+108x47 264384x11 264492+108x47 269568x11 269676+108x47 274752x11 274860+108x47 279936x11 280044+108x47 285120x11 285228+108x47 290304x11 290412+108x47 295488x11 295596+108x47 300672x11 300780+108x47 305856x11 305964+108x47 311040x11 311148+108x47 316224x371 316332+108x47 321408x11 321516+108x47 326592x11 326700+108x47 331776x11 331884+108x47 336960x11 337068+108x47'
+      - series: 'system.cpu.time{host.name="hourly12",service.instance.id="hourly12",state="user"}'
+        values: '120+120x11 1452+12x47 2136+120x11 3468+12x47 4152+120x11 5484+12x47 6168+120x11 7500+12x47 8184+120x11 9516+12x47 10200+120x11 11532+12x47 12216+120x11 13548+12x47 14232+120x11 15564+12x47 16248+120x11 17580+12x47 18264+120x11 19596+12x47 20280+120x11 21612+12x47 22296+120x11 23628+12x47 24312+120x11 25644+12x47 26328+120x11 27660+12x47 28344+120x11 29676+12x47 30360+120x11 31692+12x47 32376+120x11 33708+12x47 34392+120x11 35724+12x47 36408+120x11 37740+12x47 38424+120x11 39756+12x47 40440+120x11 41772+12x47 42456+120x11 43788+12x47 44472+120x11 45804+12x47 46488+120x11 47820+12x47 48504+120x11 49836+12x47 50520+120x11 51852+12x47 52536+120x11 53868+12x47 54552+120x11 55884+12x47 56568+120x11 57900+12x47 58584+120x11 59916+12x47 60600+120x11 61932+12x47 62616+120x11 63948+12x47 64632+120x11 65964+12x47 66648+120x11 67980+12x47 68664+120x11 69996+12x47 70680+120x11 72012+12x47 72696+120x11 74028+12x47 74712+120x11 76044+12x47 76728+120x11 78060+12x47 78744+120x11 80076+12x47 80760+120x11 82092+12x47 82776+120x11 84108+12x47 84792+120x11 86124+12x47 86808+120x11 88140+12x47 88824+120x11 90156+12x47 90840+120x11 92172+12x47 92856+120x11 94188+12x47 94872+120x11 96204+12x47 96888+120x11 98220+12x47 98904+120x11 100236+12x47 100920+120x11 102252+12x47 102936+120x11 104268+12x47 104952+120x11 106284+12x47 106968+120x11 108300+12x47 108984+120x11 110316+12x47 111000+120x11 112332+12x47 113016+120x11 114348+12x47 115032+120x11 116364+12x47 117048+120x11 118380+12x47 119064+120x11 120396+12x47 121080+120x11 122412+12x47 123096+120x371 167628+12x47 168312+120x11 169644+12x47 170328+120x11 171660+12x47 172344+120x11 173676+12x47 174360+120x11 175692+12x47'
+      - series: 'system.cpu.time{host.name="hourly20",service.instance.id="hourly20",state="idle"}'
+        values: '0x19 108+108x39 4320x19 4428+108x39 8640x19 8748+108x39 12960x19 13068+108x39 17280x19 17388+108x39 21600x19 21708+108x39 25920x19 26028+108x39 30240x19 30348+108x39 34560x19 34668+108x39 38880x19 38988+108x39 43200x19 43308+108x39 47520x19 47628+108x39 51840x19 51948+108x39 56160x19 56268+108x39 60480x19 60588+108x39 64800x19 64908+108x39 69120x19 69228+108x39 73440x19 73548+108x39 77760x19 77868+108x39 82080x19 82188+108x39 86400x19 86508+108x39 90720x19 90828+108x39 95040x19 95148+108x39 99360x19 99468+108x39 103680x19 103788+108x39 108000x19 108108+108x39 112320x19 112428+108x39 116640x19 116748+108x39 120960x19 121068+108x39 125280x19 125388+108x39 129600x19 129708+108x39 133920x19 134028+108x39 138240x19 138348+108x39 142560x19 142668+108x39 146880x19 146988+108x39 151200x19 151308+108x39 155520x19 155628+108x39 159840x19 159948+108x39 164160x19 164268+108x39 168480x19 168588+108x39 172800x19 172908+108x39 177120x19 177228+108x39 181440x19 181548+108x39 185760x19 185868+108x39 190080x19 190188+108x39 194400x19 194508+108x39 198720x19 198828+108x39 203040x19 203148+108x39 207360x19 207468+108x39 211680x19 211788+108x39 216000x19 216108+108x39 220320x19 220428+108x39 224640x19 224748+108x39 228960x19 229068+108x39 233280x19 233388+108x39 237600x19 237708+108x39 241920x19 242028+108x39 246240x19 246348+108x39 250560x19 250668+108x39 254880x19 254988+108x39 259200x19 259308+108x39 263520x379 263628+108x39 267840x19 267948+108x39 272160x19 272268+108x39 276480x19 276588+108x39 280800x19 280908+108x39'
+      - series: 'system.cpu.time{host.name="hourly20",service.instance.id="hourly20",state="user"}'
+        values: '120+120x19 2412+12x39 3000+120x19 5292+12x39 5880+120x19 8172+12x39 8760+120x19 11052+12x39 11640+120x19 13932+12x39 14520+120x19 16812+12x39 17400+120x19 19692+12x39 20280+120x19 22572+12x39 23160+120x19 25452+12x39 26040+120x19 28332+12x39 28920+120x19 31212+12x39 31800+120x19 34092+12x39 34680+120x19 36972+12x39 37560+120x19 39852+12x39 40440+120x19 42732+12x39 43320+120x19 45612+12x39 46200+120x19 48492+12x39 49080+120x19 51372+12x39 51960+120x19 54252+12x39 54840+120x19 57132+12x39 57720+120x19 60012+12x39 60600+120x19 62892+12x39 63480+120x19 65772+12x39 66360+120x19 68652+12x39 69240+120x19 71532+12x39 72120+120x19 74412+12x39 75000+120x19 77292+12x39 77880+120x19 80172+12x39 80760+120x19 83052+12x39 83640+120x19 85932+12x39 86520+120x19 88812+12x39 89400+120x19 91692+12x39 92280+120x19 94572+12x39 95160+120x19 97452+12x39 98040+120x19 100332+12x39 100920+120x19 103212+12x39 103800+120x19 106092+12x39 106680+120x19 108972+12x39 109560+120x19 111852+12x39 112440+120x19 114732+12x39 115320+120x19 117612+12x39 118200+120x19 120492+12x39 121080+120x19 123372+12x39 123960+120x19 126252+12x39 126840+120x19 129132+12x39 129720+120x19 132012+12x39 132600+120x19 134892+12x39 135480+120x19 137772+12x39 138360+120x19 140652+12x39 141240+120x19 143532+12x39 144120+120x19 146412+12x39 147000+120x19 149292+12x39 149880+120x19 152172+12x39 152760+120x19 155052+12x39 155640+120x19 157932+12x39 158520+120x19 160812+12x39 161400+120x19 163692+12x39 164280+120x19 166572+12x39 167160+120x19 169452+12x39 170040+120x19 172332+12x39 172920+120x19 175212+12x39 175800+120x379 221292+12x39 221880+120x19 224172+12x39 224760+120x19 227052+12x39 227640+120x19 229932+12x39 230520+120x19 232812+12x39'
+      - series: 'system.cpu.time{host.name="limit40h",service.instance.id="limit40h",state="idle"}'
+        values: '0x39 108+108x19 2160x39 2268+108x19 4320x39 4428+108x19 6480x39 6588+108x19 8640x39 8748+108x19 10800x39 10908+108x19 12960x39 13068+108x19 15120x39 15228+108x19 17280x39 17388+108x19 19440x39 19548+108x19 21600x39 21708+108x19 23760x39 23868+108x19 25920x39 26028+108x19 28080x39 28188+108x19 30240x39 30348+108x19 32400x39 32508+108x19 34560x39 34668+108x19 36720x39 36828+108x19 38880x39 38988+108x19 41040x39 41148+108x19 43200x39 43308+108x19 45360x39 45468+108x19 47520x39 47628+108x19 49680x39 49788+108x19 51840x39 51948+108x19 54000x39 54108+108x19 56160x39 56268+108x19 58320x39 58428+108x19 60480x39 60588+108x19 62640x39 62748+108x19 64800x39 64908+108x19 66960x39 67068+108x19 69120x39 69228+108x19 71280x39 71388+108x19 73440x39 73548+108x19 75600x39 75708+108x19 77760x39 77868+108x19 79920x39 80028+108x19 82080x39 82188+108x19 84240x39 84348+108x19 86400x39 86508+108x19 88560x39 88668+108x19 90720x39 90828+108x19 92880x39 92988+108x19 95040x39 95148+108x19 97200x39 97308+108x19 99360x39 99468+108x19 101520x39 101628+108x19 103680x39 103788+108x19 105840x39 105948+108x19 108000x39 108108+108x19 110160x39 110268+108x19 112320x39 112428+108x19 114480x39 114588+108x19 116640x39 116748+108x19 118800x39 118908+108x19 120960x39 121068+108x19 123120x39 123228+108x19 125280x39 125388+108x19 127440x39 127548+108x19 129600x39 129708+108x19 131760x399 131868+108x19 133920x39 134028+108x19 136080x39 136188+108x19 138240x39 138348+108x19 140400x39 140508+108x19'
+      - series: 'system.cpu.time{host.name="limit40h",service.instance.id="limit40h",state="user"}'
+        values: '120+120x39 4812+12x19 5160+120x39 9852+12x19 10200+120x39 14892+12x19 15240+120x39 19932+12x19 20280+120x39 24972+12x19 25320+120x39 30012+12x19 30360+120x39 35052+12x19 35400+120x39 40092+12x19 40440+120x39 45132+12x19 45480+120x39 50172+12x19 50520+120x39 55212+12x19 55560+120x39 60252+12x19 60600+120x39 65292+12x19 65640+120x39 70332+12x19 70680+120x39 75372+12x19 75720+120x39 80412+12x19 80760+120x39 85452+12x19 85800+120x39 90492+12x19 90840+120x39 95532+12x19 95880+120x39 100572+12x19 100920+120x39 105612+12x19 105960+120x39 110652+12x19 111000+120x39 115692+12x19 116040+120x39 120732+12x19 121080+120x39 125772+12x19 126120+120x39 130812+12x19 131160+120x39 135852+12x19 136200+120x39 140892+12x19 141240+120x39 145932+12x19 146280+120x39 150972+12x19 151320+120x39 156012+12x19 156360+120x39 161052+12x19 161400+120x39 166092+12x19 166440+120x39 171132+12x19 171480+120x39 176172+12x19 176520+120x39 181212+12x19 181560+120x39 186252+12x19 186600+120x39 191292+12x19 191640+120x39 196332+12x19 196680+120x39 201372+12x19 201720+120x39 206412+12x19 206760+120x39 211452+12x19 211800+120x39 216492+12x19 216840+120x39 221532+12x19 221880+120x39 226572+12x19 226920+120x39 231612+12x19 231960+120x39 236652+12x19 237000+120x39 241692+12x19 242040+120x39 246732+12x19 247080+120x39 251772+12x19 252120+120x39 256812+12x19 257160+120x39 261852+12x19 262200+120x39 266892+12x19 267240+120x39 271932+12x19 272280+120x39 276972+12x19 277320+120x39 282012+12x19 282360+120x39 287052+12x19 287400+120x39 292092+12x19 292440+120x39 297132+12x19 297480+120x39 302172+12x19 302520+120x39 307212+12x19 307560+120x399 355452+12x19 355800+120x39 360492+12x19 360840+120x39 365532+12x19 365880+120x39 370572+12x19 370920+120x39 375612+12x19'
+      - series: 'system.cpu.time{host.name="limit180",service.instance.id="limit180",state="idle"}'
+        values: '108+108x2284 246780x179 246888+108x1194 375840x419 375948+108x239'
+      - series: 'system.cpu.time{host.name="limit180",service.instance.id="limit180",state="user"}'
+        values: '12+12x2284 27540+120x179 49032+12x1194 63480+120x419 113772+12x239'
+      - series: 'system.cpu.time{host.name="before60",service.instance.id="before60",state="idle"}'
+        values: '108+108x2269 245160x59 245268+108x1329 388800x419 388908+108x239'
+      - series: 'system.cpu.time{host.name="before60",service.instance.id="before60",state="user"}'
+        values: '12+12x2269 27360+120x59 34452+12x1329 50520+120x419 100812+12x239'
+      - series: 'system.cpu.time{host.name="after60",service.instance.id="after60",state="idle"}'
+        values: '108+108x2039 220320x59 220428+108x1499 382320x179 382428+108x539'
+      - series: 'system.cpu.time{host.name="after60",service.instance.id="after60",state="user"}'
+        values: '12+12x2039 24600+120x59 31692+12x1499 49800+120x179 71292+12x539'
+    metricsql_expr_test:
+      # before60: nothing before minute 75
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="before60"}[75m]))
+        eval_time: 3734m
+        exp_samples: []
+      # before60: then every evaluation to minute 419
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="before60"}[345m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="before60"}'
+            value: 345
+      # after60: nothing before minute 75
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after60"}[75m]))
+        eval_time: 3674m
+        exp_samples: []
+      # after60: then every evaluation to minute 179
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after60"}[105m]))
+        eval_time: 3779m
+        exp_samples:
+          - labels: '{host.name="after60"}'
+            value: 105
+      # load20: nothing before minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load20"}[19m]))
+        eval_time: 3678m
+        exp_samples: []
+      # load20: then every evaluation to minute 419
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load20"}[401m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="load20"}'
+            value: 401
+      # load40: nothing before minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load40"}[19m]))
+        eval_time: 3678m
+        exp_samples: []
+      # load40: then every evaluation to minute 419
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load40"}[401m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="load40"}'
+            value: 401
+      # load60: nothing before minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load60"}[19m]))
+        eval_time: 3678m
+        exp_samples: []
+      # load60: then every evaluation to minute 419
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load60"}[401m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="load60"}'
+            value: 401
+      # load120: nothing before minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load120"}[19m]))
+        eval_time: 3678m
+        exp_samples: []
+      # load120: then every evaluation to minute 419
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="load120"}[401m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="load120"}'
+            value: 401
+      # after180at05: nothing before minute 77
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after180at05"}[77m]))
+        eval_time: 3256m
+        exp_samples: []
+      # after180at05: then every evaluation to minute 179
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after180at05"}[103m]))
+        eval_time: 3359m
+        exp_samples:
+          - labels: '{host.name="after180at05"}'
+            value: 103
+      # after180at07: nothing before minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after180at07"}[19m]))
+        eval_time: 3318m
+        exp_samples: []
+      # after180at07: then every evaluation to minute 179
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="after180at07"}[161m]))
+        eval_time: 3479m
+        exp_samples:
+          - labels: '{host.name="after180at07"}'
+            value: 161
+      # hourly12: nothing before minute 43
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="hourly12"}[43m]))
+        eval_time: 3702m
+        exp_samples: []
+      # hourly12: then every evaluation to minute 359
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="hourly12"}[317m]))
+        eval_time: 4019m
+        exp_samples:
+          - labels: '{host.name="hourly12"}'
+            value: 317
+      # hourly20: nothing before minute 67
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="hourly20"}[67m]))
+        eval_time: 3726m
+        exp_samples: []
+      # hourly20: then every evaluation to minute 359
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="hourly20"}[293m]))
+        eval_time: 4019m
+        exp_samples:
+          - labels: '{host.name="hourly20"}'
+            value: 293
+      # limit40h: a six hour fault on day 2 is never reported
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="limit40h"}[1439m]))
+        eval_time: 4319m
+        exp_samples: []
+      # limit180: sent at minute 19
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="limit180"}[128m]))
+        eval_time: 3787m
+        exp_samples:
+          - labels: '{host.name="limit180"}'
+            value: 109
+      # limit180: the gap of 192 minutes
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="limit180"}[192m]))
+        eval_time: 3979m
+        exp_samples: []
+      # limit180: again from minute 320 to the end
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="limit180"}[100m]))
+        eval_time: 4079m
+        exp_samples:
+          - labels: '{host.name="limit180"}'
+            value: 100

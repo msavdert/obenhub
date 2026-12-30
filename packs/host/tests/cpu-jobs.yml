@@ -1,0 +1,105 @@
+# HostCPUSaturated (rules.yml): usual jobs that move or grow. cpu-limits.yml has the faults.
+# Synthetic series: one sample and one evaluation a minute, two CPUs, 10 % busy except where loaded.
+# Every check is on day 2 (from minute 2880), so yesterday's 4 hours have history; there is no week to compare
+# with. A loaded minute is not yet a full one (5 minute share): 12 loaded minutes are 8 full ones.
+#   lateNofM, earlyNofM   a daily job at 10:00 of M minutes starts N minutes late or early
+#   n30to50 and the like  a nightly job at 01:00 takes longer: fires from 15 minutes past its usual end
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: moved and longer jobs
+    interval: 1m
+    input_series:
+      - series: 'system.cpu.time{host.name="late30of180",service.instance.id="late30of180",state="idle"}'
+        values: '108+108x599 64800x179 64908+108x1259 200880x179 200988+108x1289 340200x179 340308+108x629'
+      - series: 'system.cpu.time{host.name="late30of180",service.instance.id="late30of180",state="user"}'
+        values: '12+12x599 7320+120x179 28812+12x1259 44040+120x179 65532+12x1289 81120+120x179 102612+12x629'
+      - series: 'system.cpu.time{host.name="late55of90",service.instance.id="late55of90",state="idle"}'
+        values: '108+108x599 64800x89 64908+108x1349 210600x89 210708+108x1404 362340x89 362448+108x694'
+      - series: 'system.cpu.time{host.name="late55of90",service.instance.id="late55of90",state="user"}'
+        values: '12+12x599 7320+120x89 18012+12x1349 34320+120x89 45012+12x1404 61980+120x89 72672+12x694'
+      - series: 'system.cpu.time{host.name="early55of90",service.instance.id="early55of90",state="idle"}'
+        values: '108+108x599 64800x89 64908+108x1349 210600x89 210708+108x1294 350460x89 350568+108x804'
+      - series: 'system.cpu.time{host.name="early55of90",service.instance.id="early55of90",state="user"}'
+        values: '12+12x599 7320+120x89 18012+12x1349 34320+120x89 45012+12x1294 60660+120x89 71352+12x804'
+      - series: 'system.cpu.time{host.name="early90of60",service.instance.id="early90of60",state="idle"}'
+        values: '108+108x599 64800x59 64908+108x1379 213840x59 213948+108x1289 353160x59 353268+108x869'
+      - series: 'system.cpu.time{host.name="early90of60",service.instance.id="early90of60",state="user"}'
+        values: '12+12x599 7320+120x59 14412+12x1379 31080+120x59 38172+12x1289 53760+120x59 60852+12x869'
+      - series: 'system.cpu.time{host.name="n30to50",service.instance.id="n30to50",state="idle"}'
+        values: '108+108x59 6480x29 6588+108x1409 158760x29 158868+108x1409 311040x49 311148+108x1329'
+      - series: 'system.cpu.time{host.name="n30to50",service.instance.id="n30to50",state="user"}'
+        values: '12+12x59 840+120x29 4332+12x1409 21360+120x29 24852+12x1409 41880+120x49 47772+12x1329'
+      - series: 'system.cpu.time{host.name="n30to75",service.instance.id="n30to75",state="idle"}'
+        values: '108+108x59 6480x29 6588+108x1409 158760x29 158868+108x1409 311040x74 311148+108x1304'
+      - series: 'system.cpu.time{host.name="n30to75",service.instance.id="n30to75",state="user"}'
+        values: '12+12x59 840+120x29 4332+12x1409 21360+120x29 24852+12x1409 41880+120x74 50772+12x1304'
+      - series: 'system.cpu.time{host.name="n60to180",service.instance.id="n60to180",state="idle"}'
+        values: '108+108x59 6480x59 6588+108x1379 155520x59 155628+108x1379 304560x179 304668+108x1199'
+      - series: 'system.cpu.time{host.name="n60to180",service.instance.id="n60to180",state="user"}'
+        values: '12+12x59 840+120x59 7932+12x1379 24600+120x59 31692+12x1379 48360+120x179 69852+12x1199'
+      - series: 'system.cpu.time{host.name="n120to150",service.instance.id="n120to150",state="idle"}'
+        values: '108+108x59 6480x119 6588+108x1319 149040x119 149148+108x1319 291600x149 291708+108x1229'
+      - series: 'system.cpu.time{host.name="n120to150",service.instance.id="n120to150",state="user"}'
+        values: '12+12x59 840+120x119 15132+12x1319 31080+120x119 45372+12x1319 61320+120x149 79212+12x1229'
+    metricsql_expr_test:
+      # late30of180: silent on day 2
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="late30of180"}[1439m]))
+        eval_time: 4319m
+        exp_samples: []
+      # late55of90: silent on day 2
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="late55of90"}[1439m]))
+        eval_time: 4319m
+        exp_samples: []
+      # early55of90: silent on day 2
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="early55of90"}[1439m]))
+        eval_time: 4319m
+        exp_samples: []
+      # n30to50: nothing before minute 45
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n30to50"}[45m]))
+        eval_time: 2984m
+        exp_samples: []
+      # n30to50: then every evaluation to minute 49
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n30to50"}[5m]))
+        eval_time: 2989m
+        exp_samples:
+          - labels: '{host.name="n30to50"}'
+            value: 5
+      # early90of60: the job 90 minutes early fires
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="early90of60"}[1439m]))
+        eval_time: 4319m
+        exp_samples:
+          - labels: '{host.name="early90of60"}'
+            value: 41
+      # n30to75: nothing before minute 45
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n30to75"}[45m]))
+        eval_time: 2984m
+        exp_samples: []
+      # n30to75: then every evaluation to minute 74
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n30to75"}[30m]))
+        eval_time: 3014m
+        exp_samples:
+          - labels: '{host.name="n30to75"}'
+            value: 30
+      # n60to180: nothing before minute 75
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n60to180"}[75m]))
+        eval_time: 3014m
+        exp_samples: []
+      # n60to180: then every evaluation to minute 179
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n60to180"}[105m]))
+        eval_time: 3119m
+        exp_samples:
+          - labels: '{host.name="n60to180"}'
+            value: 105
+      # n120to150: nothing before minute 135
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n120to150"}[135m]))
+        eval_time: 3074m
+        exp_samples: []
+      # n120to150: then every evaluation to minute 149
+      - expr: sum by (host.name) (count_over_time(ALERTS{alertname="HostCPUSaturated", alertstate="firing", host.name="n120to150"}[15m]))
+        eval_time: 3089m
+        exp_samples:
+          - labels: '{host.name="n120to150"}'
+            value: 15

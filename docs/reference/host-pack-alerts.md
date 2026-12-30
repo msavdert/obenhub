@@ -214,7 +214,7 @@ min by (host.name, service.instance.id) (system.uptime) < 300
 
 ## HostCPUSaturated
 
-For 15 minutes more than 95% (unless the lab sets obenhub.host.cpu_busy_ratio.limit) of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and this time yesterday and a week ago was not. A host that stays full is reported for about a day, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is <the value, looked up when the alert is sent> % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database. [or, when nothing is found: Steal is under 10 % of the CPU time.]
+For 15 minutes more than 95% (unless the lab sets obenhub.host.cpu_busy_ratio.limit) of the host's CPU time was neither idle nor waiting for I/O (system.cpu.time, over 5 minutes), and neither this time yesterday nor a week ago explains it: the 4 hours around the last 2 had fewer than 10 such minutes then, or the last 2 hours have more of them. A host that stays full is reported for about 25 hours, then the alert ends by itself. Queries wait for a CPU. Find who uses it: top, the active sessions of pg_stat_activity (or the database's session view) and the top statements on the database dashboard. Steal is <the value, looked up when the alert is sent> % of the CPU time: the hypervisor gave it to others, so look at the machine that hosts this one before the database. [or, when nothing is found: Steal is under 10 % of the CPU time.]
 
 **warning**, for 15m
 
@@ -224,12 +224,13 @@ WITH (
   busy = 1 - sum by (host.name, service.instance.id) (rate(cpu{state=~"idle|wait"}[5m]))
     / sum by (host.name, service.instance.id) (rate(cpu[5m])),
   full(x) = x > on() group_left() (obenhub.host.cpu_busy_ratio.limit or on() vector(0.95)),
+  today = count_over_time(full(busy)[2h:1m]),
 )
 full(busy)
   unless on(host.name, service.instance.id)
-(count_over_time(full(busy)[2h:1m] offset 23h) >= 10)
+(today <= on(host.name, service.instance.id) (count_over_time(full(busy)[4h:1m] offset 23h) >= 10))
   unless on(host.name, service.instance.id)
-(count_over_time(full(busy)[2h:1m] offset 167h) >= 10)
+(today <= on(host.name, service.instance.id) (count_over_time(full(busy)[4h:1m] offset 167h) >= 10))
 ```
 
 ## HostDiskLatencyHigh

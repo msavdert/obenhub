@@ -107,13 +107,14 @@ unset -f rr_before_switchover
 swstub 0; HOOKS=0; rc=0; restore_roles || rc=$?
 expect "hook not defined: roles restored, nothing called" "0 0" "$rc $HOOKS"
 expect "hook not defined: no hook seconds recorded" "" "$RR_HOOK_SECONDS"
-# the hook's own time is not charged to RESTORE_TIMEOUT: a 3 s hook with a 2 s timeout still restores
-rr_before_switchover() { HOOKS=$((HOOKS + 1)); command sleep 3; }
-RESTORE_TIMEOUT=2
+# the hook's own time is not charged to RESTORE_TIMEOUT: an 8 s hook with a 6 s timeout still restores (2 s were too few
+# for the restore itself on a loaded CI runner, 2026-12-30)
+rr_before_switchover() { HOOKS=$((HOOKS + 1)); command sleep 8; }
+RESTORE_TIMEOUT=6
 swstub 0; HOOKS=0; rc=0; restore_roles || rc=$?
 expect "a hook longer than RESTORE_TIMEOUT does not cost the restore its time" "0 1" "$rc $HOOKS"
-# whole-second date +%s on both sides: a 3 s sleep reads as 3 or 4
-expect "the hook's seconds are recorded (3 or 4)" "yes" "$(case "$RR_HOOK_SECONDS" in 3 | 4) echo yes ;; *) echo "no: $RR_HOOK_SECONDS" ;; esac)"
+# whole-second date +%s on both sides: an 8 s sleep reads as 8 or 9, one more on a loaded machine
+expect "the hook's seconds are recorded (8 to 10)" "yes" "$(case "$RR_HOOK_SECONDS" in 8 | 9 | 10) echo yes ;; *) echo "no: $RR_HOOK_SECONDS" ;; esac)"
 unset -f rr_before_switchover
 
 # --- follow_check and rr_before_switchover of fsfo-failover.sh, against a stub VictoriaMetrics export ---

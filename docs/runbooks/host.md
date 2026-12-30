@@ -160,7 +160,7 @@ Seen in the lab:
 
 ## HostCPUSaturated
 
-For 15 minutes more than 95 % of the host's CPU time was neither idle nor waiting for I/O, and this time yesterday or a week ago was not as full. Reference: [HostCPUSaturated](../reference/host-pack-alerts.md#hostcpusaturated). The alert names the host, not a process.
+For 15 minutes more than 95 % of the host's CPU time was neither idle nor waiting for I/O, and neither this time yesterday nor a week ago explains it (see below). Reference: [HostCPUSaturated](../reference/host-pack-alerts.md#hostcpusaturated). The alert names the host, not a process.
 
 Look first: If the description says steal is high, the hypervisor gave the CPU time to others: look at the machine that hosts this one. Otherwise the processes on the host, then what the database runs.
 
@@ -174,7 +174,17 @@ SELECT pid, usename, datname, state, wait_event_type, now() - query_start AS run
 
 `%cpu` of `ps` is the average over the life of a process; `top` shows the present one. The load average is no measure of this: it also counts processes that wait for the disk. The top statements of the PostgreSQL dashboard say which statements used the time.
 
-A nightly or weekly job that fills the machine fires the first time only: 10 full minutes around the same time yesterday or a week ago keep it silent. One that fires again runs more than about an hour longer than then, started more than an hour earlier or later, or runs in another rhythm, such as every second day. A host that stays full is reported for the first day and then no more, so an alert that ended by itself does not say the CPU is free: look at the panel CPU busy share. The 10 minutes silence it whatever today looks like: a host with 10 or more full minutes in most hours is not reported again however long a fault lasts, and one load of 10 minutes yesterday can end the alert for up to about two hours in the middle of a fault (synthetic series, 2026-12-30; to be fixed, see the roadmap). A container or a unit with a CPU quota can be starved while the host is idle; this alert does not see it.
+A nightly or weekly job that fills the machine fires the first time only. The alert counts the full minutes (above the limit) of the last 2 hours and compares them with the 4 hours around them yesterday, and a week ago. It is silent while either of those had 10 or more and today has no more than it. So a job that moves by up to an hour stays silent; one that starts more than an hour earlier fires, and so does one in another rhythm, such as every second day, each time. A fault that returns at the same hour is silenced like a job. A container or a unit with a CPU quota can be starved while the host is idle; this alert does not see it.
+
+What follows from comparing counts, with figures from synthetic series. A loaded minute is not yet a full one: full means that the 5 minute share is above the limit, so a load of 12 minutes makes 8 full ones.
+
+- An ordinary job that takes about 20 to 30 minutes longer than then fires for 5 to 15 minutes near its end. One that runs much longer fires to its end: 30 minutes taking 75 from minute 45, 60 taking 180 from minute 75. A job that already took 150 minutes or more can run 20 to 60 minutes longer without an alert.
+- A fault that begins after a load of yesterday, by the clock, or after a usual job is reported later while that load is inside the 4 hours. After a load of 60 minutes it takes 75 minutes for a fault that begins up to 2 hours after the load began and 47 at 3 hours; a fault shorter than that is not reported. With a job of 180 minutes from 01:00, a fault from 04:00 is reported after 75 minutes, from 05:00 after 77, from 06:00 after 47, and from 07:00 after the usual 19.
+- A fault that begins up to an hour before the clock time of a load of yesterday is reported once it has lasted about as long as that load: 75 minutes for a load of 60. The same holds for a load of a week ago. With a usual job of two hours or more there it can take longer: 135 minutes for a job of 120, about five hours for one of 180, six for one of 240, and one of 300 can hide it.
+- About 120 full minutes or more within the 4 hours of yesterday, or of a week ago, can also end an alert that was sent, in the middle of a fault. One load of 124 minutes does it for 136 minutes, 180 for three hours, 240 for four; two loads of 65 minutes an hour apart for 74 minutes. Less is enough when the fault is not full all the time: with 3 minutes of each hour below the limit, or a Collector gap, a load of 90 to 110 minutes. So an alert that ended by itself does not say the CPU is free: look at the panel CPU busy share.
+- Load in every hour delays the report of a fault: 12 loaded minutes an hour to 43 minutes at the most, 20 to about an hour, 30 to about two hours. From 34 loaded minutes in every hour on, a fault is not reported.
+- A usual job that starts soon after a fault can fire, when the two together put more full minutes into 2 hours than the job alone did.
+- A host that is always full is reported for about 25 hours, then no more.
 
 When the collection fails: without `system.cpu.time` nothing fires and a firing alert ends; a stopped Collector is [CollectorAbsent](collector.md#collectorabsent). After a gap or with less than 8 days of retention there is no history to compare with, and a usual job fires.
 
@@ -288,7 +298,7 @@ When the collection fails: without `system.disk.operations`, or without both `sy
 
 Seen in the lab:
 
-- pgha: `disk-stalled` (suite `pgha-20261230T005937Z-2ef0d3a`, delivered after 184 s)
+- pgha: `disk-stalled` (suite `pgha-20261230T171135Z-a175137`, delivered after 187 s)
 
 ## HostOOMKill
 
