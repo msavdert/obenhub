@@ -48,7 +48,6 @@ RULE_CHANGED = {
 }
 # Critical alerts that no record has, each with the reason its source gives.
 NOT_FIRED = {
-    "HostDiskStalled": "pgha disk-stalled expects it; first record comes with the suite after the merge",
     "OracleDatafileNeedsRecovery": "unit test only, the scenario is a proposal (packs/oracledb-dg/rules.yml)",
     "OracleMultiplePrimaries": "unit test only, no scenario waits for it (lab/oracle/README.md)",
     "OraclePrimaryArchivelogOff": "NOARCHIVELOG needs the primary closed, a failure for fast-start failover "
