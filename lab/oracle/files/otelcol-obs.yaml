@@ -6,16 +6,17 @@
 #     sql_query/standby, sql_query/primary_host_backup, sql_query/standby_backup
 #     and the tcp_check receivers
 #     connect to one VM by name, and their resource attributes say which one;
-#   - following the primary: sql_query/primary_account and
-#     sql_query/primary_slow connect to the database service
+#   - following the primary: sql_query/primary_account, sql_query/primary_slow,
+#     sql_query/primary_locks and sql_query/primary_activity connect to the database service
 #     OBENHUB_PRIMARY (deploy/oracle/primary-service.sql, started by triggers
 #     only while the database is PRIMARY) with the standby's listener as the
 #     second address, so after a failover or a switchover they read the new
 #     primary on their next collection, with no edit and no restart (spike of
 #     2026-12-20, ADR 0008 amendment). They know no host: their identity,
 #     service.instance.id, is the oracledb.database.unique_name of the data
-#     they read (pipeline metrics/primary_role below), and server.address is
-#     left off.
+#     they read (pipeline metrics/primary_role below, logs/primary_locks and
+#     logs/primary_activity for the two that emit log records), and
+#     server.address is left off.
 #   oracledb            C##OBENHUB_MON on the primary's CDB root (the VM that was
 #                       primary when the Collector started: it reads role and
 #                       open mode once at start and builds its identity from
@@ -44,6 +45,14 @@
 #                       audit trail, group 7; parameters, standards, release
 #                       and patch from V$ views and DBA_REGISTRY_SQLPATCH,
 #                       group 9), primary only; follows the primary (service)
+#   sql_query/primary_locks
+#                       oracledb-dg pack, queries-locks.yaml every 30 s: which
+#                       session blocks which, as log records (ADR 0009 decision
+#                       12), primary only; follows the primary (service)
+#   sql_query/primary_activity
+#                       oracledb-dg pack, queries-activity.yaml every 15 s:
+#                       activity samples as log records (ADR 0009 decision 13),
+#                       off in the pack; follows the primary (service)
 #   oracledb/primary_topquery
 #                       the db.server.top_query event of the primary (top
 #                       statements by elapsed-time delta, with their plan hash
@@ -176,6 +185,21 @@ receivers:
     datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
     collection_interval: 5m
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-slow.yaml}
+  # Lock records and activity samples, in logs pipelines of their own.
+  sql_query/primary_locks:
+    driver: oracle
+    max_open_conn: 1
+    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
+    collection_interval: 30s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-locks.yaml}
+  sql_query/primary_activity:
+    driver: oracle
+    max_open_conn: 1
+    datasource: "oracle://C%23%23OBENHUB_DG:${env:ORA_DG_PASSWORD}@ora-au-lab.lab.local:1521/OBENHUB_PRIMARY?DBA%20PRIVILEGE=SYSDG&server=ora-dg-stby.lab.local:1521"
+    collection_interval: 15s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-activity.yaml}
   # Pinned to the CDB19 host, like standby_backup to CDB19_STBY: each database's backup
   # state and recovery area are read on its own host whatever its role (never through the
   # role service).
@@ -270,6 +294,14 @@ processors:
         statements:
           - set(attributes["service.instance.id"], attributes["obenhub.role.database"]) where attributes["obenhub.role.database"] != nil
           - delete_key(attributes, "obenhub.role.database")
+  # The log records of those two receivers carry oracledb.database.unique_name as
+  # an attribute too; all rows of one collection come from one database.
+  transform/primary_role_logs:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(resource.attributes["service.instance.id"], log.attributes["oracledb.database.unique_name"]) where log.attributes["oracledb.database.unique_name"] != nil
   resource/primary_role:
     attributes:
       - {key: service.namespace, value: obenhub-lab, action: upsert}
@@ -286,6 +318,14 @@ service:
     logs/observer:
       receivers: [journald/observer]
       processors: [memory_limiter, resource_detection/system, resource/host, batch]
+      exporters: [otlp_http/gateway]
+    logs/primary_locks:
+      receivers: [sql_query/primary_locks]
+      processors: [memory_limiter, transform/primary_role_logs, resource/primary_role, batch]
+      exporters: [otlp_http/gateway]
+    logs/primary_activity:
+      receivers: [sql_query/primary_activity]
+      processors: [memory_limiter, transform/primary_role_logs, resource/primary_role, batch]
       exporters: [otlp_http/gateway]
     logs/primary_topquery:
       receivers: [oracledb/primary_topquery]

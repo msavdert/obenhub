@@ -532,7 +532,22 @@ Seen in the lab:
 
 A session has waited more than its limit (120 s unless the lab sets `obenhub.oracledb.lock_wait_age.limit`) for a lock held by another session; the alert does not name the blocker. Reference: [OracleBlockedSessions](../reference/oracledb-dg-pack-alerts.md#oracleblockedsessions).
 
-Look first: On the primary, from the CDB root.
+Look first: the lock records in VictoriaLogs (LogsQL), where the Collector reads them ([lock records](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-dg/README.md#lock-records)).
+
+```text
+_time:15m service.name:=oracledb oracledb.lock.role:* | sort by (_time desc) | fields _time, service.instance.id, _msg, db.query.text, db.namespace, oracledb.lock.object_id
+```
+
+One run writes its rows with one `_time`, every 30 s and only while a wait is older than 10 s; `blocker` rows block somebody and wait for nobody, at most 10 of them and 10 `waiter` rows, and `oracledb.lock.truncated:="true"` means the run left sessions out. A waiter names its blocker (`oracledb.blocking.blocker.sid`) and the session at the head of the chain (`.root_sid`). With `oracledb.lock.statement:="previous"` the text is the last statement of a session that runs nothing now, not necessarily the one that took the lock. The text has its literals and numbers masked. A blocker on another RAC instance has no row of its own, and no record does not prove there is no wait (a short one, or a Collector without the query or its grant).
+
+The records do not name the table. `oracledb.lock.object_id` is an object id of the container in `db.namespace` (`none` for a wait that is not on a row or a table lock):
+
+```sql
+ALTER SESSION SET CONTAINER = <db.namespace>;
+SELECT owner, object_name, object_type FROM dba_objects WHERE object_id = <oracledb.lock.object_id>;
+```
+
+Without the records: On the primary, from the CDB root.
 
 ```sql
 SELECT sid, blocking_session, wait_class, wait_time_micro / 1000000 AS waiting_s
@@ -540,7 +555,7 @@ FROM v$session
 WHERE blocking_session IS NOT NULL AND state = 'WAITING' AND wait_class = 'Application';
 ```
 
-The lock-wait query of `packs/oracledb-dg/queries-primary.yaml`, listing sessions instead of the maximum.
+The lock-wait query of `packs/oracledb-dg/queries-primary.yaml`, listing sessions instead of the maximum. The records also list waits of other classes (never Idle).
 
 Seen in the lab:
 

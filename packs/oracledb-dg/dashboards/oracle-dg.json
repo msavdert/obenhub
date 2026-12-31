@@ -1377,6 +1377,80 @@
       }
     },
     {
+      "id": 102,
+      "title": "Lock records: which session blocks which",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "service.name:=oracledb oracledb.lock.role:* | format \"<_msg> | object <oracledb.lock.object_id> in <db.namespace> | <db.query.text>\" as _msg | fields _time, _msg, service.instance.id, oracledb.lock.role, oracledb.sid, oracledb.serial, user.name, oracledb.module, oracledb.sql_id, oracledb.lock.truncated",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "description": "Log records of the pack's own query (queries-locks.yaml, every 30 s, only while a session has waited on another one for more than 10 s; ADR 0009 decision 12): at most 10 blocker and 10 waiter rows per run. The object is a DBA_OBJECTS.OBJECT_ID of the container named; the statement text is masked by a pattern. Empty while nothing waited that long."
+    },
+    {
+      "id": 103,
+      "title": "Activity samples: what the active user sessions run and wait for",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "vl"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 82,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "expr": "service.name:=oracledb oracledb.activity.session.count:* | fields _time, _msg, service.instance.id, db.namespace, oracledb.sql_id, oracledb.wait_class, oracledb.event, oracledb.activity.truncated",
+          "refId": "A",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "description": "Log records of queries-activity.yaml (every 15 s, on in the lab and off in the pack, ADR 0009 decision 13): the active user sessions grouped by container, SQL_ID, wait class and event, at most 20 groups per sample. No statement text: join the SQL_ID with the top SQL panel. Empty while nothing is active."
+    },
+    {
       "id": 22,
       "title": "Monitoring accounts open",
       "type": "timeseries",
@@ -1386,7 +1460,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 73,
+        "y": 91,
         "w": 24,
         "h": 8
       },
@@ -1437,7 +1511,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 81,
+        "y": 99,
         "w": 24,
         "h": 8
       },
@@ -1508,7 +1582,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 107,
         "w": 12,
         "h": 8
       },
@@ -1563,7 +1637,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 89,
+        "y": 107,
         "w": 12,
         "h": 8
       },
@@ -1614,7 +1688,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 115,
         "w": 12,
         "h": 8
       },
@@ -1696,7 +1770,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 97,
+        "y": 115,
         "w": 12,
         "h": 8
       },
@@ -1778,7 +1852,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 105,
+        "y": 123,
         "w": 24,
         "h": 8
       },
@@ -1829,7 +1903,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 113,
+        "y": 131,
         "w": 12,
         "h": 8
       },
@@ -1880,7 +1954,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 113,
+        "y": 131,
         "w": 12,
         "h": 8
       },
@@ -1930,7 +2004,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 121,
+        "y": 139,
         "w": 12,
         "h": 8
       },
@@ -1981,7 +2055,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 121,
+        "y": 139,
         "w": 12,
         "h": 8
       },
@@ -2031,7 +2105,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 129,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -2082,7 +2156,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 129,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -2144,7 +2218,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 155,
+        "y": 173,
         "w": 24,
         "h": 9
       },
@@ -2181,7 +2255,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 137,
+        "y": 155,
         "w": 24,
         "h": 8
       },
@@ -2243,7 +2317,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 145,
+        "y": 163,
         "w": 24,
         "h": 10
       },
@@ -2280,7 +2354,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 164,
+        "y": 182,
         "w": 12,
         "h": 8
       },
@@ -2331,7 +2405,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 164,
+        "y": 182,
         "w": 12,
         "h": 8
       },
@@ -2393,7 +2467,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 172,
+        "y": 190,
         "w": 12,
         "h": 8
       },
@@ -2444,7 +2518,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 172,
+        "y": 190,
         "w": 12,
         "h": 8
       },
@@ -2506,7 +2580,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 180,
+        "y": 198,
         "w": 12,
         "h": 8
       },
@@ -2568,7 +2642,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 180,
+        "y": 198,
         "w": 12,
         "h": 8
       },
@@ -2619,7 +2693,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 188,
+        "y": 206,
         "w": 12,
         "h": 8
       },
@@ -2681,7 +2755,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 188,
+        "y": 206,
         "w": 12,
         "h": 8
       },
@@ -2787,7 +2861,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 196,
+        "y": 214,
         "w": 12,
         "h": 8
       },
@@ -2838,7 +2912,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 196,
+        "y": 214,
         "w": 12,
         "h": 8
       },
@@ -2888,7 +2962,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 204,
+        "y": 222,
         "w": 12,
         "h": 8
       },
@@ -2938,7 +3012,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 204,
+        "y": 222,
         "w": 12,
         "h": 8
       },
@@ -2999,7 +3073,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 212,
+        "y": 230,
         "w": 12,
         "h": 8
       },
@@ -3049,7 +3123,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 212,
+        "y": 230,
         "w": 12,
         "h": 8
       },
@@ -3099,7 +3173,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 220,
+        "y": 238,
         "w": 12,
         "h": 8
       },
@@ -3149,7 +3223,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 220,
+        "y": 238,
         "w": 12,
         "h": 8
       },
@@ -3199,7 +3273,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 228,
+        "y": 246,
         "w": 12,
         "h": 8
       },
@@ -3249,7 +3323,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 236,
+        "y": 254,
         "w": 12,
         "h": 8
       },
@@ -3299,7 +3373,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 236,
+        "y": 254,
         "w": 12,
         "h": 8
       },
@@ -3349,7 +3423,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 244,
+        "y": 262,
         "w": 12,
         "h": 8
       },
@@ -3399,7 +3473,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 244,
+        "y": 262,
         "w": 12,
         "h": 8
       },
@@ -3449,7 +3523,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 252,
+        "y": 270,
         "w": 12,
         "h": 8
       },
@@ -3521,7 +3595,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 252,
+        "y": 270,
         "w": 12,
         "h": 8
       },
@@ -3571,7 +3645,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 260,
+        "y": 278,
         "w": 12,
         "h": 8
       },
@@ -3621,7 +3695,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 260,
+        "y": 278,
         "w": 12,
         "h": 8
       },
@@ -3671,7 +3745,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 268,
+        "y": 286,
         "w": 12,
         "h": 8
       },
@@ -3721,7 +3795,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 268,
+        "y": 286,
         "w": 12,
         "h": 8
       },
@@ -3782,7 +3856,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 276,
+        "y": 294,
         "w": 12,
         "h": 8
       },
@@ -3832,7 +3906,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 276,
+        "y": 294,
         "w": 12,
         "h": 8
       },
@@ -3892,7 +3966,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 284,
+        "y": 302,
         "w": 12,
         "h": 8
       },
@@ -3941,7 +4015,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 292,
+        "y": 310,
         "w": 12,
         "h": 8
       },
@@ -3991,7 +4065,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 292,
+        "y": 310,
         "w": 12,
         "h": 8
       },
@@ -4041,7 +4115,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 300,
+        "y": 318,
         "w": 12,
         "h": 8
       },
@@ -4102,7 +4176,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 300,
+        "y": 318,
         "w": 12,
         "h": 8
       },
@@ -4152,7 +4226,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 308,
+        "y": 326,
         "w": 12,
         "h": 8
       },
@@ -4202,7 +4276,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 308,
+        "y": 326,
         "w": 12,
         "h": 8
       },
@@ -4251,7 +4325,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 316,
+        "y": 334,
         "w": 12,
         "h": 8
       },
@@ -4301,7 +4375,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 316,
+        "y": 334,
         "w": 6,
         "h": 8
       },
@@ -4351,7 +4425,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 316,
+        "y": 334,
         "w": 6,
         "h": 8
       },
@@ -4400,7 +4474,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 324,
+        "y": 342,
         "w": 24,
         "h": 8
       },

@@ -4,6 +4,7 @@
 # ALLOW: none expected: the calls last 10 s (the longest LAST_CALL_ET read in the manual trial was 10 s, under the 60 s lab limit), no transaction stays open, the redo of the load (about 1.3 MB/s, one 200 MB log switch every 2.5 minutes in the trial, against a lab limit of 120 switches an hour) is below the switch alert, and CPUQuota leaves one of four CPUs. Any alert the load fires is reported as unexpected and decided after the run, not in advance.
 # Pre-flight (all read-only, before anything is changed): the pair healthy and SYNCHRONIZED, PDB19 READ WRITE, the unit and LAB_SEQ_OWNER absent, no session with the lab module, 2 MB free in the default tablespace, the recovery area of the primary and of the standby at most FRA_MAX_PCT percent used with reclaimable space counted as free (the load writes about 200 MB of redo per 150 s and the standby archives it; OracleRecoveryAreaFull fires at 85 percent), the host load average (1 minute) below 1, waited for up to 5 minutes (another scenario or job would share the CPUs), CPU_COUNT of the instance at least WORKERS + 1, oracledb.wait_event.time flowing, and the inventory gauges of PDB19 equal to what DBA_SEQUENCES holds now (max_over_time over 10 minutes: a gauge of an earlier run that has not gone stale yet, or a Collector without queries-slow.yaml, refuses the run; the lockout is at most 10 minutes after the last sample, which is at most one slow interval after the drop).
 # Revert: from the shared exit trap (also on Ctrl-C and when the inject failed half way), idempotent, three attempts per step: systemctl stop of the unit; if that fails it is reported (FAILS) and fallback_clear runs instead: a new pass starts until 120 s have passed (each pass's remote calls are bounded only by REMOTE_TIMEOUT, so the whole can run longer): the sessions of the scenario (module lab-seq in PDB19) are killed with ALTER SYSTEM KILL SESSION ... IMMEDIATE and DROP USER CASCADE is attempted, in a loop, until the user and the sessions are gone (a single kill pass is not enough: a worker killed between the end of its PL/SQL block and its exit gets sqlplus rc 0 and starts a new session; once the user is dropped NEXTVAL fails and each loop ends); wait until no lab session remains; DROP USER CASCADE (only if it exists), attempted whatever happened before, and a failure of it sets rc and does not skip the later steps; then the pair healthy. Every failing step is a FAILS entry. Limit: RuntimeMaxSec on the unit is a net on the VM side only: if neither the stop nor the kill works (ssh or the database unreachable) the sessions end by themselves HOLD_CAP seconds after their start and the unit at RUNTIME_MAX, and the user has to be dropped by hand; this path was not exercised. The fallback loop after a failing systemctl stop was exercised only with stubs (obenhub-runs/t2g6/stub-revert-r2.log), never live.
+# It also requires an activity sample (queries-activity.yaml, ADR 0009 decision 13) of PDB19 sessions on row cache lock.
 # shellcheck disable=SC1091,SC2016,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -37,6 +38,7 @@ FALLBACK_SLEEP=3
 
 CON="" UNIT_TRIED="" START_AT="" LOAD_AT="" STOP_AT="" DEF_TS="" LAG_BEFORE="" LAG_DURING="" LAG_AFTER=""
 SE0="" SE1="" SE2="" N0="" S0="" NC_PEAK=none SM_PEAK=none OTHERS_BEFORE="" OTHERS_AFTER="" EVENT_COUNTER_MAX=none
+REC_ACTIVITY=null
 SS0="" SS2="" CALLS="" CACHE_IDS="" LOAD1="" FRA_LINE="" SEQ_LIM=""
 
 # the sessions, run as oracle inside the unit (env: ORACLE_*, PDB OWNER TAB MODULE CAP, WORKERS CALL_S): WORKERS loops; each iteration is one sqlplus session that makes one PL/SQL call of CALL_S seconds; a failed session (the user dropped, so NEXTVAL fails and whenever sqlerror ends the loop) ends its loop; killing the sessions alone is not enough when systemctl stop fails, because a worker killed between its PL/SQL block and its exit starts a new session (see fallback_clear)
@@ -210,6 +212,9 @@ SQL
   wait_until 180 "at least 5 s of $EV_SQ and $EV_RC together in V\$SYSTEM_EVENT" waited_enough || { FAILS+=("the workers gained less than 5 s of $EV_SQ and $EV_RC within 180 s of the start (before $SE0, now $(both_events))"); return 1; }
   log "V\$SYSTEM_EVENT now (sq|rc): $(both_events)"
 }
+# activity samples (queries-activity.yaml, ADR 0009 decision 13) that show the load: a group of PDB19 sessions on row cache lock
+activity_records() { vl_count "_time:>$T_INJECT service.instance.id:=$PRIMARY_SID db.namespace:=$PDB oracledb.activity.session.count:* oracledb.event:=\"$EV_RC\""; }
+activity_records_seen() { [ "$(activity_records)" -ge 1 ]; }
 after_detect() {
   local rc=0 base=${LOAD_AT:-$START_AT} v
   SE1=$(both_events) || SE1=""
@@ -222,6 +227,9 @@ after_detect() {
   OTHERS_AFTER=$(others_gauges)
   [ "$OTHERS_AFTER" = "$OTHERS_BEFORE" ] || { FAILS+=("the nocache or small cache gauges of the other containers changed: sums (nocache|small cache) $OTHERS_BEFORE before, $OTHERS_AFTER now"); rc=1; }
   EVENT_COUNTER_MAX=$(series_peak "oracledb.wait_event.time{service.instance.id=\"$PRIMARY_SID\",oracledb.wait.event=~\"$EV_SQ|$EV_RC\"}" "$base" "$(date +%s)") || EVENT_COUNTER_MAX=none
+  wait_until 60 "an activity sample of $EV_RC in VictoriaLogs" activity_records_seen \
+    || { FAILS+=("VictoriaLogs has no activity sample of $PDB sessions on $EV_RC"); rc=1; }
+  REC_ACTIVITY=$(activity_records) || REC_ACTIVITY=null
   LAG_DURING=$(lag_pair)
   return "$rc"
 }
@@ -257,11 +265,12 @@ extra_checks() {
   err=$(collector_errors "$START_AT" "$b") || err=null
   EXTRA_JSON=$(jq -n -c --argjson s0 "$START_AT" --argjson a "$a" --argjson b "$b" --argjson ev "${ev:-null}" --argjson nc "${nc:-null}" --arg evcmax "$EVENT_COUNTER_MAX" \
     --arg ncpeak "$NC_PEAK" --arg smpeak "$SM_PEAK" --arg o0 "$OTHERS_BEFORE" --arg o1 "$OTHERS_AFTER" --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" --argjson err "${err:-null}" \
-    --arg pdb "$PDB" --arg owner "$OWNER" --arg se0 "$SE0" --arg se1 "$SE1" --arg se2 "$SE2" --arg ss0 "$SS0" --arg ss2 "$SS2" --arg calls "$CALLS" --arg cids "$CACHE_IDS" --arg load1 "$LOAD1" \
+    --arg pdb "$PDB" --arg owner "$OWNER" --arg se0 "$SE0" --arg se1 "$SE1" --arg se2 "$SE2" --arg ss0 "$SS0" --arg ss2 "$SS2" --arg calls "$CALLS" --arg cids "$CACHE_IDS" --arg load1 "$LOAD1" --argjson act "${REC_ACTIVITY:-null}" \
     --arg n0 "$N0" --arg s00 "$S0" --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" \
     '{pdb: $pdb, owner: $owner, start_epoch: $s0, load_epoch: $a, stop_epoch: $b, load_s: ($b - $a), load_average_1m_before: $load1,
       v_system_event_sq_rc_waits_micro: {before: $se0, at_alert: $se1, at_revert: $se2},
       row_cache_lock_waiters_cache_id_parameter_sessions_at_alert: $cids,
+      activity_samples_row_cache_lock: $act,
       nextval_calls_last_number: $calls, redo_size_and_current_log_sequence: {before: $ss0, at_revert: $ss2},
       sequences_before_nocache: $n0, sequences_before_small: $s00,
       oracledb_receiver: {wait_event_time_counter_max: $evcmax, wait_event_series: $ev, nocache_peak: $ncpeak, small_cache_peak: $smpeak, nocache_series: $nc, other_containers_nocache_sum_before: $o0, after: $o1},

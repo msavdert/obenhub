@@ -101,7 +101,7 @@ exit status before any change (shown on a Free container).
 The `sql_query` receivers of the packs (heartbeat, role and open mode,
 protection level, fast-start failover state, RMAN, and the account queries over
 `DBA_USERS` and `CDB_USERS`: `packs/oracledb-dg/queries.yaml`, `queries-primary.yaml`,
-`queries-slow.yaml`, `packs/oracledb-backup/queries.yaml`) log in as
+`queries-slow.yaml`, `queries-locks.yaml`, `packs/oracledb-backup/queries.yaml`) log in as
 `C##OBENHUB_MON` with a plain login when `OBENHUB_ORACLE_DG_USER` is `C%23%23OBENHUB_MON`
 and `OBENHUB_ORACLE_DG_PRIVILEGE` is empty (step 3). Two of their queries cannot
 run that way (tested on the Free image of the test): `V$RESTORE_POINT` answers
@@ -113,8 +113,8 @@ there, with `SYSDG` too (`OracleDataFailureOpen` cannot fire). Both are logged a
 error by the receiver every collection, and the test lists them and fails on any other.
 The grant on `V$SQL` and `V$SQLAREA` lets this user read the text of every
 session's statements; a monitoring account that must not see them can drop those two
-grants, and the two queries over the highest cursor version count and the SQL ids with
-several plans then fail.
+grants and the one on `V$SQLSTATS`, and the queries over the highest cursor version count, the SQL ids with
+several plans and the lock records then fail.
 
 The second user, `C##OBENHUB_DG`, is needed only to read a mounted standby, which
 admits only administrative connections: a Data Guard pair, where the standby's
@@ -180,7 +180,9 @@ backups, `oracledb-backup`, and the variables in
 [`deploy/collector/obenhub-oracle.env.example`](https://github.com/msavdert/obenhub/blob/main/deploy/collector/obenhub-oracle.env.example)
 (each variable is explained in the "Collector fragment" table of
 `packs/oracledb-dg/README.md`). The fragment of the `oracledb-dg` pack holds the
-`oracledb` receiver (30 s), the `sql_query` receivers (15 s, plain login or `SYSDG` by `OBENHUB_ORACLE_DG_PRIVILEGE`), a TCP
+`oracledb` receiver (30 s), the `sql_query` receivers (15 s; the slow tier 5 m; the
+[lock records](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-dg/README.md#lock-records), log records with
+masked statement text, 30 s; all with the plain login or `SYSDG` by `OBENHUB_ORACLE_DG_PRIVILEGE`), a TCP
 probe of the listener and the alert log reader; the backup fragment adds one
 `sql_query` receiver (60 s) over the same connection. Both read their query files
 from `/etc/otelcol-contrib/packs/<pack>/`.

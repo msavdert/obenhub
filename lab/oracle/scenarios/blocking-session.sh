@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Scenario blocking-session: one session of the pluggable database PDB19 of the CDB19 primary on ora-au-lab waits for a row lock that another session holds. The scenario creates the user OBENHUB_BLOCK (no authentication, quota of 1 MB on the PDB's default permanent tablespace) with one table of one row, as sysdba with operating-system authentication inside PDB19 (ALTER SESSION SET CONTAINER). Two background `sqlplus -s / as sysdba` sessions run in one transient systemd unit on ora-au-lab (UNIT, as processes-exhausted.sh): holder A updates the row and sleeps (`dbms_session.sleep(HOLD_CAP)`) without committing, five seconds later waiter B updates the same row and waits in `enq: TX - row lock contention` (wait class Application). Nothing else is touched: no existing user, table, tablespace or parameter is changed, and the CDB root is only the sessions' starting container.
-# Expectation, derived from packs/oracledb-dg/rules.yml: the sql_query receiver on the primary (C##OBENHUB_DG as SYSDG, 15 s, queries-primary.yaml) reports oracledb.lock.oldest_wait_age, the seconds the longest waiter has waited (0 when none), read from V$SESSION at the CDB root, where the sessions of PDB19 are listed. The value grows with the wait; OracleBlockedSessions (one warning tier) fires for CDB19 once three 15 s points in a row are above 30 s, so the wait is about a minute old, and Alertmanager's grouping adds to that. Nothing else is expected: ALLOW stays empty and any other alert is reported as unexpected. Before the alert is waited for, the scenario reads V$SESSION itself and requires the waiter to be blocked (BLOCKING_SESSION set, state WAITING, class Application, container PDB19); after the alert it requires the same blocker and a longer wait. The table is the one the sessions lock; nothing is written to the standby but the redo of the create and the drop of the user and table.
+# Scenario blocking-session: one session of the pluggable database PDB19 of the CDB19 primary on ora-au-lab waits for a row lock that another session holds. The scenario creates the user OBENHUB_BLOCK (no authentication, quota of 1 MB on the PDB's default permanent tablespace) with one table of one row, as sysdba with operating-system authentication inside PDB19 (ALTER SESSION SET CONTAINER). Two background `sqlplus -s / as sysdba` sessions run in one transient systemd unit on ora-au-lab (UNIT, as processes-exhausted.sh): holder A updates the row and then gets no further statement for HOLD_CAP seconds (its standard input stays open: an idle blocker, INACTIVE with the transaction open; at the end of the input SQL*Plus commits), five seconds later waiter B updates the same row and waits in `enq: TX - row lock contention` (wait class Application). Each update carries string and number literals, which no lock record may show. Nothing else is touched: no existing user, table, tablespace or parameter is changed, and the CDB root is only the sessions' starting container.
+# Expectation, derived from packs/oracledb-dg/rules.yml: the sql_query receiver on the primary (C##OBENHUB_DG as SYSDG, 15 s, queries-primary.yaml) reports oracledb.lock.oldest_wait_age, the seconds the longest waiter has waited (0 when none), read from V$SESSION at the CDB root, where the sessions of PDB19 are listed. The value grows with the wait; OracleBlockedSessions (one warning tier) fires for CDB19 once three 15 s points in a row are above 30 s, so the wait is about a minute old, and Alertmanager's grouping adds to that. Nothing else is expected: ALLOW stays empty and any other alert is reported as unexpected. Before the alert is waited for, the scenario reads V$SESSION itself and requires the waiter to be blocked (BLOCKING_SESSION set, state WAITING, class Application, container PDB19); after the alert it requires the same blocker and a longer wait, and the lock records of queries-locks.yaml in VictoriaLogs (ADR 0009 decision 12): one blocker record of holder A (INACTIVE, statement "previous") and one waiter record of waiter B that names it and the table's OBJECT_ID, both with the statement's literals replaced, and no lock record of the run with one of the literals. The table is the one the sessions lock; nothing is written to the standby but the redo of the create and the drop of the user and table.
 # Guard: besides the shared pre-flight (pair healthy, receivers flowing) the run refuses to start unless CDB19 is the PRIMARY (pre-flight), the broker reports the pair SYNCHRONIZED with fast-start failover enabled, PDB19 is READ WRITE on the primary, its default permanent tablespace has at least 2 MB free, the user OBENHUB_BLOCK does not exist (so a name that exists is never ours and never dropped), the unit does not exist, no session of the primary is waiting on a lock now (Application class with a blocker), and the receiver already reports oracledb.lock.oldest_wait_age for CDB19 with the value 0 (the Collector config of this change is deployed: mise run lab:oracle:collector). The pair is checked healthy after the revert and the lag at three points is recorded. The existing Data Guard lag and gap alerts must stay quiet: any alert besides OracleBlockedSessions is reported as unexpected.
 # Revert: from the shared exit trap (also on Ctrl-C and when the inject failed half way), idempotent, three attempts each: systemctl stop of the unit (the killed sessions roll back; both ends of a bequeath session die with it), then DROP USER OBENHUB_BLOCK CASCADE inside PDB19 when it exists (it can fail with ORA-00054 for a few seconds while the killed sessions are cleaned up, hence the wait until no lock is left on its objects and the retries), then a late re-check after a pause for an interrupted create or unit start that finished late. If the stop fails the holders end by themselves HOLD_CAP seconds after their start; if the drop fails the user and its one-row table stay and are named in the failure reason.
 # shellcheck disable=SC1091,SC2016,SC2034
@@ -24,6 +24,10 @@ TRIED="" UNIT_TRIED="" CREATE_AT="" START_AT="" BLOCKED_AT="" RELEASE_AT=""
 DEF_TS="" ORA_HOME=""
 BLOCK_ROW="" BLOCK_ROW2="" BLOCKER_EVENT="" BLOCKER_EVENT2=""
 WAIT1=null WAIT2=null SERIES_AT_ALERT=null
+REC_BLOCKER=null REC_BLOCKED=null REC_LITERALS=null
+# the literals of the two updates; queries-locks.yaml replaces each with "?", so MASKED is what a record shows
+NUM_LIT=424242 HOLD_LIT=holder-literal WAIT_LIT=waiter-literal
+MASKED="v = v + ? where id = ? and ? is not null"
 LAG_BEFORE="" LAG_DURING="" LAG_AFTER=""
 LEFT_LOCKS=null
 
@@ -31,11 +35,15 @@ LEFT_LOCKS=null
 # their output goes to the journal of the unit
 read -r -d '' HOLD <<'HOLD_EOF'
 holder() {
-  printf 'whenever sqlerror exit failure\nalter session set container = %s;\nupdate %s.%s set v = v + 1 where id = 1;\nexec dbms_session.sleep(%s)\nexit\n' "$PDB" "$OWNER" "$TBL" "$CAP" | sqlplus -s -L '/ as sysdba' 2>&1
+  # the input stays open after the update, so the session is idle with its transaction open (an idle blocker)
+  {
+    printf 'whenever sqlerror exit failure\nalter session set container = %s;\nupdate %s.%s set v = v + %s where id = 1 and %s is not null;\n' "$PDB" "$OWNER" "$TBL" "$NUM" "'$HLIT'"
+    sleep "$CAP"
+  } | sqlplus -s -L '/ as sysdba' 2>&1
   echo "holder A ended rc=$? epoch=$(date +%s)"
 }
 waiter() {
-  printf 'whenever sqlerror exit failure\nalter session set container = %s;\nupdate %s.%s set v = v + 1 where id = 1;\nrollback;\nexit\n' "$PDB" "$OWNER" "$TBL" | sqlplus -s -L '/ as sysdba' 2>&1
+  printf 'whenever sqlerror exit failure\nalter session set container = %s;\nupdate %s.%s set v = v + %s where id = 1 and %s is not null;\nrollback;\nexit\n' "$PDB" "$OWNER" "$TBL" "$NUM" "'$WLIT'" | sqlplus -s -L '/ as sysdba' 2>&1
   echo "waiter B ended rc=$? epoch=$(date +%s)"
 }
 holder & echo "holder A started epoch=$(date +%s)"
@@ -137,6 +145,7 @@ SQL
     --property=MemoryMax=1G --property=TasksMax=100 --property=CPUWeight=20 \
     --setenv=ORACLE_SID="$PRIMARY_SID" --setenv=ORACLE_HOME="$ORA_HOME" --setenv=PATH="$ORA_HOME/bin:/usr/bin:/bin" \
     --setenv=PDB="$PDB" --setenv=OWNER="$OWNER" --setenv=TBL="$TBL" --setenv=CAP="$HOLD_CAP" \
+    --setenv=NUM="$NUM_LIT" --setenv=HLIT="$HOLD_LIT" --setenv=WLIT="$WAIT_LIT" \
     bash -c "$HOLD" || { FAILS+=("systemd-run of the holder unit failed"); return 1; }
   # the waiter is started 5 s after the holder; it must show up blocked
   if ! wait_until 90 "the waiter blocked in V\$SESSION" blocked_seen; then
@@ -155,6 +164,30 @@ SQL
   # the waiter must be the scenario's own: it waits for a row of the scenario's table
   [ "$obj" = "$OWNER.$TBL" ] || { FAILS+=("the longest waiter (sid $waiter) waits on '$obj', not on $OWNER.$TBL: not this scenario's session"); return 1; }
   return 0
+}
+# lock_records FILTER: the lock records of the primary since the injection that match, counted
+lock_records() { vl_count "_time:>$T_INJECT service.instance.id:=$PRIMARY_SID db.namespace:=$PDB $1"; }
+# holder_record BLOCKER_SID, waiter_record WAITER_SID BLOCKER_SID OBJECT_ID: the two records the chain must give
+holder_record() { lock_records "oracledb.lock.role:=blocker oracledb.sid:=$1 oracledb.status:=INACTIVE oracledb.lock.statement:=previous db.query.text:\"$MASKED\""; }
+waiter_record() { lock_records "oracledb.lock.role:=waiter oracledb.sid:=$1 oracledb.blocking.blocker.sid:=$2 oracledb.lock.object_id:=$3 db.query.text:\"$MASKED\""; }
+chain_recorded() { [ "$(holder_record "$1")" -ge 1 ] && [ "$(waiter_record "$2" "$1" "$3")" -ge 1 ]; }
+# literal_records: lock records of the run whose text or body shows a literal of the two updates, counted
+literal_records() {
+  vl "_time:>$T_INJECT service.instance.id:=$PRIMARY_SID oracledb.lock.role:* | fields _msg, db.query.text" \
+    | jq -s --arg re "$NUM_LIT|$HOLD_LIT|$WAIT_LIT" '[.[] | select(((._msg // "") + " " + (.["db.query.text"] // "")) | test($re))] | length'
+}
+# records_check BLOCKER_SID WAITER_SID
+records_check() {
+  local oid rc=0
+  oid=$(in_pdb <<<"SELECT object_id FROM dba_objects WHERE owner = '$OWNER' AND object_name = '$TBL';" | tr -d '[:space:]')
+  [[ $oid =~ ^[0-9]+$ ]] || { FAILS+=("cannot read the OBJECT_ID of $OWNER.$TBL: '$oid'"); return 1; }
+  wait_until 90 "lock records of the holder (sid $1) and the waiter (sid $2) in VictoriaLogs" chain_recorded "$1" "$2" "$oid" \
+    || { FAILS+=("VictoriaLogs has no blocker record of sid $1 (INACTIVE, previous statement) or no waiter record of sid $2 naming it and object $oid, with the masked text"); rc=1; }
+  REC_BLOCKER=$(holder_record "$1") || REC_BLOCKER=null
+  REC_BLOCKED=$(waiter_record "$2" "$1" "$oid") || REC_BLOCKED=null
+  REC_LITERALS=$(literal_records) || REC_LITERALS=null
+  [ "$REC_LITERALS" = 0 ] || { FAILS+=("lock records that show a literal of the statements: ${REC_LITERALS} (want 0)"); rc=1; }
+  return "$rc"
 }
 after_detect() {
   local rc=0 pdb waiter blocker class event w obj s s1
@@ -177,6 +210,8 @@ after_detect() {
   SERIES_AT_ALERT=${s:-null}
   log "oracledb.lock.oldest_wait_age at the alert: ${s:-none}"
   awk -v a="${s:-0}" 'BEGIN{exit !(a > 30)}' || { FAILS+=("oracledb.lock.oldest_wait_age is '${s:-none}' after the alert, not above 30"); rc=1; }
+  records_check "$blocker" "$waiter" || rc=1
+  log "lock records: blocker $REC_BLOCKER, waiter $REC_BLOCKED, with a literal $REC_LITERALS"
   LAG_DURING=$(lag_pair)
   return "$rc"
 }
@@ -228,11 +263,13 @@ extra_checks() {
   EXTRA_JSON=$(jq -n -c --argjson c "$CREATE_AT" --argjson a "$a" --argjson k "${BLOCKED_AT:-null}" --argjson b "$b" --argjson series_hold "${series_hold:-null}" --argjson hold "${hold:-null}" \
     --argjson base "${base:-null}" --argjson after "${after:-null}" --argjson first "${first:-null}" --argjson starts_s "$starts_s" --argjson delivered_s "$delivered_s" --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" --argjson err "${err:-null}" \
     --argjson w1 "${WAIT1:-null}" --argjson w2 "${WAIT2:-null}" --argjson sa "${SERIES_AT_ALERT:-null}" --argjson left "${LEFT_LOCKS:-null}" \
+    --argjson rb "${REC_BLOCKER:-null}" --argjson rw "${REC_BLOCKED:-null}" --argjson rl "${REC_LITERALS:-null}" \
     --arg pdb "$PDB" --arg owner "$OWNER" --arg ts "$DEF_TS" --arg row1 "$BLOCK_ROW" --arg row2 "$BLOCK_ROW2" --arg be1 "$BLOCKER_EVENT" --arg be2 "$BLOCKER_EVENT2" \
     --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" \
     '{pdb: $pdb, user: $owner, tablespace: $ts, create_epoch: $c, start_epoch: $a, blocked_epoch: $k, release_epoch: $b, held_s: ($b - $a),
       blocked_session: {first_reading: $row1, after_alert: $row2, waited_first_s: $w1, waited_after_alert_s: $w2, blocker_event_first: $be1, blocker_event_after_alert: $be2},
       locks_left_after_stop: $left,
+      lock_records: {holder: $rb, waiter: $rw, with_a_literal: $rl},
       oracle_lock_oldest_wait_age: {series_hold: $series_hold, values_hold: $hold, first_positive_sample: $first, values_before_start_120s: $base, values_after_release: $after, last_value_at_alert: $sa},
       alert: {starts_at_epoch: $starts_s, starts_to_delivered_s: $delivered_s, blocked_to_starts_s: (if $starts_s != null and $k != null then $starts_s - $k else null end)},
       heartbeat_primary: $hb, heartbeat_standby: $hbs, collector_log: $err,

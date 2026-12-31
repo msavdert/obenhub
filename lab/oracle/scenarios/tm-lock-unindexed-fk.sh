@@ -5,6 +5,7 @@
 # Pre-flight lockout of the inventory series: the run is refused when LAB_TM_OWNER exists in PDB19 (a database read in lib-long.sh, the authoritative check) or when the inventory series of LAB_TM_OWNER has a sample in the last 10 minutes (last_over_time over 10m); an older series does not block a run. After a run drops the user no new sample is written (the slow receiver reads every 5 minutes, so the last sample is at most 5 minutes older than the drop), and last_over_time reads raw samples, so the window clears at most 10 minutes after the last sample: a clean start is possible at the latest 10 minutes after the drop.
 # Guard: the shared pre-flight (pair healthy, receivers flowing) and lib-long.sh (PDB19 READ WRITE, unit and lab user absent, no transaction in PDB19, no session with the lab module, the transaction and active-call series at 0, the lab limits 60 / 180 recorded), no session waiting on a lock now, CDB19 PRIMARY with the pair SYNCHRONIZED, 2 MB free in the default tablespace, the wait event series flowing.
 # Revert: from the shared exit trap (also on Ctrl-C and when the inject failed half way), idempotent, three attempts per step: systemctl stop of the unit; if that fails it is reported (FAILS) and the sessions of the scenario (module lab-tm-lock in PDB19) are killed with ALTER SYSTEM KILL SESSION ... IMMEDIATE instead; wait until PDB19 has no transaction and no lab session; DROP USER CASCADE (only if it exists), attempted whatever happened before; then the pair healthy. Every failing step is a FAILS entry. Limit: RuntimeMaxSec on the unit is a net on the VM side only: if neither the stop nor the kill works (ssh or the database unreachable) the sessions end by themselves HOLD_CAP seconds after their start and the unit at RUNTIME_MAX, and the user has to be dropped by hand; this path was not exercised.
+# It also requires a lock record (queries-locks.yaml, ADR 0009 decision 12) of a waiter on enq: TM - contention with the child table's object id.
 # shellcheck disable=SC1091,SC2016,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -31,6 +32,7 @@ MIN_FREE_MB=2
 
 CON="" UNIT_TRIED="" START_AT="" TXN_AT="" STOP_AT="" DEF_TS="" LAG_BEFORE="" LAG_DURING="" LAG_AFTER=""
 BLOCKED_ROWS="" SE0="" SE1="" SE2="" INV_PEAK=none INV_OTHERS=none INV_AT=null CHILD_OID="" EVENT_PEAK=none
+REC_TM=null
 
 # the sessions, run as oracle inside the unit (env: ORACLE_*, PDB OWNER TAB MODULE CAP): the holder changes one child row and keeps the pipe open; each waiter deletes a parent row that has no child
 read -r -d '' HOLDER <<'HOLDER_EOF'
@@ -155,6 +157,8 @@ SQL
   done <<<"$BLOCKED_ROWS"
   return "$rc"
 }
+tm_records() { vl_count "_time:>$T_INJECT service.instance.id:=$PRIMARY_SID db.namespace:=$PDB oracledb.lock.role:=waiter oracledb.event:=\"$EVENT\" oracledb.lock.object_id:=$CHILD_OID"; }
+tm_records_seen() { [ "$(tm_records)" -ge 1 ]; }
 after_detect() {
   local rc=0 base=${TXN_AT:-$START_AT} v i
   SE1=$(sys_event) || SE1=""
@@ -168,6 +172,10 @@ after_detect() {
   [ "$INV_OTHERS" = 0 ] || { FAILS+=("oracledb.foreign_key.unindexed.count has series of other owners in the last hour ($INV_OTHERS): not ours, the lab expects none"); rc=1; }
   EVENT_PEAK=$(series_peak "oracledb.wait_event.time{service.instance.id=\"$PRIMARY_SID\",oracledb.wait.event=\"$EVENT\"}" "$base" "$(date +%s)") || EVENT_PEAK=none
   i=$(blocked_now_count) && log "sessions waiting on a lock with a blocker now: $i"
+  # the lock records (queries-locks.yaml, ADR 0009 decision 12) name the child table as the object of the TM waits
+  wait_until 90 "a waiter record on the child table in VictoriaLogs" tm_records_seen \
+    || { FAILS+=("VictoriaLogs has no waiter record on enq: TM - contention with object $CHILD_OID of $PDB"); rc=1; }
+  REC_TM=$(tm_records) || REC_TM=null
   LAG_DURING=$(lag_pair)
   return "$rc"
 }
@@ -201,9 +209,9 @@ extra_checks() {
   err=$(collector_errors "$START_AT" "$b") || err=null
   EXTRA_JSON=$(jq -n -c --argjson s0 "$START_AT" --argjson a "$a" --argjson b "$b" --argjson ev "${ev:-null}" --arg evpeak "$EVENT_PEAK" \
     --arg invpeak "$INV_PEAK" --arg invothers "$INV_OTHERS" --argjson hb "${hb:-null}" --argjson hbs "${hbs:-null}" --argjson err "${err:-null}" \
-    --arg pdb "$PDB" --arg owner "$OWNER" --arg waiters "$BLOCKED_ROWS" --arg se0 "$SE0" --arg se1 "$SE1" --arg se2 "$SE2" --arg oid "$CHILD_OID" \
+    --arg pdb "$PDB" --arg owner "$OWNER" --arg waiters "$BLOCKED_ROWS" --arg se0 "$SE0" --arg se1 "$SE1" --arg se2 "$SE2" --arg oid "$CHILD_OID" --argjson rw "${REC_TM:-null}" \
     --arg l0 "$LAG_BEFORE" --arg l1 "$LAG_DURING" --arg l2 "$LAG_AFTER" \
-    '{pdb: $pdb, owner: $owner, start_epoch: $s0, txn_epoch: $a, stop_epoch: $b, held_s: ($b - $a), child_object_id: $oid,
+    '{pdb: $pdb, owner: $owner, start_epoch: $s0, txn_epoch: $a, stop_epoch: $b, held_s: ($b - $a), child_object_id: $oid, waiter_lock_records: $rw,
       waiters_event_mode_object_blocker_seconds: ($waiters | split("\n")),
       v_system_event_waits_micro: {before: $se0, at_alert: $se1, at_revert: $se2},
       oracledb_receiver: {wait_event_time_peak: $evpeak, wait_event_series: $ev, foreign_key_unindexed_count_peak: $invpeak, other_owner_series: $invothers},

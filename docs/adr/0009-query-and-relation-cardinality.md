@@ -1,7 +1,7 @@
 # ADR 0009: Query-level and relation-scaled signals - cardinality
 
 - Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24,
-  decision 10 on 2026-12-25)
+  decision 10 on 2026-12-25, decisions 12 and 13 on 2026-12-31)
 - Date: 2026-11-24
 
 ## Context
@@ -164,6 +164,39 @@ two queries (F4).
     the pack, like decision 3. A reader takes the difference of two readings,
     exact only over the same entries (their number, earliest and latest
     start); a statement outside both groups is not seen.
+
+12. (2026-12-31) Which Oracle session blocks which is log records of the
+    pack's own query, never a metric: every 30 s on the primary, only while a
+    wait on another session exceeds 10 s, at most 10 blocker and 10 waiter
+    records, marked when sessions were left out
+    (`packs/oracledb-dg/queries-locks.yaml`). They carry statement text whose
+    literals and numbers are replaced by a pattern in SQL, which is not
+    guaranteed to catch every value.
+
+    Not the receiver's `db.server.query_sample`, which shows the chain
+    correctly but costs too much (CDB19 19.33, contrib v0.167.0, lab trials of
+    2026-12-31). From the CDB root with `CDB_OBJECTS` readable it joins
+    `CONTAINERS(DBA_OBJECTS)` and `CONTAINERS(DBA_PROCEDURES)` by parallel
+    query at every poll, also with no lock: about 266,000 buffer gets and 2.2 s
+    of database time per poll over 150,139 objects (12 polls: 3,193,053 gets,
+    26.2 s in the parallel servers). Without that grant it takes 17,776 gets and
+    157 ms per poll and names no object of a PDB. It has no transaction age,
+    writes every active session up to a row limit of 100 without an order, and
+    needs `V$LOCK`, `DBA_OBJECTS` and `DBA_PROCEDURES`. A prototype of the
+    pack's own query over `V$SESSION`, `V$TRANSACTION`, `V$CONTAINERS` and
+    `V$SQLSTATS` took 99 gets with a chain of three, 40 to 50 ms, and 10 to
+    30 ms with no lock.
+13. (2026-12-31) Oracle activity samples are aggregates like decision 10:
+    every 15 s the user sessions that are active, the project's own left out,
+    grouped by container, SQL id, wait class and event, with their number and
+    the longest current call, at most 20 groups, marked when groups were left
+    out; no statement text and no user
+    (`packs/oracledb-dg/queries-activity.yaml`). Off in the pack.
+
+    Licences: no view that the queries of decisions 12 and 13 read is named in
+    a pack list of the 19c Licensing Information User Manual (read whole on
+    2026-12-31). The manual does not say in words that sampling `V$SESSION` is
+    free, so a site that needs certainty asks Oracle.
 
 ## Consequences
 

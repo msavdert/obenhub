@@ -24,6 +24,8 @@ PACK_FILES = [
     REPO / "packs/oracledb-dg/queries.yaml",
     REPO / "packs/oracledb-dg/queries-primary.yaml",
     REPO / "packs/oracledb-dg/queries-slow.yaml",
+    REPO / "packs/oracledb-dg/queries-locks.yaml",  # log records
+    REPO / "packs/oracledb-dg/queries-activity.yaml",  # log records, off in the pack
     REPO / "packs/oracledb-backup/queries.yaml",
 ]
 DEFAULT_SIDS = ["CDB19", "CDB19B", "CDB26"]

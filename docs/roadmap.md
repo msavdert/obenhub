@@ -71,7 +71,7 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
       tests and the live series, no scenario).
 - [x] Backups: a site that backs up on the standby (`OracleBackupMissing` would
       be false there).
-- [ ] Backups: the age of the last restore validation.
+- [x] Backups: the age of the last restore validation.
 - [ ] Statements and blockers. The receiver's `db.server.top_query` event is
       enabled in the lab, `db.server.query_sample` is not. The blocking session
       as an event, after an amendment of ADR 0009.

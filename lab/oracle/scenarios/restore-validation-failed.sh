@@ -6,8 +6,8 @@
 # Fault: as the oracle user, under the lock the managed backup script uses (/home/oracle/rman-logs/.CDB19.lock):
 #     restore database until time 'sysdate-3000' validate;
 # A point in time 3000 days back is before the database's RESETLOGS, so RMAN ends with RMAN-20207 and leaves a
-# FAILED row of OPERATION 'RESTORE VALIDATE', OBJECT_TYPE 'DB FULL' in V$RMAN_STATUS. Seen on CDB26 (26ai) on
-# 2026-12-31; on CDB19 (19.33) it is an assumption until a run shows it: the scenario requires the row and the
+# FAILED row of OPERATION 'RESTORE VALIDATE', OBJECT_TYPE 'DB FULL' in V$RMAN_STATUS. Seen on CDB26 (26ai) and
+# on CDB19 (19.33, suite oracle-20261231T105954Z-d98d232) on 2026-12-31; the scenario requires the row and the
 # code and fails without them. Why this fault: it reads nothing and changes nothing (RESTORE ... VALIDATE writes
 # no file, 19c Backup and Recovery Reference, RESTORE); no backup, file, parameter or cron line is touched. The
 # only footprint is the row in the control file and one log file in /home/oracle/rman-logs.
