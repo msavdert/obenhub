@@ -24,8 +24,13 @@ weeks for metrics and logs; named volumes; `restart: unless-stopped`):
 | Grafana (CloudNativePG and PostgreSQL dashboards) | `127.0.0.1:64300` |
 
 Ports and addresses are in `config.sh`; no lab uses 64xxx. Rules are the
-packs' own with their default thresholds (collector, postgresql, cnpg, k8s);
-`mon/vmalert/inventory.yml` only lists the expected Collectors and instances.
+packs' own with their default thresholds (collector, postgresql, cnpg, k8s,
+host); `mon/vmalert/inventory.yml` only lists the expected Collectors and
+instances.
+
+The same stack takes a second target, the box that hosts the labs
+([`targets/box/`](../box/README.md)): the host rules and the host dashboard are
+its own, as are two entries of the inventory.
 
 In the homelab, namespace `obenhub`, two Helm releases of the chart pinned in
 `lab/k8s/versions.sh`: `agent` (DaemonSet, one pod per node) and `cluster` (one
@@ -73,6 +78,7 @@ instances per cluster: a minute is covered when each cluster had at least
 from the CloudNativePG Cluster objects at record time and written into the
 record (`expected`); so record a week soon after it ends. The alert rules' inventory is a list of pod names
 in `mon/vmalert/inventory.yml` that `collector.sh` checks against the live pods.
+Alerts of the box target are not in these records.
 
 ## Not verified (state at the time this was written, nothing installed in the homelab)
 

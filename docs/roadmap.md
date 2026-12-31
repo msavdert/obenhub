@@ -193,8 +193,9 @@ row to sections 1 to 6 or gets a written no.
       `main`, and the `commits` of a record are what vmalert had loaded: on
       2026-12-29 it still ran the rules of 2026-12-24.
 - [ ] The box that hosts the labs as a second target (owner, 2026-12-30): the
-      host pack on it, a weekly window as for the homelab. Done: four weeks
-      with every delivered host alert explained.
+      host pack on it, a weekly window as for the homelab (what runs:
+      `targets/box/README.md`). Done: four weeks with every delivered host
+      alert explained.
 
 ## 1.0
 

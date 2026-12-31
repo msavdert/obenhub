@@ -597,6 +597,26 @@ run = "python3 -I targets/homelab/scripts/check-target-windows.py"
 description = "test target-window.py and check-target-windows.py against a fake VictoriaMetrics/VictoriaLogs and fixture records; no docker, no cluster"
 run = "python3 -I scripts/test-target-windows.py"
 
+[tasks."target:box:up"]
+description = "start the Collector of the box target (targets/box: host pack, sends to the gateway of the homelab target's stack) from the checkout that runs that stack; issues its client certificate when missing and says whether the first export arrived; run target:homelab:mon:up after it (targets/box/README.md)"
+run = "targets/box/scripts/up.sh"
+
+[tasks."target:box:down"]
+description = "stop the box target's Collector; the series it sent stay in the stack"
+run = "docker compose -p obenhub-box -f targets/box/compose.yaml down"
+
+[tasks."target:box:ps"]
+description = "show the box target's Collector container"
+run = "docker compose -p obenhub-box -f targets/box/compose.yaml ps"
+
+[tasks."target:box:window"]
+description = "build the weekly observation record of the box target (default: the last complete week; pass --week 2027-W02 and --append after --), explanations left as unexplained"
+run = "python3 -I targets/homelab/scripts/target-window.py --target box"
+
+[tasks."target:box:windows:check"]
+description = "pass when the last four records of targets/box/results/windows.jsonl are consecutive weeks with coverage >= 0.99 and no unexplained alert (roadmap section 8); --status after -- prints the streak"
+run = "python3 -I targets/homelab/scripts/check-target-windows.py --target box"
+
 [tasks."docs:alert-limits-test"]
 description = "test that the reference generator refuses a limit query in an alert annotation that does not match the expression; no docker"
 run = "python3 -I scripts/test-alert-limits.py"

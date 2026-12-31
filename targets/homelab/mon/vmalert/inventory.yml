@@ -1,5 +1,9 @@
-# Inventory of the homelab target: the Collectors and PostgreSQL instances the
-# in-cluster Collectors (targets/homelab/otel) are expected to report. The
+# Inventory of the targets of this stack: the homelab (the Collectors and
+# PostgreSQL instances the in-cluster Collectors, targets/homelab/otel, are
+# expected to report) and the box that hosts the labs (targets/box: its one
+# Collector otelcol-box and the host agent-vm; no rule reads the host entry
+# beyond CollectorUnknown, a silent host shows as missing coverage in its
+# window record). The
 # rules that read it are the shared packs (collector, postgresql); thresholds
 # are the packs' defaults, nothing is overridden here (ADR 0011, decision 3).
 # The Collectors report by their self-telemetry service.instance.id: the
@@ -24,7 +28,8 @@ groups:
             label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-cluster", "obenhub.upstream", "otelcol-gateway"),
             label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-1", "obenhub.upstream", "otelcol-gateway"),
             label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-2", "obenhub.upstream", "otelcol-gateway"),
-            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-3", "obenhub.upstream", "otelcol-gateway")
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-agent-k8s-3", "obenhub.upstream", "otelcol-gateway"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.instance.id", "otelcol-box", "obenhub.upstream", "otelcol-gateway")
           )
 
       - record: obenhub.expected_target
@@ -34,5 +39,6 @@ groups:
             label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-postgres", "service.instance.id", "postgres-2", "obenhub.collector", "otelcol-agent-k8s-1"),
             label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-postgres", "service.instance.id", "postgres-3", "obenhub.collector", "otelcol-agent-k8s-3"),
             label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-keycloak-db", "service.instance.id", "keycloak-db-1", "obenhub.collector", "otelcol-agent-k8s-3"),
-            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-keycloak-db", "service.instance.id", "keycloak-db-2", "obenhub.collector", "otelcol-agent-k8s-2")
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "postgresql", "obenhub.cluster.name", "homelab-keycloak-db", "service.instance.id", "keycloak-db-2", "obenhub.collector", "otelcol-agent-k8s-2"),
+            label_set(vector(1), "service.namespace", "obenhub-target", "service.name", "host", "service.instance.id", "agent-vm", "obenhub.collector", "otelcol-box")
           )

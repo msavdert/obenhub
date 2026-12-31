@@ -1,0 +1,37 @@
+# What the box's Collector does differently from the fragments it loads
+# (packs/collector/otelcol.yaml, packs/host/otelcol.yaml), merged after them
+# (maps merge by key, a list is replaced). The box also runs things that are
+# not part of obenhub, so every scraper that names something is limited to
+# what belongs to the machine itself (README.md, "What leaves the box").
+receivers:
+  host_metrics/obenhub-host:
+    root_path: /hostfs
+    scrapers:
+      filesystem:
+        include_mount_points:
+          match_type: strict
+          mount_points: [/, /boot, /boot/efi]
+      disk:
+        # whole disks, the ones the host pack's disk rules read
+        include:
+          match_type: regexp
+          devices: ['^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)$']
+      network:
+        # physical interfaces only
+        include:
+          match_type: regexp
+          interfaces: ['^(eth[0-9]+|en[opsx][a-z0-9]+)$']
+      paging:
+        # its `device` is the path of a swap file, which may be anyone's; no
+        # rule or panel reads it (HostSwapActivity reads
+        # system.paging.operations, which has no device)
+        metrics:
+          system.paging.usage:
+            enabled: false
+
+service:
+  pipelines:
+    # no journal here (the image has no journalctl, and the box's journal names
+    # other people's processes): the fragment's journald receivers are unused
+    logs/obenhub-host:
+      receivers: [nop]

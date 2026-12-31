@@ -1,4 +1,5 @@
-# Backend of the homelab target, run on the box (ADR 0011, decision 2): the
+# Backend of the long-running targets (the homelab, and the box that hosts the
+# labs: targets/box, ADR 0011 addendum of 2026-12-31), run on the box (ADR 0011, decision 2): the
 # in-cluster Collectors push to the gateway over mutual TLS; everything else
 # listens on 127.0.0.1 only. Same shape as lab/pgha/mon/compose.yaml: the five
 # backend services extend lab/mon/compose.base.yaml (images, flags, the
@@ -69,6 +70,8 @@ services:
       - ../../../packs/postgresql/rules.yml:/etc/vmalert/pack/postgresql.yml:ro
       - ../../../packs/cnpg/rules.yml:/etc/vmalert/pack/cnpg.yml:ro
       - ../../../packs/k8s/rules.yml:/etc/vmalert/pack/k8s.yml:ro
+      # the box's (targets/box); the homelab sends no system.* series
+      - ../../../packs/host/rules.yml:/etc/vmalert/pack/host.yml:ro
 
   # LogsQL rules of the postgresql pack. The in-cluster Collector reads no
   # container logs (namespace obenhub enforces Pod Security "restricted", which
@@ -104,6 +107,7 @@ services:
     volumes:
       - ../../../packs/cnpg/dashboards:/var/lib/obenhub/dashboards/k8s:ro
       - ../../../packs/postgresql/dashboards:/var/lib/obenhub/dashboards/postgresql:ro
+      - ../../../packs/host/dashboards:/var/lib/obenhub/dashboards/host:ro
 
 networks:
   mon: {}

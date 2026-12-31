@@ -1,0 +1,76 @@
+# The box that hosts the labs, watched as a long-running target of its own
+# (roadmap section 8, ADR 0011): one Collector with the host pack, sending to
+# the gateway of the homelab target's stack (targets/homelab/mon) over mutual
+# TLS. Start with: mise run target:box:up (issues the client certificate when
+# missing). What runs and what is left out: README.md.
+name: obenhub-box
+
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    container_name: obenhub-box-collector
+    restart: unless-stopped
+    mem_limit: 256m
+    # the image's own unprivileged user: through the mounts below it reads only
+    # what any local user can read
+    user: "10001:10001"
+    # the box's own network namespace: in a container of its own the network
+    # scraper counts the container's interface
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    # base, the two packs' fragments as they are, this target's differences, TLS
+    command:
+      - --config=/etc/otelcol-contrib/otelcol-base.yaml
+      - --config=/etc/otelcol-contrib/collector.yaml
+      - --config=/etc/otelcol-contrib/host.yaml
+      - --config=/etc/otelcol-contrib/box.yaml
+      - --config=/etc/otelcol-contrib/tls.yaml
+    environment:
+      GOMEMLIMIT: 200MiB
+      OBENHUB_GATEWAY_ENDPOINT: "https://${GATEWAY_IP:-10.0.0.11}:${GATEWAY_PORT:-64318}"
+      OBENHUB_TLS_DIR: /etc/otelcol/tls
+      OBENHUB_STORAGE_DIR: /tmp/storage
+      OBENHUB_SERVICE_NAMESPACE: obenhub-target
+      # the three identities below are also in targets/homelab/mon/vmalert/inventory.yml
+      # and targets/homelab/scripts/target-window.py (scripts/test-target-windows.py compares them)
+      OBENHUB_COLLECTOR_INSTANCE_ID: otelcol-box
+      OBENHUB_HOST_INSTANCE_ID: agent-vm
+      # read by the fragment's journald receivers, which no pipeline uses here
+      OBENHUB_HOST_JOURNAL_UNITS: "[]"
+    volumes:
+      # Not the host root: a directory that holds only the two mount points
+      # below (scripts/up.sh creates it), on the root filesystem, so statfs on
+      # /hostfs gives the root filesystem's numbers and none of its files are
+      # in the container. What the scrapers read is mounted one by one.
+      - type: bind
+        source: ./hostfs
+        target: /hostfs
+        read_only: true
+        bind: {create_host_path: false}
+      - /proc:/hostfs/proc:ro
+      # with /boot/efi below it
+      - /boot:/hostfs/boot:ro
+      - ../../packs/otelcol-base.yaml:/etc/otelcol-contrib/otelcol-base.yaml:ro
+      - ../../packs/collector/otelcol.yaml:/etc/otelcol-contrib/collector.yaml:ro
+      - ../../packs/host/otelcol.yaml:/etc/otelcol-contrib/host.yaml:ro
+      - ./otelcol.yaml:/etc/otelcol-contrib/box.yaml:ro
+      - ../../deploy/collector/otelcol-tls.yaml:/etc/otelcol-contrib/tls.yaml:ro
+      # a missing certificate fails the start instead of becoming a directory
+      - type: bind
+        source: ../homelab/pki/box/ca.crt
+        target: /etc/otelcol/tls/ca.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../homelab/pki/box/client.crt
+        target: /etc/otelcol/tls/client.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../homelab/pki/box/client.key
+        target: /etc/otelcol/tls/client.key
+        read_only: true
+        bind: {create_host_path: false}

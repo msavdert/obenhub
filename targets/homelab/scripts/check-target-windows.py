@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """The 1.0 criterion over targets/homelab/results/windows.jsonl (ADR 0011, decision 5).
 
-    check-target-windows.py [--status] [--file windows.jsonl]
+    check-target-windows.py [--target homelab|box] [--status] [--file windows.jsonl]
+
+--target box applies the same rule to targets/box/results/windows.jsonl (the
+box that hosts the labs, roadmap section 8); the 1.0 criterion reads the
+homelab's alone.
 
 Passes (exit 0) when the last four records are consecutive weeks, each with
 coverage >= 0.99 (covered / minutes compared exactly, the stored ratio only
@@ -19,7 +23,7 @@ import json
 import sys
 from pathlib import Path
 
-DEFAULT = Path(__file__).resolve().parent.parent / "results" / "windows.jsonl"
+TARGETS = Path(__file__).resolve().parent.parent.parent
 NEED = 4
 MIN_COVERAGE = 0.99
 EXPLAINED = {"fault", "rule-change"}
@@ -78,10 +82,11 @@ def streak(records: list[dict]) -> list[dict]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--target", choices=["homelab", "box"], default="homelab")
     ap.add_argument("--status", action="store_true")
-    ap.add_argument("--file", type=Path, default=DEFAULT)
+    ap.add_argument("--file", type=Path)
     args = ap.parse_args()
-    records = load(args.file)
+    records = load(args.file or TARGETS / args.target / "results" / "windows.jsonl")
     for prev, nxt in zip(records, records[1:], strict=False):
         if monday(nxt) <= monday(prev):
             print(f"check-target-windows: {nxt['week']} does not follow {prev['week']}", file=sys.stderr)

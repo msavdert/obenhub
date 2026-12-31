@@ -150,6 +150,24 @@ while read -r f base frag; do
   fi
   smoke "$f (+ $base, $frag)" "$PWD/$base" "$(startable "$frag")" "$PWD/$f"
 done < <(python3 -I scripts/check-otelcol-fragments.py --addons)
+# The box target (targets/box/compose.yaml): the config files in the order the
+# compose file gives them, validated (an empty directory stands for /hostfs).
+mkdir "$tmp/hostfs" "$tmp/boxtls"
+box_files=("$PWD/packs/otelcol-base.yaml" "$PWD/packs/collector/otelcol.yaml" "$PWD/packs/host/otelcol.yaml"
+  "$PWD/targets/box/otelcol.yaml" "$PWD/deploy/collector/otelcol-tls.yaml")
+box_mounts=() box_args=()
+for i in "${!box_files[@]}"; do
+  box_mounts+=(-v "${box_files[$i]}:/c$i.yaml:ro")
+  box_args+=(--config="/c$i.yaml")
+done
+if docker run --rm --user "$(id -u):$(id -g)" "${fragenv[@]}" -e OBENHUB_TLS_DIR=/tls \
+  -v "$tmp/boxtls:/tls:ro" -v "$tmp/hostfs:/hostfs:ro" -v "$PWD/packs:/etc/otelcol-contrib/packs:ro" \
+  "${box_mounts[@]}" "$image" validate "${box_args[@]}" >"$tmp/out" 2>&1; then
+  echo "ok   targets/box (base, collector, host, box, otelcol-tls.yaml)"
+else
+  echo "FAIL targets/box (base, collector, host, box, otelcol-tls.yaml)" >&2; cat "$tmp/out" >&2; failed=1
+fi
+
 # The host install (deploy/collector, README in deploy/): the config files in the
 # order the README gives them, base, collector, host, postgresql and the
 # mutual-TLS overlay last, validated and started once (the host fragment

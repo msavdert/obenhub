@@ -85,3 +85,30 @@ on this target in which every delivered alert is explained.
   reverse path was not tested), that the `postgresql` pack finds what its
   queries need in the minimal image, and what the Collector costs on 8 GiB
   nodes next to the homelab's own scraping.
+
+## Addendum 2026-12-31: one target stack, several targets
+
+The owner asked for the box that hosts the labs as a second long-running target
+(2026-12-30). A second monitoring stack would cost that box memory and disk for
+the same services, so decision 2 now reads: the stack in `targets/homelab/`
+(Compose project `obenhub-homelab`, whose name stays) is the stack of the
+long-running targets, still separate from every lab stack.
+
+- A target is told apart by its own identities. The box
+  (`targets/box/`) sends `service.namespace=obenhub-target` with the host
+  `agent-vm` and the Collector `otelcol-box`; its host series carry no
+  `obenhub.cluster.name` (ADR 0006, decision 7).
+- Each target has records of its own (`targets/<target>/results/windows.jsonl`).
+  An alert belongs to the box when its `service.instance.id` is one of those
+  two, else to the homelab. The 1.0 criterion reads the homelab's records only.
+- A minute of the box counts only when its host reported and vmalert recorded
+  the box's inventory entry, and a record of the box is made only while vmalert
+  has the host rules: a week without them is not a week without host alerts.
+- On the box, `fault` also covers work run on it that really caused the
+  condition (a lab suite or scenario, a planned reboot); the record names that
+  run or reboot and its time. An alert that should not fire for such work is
+  answered by a rule change.
+- The box's Collector is a container on the box, installed from this
+  repository; decision 4 is about the homelab.
+- Accepted: a failure or restart of the stack takes coverage from both targets,
+  and the box observes itself.

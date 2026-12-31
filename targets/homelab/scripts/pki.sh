@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# CA of the homelab target's gateway, the gateway's server certificate and the
-# client certificate the in-cluster Collectors present. openssl only. Output:
+# CA of the homelab target's gateway, the gateway's server certificate, the
+# client certificate the in-cluster Collectors present and the one of the box's
+# Collector (targets/box, the same stack). openssl only. Output:
 # targets/homelab/pki/ (gitignored). Idempotent: an existing file is kept; to
 # re-issue, delete the file or the whole directory. A rollback of the box loses
 # the directory: run this again, then scripts/collector.sh to ship the new
@@ -66,5 +67,16 @@ issue() {
 issue "$pki/gateway/gateway" "obenhub-homelab-gateway" "serverAuth" \
   "DNS:obenhub-homelab-gateway,IP:$GATEWAY_IP"
 issue "$pki/collector/otelcol" "otelcol-homelab" "clientAuth" ""
+# The box's own Collector (targets/box): a client certificate of its own. Its
+# container runs as an unprivileged user, not the owner of these files, and
+# mounts the three of them one by one; on the box pki/ (0700) still closes
+# them to other users. Copies and modes change only when they differ: a new
+# change time would make target:box:up recreate the container.
+mkdir -p "$pki/box"
+issue "$pki/box/client" "otelcol-box" "clientAuth" ""
+cmp -s "$pki/ca.crt" "$pki/box/ca.crt" || cp "$pki/ca.crt" "$pki/box/ca.crt"
+for f in "$pki/box/ca.crt" "$pki/box/client.crt" "$pki/box/client.key"; do
+  [ "$(stat -c %a "$f")" = 644 ] || chmod 644 "$f"
+done
 rm -f "$pki/ca.srl"
 echo "pki: $pki complete"
