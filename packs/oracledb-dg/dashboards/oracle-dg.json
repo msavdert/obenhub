@@ -877,7 +877,7 @@
       "gridPos": {
         "x": 0,
         "y": 36,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -916,6 +916,55 @@
       }
     },
     {
+      "id": 63,
+      "title": "RMAN base backup age (level 0 or full)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 36,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.backup.base_age",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.database.unique_name}}"
+        }
+      ],
+      "description": "Oldest over the datafiles of the newest RMAN level 0 or full backup of each (oracledb-backup pack), primary only; a file without one counts from its creation, so a new primary after a switchover reads years until its own level 0. Alert limit: 8 days; the rule takes the smallest reading over the databases of the cluster, an old primary's last one included.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 16,
       "title": "RMAN last job failed",
       "type": "timeseries",
@@ -924,9 +973,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 36,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "targets": [

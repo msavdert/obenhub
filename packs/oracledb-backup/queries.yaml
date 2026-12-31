@@ -66,6 +66,57 @@
     WHERE r.rn = 1 AND d.database_role = 'PRIMARY'
   metrics:
     - {metric_name: oracledb.backup.failed, value_column: failed, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: "1", description: "1 when the most recent finished RMAN job of that kind (database or archivelog) FAILED or COMPLETED WITH ERRORS, on the primary"}
+# Base backup age: the job view above does not tell a level 0 from a level 1,
+# so a level 0 that stops while the daily level 1 goes on is not seen there.
+# V$BACKUP_DATAFILE has one row per file in a backup set, from the control file.
+# INCREMENTAL_LEVEL: "Normal full backups have a NULL value, level 0
+# incremental backups have a value of 0, and level 1 incremental backups have a
+# value of 1"; FILE# is 0 for the control file, which the join on V$DATAFILE
+# leaves out (19c Database Reference, V$BACKUP_DATAFILE, read 2026-12-31). A
+# full backup is no parent of a level 1 ("A full backup cannot be part of an
+# incremental backup strategy", 19c Backup and Recovery User's Guide, "RMAN
+# Backup Concepts", read 2026-12-31) but it can be restored, so it counts.
+# Value: over the datafiles of V$DATAFILE, the oldest of the newest level 0 or
+# full backup of each. A file without one counts from its CREATION_TIME, so a
+# new file has time until it is taken. That is the creation time of the file,
+# not of the database: CDB19 of the lab, created 2026-11-30 (V$DATABASE.CREATED),
+# has datafiles dated 2019-04-17 (from a template, inferred; read 2026-12-31),
+# so a database that never had a base backup can read years at once. The join
+# is on FILE# and CREATION_CHANGE#,
+# so the backups of a dropped file do not count for a later file of its number.
+# The age says that a base was taken, not that it can still be read. Seen on
+# CDB19 2026-12-31: with 674 deleted pieces on record (V$BACKUP_PIECE),
+# V$BACKUP_DATAFILE and V$BACKUP_SET showed no row of a deleted piece, so what
+# RMAN deletes drops out. A piece removed outside RMAN, or marked EXPIRED, is
+# assumed to stay counted (not tried). The rows are reusable records of the
+# control file, kept at least CONTROL_FILE_RECORD_KEEP_TIME days (default 7;
+# the lab sets 21): keep it above the base age limit with a margin (README.md).
+# A PDB created on the spot has files of its own date: PDB19 and its four files
+# read 2026-11-30 19:46 (2026-12-31). CREATION_TIME of a PDB plugged in from
+# elsewhere and of a restored file was not read; an old date there would fire
+# until the next level 0. Image copies are not in this
+# view (V$DATAFILE_COPY is not read).
+# Primary only, as the job queries: after a switchover the new primary's control
+# file has none of the old one's backups, and every file counts from its
+# creation until the new primary takes its own base.
+# Cost on CDB19, 2026-12-31 (11 datafiles, 649 records used): 0.03 s the first
+# time, 0.01 s or less after.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      ROUND((SYSDATE - MIN(NVL(b.completion_time, f.creation_time))) * 86400) AS "base_age"
+    FROM v$database d
+    CROSS JOIN v$datafile f
+    LEFT JOIN (
+      SELECT file#, creation_change#, MAX(completion_time) AS completion_time
+      FROM v$backup_datafile
+      WHERE NVL(incremental_level, 0) = 0
+      GROUP BY file#, creation_change#
+    ) b ON b.file# = f.file# AND b.creation_change# = f.creation_change#
+    WHERE d.database_role = 'PRIMARY'
+    GROUP BY d.db_unique_name
+  metrics:
+    - {metric_name: oracledb.backup.base_age, value_column: base_age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Largest over the datafiles of the time since the newest RMAN level 0 or full backup of the file ended (V$BACKUP_DATAFILE), or since the file was created when it has none; on the primary"}
 # Recovery area (FRA) fullness on both databases, standby included: backups,
 # archived logs and flashback logs share it, and a full area stops archiving.
 # Reclaimable space is what Oracle deletes by itself when it needs room, so the

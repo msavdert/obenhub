@@ -64,10 +64,9 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 
 - [x] The full recovery area: a warning at 85 %, a critical alert at 97 % and
       the scenario `recovery-area-full`.
-- [ ] A pluggable database closed while the instance is open. No query reads
-      `V$PDBS`, sessions get ORA-01109 and no alert fires (seen on 26ai
-      Free, 2026-11-02). To settle: 19c, the monitoring account's access, no
-      alert for `PDB$SEED`, a mounted standby, a database closed on purpose.
+- [x] A pluggable database closed while the instance is open
+      (`OraclePluggableDatabaseNotOpen`, scenario `pdb-closed`). What it does not
+      see is in its runbook section.
 - [ ] Backups: level 0 and level 1 told apart.
 - [ ] Backups: a site that backs up on the standby (`OracleBackupMissing` would
       be false there).

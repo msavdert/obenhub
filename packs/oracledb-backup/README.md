@@ -1,8 +1,9 @@
 # Oracle RMAN backup pack
 
-`queries.yaml` reads the RMAN job history and the recovery area on both
-databases of a Data Guard pair; `rules.yml` holds the age, failure, missing-backup
-and recovery-area alerts, unit-tested in `tests/`
+`queries.yaml` reads the RMAN job history, the age of the base backup and the
+recovery area on both databases of a Data Guard pair; `rules.yml` holds the age,
+failure, missing-backup, base-backup and recovery-area alerts, unit-tested in
+`tests/`
 (`mise run lab:oracle:rules-test`).
 
 ## Recovery area
@@ -59,6 +60,76 @@ the cluster has an open primary and no database of it has reported a completed
 database backup in the same 28 h, so a newly promoted primary does not raise it.
 Both rules use `obenhub.cluster.name` as the key and `service.instance.id` for
 a series without it, so standalone databases are never merged.
+
+## Base backup age
+
+The RMAN job view does not tell a level 0 from a level 1, so a weekly level 0
+that stops while the daily level 1 goes on is invisible to
+`oracledb.backup.age`. `oracledb.backup.base_age` reads `V$BACKUP_DATAFILE`:
+over the datafiles, the oldest of the newest level 0 or full backup of each, a
+file without one counting from its creation (query comment in `queries.yaml`).
+`OracleBackupBaseStale` (warning) fires when that is above 8 days for a cluster
+whose database backups are within their own limit; when they are not, that is
+`OracleBackupStale`'s or `OracleBackupMissing`'s. The limit is
+`obenhub.backup_base_age.limit` (seconds). Set it to the time between two level
+0 backups plus a margin. Above 10 days, the window that remembers an old primary
+in the rule has to be raised with it.
+
+Look first, on the primary, as `SYSDBA` or `SYSDG`:
+
+```sql
+SELECT f.file#, f.con_id, f.creation_time, MAX(b.completion_time) AS base
+FROM v$datafile f
+LEFT JOIN v$backup_datafile b ON b.file# = f.file# AND b.creation_change# = f.creation_change#
+  AND NVL(b.incremental_level, 0) = 0
+GROUP BY f.file#, f.con_id, f.creation_time
+ORDER BY base NULLS FIRST;
+```
+
+All files old: the job that takes the level 0 has not succeeded (cron, script,
+`V$RMAN_BACKUP_JOB_DETAILS`, the RMAN log). One or a few: a tablespace excluded
+from backups (`SHOW EXCLUDE` in RMAN), or a file skipped by backup optimization.
+
+Not seen, or reported wrongly:
+
+- A level 0 taken on a standby: only the primary's control file is read, so the
+  alert fires although the cluster has a base.
+- Image copies, also incrementally updated ones, are not in
+  `V$BACKUP_DATAFILE`: with that strategy the alert fires and says nothing.
+- A base whose pieces were removed outside RMAN is assumed to stay counted
+  until `CROSSCHECK` and `DELETE EXPIRED`; not tried.
+- Files that a level 0 leaves out: `SKIP READONLY`, a tablespace excluded from
+  database backups, and, with `CONFIGURE BACKUP OPTIMIZATION ON`, read-only and
+  offline files that have a recent enough backup ("only if the most recent
+  backups were made on or after the earliest point in the recovery window", 19c
+  Backup and Recovery User's Guide, "Backing Up the Database: Advanced Topics",
+  read 2026-12-31, whose examples are on tape). With a recovery window of about 8
+  days or more the base of such a file can grow older than the limit with nothing
+  wrong. The files of `PDB$SEED` are read-only in every CDB. Whether the
+  optimization reaches a level 0 was not tried.
+- One level 0 and only level 1 after it, for ever (the incremental-forever
+  strategy of a Recovery Appliance): the alert fires for good.
+- There is no exemption for one file: raise `obenhub.backup_base_age.limit`, or
+  silence the alert.
+- A new primary after a switchover has no base of its own until its next level
+  0; the rule covers that with the old primary's last reading. Right after the
+  rule or the metric is installed there is none, and a promoted database
+  without a base of its own fires.
+- `control_file_record_keep_time` is how long the control file keeps a record at
+  least (19c Database Reference; default 7 days). Set it to the limit plus a
+  margin, 14 days or more for a weekly level 0: at the default a record may be
+  reused before the 8 days are over, and the file then counts from its creation,
+  often years. The lab sets 21.
+
+An account made by an earlier `deploy/oracle/monitoring-user.sql` has no grant
+on `V_$BACKUP_DATAFILE`: run the script again (a plain login only; `SYSDG` needs
+no grant). Without it the query fails each collection, there is no
+`oracledb.backup.base_age` and the alert cannot fire.
+
+No lab scenario fires this alert: an age of 8 days cannot be made in a lab run
+without changing the backup records. It has unit tests (`tests/base.yml`); the
+query was run by hand on `CDB19` on 2026-12-31 (as `SYSDG`, 4.2 days, level 0
+of Sunday 2026-12-27).
 
 ## Collector fragment
 

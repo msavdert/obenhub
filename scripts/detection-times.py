@@ -54,7 +54,6 @@ RULE_CHANGED = {
 NOT_FIRED = {
     "OracleDatafileNeedsRecovery": "unit test only, the scenario is a proposal (packs/oracledb-dg/rules.yml)",
     "OracleMultiplePrimaries": "unit test only, no scenario waits for it (lab/oracle/README.md)",
-    "OraclePluggableDatabaseNotOpen": "pdb-closed expects it and has not run yet (lab/oracle/scenarios/pdb-closed.sh)",
     "OraclePrimaryArchivelogOff": "NOARCHIVELOG needs the primary closed, a failure for fast-start failover "
     "(packs/oracledb-dg/rules.yml, reasoning, not run)",
     "OracleSharedPoolExhausted": "ORA-04031 could not be induced safely (packs/oracledb-dg/README.md)",

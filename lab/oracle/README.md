@@ -352,7 +352,8 @@ on a Data Guard primary, so the pack counts that status as completed.
 Monitoring: the [oracledb-backup pack](../../packs/oracledb-backup) reads
 `V$RMAN_BACKUP_JOB_DETAILS` on the primary through the observer's Collector
 (`oracledb.backup.age`, `oracledb.backup.failed`, per kind `database` or
-`archivelog`) and the recovery area of both databases
+`archivelog`), the age of the base backup from `V$BACKUP_DATAFILE`
+(`oracledb.backup.base_age`) and the recovery area of both databases
 (`oracledb.recovery_area.*`, readable on the mounted standby through `SYSDG`).
 `OracleBackupStale` fires, per cluster and kind, when the newest backup that any
 database of the pair has reported (its last reading plus the time since) is
@@ -370,8 +371,12 @@ cluster until its first backup, or the database kind after a vanished series
 has been forgotten; the archived log kind has no such rule). A newly promoted
 primary counts the old one's backups. `OracleRecoveryAreaFull`
 fires when used minus reclaimable space is above 85% of the limit for 10
-minutes, `OracleRecoveryAreaNearlyFull` above 97% for 3 minutes. All five
-alerts have unit tests. The scenario
+minutes, `OracleRecoveryAreaNearlyFull` above 97% for 3 minutes.
+`OracleBackupBaseStale` fires when a datafile has had no level 0 or full backup
+for 8 days while database backups go on: a level 0 that stops on Sunday while
+the level 1 goes on. All six
+alerts have unit tests. `OracleBackupBaseStale` has no scenario (an age of 8
+days cannot be made in a run without changing the backup records). The scenario
 `backup-failed` (below) delivered `OracleBackupFailed` in the suite;
 `backup-stale` delivered `OracleBackupStale` in a single run on 2026-11-15
 (`seconds_to_detect` 17221.6); `recovery-area-full` delivered both
@@ -396,7 +401,8 @@ the Data Guard pack rules
 ([packs/oracledb-dg](../../packs/oracledb-dg/rules.yml)) and the RMAN backup
 pack rules ([packs/oracledb-backup](../../packs/oracledb-backup/rules.yml):
 `OracleBackupStale`, `OracleBackupFailed`, `OracleBackupMissing`,
-`OracleRecoveryAreaFull`, `OracleRecoveryAreaNearlyFull`); the rules are unit-tested
+`OracleBackupBaseStale`, `OracleRecoveryAreaFull`,
+`OracleRecoveryAreaNearlyFull`); the rules are unit-tested
 (`mise run lab:oracle:rules-test`). The suite waits for 12 of the 18 Data
 Guard pack alerts (20 rules: `OracleProcessesSaturation` and
 `OracleTablespaceUsageHigh` have two tiers each), for `OracleBackupFailed` and
@@ -461,7 +467,8 @@ script gives its expectation and why. Results are appended to
 `scripts/check-evidence.sh --strict oracle` checks that it, with any targeted suites after it, is current.
 
 Unit-tested only (no scenario waits for them): `OracleMultiplePrimaries`,
-`OracleStandbyLagUnknown` and `OracleBackupMissing`. `archiver-stuck` allows
+`OracleStandbyLagUnknown`, `OracleBackupMissing` and `OracleBackupBaseStale`.
+`archiver-stuck` allows
 both recovery area alerts (the warning was not delivered in its runs, see
 below).
 
