@@ -5,6 +5,17 @@ databases of a Data Guard pair; `rules.yml` holds the age, failure, missing-back
 and recovery-area alerts, unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`).
 
+## Recovery area
+
+Two alerts read `(usage - reclaimable) / limit`: `OracleRecoveryAreaFull`
+(warning, above 0.85 for 10 minutes) and `OracleRecoveryAreaNearlyFull`
+(critical, above 0.97 for 3 minutes). The two levels are the 15 % and 3 % of
+reclaimable space at which Oracle raises its own alerts; the source, the
+assumption about the base of the percentage and what the ratio counts wrongly
+are in the comment of the rule in `rules.yml` and in the
+[runbook](../../docs/runbooks/oracledb-backup.md#oraclerecoveryareafull).
+Neither of the two limits has an override metric.
+
 ## Collection interval
 
 The two `sql_query` receivers that read `queries.yaml` collect every 60 s

@@ -406,15 +406,16 @@ tests:
               oracledb.database.unique_name: CDB19_STBY
             exp_annotations:
               summary: 'Recovery area of CDB19_STBY is 95% full of space that cannot be reclaimed'
-              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes. A full area stops archiving on the primary and redo apply on the standby; check what holds the space and the retention policy."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerecoveryareafull
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
 
   - name: recovery area limit lowered under the usage fires after 10m (archiver-stuck scenario)
     interval: 1m
     input_series:
       # the shape of the archiver-stuck scenario (lab/oracle/scenarios/archiver-stuck.sh): illustrative values close to the
       # CDB19 primary's recovery area (not a kept record), the limit lowered at minute 5 from 20 GiB to 4000000000 bytes, below what cannot be reclaimed.
-      # The scenario ends before this rule's hold; this test shows what a fault of 10 minutes or more fires.
+      # The scenario ends before the warning's hold and may see the critical alert; this test shows what a fault of
+      # 10 minutes or more fires. The critical one of the same series is in the tests above.
       - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
         values: '21474836480x4 4000000000x35'
       - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
@@ -437,8 +438,361 @@ tests:
               oracledb.database.unique_name: CDB19
             exp_annotations:
               summary: 'Recovery area of CDB19 is 173.9% full of space that cannot be reclaimed'
-              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes. A full area stops archiving on the primary and redo apply on the standby; check what holds the space and the retention policy."
-              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerecoveryareafull
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+
+  - name: "recovery area above 97% fires critical after 3m and not at 96%, together with the warning after 10m"
+    interval: 1m
+    input_series:
+      # Kills: a threshold below 0.96 (CDB19_STBY would fire); reclaimable not subtracted (CDB19_STBY reads 101 %);
+      # for: 2m or less (firing at 2m45s); for: 4m or more (quiet at 3m30s); a warning that stops above 0.97
+      # (CDB19 gone from the warning at 12m).
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1030x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '50x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1010x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '50x20'
+    alert_rule_test:
+      - eval_time: 2m45s
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 5m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 12m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is 98% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19_STBY
+              oracledb.database.unique_name: CDB19_STBY
+            exp_annotations:
+              summary: 'Recovery area of CDB19_STBY is 96% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+
+  - name: "the recovery area limits: critical at 97.1% and quiet at exactly 97%, warning at 86% and quiet at 84%"
+    interval: 1m
+    input_series:
+      # Kills: critical > 0.979 (CDB19 quiet), critical >= 0.97 (CDB19_STBY, 970 of 1000, would fire), warning > 0.90
+      # (CDB19B quiet), warning > 0.83 or lower (CDB26 would fire).
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '971x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '970x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B"}'
+        values: '860x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19B",oracledb.database.unique_name="CDB19B"}'
+        values: '0x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB26",oracledb.database.unique_name="CDB26"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB26",oracledb.database.unique_name="CDB26"}'
+        values: '840x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB26",oracledb.database.unique_name="CDB26"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 97.1% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 12m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 97.1% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 12m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is 97.1% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19_STBY
+              oracledb.database.unique_name: CDB19_STBY
+            exp_annotations:
+              summary: 'Recovery area of CDB19_STBY is 97% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19B
+              oracledb.database.unique_name: CDB19B
+            exp_annotations:
+              summary: 'Recovery area of CDB19B is 86% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+
+  - name: "a spike above 97% of three collections does not fire critical, four collections do"
+    interval: 1m
+    input_series:
+      # CDB19 is above 0.97 in three samples (2m to 4m), CDB19_STBY in four (2m to 5m): a 3m hold at a 60 s collection
+      # needs the fourth. Kills: no for, or for: 2m or less (CDB19 fires); for: 4m or more (CDB19_STBY quiet at 5m30s);
+      # the ratio or a term of it read through max_over_time over a window (CDB19 is remembered and fires).
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '900x1 980x2 900x15'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '900x1 980x3 900x14'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m45s
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts: []
+      - eval_time: 5m30s
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.database.unique_name: CDB19_STBY
+            exp_annotations:
+              summary: 'Recovery area of CDB19_STBY is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 7m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts: []
+
+  - name: "a recovery area limit raised during the fault ends both alerts"
+    interval: 1m
+    input_series:
+      # Kills: the limit read through min_over_time over a window, or keep_firing_for (still firing at 16m).
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1000x14 2000x10'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '980x25'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 14m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is 98% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+      - eval_time: 16m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts: []
+      - eval_time: 16m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts: []
+
+  - name: "the two databases of a pair fire on their own recovery areas and at their own times"
+    interval: 1m
+    input_series:
+      # Kills: the ratio aggregated over the pair, by sum (quiet at 4m: 74 %) or by max (one alert without the
+      # database labels). CDB19_STBY crosses at 5m.
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '980x20'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.unique_name="CDB19"}'
+        values: '0x20'
+      - series: 'oracledb.recovery_area.limit{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1000x20'
+      - series: 'oracledb.recovery_area.usage{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '500x4 990x15'
+      - series: 'oracledb.recovery_area.reclaimable{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 7m   # CDB19_STBY pending for 2 minutes
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 9m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaNearlyFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is nearly full: 98% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.database.unique_name: CDB19_STBY
+            exp_annotations:
+              summary: 'Recovery area of CDB19_STBY is nearly full: 99% of the limit holds space that cannot be reclaimed'
+              description: "More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareanearlyfull
+      - eval_time: 12m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is 98% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+      - eval_time: 16m
+        groupname: oracledb-backup
+        alertname: OracleRecoveryAreaFull
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19
+              oracledb.database.unique_name: CDB19
+            exp_annotations:
+              summary: 'Recovery area of CDB19 is 98% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              service.instance.id: CDB19_STBY
+              oracledb.database.unique_name: CDB19_STBY
+            exp_annotations:
+              summary: 'Recovery area of CDB19_STBY is 99% full of space that cannot be reclaimed'
+              description: "More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerecoveryareafull
 
   - name: a backup series of another cluster with the same unique_name does not clear the missing alert
     interval: 1m

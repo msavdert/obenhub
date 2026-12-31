@@ -265,7 +265,7 @@ inactive.
 | Fast-start failover | Series present: `status` `DISABLED`, `enabled` 0, `observer_present` 0, `synchronized` 0. The two FSFO alerts need `enabled` 1 and so cannot fire | test run |
 | Redo destinations | One series for the local destination (`VALID`, no gap); a remote destination appears when one is configured | test run |
 | RMAN backup age and failure, `OracleBackupStale`, `OracleBackupFailed` | Series appear after the first completed RMAN job, as the primary only. **Without one, `OracleBackupMissing` fires 30 minutes after the first heartbeat of a primary**: that is the rule working, and it is the one alert a fresh database will show. The test takes one online `backup database` before the Collector starts and asserts that the rule's own expression returns nothing | `packs/oracledb-backup/rules.yml`; test run |
-| Recovery area | No series when `db_recovery_file_dest` is unset (the Free image leaves it unset): the panel "Recovery area used, reclaimable counted as free" is empty and `OracleRecoveryAreaFull` cannot fire | `packs/oracledb-backup/queries.yaml`; test run |
+| Recovery area | No series when `db_recovery_file_dest` is unset (the Free image leaves it unset): the panel "Recovery area used, reclaimable counted as free" is empty and `OracleRecoveryAreaFull` and `OracleRecoveryAreaNearlyFull` cannot fire | `packs/oracledb-backup/queries.yaml`; test run |
 | Alert log | Not run in the test, see step 3 | |
 
 ## Limits

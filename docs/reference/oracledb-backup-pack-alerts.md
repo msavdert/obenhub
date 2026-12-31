@@ -113,7 +113,7 @@ max by (obenhub.cluster.name) (
 
 ## OracleRecoveryAreaFull
 
-More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes. A full area stops archiving on the primary and redo apply on the standby; check what holds the space and the retention policy.
+More than 85 % of the recovery area is in use after counting reclaimable space as free, for 10 minutes: under 15 % of the limit is free or reclaimable, the level of Oracle's own warning (the base of its percentage is an assumption). A full area stops archiving on the primary; check what holds the space and the retention policy.
 
 **warning**, for 10m
 
@@ -121,4 +121,16 @@ More than 85 % of the recovery area is in use after counting reclaimable space a
 (oracledb.recovery_area.usage - oracledb.recovery_area.reclaimable)
   / oracledb.recovery_area.limit
   > 0.85
+```
+
+## OracleRecoveryAreaNearlyFull
+
+More than 97 % of the recovery area is in use after counting reclaimable space as free, for 3 minutes: under 3 % of the limit is free or reclaimable, the level of Oracle's critical alert (the base of its percentage is an assumption). With nothing left to reclaim, ORA-19809 and ORA-19804 follow and the primary stops archiving. Some flashback logs counted as used may still be deleted; see the runbook.
+
+**critical**, for 3m
+
+```text
+(oracledb.recovery_area.usage - oracledb.recovery_area.reclaimable)
+  / oracledb.recovery_area.limit
+  > 0.97
 ```

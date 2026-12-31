@@ -1317,7 +1317,7 @@
           "legendFormat": "{{service.instance.id}}"
         }
       ],
-      "description": "Share of the recovery area limit in use after subtracting what Oracle can delete by itself, both databases of the pair; the same expression as OracleRecoveryAreaFull (oracledb-backup pack, warning above 0.85 for 10m). The 85% is a lab value.",
+      "description": "Share of the recovery area limit in use after subtracting what Oracle can delete by itself, both databases of the pair; the same expression as OracleRecoveryAreaFull (warning above 0.85 for 10m) and OracleRecoveryAreaNearlyFull (critical above 0.97 for 3m) of the oracledb-backup pack. Flashback logs not reported reclaimable count as used.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1341,6 +1341,10 @@
               {
                 "color": "orange",
                 "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.97
               }
             ]
           }
