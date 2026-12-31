@@ -622,7 +622,7 @@
     },
     {
       "id": 11,
-      "title": "Database role and open state",
+      "title": "Database and pluggable database open state",
       "type": "timeseries",
       "datasource": {
         "type": "victoriametrics-metrics-datasource",
@@ -656,9 +656,20 @@
           "range": true,
           "instant": false,
           "legendFormat": "open {{oracledb.database.unique_name}} ({{oracledb.database.open_mode}})"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.pluggable_database.open",
+          "refId": "C",
+          "range": true,
+          "instant": false,
+          "legendFormat": "PDB {{oracledb.database.unique_name}}/{{oracledb.container.name}} ({{oracledb.pluggable_database.open_mode}}, restricted {{oracledb.pluggable_database.restricted}})"
         }
       ],
-      "description": "1 for the PRIMARY role and for an open database. No scenario changes them; a switchover or failover would show here. Series carry the role and open mode as labels, so after a role change the old series stay readable for up to about 5 minutes.",
+      "description": "1 for the PRIMARY role, for an open database and for a pluggable database that applications can use (0 when mounted, in MIGRATE or restricted; a PDB of a mounted standby reads 0, which is normal there). A switchover or failover shows here, and so does a closed PDB (OraclePluggableDatabaseNotOpen). Series carry the role and open mode as labels, so after a change the old series stay readable for up to about 5 minutes.",
       "fieldConfig": {
         "defaults": {
           "custom": {

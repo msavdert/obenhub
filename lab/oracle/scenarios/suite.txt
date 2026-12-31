@@ -10,6 +10,7 @@ archiver-stuck
 recovery-area-full
 backup-failed
 primary-restricted
+pdb-closed
 standby-restart
 primary-no-force-logging
 primary-corrupt-block

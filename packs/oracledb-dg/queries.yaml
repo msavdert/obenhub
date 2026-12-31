@@ -230,6 +230,40 @@
     - {metric_name: oracledb.archive_dest.valid, value_column: valid, attribute_columns: ["oracledb.database.unique_name", "oracledb.archive_dest.id", "oracledb.archive_dest.destination", "oracledb.archive_dest.status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the archive destination status is VALID (the local destination, or a remote redo destination on the primary)"}
     - {metric_name: oracledb.archive_dest.gapped, value_column: gap, attribute_columns: ["oracledb.database.unique_name", "oracledb.archive_dest.id", "oracledb.archive_dest.destination", "oracledb.archive_dest.gap_status"], value_type: int, data_type: gauge, unit: "1", description: "1 when the destination reports a redo gap (GAP_STATUS other than NO GAP)"}
 
+# Pluggable databases (docs/roadmap.md section 6): one row per PDB and database.
+# CON_ID above 2 leaves out CDB$ROOT (1), PDB$SEED (2) and a non-CDB, whose one
+# row is CON_ID 0, so a non-CDB returns no rows and has no series.
+# V$CONTAINERS and not V$PDBS: both have OPEN_MODE (MOUNTED, READ WRITE, READ
+# ONLY or MIGRATE) and RESTRICTED (19c Database Reference, V$CONTAINERS and
+# V$PDBS, read 2026-12-31 UTC), and the plain monitoring login of a database with no
+# standby already holds SELECT on V_$CONTAINERS and none on V_$PDBS
+# (deploy/oracle/monitoring-user.sql): no new grant.
+# Open for applications is READ WRITE or READ ONLY and RESTRICTED not YES.
+# RESTRICTED is NULL on a mounted database, the label then reads none.
+# Lab read of 2026-12-31 UTC, AS SYSDG with operating-system authentication (the
+# same session user SYSDG as C##OBENHUB_DG AS SYSDG; that account itself was not
+# tried by hand, an assumption until the Collector loads the query): the CDB19
+# primary lists CDB$ROOT READ WRITE, PDB$SEED READ ONLY and PDB19 READ WRITE,
+# all RESTRICTED NO; the mounted CDB19_STBY lists the three MOUNTED, RESTRICTED
+# NULL.
+# The saved state (DBA_PDB_SAVED_STATES) is not read: the view is granted to
+# SELECT_CATALOG_ROLE only (lab read of the same day), so the plain monitoring
+# login cannot read it without a new grant.
+# The open mode and the restriction are labels: at a change the old series stays
+# readable next to the new one, and the rule aggregates them away.
+# Cardinality: one row per PDB.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      c.open_mode AS "oracledb.pluggable_database.open_mode",
+      NVL(c.restricted, 'none') AS "oracledb.pluggable_database.restricted",
+      CASE WHEN c.open_mode IN ('READ WRITE', 'READ ONLY') AND NVL(c.restricted, 'NO') <> 'YES' THEN 1 ELSE 0 END AS "open"
+    FROM v$containers c CROSS JOIN v$database d
+    WHERE c.con_id > 2
+  metrics:
+    - {metric_name: oracledb.pluggable_database.open, value_column: open, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.pluggable_database.open_mode", "oracledb.pluggable_database.restricted"], value_type: int, data_type: gauge, unit: "1", description: "1 when the pluggable database is open for applications (READ WRITE or READ ONLY and not restricted), else 0; CDB$ROOT and PDB$SEED left out, no series on a non-CDB"}
+
 # Guaranteed restore points (ADR 0010 tier 3, group 4): one row per database and container that has at
 # least one, from V$RESTORE_POINT with GUARANTEE_FLASHBACK_DATABASE = 'YES'. Sources: 19c Database Reference
 # V$RESTORE_POINT, V$RECOVERY_FILE_DEST; SQL Language Reference CREATE and DROP RESTORE POINT; Backup and
