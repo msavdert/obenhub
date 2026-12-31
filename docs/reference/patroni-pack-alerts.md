@@ -23,7 +23,11 @@ WITH (
   silent_member = obenhub.expected_scrape{service.name="patroni"}
     unless on(obenhub.cluster.name, service.instance.id)
   last_over_time(patroni_primary[30s]),
-  recent_primary = max_over_time(patroni_primary[1m]) == 1
+  down_member = max_over_time(patroni_postgres_running[30s]) == 0,
+  recent_primary = max_over_time(patroni_primary[1m]) == 1,
+  lost_often = count_over_time((
+    sum by (obenhub.cluster.name) (patroni_primary) == 0 and on(obenhub.cluster.name) recent_primary
+  )[10m:15s]) > 8
 )
 sum by (obenhub.cluster.name) (patroni_primary) == 0
   unless on(obenhub.cluster.name)
@@ -43,7 +47,8 @@ sum by (obenhub.cluster.name) (patroni_primary) == 0
   max by (obenhub.cluster.name) (last_primary)
 )
   unless on(obenhub.cluster.name)
-(recent_primary and on(obenhub.cluster.name) silent_member)
+(recent_primary and on(obenhub.cluster.name) (silent_member or down_member)
+  unless on(obenhub.cluster.name) lost_often)
 ```
 
 ## PatroniPrimaryNotRunning

@@ -1,5 +1,7 @@
-# PatroniNoWritablePrimary's two holds: every member reports and none is primary
-# (45 s), or a member is missing (90 s from the first scrape without a primary).
+# PatroniNoWritablePrimary's two holds: every member reports, runs PostgreSQL and
+# none is primary (45 s), or a member is missing, silent or with PostgreSQL not
+# running in every sample of the last 30 s (90 s from the first scrape without a
+# primary). From the third loss of the primary in 10 m on, 45 s either way.
 # Sample k is at 15k seconds; "axN" is N+1 samples, "_xN" N missing ones and
 # "stale" the marker a failed scrape writes. Each first firing is pinned by an
 # evaluation 15 s before it. Unless a case says otherwise, pg-1 is the primary up
@@ -303,7 +305,7 @@ tests:
       - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
       - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
 
-  - name: "the leader's PostgreSQL dies, its Patroni keeps the role: PatroniPrimaryNotRunning; this alert 45 s after it gives up"
+  - name: "the leader's PostgreSQL dies, its Patroni keeps the role: PatroniPrimaryNotRunning; it gives up, stays down, and this alert comes 90 s later"
     interval: 15s
     input_series:
       - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
@@ -326,8 +328,323 @@ tests:
       - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
       - {eval_time: 4m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
       - {eval_time: 7m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
-      - {eval_time: 7m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "a handover of four scrapes without a primary, the old leader's PostgreSQL not running meanwhile: silent"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x12 1x48'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x7 0x4 1x47'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "the same with the old leader not running in two scrapes only (2m15s, 2m30s): silent"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x12 1x48'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x1 1x49'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "the same with every PostgreSQL running (a slow promotion): no member is missing, pages at 45 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x12 1x48'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 2m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 3m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "quorum lost, the demoted leader's start as standby seen by one scrape: still 45 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0 1x50'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x60'
+    alert_rule_test:
+      - {eval_time: 2m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
       - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "quorum lost with a replica's PostgreSQL down: a missing member, 90 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "a member's PostgreSQL stops while the alert fires: it does not resolve"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x52'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x60'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x15 0x44'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 4m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 4m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 4m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "a crash loop, 60 s without a primary and one scrape with it, the leader's PostgreSQL down meanwhile: the fourth loss pages"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x3 1 0x3 1 0x3 1 0x3 1 0x3 1 0x3 1x42'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x3 1 0x3 1 0x3 1 0x3 1 0x3 1 0x3 1x42'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '1x80'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '1x80'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 4m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 5m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 6m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 6m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 7m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "losses of 90 s with a member silent: the third pages at 75 s, the fourth at 45 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x5 1 0x5 1 0x5 1 0x5 1x44'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 5m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 6m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 7m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 7m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "the same with a replica's PostgreSQL down instead of a silent member"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x5 1 0x5 1 0x5 1 0x5 1x44'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 5m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 6m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 7m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 7m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "losses of 90 s every 4 m: the third, 8 m after the first, is still within the 10 m"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x5 1x9 0x5 1x9 0x5 1x33'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 7m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 11m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 11m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "losses of 90 s every 5 m with a member silent: never (the known limit)"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x5 1x13 0x5 1x13 0x5 1x13 0x5'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 8m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 13m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 18m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "two handovers of 75 s within 10 m, a member silent: silent"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x28 1x42'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x13 1x18 0x47'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 9m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 9m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 9m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 9m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 11m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "an outage of 4 m, then 5 m later a handover of 75 s with a member missing: the outage counts as one loss, silent"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x15 1x19 0x4 1x30'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 6m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 6m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 12m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 12m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 12m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+
+  - name: "a member outside the inventory whose PostgreSQL is not running is a missing member too: 90 s"
+    interval: 15s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '1x8 0x71'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '0x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '0x80'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-4"}'
+        values: '0x80'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-4"}'
+        values: '0x80'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 8m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+
+  - name: "one scrape not running, taken 10 s before the evaluation, does not count: still 45 s"
+    interval: 5s
+    input_series:
+      - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'
+        values: '1x60'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '_ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-2"}'
+        values: '_ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _'
+      - series: 'patroni_primary{obenhub.cluster.name="stage3",service.instance.id="pg-3"}'
+        values: '_ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _ 0 _ _'
+      - series: 'patroni_postgres_running{obenhub.cluster.name="stage3",service.instance.id="pg-1"}'
+        values: '_ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 0 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _'
+    alert_rule_test:
+      - {eval_time: 3m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: []}
+      - {eval_time: 3m15s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
+      - {eval_time: 5m, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*stage3]}
 
   - name: "two clusters: stage3 misses pg-3, b (same member names, an etcd scrape of its own) reports all: b 45 s, stage3 90 s"
     interval: 15s
@@ -358,7 +675,7 @@ tests:
       - {eval_time: 3m30s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*b]}
       - {eval_time: 3m45s, groupname: patroni, alertname: PatroniNoWritablePrimary, exp_alerts: [*b, *stage3]}
 
-  - name: "a cluster without obenhub.expected_scrape has no missing member: its vanished leader pages after 45 s"
+  - name: "a cluster without obenhub.expected_scrape has no silent member: its vanished leader pages after 45 s"
     interval: 15s
     input_series:
       - series: 'otelcol_process_uptime{service.instance.id="otelcol-stage3"}'

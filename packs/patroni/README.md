@@ -6,7 +6,7 @@
 
 The rules assume the Patroni `/metrics` scrape every 15 s (`prometheus`
 receiver `scrape_interval: 15s` in the labs). A window holds at least two
-collections: `[30s]` in `PatroniMultiplePrimaries` and in the missing-member test of `PatroniNoWritablePrimary`, and `[1m]` on
+collections: `[30s]` in `PatroniMultiplePrimaries` and in the two missing-member tests of `PatroniNoWritablePrimary` (silent, PostgreSQL not running), a subquery of 10 m counts repeated losses of the primary, and `[1m]` on
 `postgresql.collection.heartbeat` (the `postgresql` pack's 15 s source) and
 on `otelcol_process_uptime` in `PatroniTargetAbsent`.
 `PatroniCollectionIntervalTooLong` fires when the samples of `up` of the

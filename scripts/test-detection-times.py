@@ -14,6 +14,8 @@ HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("detection_times", HERE / "detection-times.py")
 dt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dt)
+# the table as the script has it: setUp empties it for the fixture labs
+INJECT_END = frozenset(dt.FROM_INJECT_END)
 
 TIERS = (("Down", "critical"), ("Slow", "warning"), ("Full", "warning"), ("Full", "critical"))
 RULES = "groups:\n  - name: g\n    rules:\n" + "".join(
@@ -115,6 +117,28 @@ class DetectionTimes(unittest.TestCase):
         self.assertEqual(self.run_with(record("Down:x", 301, extra=extra))[0], 1)
         # an outcome without the alert is not an error
         self.assertEqual(self.run_with(record("Slow:x", 1))[0], 0)
+
+    def test_quorum_lost_counts_from_the_end_of_the_inject(self):
+        # two etcd members are stopped one after the other: the cluster has its quorum until the second is down
+        dt.BOUND_OF = {"Down": 120}
+        self.set_tables(inject_end={row for row in INJECT_END if row[1] == "quorum-lost"})
+        for lab in ("pgha", "stage3"):
+            (self.root / "lab" / lab / "results").mkdir(parents=True)
+            (self.root / "lab" / lab / "scenarios").mkdir()
+            (self.root / "lab" / lab / "scenarios/suite.txt").write_text("quorum-lost\n")
+
+        def arrived(seconds):
+            for lab in ("pgha", "stage3"):
+                r = record("Down:x", seconds, scenario="quorum-lost", inject_seconds=17.0)
+                (self.root / "lab" / lab / "results/runs.jsonl").write_text(json.dumps(r) + "\n")
+            return self.run_with()
+
+        code, text = arrived(136)  # 119 s after the second member was stopped
+        self.assertEqual(code, 0, text)
+        code, text = arrived(138)
+        self.assertEqual(code, 1)
+        for lab in ("pgha", "stage3"):
+            self.assertIn(f"{lab} quorum-lost: Down:x arrived 121 s after the fault, bound 120 s", text)
 
     def test_warning_has_no_bound_and_two_tiers_have_one(self):
         self.assertEqual(self.run_with(record("Slow:x", 5000))[0], 0)
