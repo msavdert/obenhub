@@ -163,7 +163,7 @@
           "author": {"type": ["string", "null"]},
           "link": {"type": ["string", "null"]},
           "occurrences": {"description": "How often the log has the statement (runs known to have failed whole and lines beyond the read limit are not counted), up to the first firing or after it, whichever side time is on; time is that of the last one. Of oracle_alert_log always; of postgresql_ddl_log only when the same user logged the same text in the same database of the same server more than once; never of a line that the Collector cut. Absent in events built before 2026-12-25, of postgresql_ddl_log before 2026-12-28.", "type": "integer", "minimum": 1},
-          "first_time": {"description": "Only of postgresql_ddl_log and with occurrences: the time of the first of them that was read.", "$ref": "#/$defs/time"},
+          "first_time": {"description": "Only of postgresql_ddl_log and oracle_alert_log, and with occurrences (of oracle_alert_log: more than one): the time of the first of them that was read. Absent of oracle_alert_log in events built before 2026-12-31.", "$ref": "#/$defs/time"},
           "recorded_after_first_symptom": {"description": "Whether time (first_time, where there is one) is more than 10 seconds after first_symptom.time; false also when that is too close to tell. Absent when first_symptom is null, and in events built before 2026-12-25.", "type": "boolean"}
         }
       }
@@ -257,7 +257,7 @@
       }
     },
     "first_symptom": {
-      "description": "The earliest start of a lock wait in the runs blocking_sessions is made of (also of a session its cap cut), without runs over 60 s older than the first firing and waits from before the window. The wait may be unrelated to the alert. null when there is none. Absent in events built before 2026-12-25.",
+      "description": "The earliest start of a lock wait (Oracle: of a wait on another session, outside the wait class Idle) in the runs blocking_sessions is made of (also of a session its cap cut), without runs over 60 s older than the first firing and waits from before the window. The wait may be unrelated to the alert. null when there is none; always null of Oracle in events built before 2026-12-31. Absent in events built before 2026-12-25.",
       "type": ["object", "null"],
       "additionalProperties": false,
       "required": ["time", "statement"],
@@ -267,7 +267,7 @@
       }
     },
     "blocking_sessions": {
-      "description": "Who blocks whom, from the lock records of the cluster around the first firing: the newest run of each instance, blockers first. Absent in events built before 2026-12-24.",
+      "description": "Who blocks whom, from the lock records of the cluster around the first firing: the newest run of each instance, blockers first. Oracle records are written by the primary only; Oracle events built before 2026-12-31 searched none. Absent in events built before 2026-12-24.",
       "type": "object",
       "additionalProperties": false,
       "required": ["query", "sessions", "truncated"],
@@ -286,9 +286,9 @@
               "time": {"$ref": "#/$defs/time"},
               "instance": {"type": ["string", "null"]},
               "role": {"type": "string"},
-              "pid": {"type": ["integer", "null"]},
+              "pid": {"description": "The number blocked_by names a session by: the backend pid of PostgreSQL, the SID of Oracle (there a SID is used again by a later session; serial tells them apart).", "type": ["integer", "null"]},
               "blocks": {"type": ["integer", "null"]},
-              "blocked_by": {"description": "null: not looked up", "type": ["array", "null"], "items": {"type": "integer"}},
+              "blocked_by": {"description": "null: not looked up. Of Oracle the one session waited for directly, on RAC possibly of another instance, which the event does not say (RAC was not tried).", "type": ["array", "null"], "items": {"type": "integer"}},
               "wait_age": {"type": ["integer", "null"]},
               "transaction_age": {"type": ["integer", "null"]},
               "database": {"type": ["string", "null"]},
@@ -296,7 +296,11 @@
               "application": {"type": ["string", "null"]},
               "state": {"type": ["string", "null"]},
               "lock_clause": {"description": "The row lock the statement ends with, also when the statement is cut before it; null: none found. Absent in events built before 2026-12-27.", "enum": ["FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE", null]},
-              "statement": {"type": ["string", "null"]}
+              "statement": {"type": ["string", "null"]},
+              "serial": {"description": "Only of Oracle: SERIAL# of the session. Absent in events of PostgreSQL, as are object_id, root_blocker and previous_statement.", "type": ["integer", "null"]},
+              "object_id": {"description": "Only of Oracle: DBA_OBJECTS.OBJECT_ID, in the session's container, of the object waited on (a table, or an index for some TX waits); of TX and TM enqueue waits only, the name is not looked up.", "type": ["integer", "null"]},
+              "root_blocker": {"description": "Only of Oracle: SID at the head of the chain a waiter is in; null of a blocker row.", "type": ["integer", "null"]},
+              "previous_statement": {"description": "Only of Oracle: true when statement is the last one the session ran and not one that is running (not necessarily the one that took the lock), false when it is running, null when the record names no statement.", "type": ["boolean", "null"]}
             }
           }
         },

@@ -3,11 +3,11 @@
 # usage: rman-backup.sh <SID> <level0|level1|arch|validate|configure>
 # Installed as /home/oracle/scripts/rman-backup.sh by lab/oracle/scripts/rman.sh
 # (mise run lab:oracle:rman), which also converges the crontab and runs
-# "configure" once per database.
+# "configure" once per database of the Data Guard pair (not for CDB26).
 # Retention is the RMAN configuration of the database (recovery window), so
 # every backup run ends with "delete obsolete"; archived logs are deleted after
 # they are backed up (archivelog deletion policy: applied on all standbys and
-# backed up 1 times to disk).
+# backed up 1 times to disk; on CDB26, without a standby, backed up 1 times).
 # "validate" backs up nothing and deletes nothing: "restore database validate"
 # reads the backup pieces a restore of the database would use and writes no
 # file, then "restore archivelog from time 'sysdate-1' validate" does the same

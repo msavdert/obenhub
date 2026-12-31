@@ -13,6 +13,10 @@ PRIMARY_SID=CDB19
 STANDBY_HOST=ora-dg-stby
 # SID of the standby (equals db_unique_name and the default service name).
 STANDBY_SID=CDB19_STBY
+# SID of the 26ai database beside the primary, without a standby: scripts/rman.sh
+# keeps its backup script and schedule, and skips it when the host does not have
+# it. Empty: none. Not set at all (a pair.sh from before): CDB26.
+CDB26_SID=CDB26
 # ssh alias of the observer VM that runs the Collector.
 OBSERVER_HOST=ora-dg-obs
 # DNS domain the broker configuration uses for the Oracle Net host names.

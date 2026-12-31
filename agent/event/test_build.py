@@ -347,6 +347,8 @@ class Fake(BaseHTTPRequestHandler):
             rows = selected(STATE["wal"], query)
         elif "postgresql.lock.role:*" in query:
             rows = STATE["locks"]
+        elif "oracledb.lock.role:*" in query:
+            rows = selected(STATE["locks"], query)
         elif "stats by (commonLabels.alertname" in query:
             rows = [
                 {
@@ -484,6 +486,121 @@ def lock_row(
         "postgresql.lock.clause": clause,
         "db.query.text": statement,
     }
+
+
+ORACLE_LOCK_ATTRIBUTES = (
+    "oracledb.lock.role",
+    "oracledb.sid",
+    "oracledb.serial",
+    "oracledb.lock.blocked_session.count",
+    "oracledb.blocking.blocker.sid",
+    "oracledb.lock.blocker_instance",
+    "oracledb.blocking.blocker.root_sid",
+    "oracledb.lock.root_blocker_instance",
+    "oracledb.blocking.wait_duration",
+    "oracledb.lock.transaction_age",
+    "oracledb.lock.truncated",
+    "oracledb.lock.object_id",
+    "user.name",
+    "db.namespace",
+    "oracledb.status",
+    "oracledb.program",
+    "oracledb.module",
+    "oracledb.event",
+    "oracledb.wait_class",
+    "oracledb.sql_id",
+    "oracledb.lock.statement",
+    "db.query.text",
+    "oracledb.database.unique_name",
+)
+SQLPLUS = "sqlplus@ora-au-lab.lab.local (TNS V1-V3)"
+
+
+def oracle_lock_row(time_, sid, serial, instance="CDB19", cluster="slice1", **attributes):
+    """A record of packs/oracledb-dg/queries-locks.yaml as VictoriaLogs returns it: every value a string, "none" for
+    no value. `attributes` replaces values by the last part of their name."""
+    row = dict.fromkeys(ORACLE_LOCK_ATTRIBUTES, "none")
+    row.update(
+        {
+            "oracledb.lock.role": "waiter",
+            "oracledb.sid": str(sid),
+            "oracledb.serial": str(serial),
+            "oracledb.lock.blocked_session.count": "0",
+            "oracledb.lock.truncated": "false",
+            "user.name": "SYS",
+            "db.namespace": "PDB19",
+            "oracledb.status": "ACTIVE",
+            "oracledb.program": SQLPLUS,
+            "oracledb.module": SQLPLUS,
+            "oracledb.database.unique_name": instance,
+        }
+    )
+    names = {name.rsplit(".", 1)[1]: name for name in ORACLE_LOCK_ATTRIBUTES if name.startswith("oracledb.")}
+    names |= {
+        "role": "oracledb.lock.role",
+        "blocks": "oracledb.lock.blocked_session.count",
+        "blocker": "oracledb.blocking.blocker.sid",
+        "root": "oracledb.blocking.blocker.root_sid",
+        "statement": "oracledb.lock.statement",
+        "text": "db.query.text",
+        "user": "user.name",
+        "container": "db.namespace",
+    }
+    for key, value in attributes.items():
+        row[names[key]] = value
+    return {"_time": time_, "service.instance.id": instance, "obenhub.cluster.name": cluster, **row}
+
+
+def oracle_chain(time_="2026-12-11T11:31:20Z"):
+    """Three sessions as recorded on the lab (19.33, 2026-12-31): an idle blocker, a waiter that blocks a third."""
+    return [
+        oracle_lock_row(
+            time_,
+            157,
+            8358,
+            role="blocker",
+            blocks="1",
+            transaction_age="21",
+            status="INACTIVE",
+            event="SQL*Net message from client",
+            wait_class="Idle",
+            sql_id="5x3frhf3zz6m1",
+            statement="previous",
+            text="update system.obenhub_try set v=? ? where id=?",
+        ),
+        oracle_lock_row(
+            time_,
+            154,
+            13499,
+            blocks="1",
+            blocker="157",
+            blocker_instance="1",
+            root="157",
+            root_blocker_instance="1",
+            wait_duration="16",
+            transaction_age="16",
+            object_id="77908",
+            event="enq: TX - row lock contention",
+            wait_class="Application",
+            statement="current",
+            text="update system.obenhub_try set v=? ?",
+        ),
+        oracle_lock_row(
+            time_,
+            407,
+            30249,
+            blocker="154",
+            blocker_instance="1",
+            root="157",
+            root_blocker_instance="1",
+            wait_duration="11",
+            object_id="77908",
+            event="enq: TX - row lock contention",
+            wait_class="Application",
+            statement="current",
+            text="update system.obenhub_try set v=? where id=?",
+        ),
+    ]
 
 
 def beat(time_, cluster="slice1", count=0, truncated="false", start="2026-12-09T11:31:00Z"):
@@ -2198,12 +2315,12 @@ class BuildTest(unittest.TestCase):
             redactor.text(text)
             self.assertLess(time.monotonic() - started, 1, unit)
 
-    def test_oracle_says_no_session_records_exist(self):
+    def test_oracle_searches_its_own_lock_records_only(self):
+        STATE["locks"] = [lock_row("2026-12-11T11:31:20Z", "pg-primary", "waiter", 2, wait="20")]
         e = self.oracle_event([])
-        self.assertEqual((e["blocking_sessions"]["query"], e["blocking_sessions"]["sessions"]), (None, []))
+        self.assertEqual(e["blocking_sessions"]["sessions"], [])
         self.assertIsNone(e["first_symptom"])
-        self.assertIn("No records of blocking", e["blocking_sessions"]["statement"])
-        self.assertIn(e["blocking_sessions"]["statement"], e["notes"])
+        self.assertIn("oracledb.lock.role:*", e["blocking_sessions"]["query"])
         self.assertFalse([f for _, f in QUERIES if "postgresql.lock.role" in f.get("query", "")])
 
     # one planted value in every field that carries statement text; none may be anywhere in the event
@@ -2270,6 +2387,196 @@ class BuildTest(unittest.TestCase):
         messages = [c["message"] for c in e["recent_changes"]]
         self.assertIn("PDB19(3):ALTER TABLESPACE X ADD DATAFILE ? SIZE ?", messages)
         self.assertIn("ORA-1109 signalled during: ALTER DATABASE x ?...", [x["message"] for x in e["logs"]["lines"]])
+
+    def oracle_blocking(self, locks, instance="CDB19"):
+        STATE["locks"] = locks
+        return self.oracle_event([], instance=instance)
+
+    def test_oracle_lock_row_has_the_attributes_the_query_writes(self):
+        query = (build.ROOT / "packs" / "oracledb-dg" / "queries-locks.yaml").read_text(encoding="utf-8")
+        written = json.loads(re.search(r"attribute_columns: (\[[^\]]*\])", query).group(1))
+        self.assertEqual(tuple(written), ORACLE_LOCK_ATTRIBUTES)
+
+    def test_oracle_blocking_chain_as_recorded(self):
+        STATE["deployments"] = []
+        e = self.oracle_blocking(list(reversed(oracle_chain())))
+        b = e["blocking_sessions"]
+        self.assertEqual(
+            b["query"],
+            '_time:[2026-12-11T11:26:15Z, 2026-12-11T11:32:15Z] obenhub.cluster.name:="slice1" '
+            "oracledb.lock.role:* | sort by (_time desc)",
+        )
+        self.assertTrue(b["reports"])
+        self.assertIn("read on the primary only. These are the newest ones", b["statement"])
+        self.assertFalse(b["truncated"])
+        blocker, middle, last = b["sessions"]
+        self.assertEqual(
+            blocker,
+            {
+                "time": "2026-12-11T11:31:20.000Z",
+                "instance": "CDB19",
+                "role": "blocker",
+                "pid": 157,
+                "blocks": 1,
+                "blocked_by": [],
+                "wait_age": None,
+                "transaction_age": 21,
+                "database": "PDB19",
+                "user": "SYS",
+                "application": SQLPLUS,
+                "state": "INACTIVE",
+                "statement": "update system.obenhub_try set v=? ? where id=?",
+                "serial": 8358,
+                "object_id": None,
+                "root_blocker": None,
+                "previous_statement": True,
+            },
+        )
+        self.assertEqual(
+            [
+                (s["pid"], s["blocked_by"], s["root_blocker"], s["wait_age"], s["object_id"], s["previous_statement"])
+                for s in (middle, last)
+            ],
+            [(154, [157], 157, 16, 77908, False), (407, [154], 157, 11, 77908, False)],
+        )
+        self.assertEqual(
+            [middle["statement"], last["statement"], last["transaction_age"]],
+            ["update system.obenhub_try set v=? ?", "update system.obenhub_try set v=? where id=?", None],
+        )
+        self.assertEqual(e["redactions"], 0)
+        self.assertEqual(e["first_symptom"], {"time": "2026-12-11T11:31:04.000Z", "statement": build.ORACLE_SYMPTOM})
+        self.assertIn("a wait on another session", build.ORACLE_SYMPTOM)
+        self.assertNotIn("lock wait", build.ORACLE_SYMPTOM)
+        self.assertFalse([n for n in e["notes"] if "blocking" in n])
+
+    def test_oracle_blocking_none_is_null(self):
+        at = "2026-12-11T11:31:20Z"
+        empty = {"user": "none", "container": "none", "status": "none", "program": "none", "module": "none"}
+        e = self.oracle_blocking(
+            [
+                oracle_lock_row(at, 9, 1, role="blocker", blocks="1", **empty),
+                oracle_lock_row(at, 10, 2, statement="none", text="none", **empty),
+            ]
+        )
+        for session in e["blocking_sessions"]["sessions"]:
+            for key in (
+                "wait_age",
+                "transaction_age",
+                "database",
+                "user",
+                "application",
+                "state",
+                "statement",
+                "object_id",
+                "root_blocker",
+                "previous_statement",
+            ):
+                self.assertIsNone(session[key], (session["pid"], key))
+        blocker, waiter = e["blocking_sessions"]["sessions"]
+        self.assertEqual((blocker["blocked_by"], waiter["blocked_by"]), ([], None))
+        self.assertIsNone(e["first_symptom"])
+        # the module names the application; without one, the program does
+        e = self.oracle_blocking([oracle_lock_row(at, 1, 1, module="order-api", program="JDBC Thin Client")])
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["application"], "order-api")
+        e = self.oracle_blocking([oracle_lock_row(at, 1, 1, module="none", program="JDBC Thin Client")])
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["application"], "JDBC Thin Client")
+
+    def test_oracle_blocking_newest_run_of_every_instance_of_the_cluster(self):
+        STATE["locks"] = [
+            oracle_lock_row("2026-12-11T11:31:20Z", 1, 1),
+            oracle_lock_row("2026-12-11T11:30:50Z", 2, 1),  # an older run of the same instance
+            oracle_lock_row("2026-12-11T11:30:19Z", 3, 1, instance="CDB19_STBY", truncated="true"),  # 61 s older
+            oracle_lock_row("2026-12-11T11:31:20Z", 4, 1, cluster="other"),
+        ]
+        b = self.oracle_event([])["blocking_sessions"]
+        self.assertEqual(([s["pid"] for s in b["sessions"]], b["truncated"]), ([1], False))
+        # an alert of the standby: the primary's records; its own old run is over, it was the primary then
+        STATE["locks"] = [
+            oracle_lock_row("2026-12-11T11:31:20Z", 1, 1, role="blocker", blocks="5"),
+            oracle_lock_row("2026-12-11T11:30:19Z", 3, 1, instance="CDB19_STBY", truncated="true"),
+        ]
+        b = self.oracle_event([], instance="CDB19_STBY")["blocking_sessions"]
+        self.assertEqual(
+            ([(s["instance"], s["pid"]) for s in b["sessions"]], b["truncated"]),
+            ([("CDB19", 1)], False),
+        )
+
+    def test_oracle_blocking_after_a_role_change_keeps_the_current_primary(self):
+        # the alert names CDB19, which wrote records until it became the standby: they are over and must not take
+        # the cap from the sessions of the current primary
+        STATE["locks"] = [
+            *(oracle_lock_row("2026-12-11T11:28:00Z", n, 1, wait_duration="900") for n in range(20)),
+            *(oracle_lock_row("2026-12-11T11:31:20Z", n, 1, instance="CDB19_STBY") for n in range(100, 120)),
+        ]
+        e = self.oracle_event([])
+        b = e["blocking_sessions"]
+        self.assertEqual(
+            ([(s["instance"], s["pid"]) for s in b["sessions"]], b["truncated"]),
+            ([("CDB19_STBY", n) for n in range(100, 120)], False),
+        )
+        # both runs are current: no instance comes first, the order is that of the sessions
+        STATE["locks"] = [
+            oracle_lock_row("2026-12-11T11:31:20Z", 1, 1, wait_duration="11"),
+            oracle_lock_row("2026-12-11T11:31:10Z", 2, 1, instance="CDB19_STBY", wait_duration="50"),
+        ]
+        b = self.oracle_event([])["blocking_sessions"]
+        self.assertEqual([s["pid"] for s in b["sessions"]], [2, 1])
+
+    def test_oracle_blocking_truncated_and_cap(self):
+        at = "2026-12-11T11:31:20Z"
+        self.assertTrue(
+            self.oracle_blocking([oracle_lock_row(at, 1, 1, truncated="true")])["blocking_sessions"]["truncated"]
+        )
+        b = self.oracle_blocking([oracle_lock_row(at, n, 1) for n in range(21)])["blocking_sessions"]
+        self.assertEqual((len(b["sessions"]), b["truncated"]), (20, True))
+
+    def test_oracle_blocking_without_a_record_says_what_that_means(self):
+        b = self.oracle_blocking([])["blocking_sessions"]
+        self.assertEqual((b["reports"], b["sessions"], b["truncated"]), (False, [], False))
+        self.assertTrue(b["query"])
+        for part in ("nothing was reported", "no wait on another session was over 10 s", "the grant or the receiver"):
+            self.assertIn(part, b["statement"])
+        e = self.oracle_blocking(oracle_chain("2026-12-10T09:00:00Z"))
+        b = e["blocking_sessions"]
+        self.assertEqual((b["reports"], b["sessions"]), (True, []))
+        for part in ("the last one of this target was at 2026-12-10T09:00:00Z", "were not collected then"):
+            self.assertIn(part, b["statement"])
+        self.assertIsNone(e["first_symptom"])
+
+    def test_oracle_masked_lock_statements_come_out_unchanged(self):
+        masked = (
+            "update system.obenhub_try set v=? ? where id=?",
+            'SELECT "Col ?" FROM v$session WHERE sid = :1 AND name = :name AND x IN (?, ?) FOR UPDATE',
+            "begin app.p#kg.run(p_id => ?, p_name => ?); end;",
+            "insert into t values (?,?,?) ?",
+            "select ? a from b where c = -? and d > ?.? and e like ? || ?",
+        )
+        rows = [oracle_lock_row("2026-12-11T11:31:20Z", n, 1, text=text) for n, text in enumerate(masked)]
+        e = self.oracle_blocking(rows)
+        self.assertEqual([s["statement"] for s in e["blocking_sessions"]["sessions"]], list(masked))
+        self.assertEqual(e["redactions"], 0)
+        # the secret rules still cut after their words, also where the value is masked already
+        e = self.oracle_blocking([oracle_lock_row("2026-12-11T11:31:20Z", 1, 1, text="alter user x identified by ?")])
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "alter user x identified by ***")
+
+    def test_oracle_lock_statement_is_redacted(self):
+        row = oracle_lock_row("2026-12-11T11:31:20Z", 1, 1, text="select 'SeCr3tVal' from dual where n = 12345")
+        e = self.oracle_blocking([row])
+        self.assertNotIn("SeCr3tVal", json.dumps(e))
+        self.assertEqual(e["blocking_sessions"]["sessions"][0]["statement"], "select ? from dual where n = ?")
+
+    def test_oracle_change_repeated_around_the_wait_is_dated_by_its_first_time(self):
+        change = "ALTER SYSTEM SET resource_limit=TRUE;"
+        STATE["locks"] = [oracle_lock_row("2026-12-11T11:31:20Z", 1, 1, blocker="2", wait_duration="60")]  # 11:30:20
+        e = self.oracle_event([entry("2026-12-11T11:31:00Z", change), entry("2026-12-11T11:30:00Z", change)])
+        (got,) = e["recent_changes"]
+        self.assertEqual(
+            (got["time"], got["first_time"], got["occurrences"], got["recorded_after_first_symptom"]),
+            ("2026-12-11T11:31:00.000Z", "2026-12-11T11:30:00.000Z", 2, False),
+        )
+        (got,) = self.oracle_event([entry("2026-12-11T11:31:00Z", change)])["recent_changes"]
+        self.assertNotIn("first_time", got)
+        self.assertTrue(got["recorded_after_first_symptom"])
 
     def test_blocking_sessions_say_what_was_searched(self):
         b = self.event()["blocking_sessions"]
