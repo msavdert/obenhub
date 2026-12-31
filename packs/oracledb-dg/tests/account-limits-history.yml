@@ -1,0 +1,410 @@
+# The cases of OracleApplicationAccountNotOpen (the arm for a new plain lock) and OracleUserSessionsNearLimit that need
+# a day or more of history; the other cases and the thresholds are in account-limits.yml. Samples and evaluations are 5
+# minutes apart, which the rules' short windows allow because every sample falls on an evaluation. Made-up shapes.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  - name: "transition: OPEN then LOCKED, EXPIRED & LOCKED, EXPIRED(GRACE) & LOCKED or LOCKED & IN ROLLOVER fires after the 5 minute hold, also across a failover, and resolves a day after the last OPEN sample; an account never seen open (created locked, retired, expired then locked) and a name open in another container or cluster do not"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ADMIN_LOCK",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ADMIN_LOCK",oracledb.user.status="LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="WITH_EXPIRED",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="WITH_EXPIRED",oracledb.user.status="EXPIRED & LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="IN_GRACE",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="IN_GRACE",oracledb.user.status="EXPIRED(GRACE) & LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ROLLOVER",oracledb.user.status="OPEN & IN ROLLOVER"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ROLLOVER",oracledb.user.status="LOCKED & IN ROLLOVER"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="FAILOVER",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.container.name="PDB19",oracledb.user.name="FAILOVER",oracledb.user.status="LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="BORN_LOCKED",oracledb.user.status="LOCKED"}'
+        values: '0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="RETIRED",oracledb.user.status="EXPIRED & LOCKED"}'
+        values: '0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LATE_BORN",oracledb.user.status="LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="WAS_EXPIRED",oracledb.user.status="EXPIRED"}'
+        values: '0x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="WAS_EXPIRED",oracledb.user.status="EXPIRED & LOCKED"}'
+        values: '_x3 0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="TWIN",oracledb.user.status="OPEN"}'
+        values: '1x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="CDB$ROOT",oracledb.user.name="TWIN",oracledb.user.status="LOCKED"}'
+        values: '0x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="other",service.name="oracledb",service.instance.id="OTHER",oracledb.database.unique_name="OTHER",oracledb.container.name="PDB19",oracledb.user.name="FAR",oracledb.user.status="OPEN"}'
+        values: '1x300'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="FAR",oracledb.user.status="LOCKED"}'
+        values: '0x300'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ADMIN_LOCK", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account ADMIN_LOCK in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "WITH_EXPIRED", oracledb.user.status: "EXPIRED & LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account WITH_EXPIRED in PDB19 on CDB19 is EXPIRED & LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "IN_GRACE", oracledb.user.status: "EXPIRED(GRACE) & LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account IN_GRACE in PDB19 on CDB19 is EXPIRED(GRACE) & LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROLLOVER", oracledb.user.status: "LOCKED & IN ROLLOVER", severity: "warning"}
+            exp_annotations:
+              summary: "Application account ROLLOVER in PDB19 on CDB19 is LOCKED & IN ROLLOVER"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19_STBY", oracledb.database.unique_name: "CDB19_STBY", oracledb.container.name: "PDB19", oracledb.user.name: "FAILOVER", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account FAILOVER in PDB19 on CDB19_STBY is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+      - eval_time: 24h5m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ADMIN_LOCK", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account ADMIN_LOCK in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "WITH_EXPIRED", oracledb.user.status: "EXPIRED & LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account WITH_EXPIRED in PDB19 on CDB19 is EXPIRED & LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "IN_GRACE", oracledb.user.status: "EXPIRED(GRACE) & LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account IN_GRACE in PDB19 on CDB19 is EXPIRED(GRACE) & LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROLLOVER", oracledb.user.status: "LOCKED & IN ROLLOVER", severity: "warning"}
+            exp_annotations:
+              summary: "Application account ROLLOVER in PDB19 on CDB19 is LOCKED & IN ROLLOVER"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19_STBY", oracledb.database.unique_name: "CDB19_STBY", oracledb.container.name: "PDB19", oracledb.user.name: "FAILOVER", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account FAILOVER in PDB19 on CDB19_STBY is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+      - eval_time: 24h15m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "transition: a collection gap of an hour keeps the history, one of 25 hours does not; an account unlocked and locked again counts its day from the last OPEN sample"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="GAP1H",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="GAP1H",oracledb.user.status="LOCKED"}'
+        values: '_x14 0x12'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="GAP25H",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="GAP25H",oracledb.user.status="LOCKED"}'
+        values: '_x303 0x12'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="AGAIN",oracledb.user.status="OPEN"}'
+        values: '1x2 _x3 1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="AGAIN",oracledb.user.status="LOCKED"}'
+        values: '_x3 0x2 _x3 0x300'
+    alert_rule_test:
+      - eval_time: 80m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "GAP1H", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account GAP1H in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "AGAIN", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account AGAIN in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+      - eval_time: 24h25m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "AGAIN", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account AGAIN in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+      - eval_time: 24h35m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "AGAIN", oracledb.user.status: "LOCKED", severity: "warning"}
+            exp_annotations:
+              summary: "Application account AGAIN in PDB19 on CDB19 is LOCKED"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+      - eval_time: 24h45m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+      - eval_time: 25h20m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts: []
+
+  - name: "transition: OPEN then LOCKED(TIMED) is one alert, from the arm that needs no history"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="TIMED",oracledb.user.status="OPEN"}'
+        values: '1x2'
+      - series: 'oracledb.application_user.open{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="TIMED",oracledb.user.status="LOCKED(TIMED)"}'
+        values: '_x3 0x12'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OracleApplicationAccountNotOpen
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.name: "oracledb", service.instance.id: "CDB19", oracledb.database.unique_name: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "TIMED", oracledb.user.status: "LOCKED(TIMED)", severity: "warning"}
+            exp_annotations:
+              summary: "Application account TIMED in PDB19 on CDB19 is LOCKED(TIMED)"
+              description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen"
+
+  - name: "sessions: an account above the share at every step of the past day is left out; a first deployment, a rise (13 h, 30 h), a low hour or two hours without a session in the past day and a refused login keep or bring it back; the history survives a role change"
+    interval: 5m
+    input_series:
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="STANDING"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="STANDING"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ROSE"}'
+        values: '2x143 10x456'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="ROSE"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="DIP"}'
+        values: '10x239 3x11 10x348'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="DIP"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="REFUSED"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="REFUSED"}'
+        values: '10x600'
+      - series: 'oracledb.user.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="REFUSED",oracledb.logon.failure.class="session_limit",oracledb.session.machine="app1"}'
+        values: '_x240 1x2'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LOCKEDONLY"}'
+        values: '10x600'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LOCKEDONLY"}'
+        values: '10x600'
+      - series: 'oracledb.user.logon.failed.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="LOCKEDONLY",oracledb.logon.failure.class="locked",oracledb.session.machine="app1"}'
+        values: '_x240 1x2'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="SWITCHED"}'
+        values: '10x359'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="SWITCHED"}'
+        values: '10x359'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.container.name="PDB19",oracledb.user.name="SWITCHED"}'
+        values: '_x360 10x240'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19_STBY",oracledb.database.unique_name="CDB19_STBY",oracledb.container.name="PDB19",oracledb.user.name="SWITCHED"}'
+        values: '_x360 10x240'
+      - series: 'oracledb.user.session.count{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="NIGHTLY"}'
+        values: '10x143 _x24 10x432'
+      - series: 'oracledb.user.session.limit{obenhub.cluster.name="cdb19",service.name="oracledb",service.instance.id="CDB19",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.user.name="NIGHTLY"}'
+        values: '10x143 _x24 10x432'
+    alert_rule_test:
+      - eval_time: 1h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "STANDING", severity: "warning"}
+            exp_annotations:
+              summary: "Account STANDING in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "LOCKEDONLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account LOCKEDONLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "SWITCHED", severity: "warning"}
+            exp_annotations:
+              summary: "Account SWITCHED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "NIGHTLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account NIGHTLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 13h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "STANDING", severity: "warning"}
+            exp_annotations:
+              summary: "Account STANDING in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "LOCKEDONLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account LOCKEDONLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "SWITCHED", severity: "warning"}
+            exp_annotations:
+              summary: "Account SWITCHED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROSE", severity: "warning"}
+            exp_annotations:
+              summary: "Account ROSE in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 23h50m
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "STANDING", severity: "warning"}
+            exp_annotations:
+              summary: "Account STANDING in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "LOCKEDONLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account LOCKEDONLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "SWITCHED", severity: "warning"}
+            exp_annotations:
+              summary: "Account SWITCHED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "NIGHTLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account NIGHTLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROSE", severity: "warning"}
+            exp_annotations:
+              summary: "Account ROSE in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 25h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROSE", severity: "warning"}
+            exp_annotations:
+              summary: "Account ROSE in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "NIGHTLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account NIGHTLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 31h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "ROSE", severity: "warning"}
+            exp_annotations:
+              summary: "Account ROSE in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "NIGHTLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account NIGHTLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 37h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "DIP", severity: "warning"}
+            exp_annotations:
+              summary: "Account DIP in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "REFUSED", severity: "warning"}
+            exp_annotations:
+              summary: "Account REFUSED in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+          - exp_labels: {obenhub.cluster.name: "cdb19", service.instance.id: "CDB19", oracledb.container.name: "PDB19", oracledb.user.name: "NIGHTLY", severity: "warning"}
+            exp_annotations:
+              summary: "Account NIGHTLY in PDB19 on CDB19 holds 100% of its SESSIONS_PER_USER limit"
+              description: "The sessions of one account are above 85% of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. The limit is 10 sessions. At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit"
+      - eval_time: 46h
+        groupname: oracledb-dg
+        alertname: OracleUserSessionsNearLimit
+        exp_alerts: []

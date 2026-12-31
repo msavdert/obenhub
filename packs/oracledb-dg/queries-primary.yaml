@@ -963,3 +963,64 @@
     GROUP BY d.db_unique_name, c.name, t.status
   metrics:
     - {metric_name: oracledb.tablespace.not_online.count, value_column: tablespaces, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.tablespace.status"], value_type: int, data_type: gauge, unit: "{tablespace}", description: "Tablespaces per container whose CDB_TABLESPACES.STATUS is OFFLINE or READ ONLY (attribute oracledb.tablespace.status); no series when every tablespace is ONLINE; primary only"}
+
+# Sessions of an account against SESSIONS_PER_USER of its profile (roadmap section 6). Sources (19c, read
+# 2026-12-31): SQL Language Reference, CREATE PROFILE ("the number of concurrent sessions to which you want to
+# limit the user"; DEFAULT takes the limit of the DEFAULT profile, UNLIMITED is no limit; limits are not enforced
+# until resource limits are enabled), Database Reference, RESOURCE_LIMIT (default true, modifiable in a PDB).
+# The lab (CDB19 19.33, CDB26 23.26.3, read 2026-12-31): resource_limit TRUE, one V$SYSTEM_PARAMETER row at
+# CON_ID 0; a container's own row wins when there is one.
+# - Which accounts: not Oracle-maintained, a number above 1 as limit (directly or through DEFAULT), at least one
+#   session. A limit of 1 has no series: one session, the normal state of such an account, is 100 % of it, so it would
+#   alert for being in use and take one of the 20 places from a pool. Its refused logins are still read by the slow
+#   query (class session_limit). A limit of 2 reads 50 or 100 %, of 3 33, 67 or 100 %.
+#   The project's monitoring accounts are C## users like any other: with a numeric limit they have a series, so a
+#   limit that could stop the Collector is seen. A container with resource_limit FALSE has no series.
+# - What is counted: V$SESSION rows of TYPE USER with the account's name, in its container. Parallel execution
+#   servers are left out by program name, (Pnnn): ASSUMPTION, that they do not count against the limit; not
+#   measured. The count is of the connected instance only; that the limit is enforced per instance on RAC is an
+#   ASSUMPTION, and the other instances are not read.
+# - Bound (ADR 0009): at most 20 accounts per database, the highest used/limit first.
+# - Grants: CDB_PROFILES, CDB_USERS, V$SESSION, V$SYSTEM_PARAMETER, V$CONTAINERS (deploy/oracle/monitoring-user.sql).
+# - Cost on CDB19 19.33 as SYSDBA, V$SQL, 10 executions a run (2026-12-31, lab suite running beside): 31 to 47 ms
+#   elapsed and 27 to 37 ms CPU with no row, 56 ms and 42 ms CPU with one; the CDB_ views run in parallel servers,
+#   so the 3 to 13 buffer gets V$SQL shows for the statement are the coordinator's. CDB_PROFILES is read once.
+# Scenario: user-session-limit (lab/oracle).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      t.username AS "oracledb.user.name",
+      t.sessions AS "sessions",
+      t.session_limit AS "session_limit"
+    FROM (
+      SELECT x.con_id, x.username, x.sessions, x.session_limit,
+        ROW_NUMBER() OVER (ORDER BY x.sessions / x.session_limit DESC, x.sessions DESC, x.con_id, x.username) AS rn
+      FROM (
+        SELECT u.con_id, u.username, s.sessions,
+          TO_NUMBER(CASE WHEN p.limit = 'DEFAULT' THEN p.default_limit ELSE p.limit END DEFAULT NULL ON CONVERSION ERROR) AS session_limit
+        FROM (
+          SELECT con_id, username, COUNT(*) AS sessions
+          FROM v$session
+          WHERE type = 'USER' AND NOT REGEXP_LIKE(NVL(program, ' '), '\(P[0-9A-Z]{3}\)$')
+          GROUP BY con_id, username
+        ) s
+        JOIN cdb_users u ON u.con_id = s.con_id AND u.username = s.username AND u.oracle_maintained = 'N'
+        JOIN (
+          SELECT con_id, profile, limit,
+            MAX(CASE WHEN profile = 'DEFAULT' THEN limit END) OVER (PARTITION BY con_id) AS default_limit
+          FROM cdb_profiles
+          WHERE resource_name = 'SESSIONS_PER_USER'
+        ) p ON p.con_id = u.con_id AND p.profile = u.profile
+        LEFT JOIN v$system_parameter rl ON rl.name = 'resource_limit' AND rl.con_id = u.con_id
+        LEFT JOIN v$system_parameter r0 ON r0.name = 'resource_limit' AND r0.con_id = 0
+        WHERE NVL(rl.value, r0.value) = 'TRUE'
+      ) x
+      WHERE x.session_limit > 1
+    ) t
+    JOIN v$containers c ON c.con_id = t.con_id
+    CROSS JOIN v$database d
+    WHERE t.rn <= 20
+  metrics:
+    - {metric_name: oracledb.user.session.count, value_column: sessions, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{session}", description: "Sessions (V$SESSION TYPE USER, parallel execution servers left out) of an account whose profile limits SESSIONS_PER_USER to a number above 1 while RESOURCE_LIMIT is TRUE, on the connected instance; at most 20 accounts, the highest used share first; no series for an account without a session"}
+    - {metric_name: oracledb.user.session.limit, value_column: session_limit, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name"], value_type: int, data_type: gauge, unit: "{session}", description: "SESSIONS_PER_USER in force for that account (CDB_PROFILES; DEFAULT resolved to the DEFAULT profile of the container)"}

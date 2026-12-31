@@ -22,6 +22,9 @@ pair-down
 alert-log-internal-error
 account-expiring
 account-locked
+account-lock-transition
+locked-account-login
+user-session-limit
 enqueue-locks-exhausted
 temp-exhausted
 undo-exhausted

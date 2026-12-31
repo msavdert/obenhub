@@ -899,9 +899,9 @@
 #   trail holds them, the runbook has the query). One row per class and open container so a count of 0 is a measured zero. A container open in RESTRICTED mode has no series (V$CONTAINERS.RESTRICTED = 'YES' is left out because
 #   the CONTAINERS clause skips a restricted PDB, SQL Language Reference, so its 0 would be false; the same rule as oracledb.audit_trail.size): a
 #   missing series is not a quiet container. Not run with a restricted container.
-#   ORA-28000 (account locked) was never seen in the lab trail (the account-locked scenario locks the account with its
-#   second failure and makes no later attempt); that Oracle audits a login on a locked account with RETURN_CODE 28000 is
-#   ASSUMED, not measured (phase 2 cannot test it with the LAB_FL7 profile either: FAILED_LOGIN_ATTEMPTS UNLIMITED).
+#   A login on a locked account is audited with RETURN_CODE 28000 (measured on CDB19 19.33, PDB19, 2026-12-31: 6 ORA-28000
+#   answers over the listener gave 6 LOGON records, USERHOST set; obenhub-runs/section6/acct-trail-trial.sh, not in git).
+#   Not measured on 26ai.
 # - Whose failures are left out: the project's own users (DBUSERNAME like C##OBENHUB_ and OBENHUB_, the rule of
 #   oracledb.application_user.open): the Collector's own logins are C##OBENHUB_MON and C##OBENHUB_DG (28001 and 1017 appear in
 #   the lab trail from the password-expired scenario and from wrong-password tests, p3-root-sysdba.log); a Collector login that
@@ -1144,3 +1144,73 @@
     FROM v$database d
   metrics:
     - {metric_name: oracledb.sqlpatch.latest_id, value_column: patch_id, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "{patch}", description: "PATCH_ID of the newest row with STATUS SUCCESS (by ACTION_TIME, then PATCH_ID; ACTION is APPLY or ROLLBACK for every row in the 19c Reference, so the status is the only filter) of DBA_REGISTRY_SQLPATCH in the root container, 0 when there is none; a step is datapatch having applied or rolled back a patch; collected every 5 minutes from the primary only"}
+
+# Logins refused to existing accounts (roadmap section 6): failed LOGON records of the unified audit trail with
+# ORA-28000 (class locked: the account is locked and something still tries it) or ORA-02391 (class
+# session_limit: SESSIONS_PER_USER exceeded), in the same 15 minute window as oracledb.logon.failed.count, which
+# has the sources, the policy and the partition pruning. Measured on CDB19 19.33, PDB19, 2026-12-31, logins over
+# the listener: 2 ORA-02391 answers gave 2 LOGON records with RETURN_CODE 2391 and 6 ORA-28000 answers gave 6 with
+# 28000, USERHOST set in all (obenhub-runs/section6/acct-trail-trial.sh, not in git). Not measured on 26ai.
+# - Names: the join to CDB_USERS keeps only names that are accounts now, so a name typed wrong (which may be a
+#   password) is never a label. The project's users are left out, as in oracledb.logon.failed.count.
+#   Oracle-maintained accounts are kept (a tool retrying a locked DBSNMP is the same fault).
+# - class locked only while ACCOUNT_STATUS holds LOCKED: after an unlock the series ends with the next sample.
+# - oracledb.user.lock.age: seconds since LOCK_DATE (19c Database Reference, DBA_USERS: "Date the account was
+#   locked"), -1 for class session_limit.
+# - One row per account and class: failures is the account's total over all machines, the machine is the USERHOST with
+#   the most of them (a tie: the first by name), machines is how many there were. Only the count carries the machine,
+#   which changes when clients move; the other two series do not.
+# - Bound (ADR 0009 decision 14): per class the 20 accounts with the most refusals (a tie: container id, then name), so
+#   at most 40 rows per database, and a loud account or one class cannot take another's place. An account beyond the 20
+#   of its class has no series; the audit trail has it (runbook).
+# - A login without SELECT on the audit trail loses this query only (ORA-00942).
+# - Cost on CDB19 19.33 as SYSDBA, V$SQL, 10 executions a run (2026-12-31, two runs, no matching record): 34 to 42 ms
+#   elapsed, 33 to 39 ms CPU, about 1825 buffer gets, as oracledb.logon.failed.count in the same runs (1819 gets, 36
+#   to 51 ms).
+#   The cost with matching records is not measured.
+# Scenarios: locked-account-login, user-session-limit (lab/oracle).
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      c.name AS "oracledb.container.name",
+      t.username AS "oracledb.user.name",
+      t.cls AS "oracledb.logon.failure.class",
+      t.machine AS "oracledb.session.machine",
+      t.failures AS "failures",
+      t.machines AS "machines",
+      t.lock_age AS "lock_age"
+    FROM (
+      SELECT a.con_id, a.username, a.cls, a.machine, a.failures, a.machines,
+        CASE WHEN a.cls = 'locked' THEN NVL(ROUND((SYSDATE - u.lock_date) * 86400), -1) ELSE -1 END AS lock_age,
+        ROW_NUMBER() OVER (PARTITION BY a.cls ORDER BY a.failures DESC, a.con_id, a.username) AS rn
+      FROM (
+        SELECT con_id, dbusername AS username,
+          CASE return_code WHEN 28000 THEN 'locked' ELSE 'session_limit' END AS cls,
+          NVL(userhost, 'unknown') AS machine,
+          SUM(COUNT(*)) OVER (PARTITION BY con_id, dbusername,
+            CASE return_code WHEN 28000 THEN 'locked' ELSE 'session_limit' END) AS failures,
+          COUNT(*) OVER (PARTITION BY con_id, dbusername,
+            CASE return_code WHEN 28000 THEN 'locked' ELSE 'session_limit' END) AS machines,
+          ROW_NUMBER() OVER (PARTITION BY con_id, dbusername,
+            CASE return_code WHEN 28000 THEN 'locked' ELSE 'session_limit' END
+            ORDER BY COUNT(*) DESC, NVL(userhost, 'unknown')) AS machine_rank
+        FROM cdb_unified_audit_trail
+        WHERE action_name = 'LOGON'
+          AND return_code IN (28000, 2391)
+          AND event_timestamp_utc >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '15' MINUTE
+          AND dbusername NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+          AND dbusername NOT LIKE 'OBENHUB\_%' ESCAPE '\'
+        GROUP BY con_id, dbusername,
+          CASE return_code WHEN 28000 THEN 'locked' ELSE 'session_limit' END,
+          NVL(userhost, 'unknown')
+      ) a
+      JOIN cdb_users u ON u.con_id = a.con_id AND u.username = a.username
+      WHERE a.machine_rank = 1 AND (a.cls <> 'locked' OR u.account_status LIKE '%LOCKED%')
+    ) t
+    JOIN v$containers c ON c.con_id = t.con_id
+    CROSS JOIN v$database d
+    WHERE t.rn <= 20
+  metrics:
+    - {metric_name: oracledb.user.logon.failed.count, value_column: failures, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.logon.failure.class", "oracledb.session.machine"], value_type: int, data_type: gauge, unit: "{logon}", description: "Failed logins of an existing account in the last 15 minutes, all machines together (unified audit trail): class locked (ORA-28000, only while the account is locked) or session_limit (ORA-02391); oracledb.session.machine is the machine with the most of them; the project's own users are left out; per class the 20 accounts with the most; no series when there is none"}
+    - {metric_name: oracledb.user.logon.failed.machine.count, value_column: machines, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.logon.failure.class"], value_type: int, data_type: gauge, unit: "{machine}", description: "Client machines the failed logins of that account and class came from in the last 15 minutes"}
+    - {metric_name: oracledb.user.lock.age, value_column: lock_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.container.name", "oracledb.user.name", "oracledb.logon.failure.class"], value_type: int, data_type: gauge, unit: s, description: "Seconds since LOCK_DATE of the locked account (DBA_USERS), -1 for class session_limit"}

@@ -380,7 +380,13 @@ Seen in the lab:
 
 ## OracleApplicationAccountNotOpen
 
-An application account (not Oracle-maintained, not `C##OBENHUB_*` or `OBENHUB_*`) is expired, in grace or locked by failed logins (`oracledb.application_user.open` 0 with status containing `EXPIRED`, or `LOCKED(TIMED)`). A plain `LOCKED` is not reported, nor `EXPIRED & LOCKED` (an administratively locked account whose password has also expired): it is a deliberate administrative state, and a lockout by failed logins in a profile with `PASSWORD_LOCK_TIME UNLIMITED` reads `LOCKED` too, so it is not seen either (Database Reference, `DBA_USERS`, `ACCOUNT_STATUS`). Reference: [OracleApplicationAccountNotOpen](../reference/oracledb-dg-pack-alerts.md#oracleapplicationaccountnotopen).
+An application account (not Oracle-maintained, not `C##OBENHUB_*` or `OBENHUB_*`) is expired, in grace, locked by failed logins, or newly locked (`oracledb.application_user.open` 0). Three cases, told apart by the status in the summary (Database Reference, `DBA_USERS`, `ACCOUNT_STATUS`):
+
+- `EXPIRED` or `EXPIRED(GRACE)`, without a lock: reported as long as it holds.
+- `LOCKED(TIMED)`, the lockout by failed logins with a `PASSWORD_LOCK_TIME` that has not elapsed: reported as long as it holds.
+- `LOCKED`, alone or with `EXPIRED`: reported only when the account was `OPEN` at some time in the last 24 hours. A lock that has stood for a day is taken as decided, so the alert resolves by itself while the account stays locked. An account created locked, or already locked at the first sample, is never reported. A lock that happens during a collection gap of more than 24 hours is not seen.
+
+`LOCKED` without `(TIMED)` is an `ALTER USER ... ACCOUNT LOCK`, or a lockout by failed logins in a profile with `PASSWORD_LOCK_TIME UNLIMITED` (Database Reference), or a lock for inactivity (`INACTIVE_ACCOUNT_TIME`; that it reads plain `LOCKED` is assumed). A job that locks many accounts (a security script, a patch step on accounts the dictionary does not mark as Oracle-maintained) gives one alert per account. An account that something still tries to log in to is also `OracleLockedAccountLogins`. Reference: [OracleApplicationAccountNotOpen](../reference/oracledb-dg-pack-alerts.md#oracleapplicationaccountnotopen).
 
 Look first: On the primary, from the root.
 
@@ -390,13 +396,91 @@ FROM cdb_users u JOIN v$containers c ON c.con_id = u.con_id
 WHERE u.oracle_maintained = 'N' AND u.account_status <> 'OPEN';
 ```
 
-For a lockout, find the source of the failed logins (the listener log and the application's connection settings) before unlocking; `ALTER USER ... ACCOUNT UNLOCK` clears `LOCKED`, and `LOCKED(TIMED)` clears by itself when `PASSWORD_LOCK_TIME` elapses (Database Reference). In the lab two failed logins (ORA-01017 each) against `FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1` gave `LOCKED(TIMED)` with `LOCK_DATE` set (CDB19 19.33, scenario `account-locked`, trial run 2026-12-04 and suite `oracle-20261204T051638Z-ffb81eb`).
+For a plain `LOCKED`, the unified audit trail has who locked it and when (policy `ORA_SECURECONFIG`, enabled by default in the lab's databases; `OBJECT_NAME` is the account). No such row means the lock came from failed logins, from inactivity, or from before the trail's oldest record:
+
+```sql
+SELECT con_id, event_timestamp_utc, dbusername, os_username, userhost, client_program_name, sql_text
+FROM cdb_unified_audit_trail
+WHERE action_name = 'ALTER USER' AND object_name = 'APP_USER'
+  AND event_timestamp_utc >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '2' DAY
+ORDER BY event_timestamp_utc;
+```
+
+For a lockout, find the source of the failed logins (the unified audit trail, the query under `OracleFailedLoginsHigh`, and the application's connection settings) before unlocking; `ALTER USER ... ACCOUNT UNLOCK` clears `LOCKED`, and `LOCKED(TIMED)` clears by itself when `PASSWORD_LOCK_TIME` elapses (Database Reference). In the lab two failed logins (ORA-01017 each) against `FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1` gave `LOCKED(TIMED)` with `LOCK_DATE` set (CDB19 19.33, scenario `account-locked`, trial run 2026-12-04 and suite `oracle-20261204T051638Z-ffb81eb`).
 
 Do not: unlock the account before the source of the failed logins is stopped, it is locked again within the same attempts.
 
 Seen in the lab:
 
 - oracle: `account-locked` (suite `oracle-20261204T051638Z-ffb81eb`; `LOCKED(TIMED)` after two ORA-01017 logins, detected 358.1 s after the inject)
+- oracle: `account-lock-transition` (added 2026-12-31, no run on record yet)
+- oracle: `locked-account-login` (added 2026-12-31, no run on record yet)
+
+## OracleLockedAccountLogins
+
+More than 10 logins to one existing, locked account were refused with ORA-28000 in the last 15 minutes (warning, 5 minute hold; `obenhub.oracledb.locked_logons.limit` overrides the threshold; 10 is the project's own figure, an assumption: a client that retries once a minute makes 15). The usual cause is a changed password: one client still sends the old one, that locks the account, and every later try is refused. `oracledb.user.logon.failed.count` (class `locked`) is one series per account: the refused logins of all machines together, from the unified audit trail, labelled with the machine that has the most of them. `oracledb.user.logon.failed.machine.count` says how many machines there were, and `oracledb.user.lock.age` is the seconds since `LOCK_DATE` (`queries-slow.yaml`, which has the sources, the bound and the cost; read every 5 minutes on the primary). The trail records such a login with `RETURN_CODE` 28000 (measured on CDB19 19.33, `PDB19`, 2026-12-31: 6 refused logins, 6 records, each with the client host; not measured on 26ai).
+
+Only names that are accounts now are labels; a name that was typed wrong, which may be a password, never is. A client that retries less often (10 or fewer in 15 minutes) is not reported. When the busiest machine changes (a new pod), the count can show the larger of the last two readings for one interval of the 5 minute tier, while the machine named is the one of the newest reading.
+
+What is cut: per class, only the 20 accounts with the most refusals have a series, so a 21st locked account is not alerted, and of the machines of an account only the busiest is named. All of them, for the alert's own window:
+
+```sql
+SELECT con_id, dbusername, return_code, userhost, COUNT(*) AS n
+FROM cdb_unified_audit_trail
+WHERE action_name = 'LOGON' AND return_code IN (28000, 2391)
+  AND event_timestamp_utc >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '15' MINUTE
+GROUP BY con_id, dbusername, return_code, userhost
+ORDER BY dbusername, n DESC;
+```
+
+Reference: [OracleLockedAccountLogins](../reference/oracledb-dg-pack-alerts.md#oraclelockedaccountlogins).
+
+Look first: on the primary, from the root, with the account's name in place of `APP_USER`.
+
+```sql
+SELECT con_id, username, account_status, lock_date, profile FROM cdb_users WHERE username = 'APP_USER';
+SELECT con_id, userhost, client_program_name, os_username, return_code, COUNT(*) AS n, MIN(event_timestamp_utc) AS first_utc, MAX(event_timestamp_utc) AS last_utc
+FROM cdb_unified_audit_trail
+WHERE action_name = 'LOGON' AND return_code <> 0 AND dbusername = 'APP_USER'
+  AND event_timestamp_utc >= SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '1' DAY
+GROUP BY con_id, userhost, client_program_name, os_username, return_code
+ORDER BY first_utc;
+```
+
+The ORA-01017 rows before the first ORA-28000 name the client that locked the account. Stop it or give it the current password, then unlock (`ALTER USER ... ACCOUNT UNLOCK`) if the account is to be used; a `LOCKED(TIMED)` account opens by itself after `PASSWORD_LOCK_TIME` and is locked again if the client still runs. If an administrator locked the account on purpose (the `ALTER USER` query under `OracleApplicationAccountNotOpen`), leave it locked and stop the client.
+
+Do not: unlock the account before the client with the old password is stopped, or set `FAILED_LOGIN_ATTEMPTS UNLIMITED` to end the lockouts.
+
+Seen in the lab:
+
+- oracle: `locked-account-login` (added 2026-12-31, no run on record yet)
+
+## OracleUserSessionsNearLimit
+
+The sessions of one account in one container are above 85 % of `SESSIONS_PER_USER` of its profile (warning, 10 minute hold; `obenhub.oracledb.user_sessions_ratio.limit` overrides the share; 0.85 is the project's own figure, an assumption: with a limit of 10 it fires at 9). At the limit the next login of the account fails with ORA-02391 while the sessions it has keep working. The series (`oracledb.user.session.count` and `.limit`, `queries-primary.yaml`) exist for accounts that Oracle does not maintain, whose limit is a number above 1 (`DEFAULT` takes the limit of the `DEFAULT` profile of the container; `UNLIMITED` has no series), in a container with `RESOURCE_LIMIT` `TRUE`, the 19c default ([RESOURCE_LIMIT](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/RESOURCE_LIMIT.html); [CREATE PROFILE](https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CREATE-PROFILE.html)), at most 20 accounts, the highest share first. Sessions are counted on the connected instance; that the limit is per instance on RAC is an assumption, and parallel execution servers are left out on the assumption that they do not count.
+
+A limit of 1 has no series and never raises this alert: one session, the normal state of such an account, is 100 % of it, so it would be reported for being in use and take one of the 20 places from a pool. This also holds when a limit is lowered to 1 under an account that has more sessions: its series end and an alert that was firing resolves, although every new login is refused. A login it is refused is still counted (`oracledb.user.logon.failed.count`, class `session_limit`, on the dashboard; class `other` of `OracleFailedLoginsHigh`). With small limits only the full limit is above 85 %: 2 of 2, or 3 of 3.
+
+A pool that stands at its limit by design is not reported for ever: an account that was above the share at every 5 minute step of the past day is left out, unless the audit trail records a login of it refused with ORA-02391 in that day. It records none for this rule when the policy `ORA_LOGON_FAILURES` is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals (the query under `OracleLockedAccountLogins` shows the trail itself). An hour without the pool, a Collector gap or a new deployment starts that day again. A leak that nobody repairs, with no refusal on record, is silent after a day. Reference: [OracleUserSessionsNearLimit](../reference/oracledb-dg-pack-alerts.md#oracleusersessionsnearlimit).
+
+Look first: in the container, with the account's name in place of `APP_USER`.
+
+```sql
+SELECT machine, program, module, status, COUNT(*) AS sessions, MIN(logon_time) AS oldest_logon, MAX(last_call_et) AS longest_since_last_call_s
+FROM v$session
+WHERE type = 'USER' AND username = 'APP_USER'
+GROUP BY machine, program, module, status
+ORDER BY sessions DESC;
+SELECT u.profile, p.limit FROM dba_users u JOIN dba_profiles p ON p.profile = u.profile AND p.resource_name = 'SESSIONS_PER_USER' WHERE u.username = 'APP_USER';
+```
+
+Many `INACTIVE` sessions with old calls from one host point to a pool that does not give connections back; many `ACTIVE` ones to work that piles up behind something slow or a lock. Repair the client, or raise the limit of the profile (`ALTER PROFILE ... LIMIT SESSIONS_PER_USER n`, which changes it for every account of the profile) after checking `processes` (`OracleProcessesSaturation`).
+
+Do not: kill sessions without knowing whose they are, or set the limit `UNLIMITED` to make the alert go away.
+
+Seen in the lab:
+
+- oracle: `user-session-limit` (added 2026-12-31, no run on record yet)
 
 ## OracleProcessesSaturation
 
@@ -1166,11 +1250,11 @@ Seen in the lab:
 
 ## OracleFailedLoginsHigh
 
-More than 100 failed logins were recorded in the last 15 minutes in one container (warning, 5 minute hold; `obenhub.oracledb.failed_logins.limit` overrides the threshold, and the 40 the lab uses is recorded only in the lab's `lab/oracle/mon/vmalert/inventory.yml`, not in the pack; 100 is the project's own figure, an assumption: the 19c pages read for this alert give no count, and no benchmark was read). `oracledb.logon.failed.count` is the number of `LOGON` records with a non-zero `RETURN_CODE` in the unified audit trail ([UNIFIED_AUDIT_TRAIL](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/UNIFIED_AUDIT_TRAIL.html), 19c Database Reference) whose `EVENT_TIMESTAMP_UTC` is within 15 minutes of the sample, per open container and class (`bad_credentials` ORA-01017, `locked` ORA-28000, never seen in the lab and not tested, `expired` ORA-28001, `other`), read every 5 minutes on the primary (`queries-slow.yaml`, which has the sources and the cost); a container open in `RESTRICTED` mode has no series, which is not the same as no failures. The records come from the predefined policy `ORA_LOGON_FAILURES`, enabled by default in a new 19c database ([Security Guide, "Auditing Activities with the Predefined Unified Audit Policies"](https://docs.oracle.com/en/database/oracle/oracle-database/19/dbseg/auditing-activities-predefined-unified-audit-policies.html)); the project does not enable, change or disable any audit policy (ADR 0010, decision 4). If an administrator disabled the policy there are no records and the series read 0, which looks like "no failed logins": check `SELECT policy_name, failure FROM audit_unified_enabled_policies`.
+More than 100 failed logins were recorded in the last 15 minutes in one container (warning, 5 minute hold; `obenhub.oracledb.failed_logins.limit` overrides the threshold, and the 40 the lab uses is recorded only in the lab's `lab/oracle/mon/vmalert/inventory.yml`, not in the pack; 100 is the project's own figure, an assumption: the 19c pages read for this alert give no count, and no benchmark was read). `oracledb.logon.failed.count` is the number of `LOGON` records with a non-zero `RETURN_CODE` in the unified audit trail ([UNIFIED_AUDIT_TRAIL](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/UNIFIED_AUDIT_TRAIL.html), 19c Database Reference) whose `EVENT_TIMESTAMP_UTC` is within 15 minutes of the sample, per open container and class (`bad_credentials` ORA-01017, `locked` ORA-28000, recorded on CDB19 19.33 in a trial of 2026-12-31, `expired` ORA-28001, `other`), read every 5 minutes on the primary (`queries-slow.yaml`, which has the sources and the cost); a container open in `RESTRICTED` mode has no series, which is not the same as no failures. The records come from the predefined policy `ORA_LOGON_FAILURES`, enabled by default in a new 19c database ([Security Guide, "Auditing Activities with the Predefined Unified Audit Policies"](https://docs.oracle.com/en/database/oracle/oracle-database/19/dbseg/auditing-activities-predefined-unified-audit-policies.html)); the project does not enable, change or disable any audit policy (ADR 0010, decision 4). If an administrator disabled the policy there are no records and the series read 0, which looks like "no failed logins": check `SELECT policy_name, failure FROM audit_unified_enabled_policies`.
 
 The count is a sliding window, so one failure shows in three consecutive samples (a burst of failures within seconds is above the limit in three, or in two when a sample falls inside the burst; failures spread over minutes are counted as they stand in the window), and the sum of the classes is what the alert compares. The project's own logins (`C##OBENHUB_*`, `OBENHUB_*`, the Collector's) are not counted, so password guessing against those accounts is not seen by this alert: a Collector that cannot log in is `OracleMonitoringAccountNotOpen` and the collection alerts, and its retries would otherwise fill this count. The lab's own background (`SYS` ORA-01031 from the observer's `dgmgrl`, ORA-01017 with no user name from the pair) peaked, over its whole trail, at 29 in one sliding 15 minutes in `CDB$ROOT` (2026-12-01, while the pair was set up) and at 24 in `fsfo-failover` runs; the lab limit of 40 is above both (`obenhub-runs/t3g7/r1/i1.log`). Difference from `OracleApplicationAccountNotOpen`: that alert reads the state of one account (`LOCKED(TIMED)`, `EXPIRED`) and sees a lockout after two attempts; this one sees volume, including failures that lock nothing (`FAILED_LOGIN_ATTEMPTS UNLIMITED`, unknown user names, many accounts a few times each).
 
-Look first: who, from where, which code. The label is never the user, host or program (ADR 0009); the trail has them.
+Look first: who, from where, which code. `oracledb.logon.failed.count` has no user, host or program label (ADR 0009); the trail has them.
 
 ```sql
 SELECT con_id, dbusername, userhost, client_program_name, return_code, COUNT(*) AS n, MIN(event_timestamp_utc) AS first_utc, MAX(event_timestamp_utc) AS last_utc
@@ -1182,7 +1266,7 @@ ORDER BY n DESC;
 SELECT policy_name, enabled_option, entity_name, success, failure FROM audit_unified_enabled_policies;
 ```
 
-(Read from the root with an account that may read the trail: the Collector's `SYSDG` login can, without any role, because `SYSDG` holds `SELECT ANY DICTIONARY` (`p4-primary-sysdg.log`, `p6-sysdg-privs.log` of obenhub-runs/t3g7); ADR 0010 lists the item as "needs AUDIT_VIEWER"; on this lab it does not, because `SYSDG` reads the trail through `SELECT ANY DICTIONARY` (measured: no role in `SESSION_ROLES`, 47328 rows read). A monitoring user that connects without `SYSDG` needs a grant: `deploy/oracle/monitoring-user.sql` gives `C##OBENHUB_MON` `SELECT` on `AUDSYS.CDB_UNIFIED_AUDIT_TRAIL` only, not the role `AUDIT_VIEWER` (which also gives `EXECUTE` on `DBMS_AUDIT_UTIL`, Security Guide, ref/dbseg_audsys.txt lines 140 to 144); the failed-logins query ran with that one grant on the Free 26ai image of `deploy/test/oracle-test.sh` (2026-12-19; on 19c not tested), and the grant exposes every audit record, SQL text and bind values included. The mounted standby cannot be read, ORA-01219, and failed logins against a standby that is not writable go to operating system files, so the primary-only collection does not see them.) A single user name with ORA-01017 from one client is a wrong or stale password (an application, a script, a monitoring agent: fix the secret); many user names or hosts is guessing, so block the source at the listener or network and look at what the successful logins of the same host did; an empty `DBUSERNAME` is a login whose name was never given or recognised, check the program and host. ORA-28001 is an expired password: reset it. ORA-28000 is a locked account (`OracleApplicationAccountNotOpen` says which). The audit records are not purged by this project: `DBMS_AUDIT_MGMT.CLEAN_AUDIT_TRAIL` is the owner's decision, and a purge that empties the trail inside the window hides failures.
+(Read from the root with an account that may read the trail: the Collector's `SYSDG` login can, without any role, because `SYSDG` holds `SELECT ANY DICTIONARY` (`p4-primary-sysdg.log`, `p6-sysdg-privs.log` of obenhub-runs/t3g7); ADR 0010 lists the item as "needs AUDIT_VIEWER"; on this lab it does not, because `SYSDG` reads the trail through `SELECT ANY DICTIONARY` (measured: no role in `SESSION_ROLES`, 47328 rows read). A monitoring user that connects without `SYSDG` needs a grant: `deploy/oracle/monitoring-user.sql` gives `C##OBENHUB_MON` `SELECT` on `AUDSYS.CDB_UNIFIED_AUDIT_TRAIL` only, not the role `AUDIT_VIEWER` (which also gives `EXECUTE` on `DBMS_AUDIT_UTIL`, Security Guide, ref/dbseg_audsys.txt lines 140 to 144); the failed-logins query ran with that one grant on the Free 26ai image of `deploy/test/oracle-test.sh` (2026-12-19; on 19c not tested), and the grant exposes every audit record, SQL text and bind values included. The mounted standby cannot be read, ORA-01219, and failed logins against a standby that is not writable go to operating system files, so the primary-only collection does not see them.) A single user name with ORA-01017 from one client is a wrong or stale password (an application, a script, a monitoring agent: fix the secret); many user names or hosts is guessing, so block the source at the listener or network and look at what the successful logins of the same host did; an empty `DBUSERNAME` is a login whose name was never given or recognised, check the program and host. ORA-28001 is an expired password: reset it. ORA-28000 is a locked account: `OracleLockedAccountLogins` names it when it is tried more than 10 times in 15 minutes, `OracleApplicationAccountNotOpen` when the lock is new or timed. The audit records are not purged by this project: `DBMS_AUDIT_MGMT.CLEAN_AUDIT_TRAIL` is the owner's decision, and a purge that empties the trail inside the window hides failures.
 
 Do not: raise `FAILED_LOGIN_ATTEMPTS` or set it `UNLIMITED` to make a lock go away, or enable more audit policies on the strength of this alert (a policy change is a separate decision).
 

@@ -1,7 +1,8 @@
 # ADR 0009: Query-level and relation-scaled signals - cardinality
 
 - Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24,
-  decision 10 on 2026-12-25, decisions 12 and 13 on 2026-12-31)
+  decision 10 on 2026-12-25, decisions 12 and 13 on 2026-12-31);
+  decision 14 on 2026-12-31, proposed; the owner picked the three signals
 - Date: 2026-11-24
 
 ## Context
@@ -197,6 +198,25 @@ two queries (F4).
     a pack list of the 19c Licensing Information User Manual (read whole on
     2026-12-31). The manual does not say in words that sampling `V$SESSION` is
     free, so a site that needs certainty asks Oracle.
+
+14. (2026-12-31, proposed) The Oracle account limits are metrics that name
+    the account (`oracledb.user.name`): refused logins, the machines they came
+    from and the time since the lock (`queries-slow.yaml`), sessions and the
+    profile's limit (`queries-primary.yaml`). Only accounts that exist. The
+    sessions query gives at most 20 accounts per database, the refused logins
+    one row per account and class for at most 20 accounts of each class.
+
+    This differs from decision 1, which keeps a role out of the attributes: an
+    alert about an account limit that does not name the account cannot be acted
+    on, and here the query bounds the number of series. A name that matches no
+    account, which may be a typed password, is never an attribute.
+
+    The client machine (`oracledb.session.machine`) is on one series only, the
+    count of refused logins, and names the machine with the most of them. It
+    changes over time (pods, autoscaled hosts), and each new one starts a new
+    series; with one row per account and class at most 40 are written at a
+    time, however many machines retry. The other machines are in the audit
+    trail.
 
 ## Consequences
 
