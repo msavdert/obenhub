@@ -14,8 +14,8 @@ scenarios and alerting; `lab/README.md` lists them.
 - Shared lab code: queries and rules with unit tests in `packs/<component>/`,
   the scenario harness in `lab/scenarios/lib-core.sh`. A new lab reuses these
   instead of copying another lab's files.
-- Long-running targets observed rather than broken: `targets/<name>/` (homelab,
-  ADR 0011); their evidence is `results/windows.jsonl`, not `runs.jsonl`.
+- Long-running targets observed rather than broken: `targets/<name>/` (homelab
+  and box, ADR 0011); their evidence is `results/windows.jsonl`, not `runs.jsonl`.
 - The LLM layer's generic parts (ADR 0012): `agent/` (the diagnosis event, `agent/event/`).
 - Repository tooling: `mise.toml`, `scripts/`, `.github/`.
 - `CLAUDE.local.md` is machine-specific and gitignored.

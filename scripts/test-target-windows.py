@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Test targets/homelab/scripts/target-window.py and check-target-windows.py.
+"""Test targets/homelab/scripts/target-window.py and check-target-windows.py
+(both targets of that stack: the homelab and the box).
 
 target-window.py runs against a local HTTP server that answers like
 VictoriaMetrics (query_range) and VictoriaLogs (logsql/query) from fixtures;
@@ -10,6 +11,8 @@ network beyond 127.0.0.1, no cluster.
 
 import datetime as dt
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,7 +41,13 @@ MISSING = {
     "homelab-keycloak-db": {"keycloak-db-1": set(), "keycloak-db-3": set(range(0, 10))},
     # the first and the last minute of the week: a start or end one step off changes the count
     "edge": {"e-1": {0, 10079}},
+    # the box's host, by service.instance.id
+    "agent-vm": {"agent-vm": set(range(200, 220))},
+    # vmalert's record of the box's inventory entry: two minutes of its own and two shared with the host's gap
+    "rules": {"agent-vm": {0, 1, 218, 219, 220, 221}},
 }
+# what the fake vmalert has loaded
+RULE_GROUPS: list[str] = []
 EXPECTED = "homelab-postgres=3 homelab-keycloak-db=1"
 VL_ROWS = [
     {
@@ -58,6 +67,23 @@ VL_ROWS = [
         "n": "1",
     },
 ]
+# the box's alerts in the same sink: its host's and its Collector's
+BOX_ROWS = [
+    {
+        "commonLabels.alertname": "HostFilesystemSpaceLow",
+        "commonLabels.service_instance_id": "agent-vm",
+        "first": "2026-12-09T03:00:00Z",
+        "last": "2026-12-09T04:00:00Z",
+        "n": "2",
+    },
+    {
+        "commonLabels.alertname": "CollectorAbsent",
+        "commonLabels.service_instance_id": "otelcol-box",
+        "first": "2026-12-10T03:00:00Z",
+        "last": "2026-12-10T03:00:00Z",
+        "n": "1",
+    },
+]
 QUERIES: list[str] = []
 
 
@@ -65,12 +91,24 @@ class Fake(BaseHTTPRequestHandler):
     def log_message(self, *args):  # noqa: ARG002
         pass
 
+    def do_GET(self):  # noqa: N802
+        if self.path != "/api/v1/rules":
+            self.send_error(404)
+            return
+        groups = [{"name": n, "rules": [{"type": "alerting"}]} for n in RULE_GROUPS]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"status": "success", "data": {"groups": groups}}).encode())
+
     def do_POST(self):  # noqa: N802
         form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         query = form["query"][0]
         QUERIES.append(query)
         if self.path == "/api/v1/query_range":
-            cluster = query.split('obenhub.cluster.name="')[1].split('"')[0]
+            label = "obenhub.cluster.name" if "obenhub.cluster.name" in query else "service.instance.id"
+            cluster = query.split(f'{label}="')[1].split('"')[0]
+            if "obenhub.expected_target" in query:
+                cluster = "rules"
             start, end = int(form["start"][0]), int(form["end"][0])
             values = []
             # honour start and end like VictoriaMetrics: one evaluation per step from start up to end
@@ -86,7 +124,7 @@ class Fake(BaseHTTPRequestHandler):
                     values.append([t, str(n)])
             body = json.dumps({"status": "success", "data": {"result": [{"metric": {}, "values": values}]}})
         elif self.path == "/select/logsql/query":
-            body = "\n".join(json.dumps(r) for r in VL_ROWS) + "\n"
+            body = "\n".join(json.dumps(r) for r in VL_ROWS + BOX_ROWS) + "\n"
         else:
             self.send_error(404)
             return
@@ -204,6 +242,135 @@ class WindowTest(unittest.TestCase):
                 "--now", "2027-01-05T00:00:00+00:00", "--week", "2026-W53")  # fmt: skip
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["start"], "2026-12-28T00:00:00Z")
+
+
+class BoxTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        RULE_GROUPS[:] = ["collector", "host"]
+
+    def args(self, *extra):
+        return ["--vm", self.url, "--vl", self.url, "--vmalert", self.url,
+                "--now", "2026-12-14T00:00:01+00:00", "--week", "2026-W50", *extra]  # fmt: skip
+
+    def window(self, *extra):
+        return run(WINDOW, *self.args("--no-commits", *extra))
+
+    def test_box_record(self):
+        QUERIES.clear()
+        r = self.window("--target", "box")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = json.loads(r.stdout)
+        self.assertEqual(rec["expected"], {"agent-vm": 1})
+        # the host misses minutes 200..219, vmalert 0, 1 and 218..221: 24 together
+        self.assertEqual((rec["minutes"], rec["covered"], rec["rules_minutes"]), (10080, 10056, 10074))
+        self.assertIn("10074 of 10080", r.stderr)
+        self.assertEqual(
+            [(a["alertname"], a["instance"]) for a in rec["alerts"]],
+            [("HostFilesystemSpaceLow", "agent-vm"), ("CollectorAbsent", "otelcol-box")],
+        )
+        self.assertIn(
+            'system.uptime{service.namespace="obenhub-target",service.name="host",service.instance.id="agent-vm"}',
+            QUERIES[0],
+        )
+        self.assertIn('obenhub.expected_target{service.name="host",service.instance.id="agent-vm"}', QUERIES[1])
+
+    def test_no_host_rules_no_record(self):
+        for groups in ([], ["collector", "inventory"]):
+            RULE_GROUPS[:] = groups
+            r = self.window("--target", "box")
+            self.assertEqual((r.returncode, r.stdout), (1, ""), groups)
+            self.assertIn("no rule group 'host'", r.stderr)
+
+    def test_inventory_never_recorded_covers_nothing(self):
+        saved = MISSING["rules"]["agent-vm"]
+        MISSING["rules"]["agent-vm"] = set(range(10080))
+        try:
+            rec = json.loads(self.window("--target", "box").stdout)
+        finally:
+            MISSING["rules"]["agent-vm"] = saved
+        self.assertEqual((rec["covered"], rec["rules_minutes"], rec["coverage"]), (0, 0, 0.0))
+
+    def test_homelab_record_leaves_the_box_out(self):
+        RULE_GROUPS[:] = []  # the homelab's record does not ask vmalert
+        r = self.window("--expected", EXPECTED)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = json.loads(r.stdout)
+        self.assertNotIn("rules_minutes", rec)
+        self.assertEqual([a["alertname"] for a in rec["alerts"]], ["CNPGPrimaryChanged", "PostgresTargetAbsent"])
+
+    def test_box_reads_and_writes_its_own_files(self):
+        """The default paths, in a repository of its own: results, what the check reads, commit paths."""
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d)
+            scripts = tree / "targets/homelab/scripts"
+            scripts.mkdir(parents=True)
+            for script in (WINDOW, CHECK):
+                (scripts / script.name).write_text(script.read_text())
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env["GIT_CONFIG_GLOBAL"] = os.devnull
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
+            for who in ("AUTHOR", "COMMITTER"):
+                env[f"GIT_{who}_NAME"] = "t"
+                env[f"GIT_{who}_EMAIL"] = "t@example.invalid"
+                env[f"GIT_{who}_DATE"] = "2026-12-09T12:00:00Z"
+
+            def git(*args):
+                r = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True, check=True, env=env)
+                return r.stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("add", "targets")
+            git("commit", "-q", "-m", "scripts")
+            (tree / "targets/box").mkdir()
+            (tree / "targets/box/compose.yaml").write_text("name: x\n")
+            git("add", "targets/box/compose.yaml")
+            git("commit", "-q", "-m", "the box's Collector")
+            box_commit = git("log", "-1", "--format=%h")
+
+            homelab = tree / "targets/homelab/results/windows.jsonl"
+            homelab.parent.mkdir()
+            good = [record(f"2026-W{n}", f"2026-{d0}T00:00:00Z")
+                    for n, d0 in ((46, "11-09"), (47, "11-16"), (48, "11-23"), (49, "11-30"))]  # fmt: skip
+            write(homelab, good)
+            before = homelab.read_text()
+
+            r = run(scripts / WINDOW.name, *self.args("--target", "box", "--append"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            own = tree / "targets/box/results/windows.jsonl"
+            self.assertTrue(own.exists(), "the box's record is not in targets/box/results")
+            self.assertEqual(homelab.read_text(), before)
+            rec = json.loads(own.read_text())
+            self.assertEqual(rec["commits"], [box_commit])
+
+            checked = run(scripts / CHECK.name, "--target", "box")
+            self.assertEqual(checked.returncode, 1, checked.stdout)
+            self.assertIn("1 records", checked.stderr)
+            self.assertEqual(run(scripts / CHECK.name).returncode, 0)  # the homelab's four good weeks
+
+    def test_box_identities_agree(self):
+        """compose.yaml, the vmalert inventory, up.sh and the script name the same host and Collector."""
+        compose = (ROOT / "targets/box/compose.yaml").read_text()
+        inventory = (ROOT / "targets/homelab/mon/vmalert/inventory.yml").read_text()
+        script = WINDOW.read_text()
+        for variable, constant in (
+            ("OBENHUB_HOST_INSTANCE_ID", "BOX_HOST"),
+            ("OBENHUB_COLLECTOR_INSTANCE_ID", "BOX_COLLECTOR"),
+        ):
+            value = re.search(rf"{variable}: (\S+)", compose)[1]
+            self.assertIn(f'{constant} = "{value}"', script)
+            self.assertIn(f'"service.instance.id", "{value}"', inventory)
+        host = re.search(r"OBENHUB_HOST_INSTANCE_ID: (\S+)", compose)[1]
+        self.assertIn(f'service.instance.id=\\"{host}\\"', (ROOT / "targets/box/scripts/up.sh").read_text())
 
 
 class CheckTest(unittest.TestCase):
