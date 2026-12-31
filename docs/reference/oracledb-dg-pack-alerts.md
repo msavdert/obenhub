@@ -301,6 +301,30 @@ The primary database is open read only, or its instance accepts only users with 
 )
 ```
 
+## OraclePluggableDatabaseNotOpen
+
+A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert.
+
+**critical**, for 3m
+
+```text
+(
+  max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name, oracledb.container.name) (
+    last_over_time(oracledb.pluggable_database.open[30s])
+  ) == 0
+)
+  and on(obenhub.cluster.name, oracledb.container.name)
+(max by (obenhub.cluster.name, oracledb.container.name) (max_over_time(oracledb.pluggable_database.open[7d])) == 1)
+  and on(service.instance.id, obenhub.cluster.name)
+(
+  (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+    and on(service.instance.id, obenhub.cluster.name)
+  (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.open{oracledb.database.open_mode="READ WRITE"}[30s])) == 1)
+)
+  unless on(service.instance.id, obenhub.cluster.name)
+(max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.instance.restricted[30s])) == 1)
+```
+
 ## OraclePrimaryArchivelogOff
 
 The Data Guard primary is not in ARCHIVELOG mode (V$DATABASE.LOG_MODE is NOARCHIVELOG or MANUAL) for 2 minutes. Data Guard requires the primary in ARCHIVELOG mode (unverified: not re-read). Check V$DATABASE.LOG_MODE; changing it needs a restart into MOUNT.

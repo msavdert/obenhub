@@ -1,0 +1,283 @@
+# OraclePluggableDatabaseNotOpen (packs/oracledb-dg/rules.yml). Shapes are my own, not replays of a run: a PDB
+# series changes its open mode label when its state changes, as the query (queries.yaml) makes it. The 7 day
+# history window has its own file (pluggable-database-history.yml), which steps in minutes.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 15s
+
+tests:
+  # Kills: for: 3m changed to 2m or less (firing at 8m) or to 5m (quiet at 9m); the max by that drops the
+  # open mode and restriction labels (they would be alert labels, and the change to restricted a new alert).
+  # Kills: the PDB window [30s] widened to [1m] or more (the closed PDB's old 1 delays the hold: quiet at 8m45s).
+  - name: "a closed PDB of the open primary fires after 3m, stays one alert through the restricted state and resolves at the reopen"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x60 1x39'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x39 _x60'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="YES"}'
+        values: '_x61 0x19 _x40'
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 8m45s
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 15m30s
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 19m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 21m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+
+  # Kills: the history clause removed; its match without the container name (PDB_NEW would borrow PDB19's
+  # past) or without the cluster name (cdb26 would borrow cdb19's).
+  - name: "a PDB never seen open is quiet, also when another PDB of the cluster or the same name in another cluster was open"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb26",service.instance.id="CDB26",service.name="oracledb",oracledb.database.unique_name="CDB26",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb26",service.instance.id="CDB26",service.name="oracledb",oracledb.database.unique_name="CDB26",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB_NEW",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '0x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb26",service.instance.id="CDB26",service.name="oracledb",oracledb.database.unique_name="CDB26",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+
+  # Kills: the history matched on service.instance.id as well (CDB19_STBY was never open: quiet at 12m).
+  - name: "after a switchover the new primary's PDB is judged by the cluster's past, the old primary now mounted is quiet"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x21 0x99'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="MOUNTED"}'
+        values: '_x21 0x99'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x21 1x99'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x20 _x100'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="READ WRITE"}'
+        values: '_x21 1x99'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '0x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+    alert_rule_test:
+      - eval_time: 4m30s
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19_STBY, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19_STBY, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19_STBY is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+
+  # Kills: the database.open window [30s] widened to [5m] (the stale READ WRITE series of the now mounted
+  # primary would let it fire at 9m).
+  # Kills: the open clause removed (the mounted primary would fire); its open_mode="READ WRITE" selector
+  # removed (the read only primary would fire); the primary role clause removed (the snapshot standby would fire).
+  - name: "a primary that is mounted or open read only, and a snapshot standby that is open read write, are not judged"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="MOUNTED"}'
+        values: '_x21 0x99'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdbro",service.instance.id="CDBRO",service.name="oracledb",oracledb.database.unique_name="CDBRO",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdbro",service.instance.id="CDBRO",service.name="oracledb",oracledb.database.unique_name="CDBRO",oracledb.database.open_mode="READ ONLY"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdbsnap",service.instance.id="CDB19_SNAP",service.name="oracledb",oracledb.database.unique_name="CDB19_SNAP",oracledb.database.role="SNAPSHOT STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdbsnap",service.instance.id="CDB19_SNAP",service.name="oracledb",oracledb.database.unique_name="CDB19_SNAP",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdbro",service.instance.id="CDBRO",service.name="oracledb",oracledb.database.unique_name="CDBRO",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdbro",service.instance.id="CDBRO",service.name="oracledb",oracledb.database.unique_name="CDBRO",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdbsnap",service.instance.id="CDB19_SNAP",service.name="oracledb",oracledb.database.unique_name="CDB19_SNAP",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdbsnap",service.instance.id="CDB19_SNAP",service.name="oracledb",oracledb.database.unique_name="CDB19_SNAP",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+
+  # Kills: the unless on oracledb.instance.restricted removed (firing at 12m).
+  - name: "while the whole instance is restricted the alert is quiet, and it comes back 3m after the restriction ends"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19"}'
+        values: '1x60 0x59'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+
+  # Kills: the unless on oracledb.instance.restricted matched on the cluster name alone.
+  - name: "a restricted standby of the cluster does not hide the closed PDB of the primary"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY",oracledb.database.open_mode="MOUNTED"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19"}'
+        values: '0x120'
+      - series: 'oracledb.instance.restricted{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",service.name="oracledb",oracledb.database.unique_name="CDB19_STBY"}'
+        values: '1x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x99'
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+
+  # Kills: last_over_time[30s] widened to [5m] (still firing at 17m).
+  - name: "a dropped PDB has no row: the alert ends"
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x100'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x39 _x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 17m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []

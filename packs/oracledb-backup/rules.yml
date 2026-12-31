@@ -27,10 +27,10 @@
 # unit obenhub.backup_age.limit s
 # Scenarios (lab/oracle/scenarios): backup-failed has delivered OracleBackupFailed
 # in trial runs; backup-stale is written for OracleBackupStale but only its
-# trial mode (no alert) has run, the real path has not; recovery-area-full is
-# written for OracleRecoveryAreaFull and OracleRecoveryAreaNearlyFull and has not
-# run yet; archiver-stuck makes both conditions true, ends before the 10 minute
-# hold of the warning and may see the critical one (3 minutes).
+# trial mode (no alert) has run, the real path has not; recovery-area-full fires
+# OracleRecoveryAreaFull and OracleRecoveryAreaNearlyFull; archiver-stuck makes
+# both conditions true, ends before the 10 minute hold of the warning and may see
+# the critical one (3 minutes).
 # OracleBackupMissing has unit tests only.
 groups:
   - name: oracledb-backup

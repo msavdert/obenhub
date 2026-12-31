@@ -18,6 +18,8 @@ Idle sessions (ADR 0010 tier 3, group 8) are one query at the end of `queries-sl
 
 Failed logins (ADR 0010 tier 3, group 7) are one query at the end of `queries-slow.yaml`, read on the primary every 5 minutes: per open container and class (`bad_credentials`, `locked`, `expired`, `other`) the failed `LOGON` records of the unified audit trail in the last 15 minutes, 0 when none, with the project's own users left out (so guessing against those accounts is not seen) and no series for a container open in `RESTRICTED` mode. The records already exist (the policy `ORA_LOGON_FAILURES` is enabled by default and nothing here changes a policy) and the Collector's `SYSDG` login reads them without a grant (`SYSDG` holds `SELECT ANY DICTIONARY`; `C##OBENHUB_MON`, which an install without a standby logs in with, has one `SELECT` grant on `AUDSYS.CDB_UNIFIED_AUDIT_TRAIL`, see the runbook). A predicate on `EVENT_TIMESTAMP_UTC` prunes the monthly partitions of `AUD$UNIFIED` (plan in `obenhub-runs/t3g7/p11-plan-pdb.log`; 267 and 380 buffer gets against 1872 and 4048 without it in PDB19 and the root); cost as `SYSDG` 21 ms elapsed and 637 buffer gets (`p2/cost-final.log`, 40 runs; an earlier form without the `NO_PUSH_PRED` hint started the parallel scan 8 times and took about 160 ms and 5000 gets, the header of the query has the plans). `OracleFailedLoginsHigh` (warning) applies a limit (`obenhub.oracledb.failed_logins.limit`, default 100 in 15 minutes, a project figure) and has a scenario, `failed-logins`. The standby is not read. See the runbook section "OracleFailedLoginsHigh".
 
+Pluggable databases are one query of `queries.yaml`, read on both databases every 15 seconds: `oracledb.pluggable_database.open` per PDB from `V$CONTAINERS` (`PDB$SEED` and `CDB$ROOT` left out, no series on a non-CDB), 0 when it is mounted, in `MIGRATE` or restricted. `V$CONTAINERS` is read and not `V$PDBS` because the monitoring login already holds it. `OraclePluggableDatabaseNotOpen` judges the open primary only, and takes a PDB as one that should be open when the cluster read it open within the last 7 days; the saved state is not read (`DBA_PDB_SAVED_STATES` needs a grant the plain login does not have).
+
 `queries-primary.yaml` holds the queries that only the primary can answer
 (the state of the `C##OBENHUB_*` and `OBENHUB_*` accounts from `DBA_USERS`, the expiry
 and status of every non-Oracle-maintained account in every open container from `CDB_USERS`, and the
@@ -57,8 +59,11 @@ and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
-`rules.yml` holds 41 rules, 36 alert names (group `oracledb-dg`; `OracleProcessesSaturation`, `OracleResourceLimitSaturation`, `OracleTablespaceUsageHigh`, `OracleLongTransaction` and `OracleLongActiveCall` have a warning and a critical tier, as `PostgresConnectionSaturation`), unit-tested in `tests/`
-(`mise run lab:oracle:rules-test`). Each rule comment names the lab/oracle
+`rules.yml` holds the alert rules of the group `oracledb-dg`, unit-tested in
+`tests/` (`mise run lab:oracle:rules-test`). `OracleProcessesSaturation`,
+`OracleResourceLimitSaturation`, `OracleTablespaceUsageHigh`,
+`OracleLongTransaction` and `OracleLongActiveCall` have a warning and a critical
+tier, as `PostgresConnectionSaturation`. Each rule comment names the lab/oracle
 scenario that exercised it, or says that none has; the lab values of the
 thresholds are recorded by the lab, the defaults are in the rules.
 `OracleTargetAbsent` reads `obenhub.expected_target` from the lab's

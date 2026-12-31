@@ -40,7 +40,7 @@ Seen in the lab:
 
 ## OracleRecoveryAreaFull
 
-More than 85 % of the recovery area limit of a database is in use after counting reclaimable space as free, for 10 minutes (warning); both databases of a pair are read, `service.instance.id` names the one. Oracle's own words: "The database issues a warning alert when reclaimable space is less than 15% and a critical alert when reclaimable space is less than 3%" (19c Backup and Recovery User's Guide, [Responding to a Full Fast Recovery Area](https://docs.oracle.com/en/database/oracle/oracle-database/19/bradv/maintaining-rman-backups.html)). The guide does not name what the percentage is of; the rule reads it as a share of the limit (assumption). Reference: [OracleRecoveryAreaFull](../reference/oracledb-backup-pack-alerts.md#oraclerecoveryareafull).
+More than 85 % of the recovery area limit of a database is in use after counting reclaimable space as free, for 10 minutes (warning); both databases of a pair are read, `service.instance.id` names the one. Oracle's own words: "The database issues a warning alert when reclaimable space is less than 15% and a critical alert when reclaimable space is less than 3%" (19c Backup and Recovery User's Guide, [Responding to a Full Fast Recovery Area](https://docs.oracle.com/en/database/oracle/oracle-database/19/bradv/maintaining-rman-backups.html)). The guide does not name what the percentage is of; the rule reads it as a share of the limit. In the lab Oracle's own message gave the same figure ("is 97.99% used" of 8473542656 bytes, 2026-12-31) with nothing reclaimable, so how it counts reclaimable space is still an assumption. Reference: [OracleRecoveryAreaFull](../reference/oracledb-backup-pack-alerts.md#oraclerecoveryareafull).
 
 Look first: On that database, as `SYSDBA` or `SYSDG` (both views answer on a mounted standby).
 
@@ -69,7 +69,7 @@ When the collection fails: the three series come from their own `sql_query` rece
 
 Seen in the lab:
 
-- oracle: `recovery-area-full` (added 2026-12-31, no run on record yet)
+- oracle: `recovery-area-full` (suite `oracle-20261231T042812Z-5d3066c`, delivered after 685 s, 600 s of it the hold; Oracle's own ORA-19815 was in the alert log and in `DBA_OUTSTANDING_ALERTS`)
 
 ## OracleRecoveryAreaNearlyFull
 
@@ -94,4 +94,4 @@ The choices, what not to do, the standby's case and what is not seen are those o
 
 Seen in the lab:
 
-- oracle: `recovery-area-full` (added 2026-12-31, no run on record yet)
+- oracle: `recovery-area-full` (suite `oracle-20261231T042812Z-5d3066c`, delivered 265 s after the limit was lowered; the archiver kept running, and the database had deleted 4 of 9 flashback logs, so the flashback window shrank)

@@ -289,6 +289,35 @@ Seen in the lab:
 
 The read-only branch is unit test only: opening the lab primary read only means closing it, and fast-start failover would fail over.
 
+## OraclePluggableDatabaseNotOpen
+
+A pluggable database of the open primary is mounted, in `MIGRATE` mode or restricted for 3 minutes, and it was open somewhere in this cluster within the last 7 days. The instance itself is open, so the alerts about the database stay quiet. While the PDB is closed its sessions are gone and the signals read from inside it (accounts, tablespaces, jobs and objects) go silent. Reference: [OraclePluggableDatabaseNotOpen](../reference/oracledb-dg-pack-alerts.md#oraclepluggabledatabasenotopen).
+
+Look first: On the primary, as `SYSDBA` in the root.
+
+```sql
+SELECT name, open_mode, restricted, open_time FROM v$pdbs;
+SELECT time, cause, type, status, message, action FROM pdb_plug_in_violations WHERE name = '<PDB>' ORDER BY time;
+SELECT con_name, instance_name, state, restricted FROM dba_pdb_saved_states;
+```
+
+Then the alert log around `open_time` or around the time the alert started, for the `ALTER PLUGGABLE DATABASE` that was run and any error of the open.
+
+- `MOUNTED`: somebody closed it, or it was not opened after a restart or a role change. `ALTER PLUGGABLE DATABASE <PDB> OPEN;` opens it. `ALTER PLUGGABLE DATABASE <PDB> SAVE STATE;` is meant to keep it open across restarts of this instance; that a PDB without a saved state is mounted after a restart is not confirmed word for word against the Oracle documentation, and no restart was run.
+- `RESTRICTED = YES`: opened with `RESTRICTED`, or opened with plug-in violations, which limits it to users with `RESTRICTED SESSION` (19c Multitenant Administrator's Guide, "Administering PDBs"): read `PDB_PLUG_IN_VIOLATIONS`. After the cause is gone, close it and open it again.
+- `MIGRATE`: an upgrade or a maintenance step is using it. Find out who runs it before doing anything.
+- Closed on purpose, or being restored: silence the alert.
+
+To connect to a PDB without an administrative privilege the PDB must be open (same guide). `ORA-01109` was seen on a closed PDB on Oracle Database Free 26ai (2026-11-02); what 19c answers an application is not on record yet.
+
+Do not: restart the instance or fail over to open one PDB.
+
+Not seen: a PDB left `READ ONLY` by mistake (it is open, so it counts as open); a PDB that was never read as open (created and not yet opened, or closed since before the monitoring started); a PDB closed for more than 7 days, where the alert resolves although nothing changed; a dropped or unplugged PDB; a PDB that is not open on a standby; any PDB while the whole instance is restricted (`OraclePrimaryNotOpenReadWrite` speaks then). With an Active Data Guard standby that keeps the PDB open, the history does not expire: the 7 days do not hold there and the alert stays (reasoned from the rule, not run). Two databases without `obenhub.cluster.name` share the history by PDB name; the pack asks for a unique cluster name. The saved state is not read by the pack: the plain monitoring login cannot select `DBA_PDB_SAVED_STATES`.
+
+Seen in the lab:
+
+- oracle: `pdb-closed` (added 2026-12-31, no run on record yet)
+
 ## OraclePrimaryForceLoggingOff
 
 Force logging is off on the primary (`V$DATABASE.FORCE_LOGGING` is not `YES`) for 2 minutes. A Data Guard primary is expected to run with force logging (unverified: not re-read). Values other than `YES` (`NO`, `STANDBY NOLOGGING FOR LOAD PERFORMANCE`, `STANDBY NOLOGGING FOR DATA AVAILABILITY`) all fire it, on purpose. Reference: [OraclePrimaryForceLoggingOff](../reference/oracledb-dg-pack-alerts.md#oracleprimaryforceloggingoff).

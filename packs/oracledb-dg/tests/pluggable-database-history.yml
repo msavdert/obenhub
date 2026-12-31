@@ -1,0 +1,35 @@
+# The 7 day history of OraclePluggableDatabaseNotOpen (packs/oracledb-dg/rules.yml). Its own file because of the
+# simulated week: samples every minute and an evaluation every 5 minutes, so the hold is one step here (the hold
+# itself is pinned in pluggable-database.yml).
+rule_files:
+  - ../rules.yml
+evaluation_interval: 5m
+
+tests:
+  # Kills: the history window [7d] shortened to [6d] or less (quiet at 6d23h) or widened to [8d] or more
+  # (still firing at 7d30m).
+  - name: "a PDB closed and left closed: the alert lasts while its open sample is inside 7 days, then ends"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x10140'
+      - series: 'oracledb.database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.database.open_mode="READ WRITE"}'
+        values: '1x10140'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="READ WRITE",oracledb.pluggable_database.restricted="NO"}'
+        values: '1x20 _x10120'
+      - series: 'oracledb.pluggable_database.open{obenhub.cluster.name="cdb19",service.instance.id="CDB19",service.name="oracledb",oracledb.database.unique_name="CDB19",oracledb.container.name="PDB19",oracledb.pluggable_database.open_mode="MOUNTED",oracledb.pluggable_database.restricted="none"}'
+        values: '_x21 0x10119'
+    alert_rule_test:
+      - eval_time: 10020m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts:
+          - exp_labels: {service.instance.id: CDB19, obenhub.cluster.name: cdb19, oracledb.database.unique_name: CDB19, oracledb.container.name: PDB19, severity: critical}
+            exp_annotations:
+              summary: "Pluggable database PDB19 of CDB19 is not open"
+              description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+      - eval_time: 10110m
+        groupname: oracledb-dg
+        alertname: OraclePluggableDatabaseNotOpen
+        exp_alerts: []

@@ -62,9 +62,8 @@ open files have no metric (the reason is in `packs/host/README.md`).
 The proven topology is one 19c CDB primary with a mounted standby, broker
 and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 
-- [ ] The full recovery area. `OracleRecoveryAreaFull` is one warning at a
-      fixed 85 %: a critical tier, a scenario that expects it and a runbook
-      section.
+- [x] The full recovery area: a warning at 85 %, a critical alert at 97 % and
+      the scenario `recovery-area-full`.
 - [ ] A pluggable database closed while the instance is open. No query reads
       `V$PDBS`, sessions get ORA-01109 and no alert fires (seen on 26ai
       Free, 2026-11-02). To settle: 19c, the monitoring account's access, no

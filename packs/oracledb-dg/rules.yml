@@ -652,6 +652,69 @@ groups:
           description: "The primary database is open read only, or its instance accepts only users with RESTRICTED SESSION (V$INSTANCE.LOGINS = RESTRICTED), for 2 minutes. Applications are refused or cannot write. Check V$DATABASE.OPEN_MODE and V$INSTANCE.LOGINS, and who set the restriction."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleprimarynotopenreadwrite
 
+      # A pluggable database of the open primary that applications cannot use,
+      # though the instance is fine (docs/roadmap.md section 6):
+      # oracledb.pluggable_database.open (queries.yaml, both databases) is 0
+      # when the PDB is mounted, in MIGRATE or restricted. Critical, for 3m
+      # (a choice: it covers the time between the open of the database and the
+      # open of its PDBs after a restart or a role change; in the lab's metric
+      # store, read 2026-12-31 UTC, the application accounts of PDB19 were
+      # first read 12 s after the first open sample of CDB19_STBY as primary,
+      # in three of its seven such windows of 14 days; the other four have no
+      # read and are older than the queries following the primary, #364).
+      # "Should be open" is history: the same PDB of the same cluster read 1
+      # within the last 7 days, on any member, because after a switchover the
+      # new primary has no open past of its own. So a PDB that was never seen
+      # open (created and not opened, or closed since before the monitoring
+      # started) is quiet. The saved state would name it, but the plain
+      # monitoring login cannot read DBA_PDB_SAVED_STATES (queries.yaml).
+      # Also not seen: a PDB left READ ONLY by mistake (it is open and reads
+      # 1); a PDB closed for more than 7 days (the alert resolves), a dropped
+      # or unplugged PDB (no row), a PDB not open on a standby (mounted is
+      # normal there; an Active Data Guard standby that should have it open is
+      # not judged), and a PDB while the whole instance is restricted:
+      # OraclePrimaryNotOpenReadWrite speaks then, and whether
+      # V$CONTAINERS.RESTRICTED changes with it is not verified.
+      # The 7 days do not hold with an Active Data Guard standby that keeps the
+      # PDB open: its 1 keeps the history alive, so the history does not expire
+      # and the alert stays (reasoned from the expression; the lab has no
+      # Active Data Guard). Databases without obenhub.cluster.name share the
+      # history by PDB name; the pack asks for a unique cluster name
+      # (README.md).
+      # Closed on purpose, a restore of the PDB or an upgrade (MIGRATE) fire
+      # it: silence it.
+      # The primary must report role PRIMARY and open READ WRITE (30s
+      # windows); a mounted or read only primary is another alert's. The open
+      # mode and restriction labels are aggregated away, so a change between
+      # two states that are both not open keeps one alert. After a close the
+      # old series with value 1 stays in the 30s window, so the hold starts up
+      # to 30s after the first 0 sample.
+      # Scenario: pdb-closed (lab/oracle; no run on record yet).
+      - alert: OraclePluggableDatabaseNotOpen
+        expr: |
+          (
+            max by (service.instance.id, obenhub.cluster.name, oracledb.database.unique_name, oracledb.container.name) (
+              last_over_time(oracledb.pluggable_database.open[30s])
+            ) == 0
+          )
+            and on(obenhub.cluster.name, oracledb.container.name)
+          (max by (obenhub.cluster.name, oracledb.container.name) (max_over_time(oracledb.pluggable_database.open[7d])) == 1)
+            and on(service.instance.id, obenhub.cluster.name)
+          (
+            (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.primary[30s])) == 1)
+              and on(service.instance.id, obenhub.cluster.name)
+            (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.database.open{oracledb.database.open_mode="READ WRITE"}[30s])) == 1)
+          )
+            unless on(service.instance.id, obenhub.cluster.name)
+          (max by (service.instance.id, obenhub.cluster.name) (last_over_time(oracledb.instance.restricted[30s])) == 1)
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Pluggable database {{ (index $labels "oracledb.container.name") }} of {{ (index $labels "service.instance.id") }} is not open'
+          description: "A pluggable database of the open primary is mounted, in MIGRATE mode or restricted for 3 minutes, though it was open in this cluster within the last 7 days: applications cannot connect to it. Check V$PDBS, PDB_PLUG_IN_VIOLATIONS and the alert log. Closed on purpose: silence the alert."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclepluggabledatabasenotopen
+
       # ADR 0010 tier 1, group 2: redo protection of the primary. A Data
       # Guard primary is required to run in ARCHIVELOG mode (unverified: not
       # re-read); V$DATABASE.LOG_MODE, oracledb.archivelog.enabled
