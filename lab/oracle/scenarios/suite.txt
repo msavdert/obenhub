@@ -9,6 +9,7 @@ blocking-session
 archiver-stuck
 recovery-area-full
 backup-failed
+restore-validation-failed
 primary-restricted
 pdb-closed
 standby-restart

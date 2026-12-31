@@ -7,12 +7,13 @@ No docker, no network, no files.
 """
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from packalerts import render_annotation, render_annotations  # noqa: E402
+from packalerts import alert_limits, render_annotation, render_annotations  # noqa: E402
 
 SERIES = "obenhub.postgresql.connection_saturation.limit"
 EXPR = f'x > on() group_left() ({SERIES}{{severity="warning"}} or on() vector(0.85))'
@@ -98,6 +99,47 @@ class AnnotationLimits(unittest.TestCase):
         self.refused("outside the form", "%.10g", "%f", value)
         self.refused("outside the form", '(index $labels "a")', '"a"', value)
         self.refused("limit form", "up{a=%q}", SERIES + "{a=%q}", value)
+
+
+class NoDefaultLimits(unittest.TestCase):
+    """A series a rules file declares `# no-default` (an alert a site opts into)."""
+
+    OPT = "obenhub.restore_validation_age.limit"
+    EXPR = f"(x > on() group_left() {OPT}) or (y and on() {OPT})"
+    TEXT = f"Within ({{{{ with query `{OPT}` }}}}{{{{ . | first | value | humanizeDuration }}}}{{{{ end }}}})."
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = Path(d.name) / "rules.yml"
+        self.path.write_text(f"# no-default {self.OPT}\n", encoding="utf-8")
+
+    def test_read_without_default(self):
+        tier = {"name": "A", "line": 1, "expr": self.EXPR, "annotations": {}}
+        self.assertEqual(
+            alert_limits(self.path, tier), [{"series": self.OPT, "selector": "", "default": None, "op": ">"}]
+        )
+        self.assertEqual(
+            render_annotation(self.path, [tier], "description", self.TEXT),
+            f"Within (`{self.OPT}` as the site records it).",
+        )
+
+    def test_undeclared_series_is_refused(self):
+        self.path.write_text("", encoding="utf-8")
+        with self.assertRaises(SystemExit) as caught:
+            alert_limits(self.path, {"name": "A", "line": 1, "expr": self.EXPR})
+        self.assertIn("2 obenhub.*.limit names but 0 in the form", str(caught.exception))
+
+    def test_declared_series_with_a_default_is_refused(self):
+        expr = f"x > on() group_left() {self.OPT} or y > on() group_left() ({self.OPT} or on() vector(1))"
+        with self.assertRaises(SystemExit) as caught:
+            alert_limits(self.path, {"name": "A", "line": 1, "expr": expr})
+        self.assertIn("has a default in the expression", str(caught.exception))
+
+    def test_query_without_else_of_a_limit_with_a_default_is_refused(self):
+        with self.assertRaises(SystemExit) as caught:
+            render(f"{{{{ with query `{AGE}` }}}}{{{{ . | first | value | humanizeDuration }}}}{{{{ end }}}}", AGE_EXPR)
+        self.assertIn("without an else branch", str(caught.exception))
 
 
 if __name__ == "__main__":

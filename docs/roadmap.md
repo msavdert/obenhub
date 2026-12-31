@@ -69,7 +69,7 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
       see is in its runbook section.
 - [x] Backups: level 0 and level 1 told apart (`OracleBackupBaseStale`; unit
       tests and the live series, no scenario).
-- [ ] Backups: a site that backs up on the standby (`OracleBackupMissing` would
+- [x] Backups: a site that backs up on the standby (`OracleBackupMissing` would
       be false there).
 - [ ] Backups: the age of the last restore validation.
 - [ ] Statements and blockers. The receiver's `db.server.top_query` event is

@@ -54,6 +54,24 @@
 # (END_TIME, else START_TIME): failed alone does not say when the failure was,
 # and the rules need it to tell whether a later job of another database of the
 # cluster completed.
+# BACKUP VALIDATE is not a backup: it reads the data files and writes nothing,
+# but V$RMAN_BACKUP_JOB_DETAILS lists it as a 'DB FULL' job, COMPLETED or
+# FAILED, with 0 output bytes (CDB26 26ai and CDB19 19.33, 2026-12-31), so a
+# database without any backup would read as freshly backed up. A failed real
+# backup has 0 output bytes too, so the bytes cannot tell the two apart. The
+# job queries therefore leave out a job whose session has a BACKUP VALIDATE row
+# and no BACKUP row of the kind in V$RMAN_STATUS (OPERATION, OBJECT_TYPE 'DB
+# FULL' or 'DB INCR', for archivelog also 'ARCHIVELOG'; the views are joined on
+# SESSION_RECID and SESSION_STAMP). BACKUP VALIDATE DATABASE and a BACKUP
+# ARCHIVELOG in one session are one 'DB FULL' job (CDB26, 2026-12-31): it counts
+# for archivelog only. A session that validated and backed up the same kind stays
+# a job, with the status of the whole session: a failed BACKUP VALIDATE beside a
+# good BACKUP reads as a failed job. A job whose status rows are gone stays counted.
+# A session is "no backup" only on the evidence of its BACKUP VALIDATE row.
+# Read on CDB19 2026-12-31: 286 jobs, one per session, each with status rows;
+# the four BACKUP VALIDATE jobs of 2026-12-05 are left out, no other; 1950
+# status rows. An account of an earlier deploy/oracle/monitoring-user.sql
+# needs the grant on V_$RMAN_STATUS (README.md).
 # Aliases are quoted so that go-ora returns them in lower case.
 - sql: |
     SELECT
@@ -66,7 +84,16 @@
       ON j.status IN ('COMPLETED', 'COMPLETED WITH WARNINGS')
       AND ((k.kind = 'database' AND j.input_type IN ('DB FULL', 'DB INCR'))
         OR (k.kind = 'archivelog' AND j.input_type IN ('ARCHIVELOG', 'DB FULL', 'DB INCR')))
-    WHERE d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
+    LEFT JOIN (
+      SELECT session_recid, session_stamp,
+        COUNT(CASE WHEN operation = 'BACKUP' AND object_type LIKE 'DB%' THEN 1 END) AS db_backups,
+        COUNT(CASE WHEN operation = 'BACKUP' AND (object_type LIKE 'DB%' OR object_type = 'ARCHIVELOG') THEN 1 END) AS log_backups
+      FROM v$rman_status
+      WHERE operation IN ('BACKUP', 'BACKUP VALIDATE')
+      GROUP BY session_recid, session_stamp
+      HAVING COUNT(CASE WHEN operation = 'BACKUP VALIDATE' THEN 1 END) > 0
+    ) v ON v.session_recid = j.session_recid AND v.session_stamp = j.session_stamp
+    WHERE d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY') AND (v.session_recid IS NULL OR DECODE(k.kind, 'database', v.db_backups, v.log_backups) > 0)
     GROUP BY d.db_unique_name, k.kind
   metrics:
     - {metric_name: oracledb.backup.age, value_column: age, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: s, description: "Time since the last completed (also with warnings) RMAN backup of that kind ended (V$RMAN_BACKUP_JOB_DETAILS), as this database's control file has it, primary or physical standby; no series before its first completed backup"}
@@ -87,6 +114,16 @@
         ON j.status NOT LIKE 'RUNNING%'
         AND ((k.kind = 'database' AND j.input_type IN ('DB FULL', 'DB INCR'))
           OR (k.kind = 'archivelog' AND j.input_type IN ('ARCHIVELOG', 'DB FULL', 'DB INCR')))
+      LEFT JOIN (
+        SELECT session_recid, session_stamp,
+          COUNT(CASE WHEN operation = 'BACKUP' AND object_type LIKE 'DB%' THEN 1 END) AS db_backups,
+          COUNT(CASE WHEN operation = 'BACKUP' AND (object_type LIKE 'DB%' OR object_type = 'ARCHIVELOG') THEN 1 END) AS log_backups
+        FROM v$rman_status
+        WHERE operation IN ('BACKUP', 'BACKUP VALIDATE')
+        GROUP BY session_recid, session_stamp
+        HAVING COUNT(CASE WHEN operation = 'BACKUP VALIDATE' THEN 1 END) > 0
+      ) v ON v.session_recid = j.session_recid AND v.session_stamp = j.session_stamp
+      WHERE (v.session_recid IS NULL OR DECODE(k.kind, 'database', v.db_backups, v.log_backups) > 0)
     ) r
     CROSS JOIN v$database d
     WHERE r.rn = 1 AND d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
@@ -150,6 +187,48 @@
     HAVING d.database_role = 'PRIMARY' OR COUNT(b.completion_time) > 0
   metrics:
     - {metric_name: oracledb.backup.base_age, value_column: base_age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Largest over the datafiles of the time since the newest RMAN level 0 or full backup of the file ended (V$BACKUP_DATAFILE), or since the file was created when it has none; on a primary, and on a physical standby that has a base backup on record"}
+# Restore validation: RMAN "RESTORE DATABASE VALIDATE" reads the backup pieces
+# a restore would use and writes nothing (19c Backup and Recovery Reference,
+# RESTORE). It is no backup job: V$RMAN_BACKUP_JOB_DETAILS has no row for it,
+# V$RMAN_STATUS has one row of ROW_TYPE 'COMMAND' per command with OPERATION
+# 'RESTORE VALIDATE' and OBJECT_TYPE 'DB FULL' ('ARCHIVELOG', 'CONTROLFILE' and
+# 'DATAFILE FULL' for the other forms), STATUS COMPLETED or FAILED (read on
+# CDB26, 26ai, 2026-12-31; the Reference lists no values for OPERATION).
+# 'RESTORE PREVIEW', 'VALIDATE' and 'BACKUP VALIDATE' are operations of their
+# own and do not count. Only 'DB FULL' is read: a validation of the archived
+# logs, the control file or one tablespace says nothing about the database
+# backup. What OBJECT_TYPE a RESTORE PLUGGABLE DATABASE VALIDATE has was not
+# tried. A finished row stays in the control file like other reusable records
+# (assumed for this view's rows), so the age can vanish: the rule remembers it
+# (rules.yml, OracleRestoreValidationStale). Age counts COMPLETED and COMPLETED
+# WITH WARNINGS; failed reads the newest finished one by START_TIME, then RECID.
+# No row on a database with none on record.
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      ROUND((SYSDATE - MAX(s.end_time)) * 86400) AS "age"
+    FROM v$database d
+    CROSS JOIN v$rman_status s
+    WHERE d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
+      AND s.row_type = 'COMMAND' AND s.operation = 'RESTORE VALIDATE' AND s.object_type = 'DB FULL'
+      AND s.status IN ('COMPLETED', 'COMPLETED WITH WARNINGS')
+    GROUP BY d.db_unique_name
+  metrics:
+    - {metric_name: oracledb.backup.restore_validation.age, value_column: age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Time since the last completed (also with warnings) RMAN RESTORE DATABASE VALIDATE ended (V$RMAN_STATUS), as this database's control file has it, primary or physical standby; no series when none is on record"}
+- sql: |
+    SELECT
+      d.db_unique_name AS "oracledb.database.unique_name",
+      CASE WHEN r.status LIKE 'FAILED%' OR r.status = 'COMPLETED WITH ERRORS' THEN 1 ELSE 0 END AS "failed"
+    FROM (
+      SELECT status, ROW_NUMBER() OVER (ORDER BY start_time DESC, recid DESC) AS rn
+      FROM v$rman_status
+      WHERE row_type = 'COMMAND' AND operation = 'RESTORE VALIDATE' AND object_type = 'DB FULL'
+        AND status NOT LIKE 'RUNNING%'
+    ) r
+    CROSS JOIN v$database d
+    WHERE r.rn = 1 AND d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
+  metrics:
+    - {metric_name: oracledb.backup.restore_validation.failed, value_column: failed, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: "1", description: "1 when the most recent finished RMAN RESTORE DATABASE VALIDATE FAILED or COMPLETED WITH ERRORS, on a primary or a physical standby; no series when none is on record"}
 # Recovery area (FRA) fullness on both databases, standby included: backups,
 # archived logs and flashback logs share it, and a full area stops archiving.
 # Reclaimable space is what Oracle deletes by itself when it needs room, so the

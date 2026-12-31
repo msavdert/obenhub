@@ -27,7 +27,7 @@ NET_ARMED=false NET_CANCELLED=false NET_ARMED_AT="" NET_NOTE="" LINGER=""
 # minutes until the next managed backup cron time (the list of cron_near, same on both VMs)
 next_backup_due() {
   local t f d best=99999 m; t=$(host_minute_of_day) || return 1
-  for f in 45 105 285 525 765 1005 1245; do
+  for f in 45 105 165 285 525 765 1005 1245; do
     for d in 0 1440; do m=$((f + d - t)); [ "$m" -ge 0 ] && [ "$m" -lt "$best" ] && best=$m; done
   done
   echo "$best"

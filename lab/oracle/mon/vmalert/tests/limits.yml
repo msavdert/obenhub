@@ -46,6 +46,11 @@ tests:
         exp_samples:
           - labels: 'obenhub.backup_age.limit{oracledb.backup.kind="archivelog"}'
             value: 18000
+      - expr: obenhub.restore_validation_age.limit
+        eval_time: 1m
+        exp_samples:
+          - labels: 'obenhub.restore_validation_age.limit'
+            value: 864000
       - expr: obenhub.oracledb.standby_lag.limit
         eval_time: 1m
         exp_samples:

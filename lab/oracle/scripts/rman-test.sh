@@ -157,6 +157,33 @@ wait
 check "a held lock skips with one line" has 'skipped: another run holds the lock' "$T/logs/T1-skipped.log"
 check "a held lock starts no rman" test ! -e "$T/rman.log"
 
+reset PRIMARY true ENABLED 21 "$converged"
+rc=0; run validate >"$T/out" 2>&1 || rc=$?
+check "validate on a primary exits 0" test "$rc" = 0
+check "validate reads the database backups" has '^restore database validate;$' "$T/rman.log"
+check "validate reads the archived log backups of the last day" has "^restore archivelog from time 'sysdate-1' validate;\$" "$T/rman.log"
+check "validate reads the database first" test "$(grep -n 'restore database' "$T/rman.log" | cut -d: -f1)" -lt "$(grep -n 'restore archivelog' "$T/rman.log" | cut -d: -f1)"
+check "validate backs up, deletes and crosschecks nothing" lacks 'backup\|delete\|crosscheck' "$T/rman.log"
+
+reset 'PHYSICAL STANDBY' true DISABLED 7 "$converged"
+rc=0; run validate >"$T/out" 2>&1 || rc=$?
+check "validate on a standby exits 0" test "$rc" = 0
+check "validate on a standby logs one skipped line" has 'validate skipped: role is PHYSICAL STANDBY' "$T/logs/T1-skipped.log"
+check "validate on a standby restores nothing" lacks 'restore' "$T/rman.log"
+
+reset PRIMARY true ENABLED 21 "$converged"
+(exec 9>"$T/logs/.T1.lock"; flock -n 9; sleep 3) &
+sleep 1
+rc=0; run validate >"$T/out" 2>&1 || rc=$?
+wait
+check "a held lock skips the validation with one line" has 'validate skipped: another run holds the lock' "$T/logs/T1-skipped.log"
+check "a held lock starts no validation" test ! -e "$T/rman.log"
+
+reset PRIMARY true ENABLED 21 "$converged"
+run level0 >"$T/out" 2>&1
+check "a level 0 still ends with delete obsolete and the crosscheck" test "$(grep -c '^delete noprompt obsolete;$\|^crosscheck archivelog all;$\|^delete noprompt expired archivelog all;$' "$T/rman.log")" = 3
+check "a level 0 validates nothing" lacks 'validate' "$T/rman.log"
+
 reset 'PHYSICAL STANDBY' true DISABLED 7 "$fresh"
 seq 1 300 | sed 's/^/x /' >"$T/logs/T1-skipped.log"
 run arch >"$T/out" 2>&1
@@ -204,7 +231,8 @@ check "crontab -l failing leaves the crontab alone" cmp -s "$T/vm/crontab" "$T/v
 rm "$T/vm/crontab-fail"
 
 "$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
-check "first run adds three tagged lines" test "$(grep -c " # obenhub: CDB19\$" "$T/vm/crontab")" = 3
+check "first run adds four tagged lines" test "$(grep -c " # obenhub: CDB19\$" "$T/vm/crontab")" = 4
+check "the validation runs Wednesday 02:45" has "^45 2 \* \* 3 $dest CDB19 validate # obenhub: CDB19\$" "$T/vm/crontab"
 check "CDB26 lines are byte-identical" cmp -s <(head -n 4 "$T/vm/crontab") "$T/vm/crontab.orig"
 check "first run calls configure" has configure-called "$T/vm/configure.log"
 "$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
@@ -213,16 +241,15 @@ check "second run: script unchanged" has 'unchanged' "$T/out"
 
 # a hand-edited managed line and a legacy untagged line are replaced, not duplicated
 sed -i "s#^45 1 \* \* 0 .*#0 3 * * 0 $dest CDB19 level0 \# obenhub: CDB19#" "$T/vm/crontab"
-echo "45 1 * * 1-6 $dest CDB19 level1" >>"$T/vm/crontab"
-echo "# unmanaged note" >>"$T/vm/crontab"
+printf '%s\n' "45 1 * * 1-6 $dest CDB19 level1" "# unmanaged note" >>"$T/vm/crontab"
 "$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
-check "hand-edited line: three tagged lines, no duplicate" test "$(grep -c "CDB19 " "$T/vm/crontab")" = 3
+check "hand-edited line: four tagged lines, no duplicate" test "$(grep -c "CDB19 " "$T/vm/crontab")" = 4
 check "hand-edited line: back to the wanted schedule" has "^45 1 \* \* 0 $dest CDB19 level0 # obenhub: CDB19\$" "$T/vm/crontab"
 check "unmanaged line kept" has '^# unmanaged note$' "$T/vm/crontab"
 check "CDB26 lines still byte-identical" cmp -s <(head -n 4 "$T/vm/crontab") "$T/vm/crontab.orig"
 
 rm -f "$T/vm/crontab"
 "$rmansh" ora-dg-stby >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
-check "no crontab at all counts as empty" test "$(grep -c " # obenhub: CDB19_STBY\$" "$T/vm/crontab")" = 3
+check "no crontab at all counts as empty" test "$(grep -c " # obenhub: CDB19_STBY\$" "$T/vm/crontab")" = 4
 
 exit "$fail"

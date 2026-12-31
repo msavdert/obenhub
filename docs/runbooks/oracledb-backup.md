@@ -32,11 +32,38 @@ FROM v$rman_backup_job_details
 ORDER BY start_time DESC FETCH FIRST 10 ROWS ONLY;
 ```
 
-The `oracledb.backup.*` queries of `packs/oracledb-backup/queries.yaml`, listing jobs instead of one row per kind. A status `FAILED` or `COMPLETED WITH ERRORS` on the newest row is the alert's condition.
+The `oracledb.backup.*` queries of `packs/oracledb-backup/queries.yaml`, listing jobs instead of one row per kind. A status `FAILED` or `COMPLETED WITH ERRORS` on the newest row is the alert's condition. A `DB FULL` row with 0 `output_bytes` can be a `BACKUP VALIDATE`, which the queries leave out ([pack README](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-backup/README.md#backup-validate-is-not-a-backup)); a failed real backup has 0 as well.
 
 Seen in the lab:
 
 - oracle: `backup-failed` (suite `oracle-20261119T153131Z-4ac9423`)
+
+## OracleRestoreValidationFailed
+
+The most recent finished `RESTORE DATABASE VALIDATE` on the database named by `service.instance.id` ended `FAILED` or `COMPLETED WITH ERRORS`: RMAN found no backup to restore some file from, could not read a piece, or the command itself was refused. Until a validation succeeds, a restore of this database from its backups is not proven. It is not quieted by a good validation on another database of the cluster. Reference: [OracleRestoreValidationFailed](../reference/oracledb-backup-pack-alerts.md#oraclerestorevalidationfailed).
+
+Look first: the RMAN log of that run (in the lab `/home/oracle/rman-logs`), which names the error, and on that database as `SYSDBA` or `SYSDG`:
+
+```sql
+SELECT operation, object_type, status, start_time, end_time
+FROM v$rman_status
+WHERE row_type = 'COMMAND' AND operation = 'RESTORE VALIDATE'
+ORDER BY start_time DESC FETCH FIRST 10 ROWS ONLY;
+```
+
+- `RMAN-06023` (no backup or copy of a datafile found): that file cannot be restored from what RMAN knows. `RESTORE DATABASE PREVIEW SUMMARY` reads no backup and, on a database without one, named the same files with the same code (`CDB26`, 2026-12-31). Take a backup of what is missing.
+- A piece that cannot be read, or was removed outside RMAN: find out why before anything else, then `CROSSCHECK BACKUP` (it marks missing pieces in the RMAN records) and take a new backup.
+- `RMAN-20207` and other errors about the command: the validation did not run; correct the command or the job. The lab scenario uses this one.
+
+Then run the validation again (`RESTORE DATABASE VALIDATE`; in the lab `/home/oracle/scripts/rman-backup.sh CDB19 validate`). It reads the backups of the whole database, so it takes its time and I/O.
+
+On a standby: the validation reads the standby's own backups. A failure left from the time the database was primary stays until a validation succeeds there, or its control file reuses the record; the lab's scheduled validation runs on the primary only.
+
+Not seen: nothing here recovers the database, archived logs are not read by this alert, and a restore test on another host leaves no row. When the query fails or the database is down the series ends and a firing alert resolves, which does not mean a validation succeeded.
+
+Seen in the lab:
+
+- oracle: `restore-validation-failed` (added 2026-12-31, no run on record yet)
 
 ## OracleRecoveryAreaFull
 

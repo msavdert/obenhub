@@ -1,6 +1,6 @@
 #!/bin/bash
 # RMAN backup for one instance on this host (obenhub Oracle lab).
-# usage: rman-backup.sh <SID> <level0|level1|arch|configure>
+# usage: rman-backup.sh <SID> <level0|level1|arch|validate|configure>
 # Installed as /home/oracle/scripts/rman-backup.sh by lab/oracle/scripts/rman.sh
 # (mise run lab:oracle:rman), which also converges the crontab and runs
 # "configure" once per database.
@@ -8,6 +8,14 @@
 # every backup run ends with "delete obsolete"; archived logs are deleted after
 # they are backed up (archivelog deletion policy: applied on all standbys and
 # backed up 1 times to disk).
+# "validate" backs up nothing and deletes nothing: "restore database validate"
+# reads the backup pieces a restore of the database would use and writes no
+# file, then "restore archivelog from time 'sysdate-1' validate" does the same
+# for the archived logs of the last day. It runs under the same lock and on the
+# primary only, like a backup. The oracledb-backup pack reads the database
+# command alone (packs/oracledb-backup/queries.yaml). The archived log command
+# completed on CDB26, which has no backup job on record (2026-12-31), so it is
+# assumed to read logs that are still on disk and proves no backup of them.
 # Only the PRIMARY database is backed up: on any other role (a Data Guard
 # standby) a backup run logs one line and exits 0, so the same crontab can sit
 # on both hosts of a pair and the backups follow the primary after a switchover
@@ -45,10 +53,18 @@ log_dir=${RMAN_LOG_DIR:-/home/oracle/rman-logs}
 KEEP_TIME=21
 mkdir -p "$log_dir"
 cd "$log_dir"
+# what a backup run does after its backup command
+after="delete noprompt obsolete;
+crosscheck archivelog all;
+delete noprompt expired archivelog all;"
 case $kind in
   level0) cmd="backup incremental level 0 database plus archivelog delete all input;" ;;
   level1) cmd="backup incremental level 1 cumulative database plus archivelog delete all input;" ;;
   arch)   cmd="backup archivelog all not backed up 1 times delete all input;" ;;
+  validate)
+    cmd="restore database validate;
+restore archivelog from time 'sysdate-1' validate;"
+    after="" ;;
   configure) cmd="" ;;
   *) echo "unknown kind $kind" >&2; exit 2 ;;
 esac
@@ -157,7 +173,5 @@ fi
 log=$log_dir/${sid}-${kind}-$(date +%Y%m%dT%H%M%S).log
 rman target / log="$log" <<EOF
 $cmd
-delete noprompt obsolete;
-crosscheck archivelog all;
-delete noprompt expired archivelog all;
+$after
 EOF

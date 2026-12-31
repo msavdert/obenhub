@@ -1,0 +1,83 @@
+# OracleRestoreValidationStale when the series of the validation is gone (the
+# control file reused the record) and the rule remembers it for 100 days. Shapes
+# are my own. Samples and evaluations are one hour apart, so that months stay
+# short; the hold of 30m then ends at the second evaluation. "Mutant" names a
+# change of the rule that the case fails on. A backend with less retention than
+# the window is not simulated.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 1h
+
+tests:
+  # The last reading is taken at 24 h and reads 90000 s; the limit of 10 d is
+  # passed at 240 h. The window ends between 2423 h and 2425 h: the alert goes
+  # on there without a new hold, now with "none on record". Mutants: no memory,
+  # or one shorter than the limit (the alert would fire at once after the series
+  # ends); the second part removed (the alert would resolve when the window
+  # ends); the second part with labels of its own (it would be pending again).
+  - name: a forgotten reading is remembered, fires past the limit and goes on when the window ends
+    interval: 1h
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x2430'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x2430'
+      - series: 'obenhub.restore_validation_age.limit'
+        values: '864000x2430'
+      - series: 'oracledb.backup.restore_validation.age{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '3600+3600x24'
+    alert_rule_test:
+      - {eval_time: 100h, groupname: oracledb-backup, alertname: OracleRestoreValidationStale, exp_alerts: []}
+      - {eval_time: 239h, groupname: oracledb-backup, alertname: OracleRestoreValidationStale, exp_alerts: []}
+      - eval_time: 242h
+        groupname: oracledb-backup
+        alertname: OracleRestoreValidationStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: warning}
+            exp_annotations:
+              summary: 'Data Guard cluster cdb19 has had no completed RMAN restore validation for 10d 3h 0m 0s'
+              description: "No database of the cluster has reported a completed RMAN RESTORE DATABASE VALIDATE within the limit of this site (10d 0h 0m 0s): the newest one is older, or none is on record. Check the job that runs the validation, its RMAN log and V$RMAN_STATUS."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerestorevalidationstale
+      - eval_time: 2423h
+        groupname: oracledb-backup
+        alertname: OracleRestoreValidationStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: warning}
+            exp_annotations:
+              summary: 'Data Guard cluster cdb19 has had no completed RMAN restore validation for 101d 0h 0m 0s'
+              description: "No database of the cluster has reported a completed RMAN RESTORE DATABASE VALIDATE within the limit of this site (10d 0h 0m 0s): the newest one is older, or none is on record. Check the job that runs the validation, its RMAN log and V$RMAN_STATUS."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerestorevalidationstale
+      - eval_time: 2425h
+        groupname: oracledb-backup
+        alertname: OracleRestoreValidationStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: warning}
+            exp_annotations:
+              summary: 'Data Guard cluster cdb19 has no completed RMAN restore validation on record'
+              description: "No database of the cluster has reported a completed RMAN RESTORE DATABASE VALIDATE within the limit of this site (10d 0h 0m 0s): the newest one is older, or none is on record. Check the job that runs the validation, its RMAN log and V$RMAN_STATUS."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerestorevalidationstale
+
+  # Mutant: the reading of the gone series preferred over a new one of the same
+  # member (the alert would not end).
+  - name: a validation after a long gap ends it
+    interval: 1h
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x320'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x320'
+      - series: 'obenhub.restore_validation_age.limit'
+        values: '864000x320'
+      - series: 'oracledb.backup.restore_validation.age{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '3600+3600x24 _x274 0+3600x10'
+    alert_rule_test:
+      - eval_time: 298h
+        groupname: oracledb-backup
+        alertname: OracleRestoreValidationStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: cdb19, severity: warning}
+            exp_annotations:
+              summary: 'Data Guard cluster cdb19 has had no completed RMAN restore validation for 12d 11h 0m 0s'
+              description: "No database of the cluster has reported a completed RMAN RESTORE DATABASE VALIDATE within the limit of this site (10d 0h 0m 0s): the newest one is older, or none is on record. Check the job that runs the validation, its RMAN log and V$RMAN_STATUS."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerestorevalidationstale
+      - {eval_time: 301h, groupname: oracledb-backup, alertname: OracleRestoreValidationStale, exp_alerts: []}
