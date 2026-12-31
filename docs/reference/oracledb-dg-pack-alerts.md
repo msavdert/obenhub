@@ -527,7 +527,7 @@ WITH (
 
 ## OracleBlockedSessions
 
-A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session.
+A session has waited more than the limit (120 s unless the lab sets obenhub.oracledb.lock_wait_age.limit) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session.
 
 **warning**, no hold time
 

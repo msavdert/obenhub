@@ -1,0 +1,70 @@
+# Oracle Data Guard pack, activity samples: what the user sessions run and wait
+# for, as log records, never as metrics (ADR 0009, decision 13). Off in the
+# pack: no fragment reads this file; README.md, "Activity samples", has the
+# receiver and the pipeline to add. Meant for a 15 s interval, on the primary.
+# Selection: one scan of V$SESSION, user sessions in STATUS ACTIVE, without
+# those that wait in the Idle class right now (a sleep in DBMS_SESSION.SLEEP is
+# one, as in oracledb.call.oldest_active_age) and without the project's own
+# sessions (SYSDG, C##OBENHUB_*, OBENHUB_*, and the session that reads). RMAN,
+# Data Pump and parallel execution servers are counted. Grouped by container,
+# SQL_ID, wait class and event; a session in no wait right now is the event
+# "ON CPU" with the wait class "none" (WAIT_CLASS keeps the last wait). No row
+# while nothing is active.
+# Bounded: the 20 groups with the most sessions, then the longest call;
+# oracledb.activity.truncated is "true" on every row of a sample that left
+# groups out.
+# oracledb.activity.longest_age is LAST_CALL_ET of the group's oldest current
+# call, in seconds. oracledb.sql_id joins the db.server.top_query records;
+# "none" where the session has no SQL_ID.
+# Licences: V$SESSION is named in no pack list of the 19c Licensing Information
+# User Manual (read 2026-12-31), which does not say in words that sampling it
+# is free (ADR 0009, decision 13).
+# Grants: none beyond those of the other queries (V_$SESSION, V_$CONTAINERS,
+# V_$DATABASE).
+# No alert: the samples explain a load, they do not judge one. Cost: README.md, "Activity samples".
+# Personal data: no statement text, user or client address.
+# No column is NULL and all are strings: see queries-locks.yaml.
+- sql: |
+    WITH grouped AS (
+      SELECT
+        s.con_id,
+        NVL(s.sql_id, 'none') AS sql_id,
+        CASE WHEN s.state = 'WAITING' THEN s.wait_class ELSE 'none' END AS wait_class,
+        CASE WHEN s.state = 'WAITING' THEN s.event ELSE 'ON CPU' END AS event,
+        COUNT(*) AS sessions,
+        MAX(s.last_call_et) AS longest_s
+      FROM v$session s
+      WHERE s.type = 'USER'
+        AND s.status = 'ACTIVE'
+        AND NOT (s.state = 'WAITING' AND s.wait_class = 'Idle')
+        AND s.sid <> TO_NUMBER(SYS_CONTEXT('USERENV', 'SID'))
+        AND NVL(s.username, 'unknown') <> 'SYSDG'
+        AND NVL(s.username, 'unknown') NOT LIKE 'C##OBENHUB\_%' ESCAPE '\'
+        AND NVL(s.username, 'unknown') NOT LIKE 'OBENHUB\_%' ESCAPE '\'
+      GROUP BY s.con_id, NVL(s.sql_id, 'none'),
+        CASE WHEN s.state = 'WAITING' THEN s.wait_class ELSE 'none' END,
+        CASE WHEN s.state = 'WAITING' THEN s.event ELSE 'ON CPU' END
+    ), ranked AS (
+      SELECT g.*, COUNT(*) OVER () AS total,
+        ROW_NUMBER() OVER (ORDER BY g.sessions DESC, g.longest_s DESC, g.sql_id, g.event, g.con_id) AS place
+      FROM grouped g
+    )
+    SELECT
+      r.sessions || ' session(s) '
+        || DECODE(r.event, 'ON CPU', 'on CPU', 'waiting on ' || r.event || ' (' || r.wait_class || ')')
+        || ', sql_id ' || r.sql_id || ', container ' || NVL(c.name, 'none') || ', longest call ' || r.longest_s || ' s' AS "body",
+      TO_CHAR(r.sessions) AS "oracledb.activity.session.count",
+      TO_CHAR(r.longest_s) AS "oracledb.activity.longest_age",
+      CASE WHEN r.total > 20 THEN 'true' ELSE 'false' END AS "oracledb.activity.truncated",
+      NVL(c.name, 'none') AS "db.namespace",
+      r.sql_id AS "oracledb.sql_id",
+      r.wait_class AS "oracledb.wait_class",
+      r.event AS "oracledb.event",
+      db.db_unique_name AS "oracledb.database.unique_name"
+    FROM ranked r
+    LEFT JOIN v$containers c ON c.con_id = r.con_id
+    CROSS JOIN v$database db
+    WHERE r.place <= 20
+    ORDER BY r.place
+  logs:
+    - {body_column: body, attribute_columns: ["oracledb.activity.session.count", "oracledb.activity.longest_age", "oracledb.activity.truncated", "db.namespace", "oracledb.sql_id", "oracledb.wait_class", "oracledb.event", "oracledb.database.unique_name"]}

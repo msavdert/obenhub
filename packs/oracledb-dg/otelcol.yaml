@@ -1,7 +1,8 @@
 # Collector fragment of the Oracle Data Guard pack: the contrib oracledb
 # receiver, the pack's sql_query lists (queries.yaml on every database,
-# queries-primary.yaml on the primary only), a TCP probe of the listener, the
-# text alert log, and the identity of one database. Variables: README.md,
+# queries-primary.yaml on the primary only, queries-locks.yaml as log records on
+# the primary), a TCP probe of the listener, the text alert log, and the
+# identity of one database. Variables: README.md,
 # "Collector fragment". Base: ../otelcol-base.yaml.
 # One database per Collector process (the labs run one set per database under
 # other component names). The alert log is read on the database's own VM; the
@@ -78,6 +79,18 @@ receivers:
     datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
     collection_interval: 5m
     queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-slow.yaml}
+  # Lock records (queries-locks.yaml, ADR 0009 decision 12): blocker and waiter
+  # log records every 30 s, only while a session has waited on another one for
+  # more than 10 s. Primary only, like the account receiver. They carry
+  # statement text, its literals masked by a pattern; to leave the records out,
+  # delete this receiver and the pipeline logs/obenhub-oracledb-dg-locks.
+  sql_query/obenhub-oracledb-dg-locks:
+    driver: oracle
+    max_open_conn: 1
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
+    collection_interval: 30s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-locks.yaml}
   # tcpcheck.status is 1 when the connect succeeded, else 0; the dialer timeout
   # stays under the interval. A connect only, no login, no pool.
   tcp_check/obenhub-oracledb-dg:
@@ -183,6 +196,10 @@ service:
   pipelines:
     metrics/obenhub-oracledb-dg:
       receivers: [oracledb/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg, sql_query/obenhub-oracledb-dg-account, sql_query/obenhub-oracledb-dg-slow, tcp_check/obenhub-oracledb-dg]
+      processors: [memory_limiter/obenhub, resource/obenhub-oracledb-dg, batch/obenhub]
+      exporters: [otlp_http/obenhub]
+    logs/obenhub-oracledb-dg-locks:
+      receivers: [sql_query/obenhub-oracledb-dg-locks]
       processors: [memory_limiter/obenhub, resource/obenhub-oracledb-dg, batch/obenhub]
       exporters: [otlp_http/obenhub]
     logs/obenhub-oracledb-dg-alert:

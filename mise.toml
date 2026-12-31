@@ -282,10 +282,11 @@ scripts/check-panels.sh --need-rows "Top statements: execution time per 5 minute
 
 [tasks."lab:oracle:panels"]
 description = "run the panel queries of the Oracle Data Guard dashboard against the running oracle Grafana (scripts/check-panels.sh); needs the lab, not part of check"
-# the two wait panels have no series after an instance restart (planned-switchover) until the event waited 1 s again
+# the three wait panels have no series after an instance restart (planned-switchover) until the event waited 1 s again
 run = """
 scripts/check-panels.sh --may-be-empty "TM enqueue wait (table locks)" \\
   --may-be-empty "Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)" \\
+  --may-be-empty "Cursor mutex wait (cursor: pin S wait on X)" \\
   packs/oracledb-dg/dashboards/oracle-dg.json http://127.0.0.1:53000 lab/oracle/mon/.env
 """
 
@@ -354,6 +355,10 @@ run = "python3 scripts/pack-catalog-diff.py"
 [tasks."packs:oracle-sql-test"]
 description = "run every query of the Oracle packs once on each lab database (default CDB19 CDB19B CDB26, or the SIDs given) and compare with its '# ora-min' comment; needs ssh to the oracle lab host (lab/oracle/pair.sh), not part of check"
 run = "python3 scripts/test-pack-sql-oracle.py"
+
+[tasks."packs:oracle-lock-sql-test"]
+description = "fixture tests and mutants of the Oracle lock and activity queries (selection, masking) on one lab database (default CDB19, or the SID given; run CDB26 too); needs ssh to the oracle lab host, not part of check"
+run = "python3 scripts/test-oracle-lock-sql.py"
 
 [tasks."packs:oracle-catalog-diff"]
 description = "Markdown list of the dictionary relations and columns the Oracle packs read that differ between two lab databases: mise run packs:oracle-catalog-diff CDB19B CDB19 (or CDB19 CDB26); needs ssh to the oracle lab host (lab/oracle/pair.sh), not part of check"

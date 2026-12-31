@@ -1197,7 +1197,8 @@ groups:
       # oracledb.lock.oldest_wait_age (queries-primary.yaml: V$SESSION, wait
       # class Application, all containers, 15s collection, 0 when none). One
       # tier, as PostgresBlockedSessions in packs/postgresql/rules.yml: a
-      # wait is a symptom whose blocker the pack does not name. The
+      # wait is a symptom; which session blocks which is not in the series but
+      # in the lock records (queries-locks.yaml, ADR 0009 decision 12). The
       # default of 120 s is PostgresBlockedSessions's, assumed, not tuned to
       # Oracle (the lab records 30 s). Its
       # hold is written as the window of PostgresIdleInTransaction:
@@ -1223,7 +1224,7 @@ groups:
           severity: warning
         annotations:
           summary: 'A session on Oracle instance {{ (index $labels "service.instance.id") }} has waited {{ $value | humanizeDuration }} for a lock held by another session'
-          description: "A session has waited more than the limit ({{ with query \"obenhub.oracledb.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+          description: "A session has waited more than the limit ({{ with query \"obenhub.oracledb.lock_wait_age.limit\" }}{{ . | first | value | printf \"%.10g\" }} s{{ else }}120 s{{ end }}) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
       # ADR 0010 tier 1, group 6: resumable statements, temporary space and

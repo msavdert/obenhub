@@ -42,7 +42,7 @@ of 2026-11-14 (`lab/oracle/results/runs.jsonl`).
 
 A query that needs a newer release carries `# ora-min: <version>` in its
 comment block (none does yet). `mise run packs:oracle-sql-test [SID ...]`
-runs every query of the three Oracle query files once per lab database
+runs every query of the Oracle query files once per lab database
 (default `CDB19 CDB19B CDB26`) and compares the result with `ora-min`;
 `mise run packs:oracle-catalog-diff <old SID> <new SID>` (for example `CDB19B
 CDB19` or `CDB19 CDB26`) lists the dictionary relations and columns the
@@ -55,7 +55,7 @@ empty; 19.33 to 26ai differs only in `V$DATAGUARD_PROCESS.ROLE`
 ## Dashboard
 
 `dashboards/oracle-dg.json` (uid `obenhub-oracle-dg`) shows the pack's metrics
-and the firing alerts; `lab/oracle/mon` mounts it into Grafana.
+and the firing alerts, and as log panels the lock records and activity samples; `lab/oracle/mon` mounts it into Grafana.
 
 ## Alert rules
 
@@ -150,6 +150,56 @@ Parallel downgrades and redo allocation retries (ADR 0010 tier 2, group 9), from
 
 Measured on the lab's CDB19 (2026-12-10, `obenhub-runs/t2g9/m1.log`, `m2.log`, `trial3.log`): `V$CON_SYSSTAT` has one row per container for these statistics, so the receiver reads them per container (the parallel counters carry `oracle.db.pdb`, three series on CDB19) and `oracledb.redo.retries` as the sum of the containers (11 + 0 + 155 = the instance's 166). The root's counter of downgrades to serial also moves while a `PDB19` session runs parallel statements (+4 for two statements in `m12-blk.log`, 535 against 288 of `PDB19` in the scenario's window; cause not established, unverified), and `OracleParallelDowngradedToSerial` sums the containers, like `V$SYSSTAT`. The scenario `parallel-downgrade` (lab README) drives it: alert delivered 678.3 s after the start, resolved 384.6 s after the revert started. There is no redo retries alert: the counter is dashboard only (panel 46). A smaller `LOG_BUFFER` would hold it up but needs a restart (19c Database Reference), so no lab fault can calibrate a threshold, and a threshold of 0 fires on routine trickles: in the suite `oracle-20261210T131605Z-feff08a` (`obenhub-runs/t2g9/suite-feff08a-redo.log`) `sequence-contention` added 6 in 7 minutes (182 to 188 between 18:15 and 18:21 UTC) and fired it, `slow-redo-and-reads` added 89 within one minute (92 to 181 at 17:19) and `redo-switch-storm` 3 (89 to 92), and the alert was pending on and off through that suite (75 pending samples between 13:51 and 18:24). `parallel-downgrade` did not move it. Not measured: the figures of a production database for the 5-per-5-minutes default, which is a project choice (assumption).
 
+## Lock records
+
+`queries-locks.yaml` is read by `sql_query/obenhub-oracledb-dg-locks` every 30 s, on the primary, in a logs pipeline of its
+own: while a session has waited on another session for more than 10 s, one log record per blocking and waiting session (at
+most 10 of each), with the attribute `oracledb.lock.role` (`blocker` or `waiter`), for example
+
+```text
+waiter sid 101 serial 1101 (user APP, container PDB19, ACTIVE, transaction open 41 s) has waited 40 s on enq: TX - row lock contention, blocked by sid 100, blocks 1 session(s)
+```
+
+(a fixture row of `scripts/test-oracle-lock-sql.py`). The file's header has the selection, the bounds, the attribute names,
+the masking of the statement text (`db.query.text`, which can still hold a value the pattern does not know) and the grant.
+Why this is not the receiver's `db.server.query_sample` event, and what it costs:
+[ADR 0009](../../docs/adr/0009-query-and-relation-cardinality.md), decision 12. Cost of the final query on CDB19 19.33 as
+`SYSDG` (`V$SQL`, 6 runs, 2026-12-31): 9 ms and 7 buffer gets with nobody waiting; 130 ms, of which 126 ms CPU, for 10
+waiter rows made from the instance's sessions with the gate switched off; and, run as SQL*Plus statements, 0.22 to 0.28 s
+to mask 20 statements of 1000 bytes, the most a run reads. With a chain of three sessions made by hand (12 runs through
+the receiver, some of them before the wait was 10 s old): 40 ms and 15 buffer gets a run on average.
+
+To leave the records out, delete the receiver and the pipeline `logs/obenhub-oracledb-dg-locks`. A plain login
+(`C##OBENHUB_MON`) needs `SELECT` on `V_$SQLSTATS`, which `deploy/oracle/monitoring-user.sql` grants: an installation made
+before 2026-12-31 runs the script again, else the receiver logs ORA-00942 every 30 s and there are no lock records (the
+metrics are read by other receivers and stay). The grant adds no new exposure where the script's `V_$SQL` and `V_$SQLAREA`
+are granted, which hold the text of every session's statements already. A site that drops those two drops this one and the
+receiver with it.
+
+## Activity samples
+
+`queries-activity.yaml` (what the active user sessions run and wait for, aggregated, [ADR 0009](../../docs/adr/0009-query-and-relation-cardinality.md)
+decision 13) is in no fragment. To turn it on, add to the Collector (the lab does, `lab/oracle/files/otelcol-obs.yaml`):
+
+```yaml
+receivers:
+  sql_query/obenhub-oracledb-dg-activity:
+    driver: oracle
+    max_open_conn: 1
+    datasource: "oracle://${env:OBENHUB_ORACLE_DG_USER}:${env:OBENHUB_ORACLE_DG_PASSWORD}@${env:OBENHUB_ORACLE_HOST}:${env:OBENHUB_ORACLE_PORT}/${env:OBENHUB_ORACLE_SERVICE}?DBA%20PRIVILEGE=${env:OBENHUB_ORACLE_DG_PRIVILEGE:-SYSDG}"
+    collection_interval: 15s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/oracledb-dg/queries-activity.yaml}
+service:
+  pipelines:
+    logs/obenhub-oracledb-dg-activity:
+      receivers: [sql_query/obenhub-oracledb-dg-activity]
+      processors: [memory_limiter/obenhub, resource/obenhub-oracledb-dg, batch/obenhub]
+      exporters: [otlp_http/obenhub]
+```
+
+On CDB19 19.33 as `SYSDG` one run took 2.7 ms and 1 buffer get (6 runs, 2026-12-31, an idle lab).
+
 ## Collection interval
 
 The rules assume the `sql_query` receivers at 15 s (`lab/oracle/files/otelcol-obs.yaml`):
@@ -192,6 +242,6 @@ Variables:
 | `OBENHUB_ORACLE_SERVICE` | service name the receivers connect to | `CDB19` |
 | `OBENHUB_SERVICE_NAMESPACE` | service.namespace of every series | `obenhub-lab` |
 
-Without `SYSDG` (empty `OBENHUB_ORACLE_DG_PRIVILEGE`, `C##OBENHUB_MON` as the account) every query of the pack and of the backup pack runs on the Oracle Database Free 26ai image of `deploy/test/oracle-test.sh` except two, which fail with an ORA- error in every collection: the guaranteed restore point query (`V$RESTORE_POINT` answers ORA-01031 to an account that holds `SELECT` on it; only `SELECT ANY DICTIONARY`, `SELECT_CATALOG_ROLE` and `FLASHBACK ANY TABLE` were found to open it, tested on that image, and ADR 0008 decision 4 grants none of them), so `oracledb.restore_point.guaranteed.*` has no series and `OracleGuaranteedRestorePointOld` cannot fire; and the open data failure query (`V$IR_FAILURE` is no object on 26ai Free, also for SYSDBA; assumption: the Data Recovery Advisor views are gone from 23ai on), so `oracledb.data_failure.count` has no series and `OracleDataFailureOpen` cannot fire on that release, with `SYSDG` too. `oracledb.recover_file.count` is a query of its own and is not affected. The grants are listed in `deploy/oracle/monitoring-user.sql`.
+Without `SYSDG` (empty `OBENHUB_ORACLE_DG_PRIVILEGE`, `C##OBENHUB_MON` as the account) every query of the pack and of the backup pack runs on the Oracle Database Free 26ai image of `deploy/test/oracle-test.sh` (the lock and the activity query, added 2026-12-31, have not run there) except two, which fail with an ORA- error in every collection: the guaranteed restore point query (`V$RESTORE_POINT` answers ORA-01031 to an account that holds `SELECT` on it; only `SELECT ANY DICTIONARY`, `SELECT_CATALOG_ROLE` and `FLASHBACK ANY TABLE` were found to open it, tested on that image, and ADR 0008 decision 4 grants none of them), so `oracledb.restore_point.guaranteed.*` has no series and `OracleGuaranteedRestorePointOld` cannot fire; and the open data failure query (`V$IR_FAILURE` is no object on 26ai Free, also for SYSDBA; assumption: the Data Recovery Advisor views are gone from 23ai on), so `oracledb.data_failure.count` has no series and `OracleDataFailureOpen` cannot fire on that release, with `SYSDG` too. `oracledb.recover_file.count` is a query of its own and is not affected. The grants are listed in `deploy/oracle/monitoring-user.sql`.
 
 Parameter and standards drift and the version (ADR 0010 tier 3, group 9) are four queries at the end of `queries-slow.yaml`, read on the primary every 5 minutes: `oracledb.parameter.value` and `.drifted` for 27 numeric or boolean parameters on a fixed list (each with the reason it is listed), `oracledb.standard.violation.count` for seven standards of the 19c documentation (each with its source sentence), `oracledb.instance.version` (the release as a label) and `oracledb.sqlpatch.latest_id`. Two info alerts: `OracleParameterChanged` (a value that differs from the last one before the last 15 minutes, a difference from the server parameter file, a new release or patch; a first deployment is silent) and `OracleStandardViolated` (30 minute hold, tolerated count of single member redo groups `obenhub.oracledb.redo_single_member.limit`). The standby is not read, so a difference between the two databases is not seen; PDB level overrides are not read. Cost on the lab primary: 23 ms and 12 ms for the two larger queries, 0 buffer gets (40 runs each).

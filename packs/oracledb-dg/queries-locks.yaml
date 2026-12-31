@@ -1,0 +1,185 @@
+# Oracle Data Guard pack, lock records: which session blocks which, as log
+# records, never as metrics (ADR 0009, decision 12). Read by its own receiver
+# every 30 s on the primary only (sql_query/obenhub-oracledb-dg-locks of
+# otelcol.yaml, the login of queries-primary.yaml) in a logs pipeline of its own.
+# Selection: one scan of V$SESSION. A waiter is a session in STATE WAITING with
+# a BLOCKING_SESSION, which "is valid only if BLOCKING_SESSION_STATUS has the
+# value VALID" (19c Database Reference, V$SESSION, read 2026-12-31), in any wait
+# class but Idle. No row unless one such wait is over 10 s. The metric
+# oracledb.lock.oldest_wait_age (queries-primary.yaml) counts the class
+# Application only, so that its alert stays on row and table lock waits; a
+# record costs nothing while nobody waits, so other blocked waits (a DDL queue
+# on a library cache lock, an ITL wait; not produced in the lab) are written
+# too. Leaving out Idle is a precaution (assumption: no idle wait blocks anyone).
+# Bounded: at most 10 blocker rows (they block somebody and wait for nobody;
+# the ones with most sessions behind them first, by FINAL_BLOCKING_SESSION) and
+# at most 10 waiter rows (most blocked sessions first, then longest wait).
+# oracledb.lock.blocked_session.count counts the sessions a row blocks
+# directly, the body of a blocker also those behind them. oracledb.lock.truncated is "true" on every row of a run when a row
+# was left out.
+# RAC: V$SESSION is the instance's own. A waiter whose blocker is on another
+# instance is written, its blocker is not; blocker_instance and
+# root_blocker_instance say where to look. Not tried on RAC.
+# A blocker that is a background process has no user; one that V$SESSION does
+# not show (another instance, gone between two reads) has no row.
+# oracledb.lock.object_id is the DBA_OBJECTS.OBJECT_ID, in the waiter's
+# container, of the table waited on: ROW_WAIT_OBJ# for "enq: TX - ..." waits,
+# P2 for "enq: TM - contention" (the scenario tm-lock-unindexed-fk reads the
+# same). The name is not looked up: DBA_OBJECTS of a PDB is not readable from
+# the root without a CDB_ view over every object (ADR 0009, decision 12).
+# Text: V$SQLSTATS by SQL_ID, for the selected rows only. SQL_TEXT holds the
+# first 1000 bytes of a statement. Before the cut at 200 characters a pattern
+# replaces with "?" every string literal (also q'...' and a literal cut at the
+# 1000 bytes), every number and every comment (comments may quote values), and
+# drops everything after IDENTIFIED BY (or EXTERNALLY, GLOBALLY, USING) and after
+# WITH SECRET (ADMINISTER KEY MANAGEMENT), where a password is no literal. Names, also quoted ones, and bind variables stay. A
+# literal or comment left open by the cut is matched by a lazy ".*?$": on 19.33
+# a greedy ".*" that follows a lazy alternative matched as little as possible
+# and left the text in the record (26ai did not; test on both releases). It
+# is a pattern, not a parser: it is tested by scripts/test-oracle-lock-sql.py
+# and does not guarantee that no value passes. SQL_TEXT has spaces for the line
+# ends of the statement (seen on 19.33), so a "--" comment hides all that follows.
+# For a session that runs no statement (an idle blocker) the text is that of
+# PREV_SQL_ID, the last statement it ran, not necessarily the one that took the
+# lock: oracledb.lock.statement is "previous" then, "current" for a running one,
+# "none" without a SQL_ID.
+# Grants: none for SYSDG. A plain login needs SELECT on V_$SQLSTATS besides the
+# views the other queries read (deploy/oracle/monitoring-user.sql); without it
+# this query fails with ORA-00942 on every run and there are no lock records.
+# Cost: README.md, "Lock records". The masking is most of it.
+# No column is NULL, so "none" stands for no value (an empty string is NULL in
+# Oracle, and the receiver logs an error for a NULL attribute).
+# Names (ADR 0006, decision 3): db.namespace (the container), user.name,
+# db.query.text and the oracledb.sid, .serial, .status, .program, .module,
+# .event, .wait_class, .sql_id, .blocking.blocker.sid, .blocking.blocker.root_sid
+# and .blocking.wait_duration (whole seconds) attributes are those of the
+# db.server.query_sample event of oracledbreceiver (metadata.yaml, contrib
+# v0.167.0); oracledb.lock.* are this pack's. The event of a session that does
+# not wait is "ON CPU". All values are strings and, with no tracking column,
+# every poll emits every row.
+# Why not the receiver's event: ADR 0009, decision 12.
+- sql: |
+    WITH snap AS (
+      SELECT /*+ MATERIALIZE */
+        s.sid, s.serial# AS serial_no, s.username, s.status, s.state, s.program, s.module, s.con_id, s.taddr,
+        s.sql_id, s.prev_sql_id, s.event, s.wait_class, s.wait_time_micro AS wait_us, s.row_wait_obj# AS row_obj, s.p2,
+        s.blocking_session, s.blocking_instance, s.final_blocking_session, s.final_blocking_instance,
+        CASE WHEN s.state = 'WAITING' AND s.blocking_session IS NOT NULL AND s.wait_class <> 'Idle'
+          AND s.blocking_session_status = 'VALID' THEN 1 ELSE 0 END AS waits
+      FROM v$session s
+    ), me AS (
+      SELECT TO_NUMBER(SYS_CONTEXT('USERENV', 'INSTANCE')) AS inst FROM dual
+    ), direct AS (
+      SELECT w.blocking_session AS sid, COUNT(*) AS n
+      FROM snap w CROSS JOIN me
+      WHERE w.waits = 1 AND w.blocking_instance = me.inst
+      GROUP BY w.blocking_session
+    ), behind AS (
+      SELECT w.final_blocking_session AS sid, COUNT(*) AS n
+      FROM snap w CROSS JOIN me
+      WHERE w.waits = 1 AND w.final_blocking_instance = me.inst AND w.final_blocking_session <> w.sid
+      GROUP BY w.final_blocking_session
+    ), ranked AS (
+      SELECT s.*, NVL(d.n, 0) AS blocks, NVL(b.n, 0) AS queue,
+        ROW_NUMBER() OVER (PARTITION BY s.waits
+          ORDER BY CASE s.waits WHEN 0 THEN NVL(b.n, 0) ELSE NVL(d.n, 0) END DESC, NVL(d.n, 0) DESC,
+            CASE s.waits WHEN 1 THEN s.wait_us END DESC, s.sid) AS place
+      FROM snap s
+      LEFT JOIN direct d ON d.sid = s.sid
+      LEFT JOIN behind b ON b.sid = s.sid
+      WHERE (s.waits = 1 OR d.n > 0 OR b.n > 0)
+        AND EXISTS (SELECT 1 FROM snap w WHERE w.waits = 1 AND w.wait_us > 10000000)
+    ), cut AS (
+      SELECT r.*, MAX(r.place) OVER () AS longest_list FROM ranked r
+    ), detail AS (
+      SELECT
+        CASE r.waits WHEN 1 THEN 'waiter' ELSE 'blocker' END AS role,
+        r.waits, r.place, r.sid, r.serial_no, r.blocks, r.queue,
+        CASE WHEN r.longest_list > 10 THEN 'true' ELSE 'false' END AS truncated,
+        NVL(r.username, 'none') AS username,
+        NVL(c.name, 'none') AS container,
+        NVL(r.status, 'none') AS status,
+        NVL(r.program, 'none') AS program,
+        NVL(r.module, 'none') AS module,
+        CASE WHEN r.state = 'WAITING' THEN r.event ELSE 'ON CPU' END AS event,
+        CASE WHEN r.state = 'WAITING' THEN r.wait_class ELSE 'none' END AS wait_class,
+        DECODE(r.waits, 1, TO_CHAR(r.blocking_session), 'none') AS blocker_sid,
+        DECODE(r.waits, 1, NVL(TO_CHAR(r.blocking_instance), 'none'), 'none') AS blocker_instance,
+        DECODE(r.waits, 1, NVL(TO_CHAR(r.final_blocking_session), 'none'), 'none') AS root_sid,
+        DECODE(r.waits, 1, NVL(TO_CHAR(r.final_blocking_instance), 'none'), 'none') AS root_instance,
+        DECODE(r.waits, 1, TO_CHAR(ROUND(r.wait_us / 1000000)), 'none') AS wait_s,
+        NVL(TO_CHAR(ROUND((SYSDATE - t.start_date) * 86400)), 'none') AS xact_s,
+        NVL(TO_CHAR(CASE
+          WHEN r.state = 'WAITING' AND r.event = 'enq: TM - contention' THEN r.p2
+          WHEN r.state = 'WAITING' AND r.event LIKE 'enq: TX - %' AND r.row_obj > 0 THEN r.row_obj
+        END), 'none') AS object_id,
+        NVL(r.sql_id, r.prev_sql_id) AS sql_key,
+        CASE
+          WHEN r.sql_id IS NOT NULL AND r.status = 'ACTIVE' THEN 'current'
+          WHEN NVL(r.sql_id, r.prev_sql_id) IS NOT NULL THEN 'previous'
+          ELSE 'none'
+        END AS statement
+      FROM cut r
+      LEFT JOIN v$containers c ON c.con_id = r.con_id
+      LEFT JOIN v$transaction t ON t.addr = r.taddr AND t.con_id = r.con_id
+      WHERE r.place <= 10
+    ), texted AS (
+      SELECT d.*, (SELECT q.sql_text FROM v$sqlstats q WHERE q.sql_id = d.sql_key AND ROWNUM = 1) AS raw_text
+      FROM detail d
+    ), masked AS (
+      SELECT x.*,
+        NVL(SUBSTR(
+          REGEXP_REPLACE(
+            REPLACE(
+              REGEXP_REPLACE(
+                REGEXP_REPLACE(
+                  REPLACE(x.raw_text, CHR(1), ' '),
+                  '[nN]?[qQ]''(\[.*?\]''|\{.*?\}''|\(.*?\)''|<.*?>''|([^[{(<]).*?\2''|.*?$)|[nN]?''[^'']*(''''[^'']*)*''?|/[*].*?[*]/|/[*].*?$|[-][-][^' || CHR(10) || ']*|[.]?[0-9][0-9.]*([eE][+-]?[0-9]+)?[fFdD]?|("[^"]*"?|:[[:alnum:]_$#]+|[[:alpha:]_][[:alnum:]_$#]*|[[:space:],=()]+|.)',
+                  '\5' || CHR(1), 1, 0, 'n'),
+                '([^' || CHR(1) || ']+)' || CHR(1), '\1'),
+              CHR(1), '?'),
+            '(identified[[:space:]?]+(by|externally|globally|using)|with[[:space:]?]+secret).*', '\1 ?', 1, 1, 'in'),
+          1, 200), 'none') AS query_text
+      FROM texted x
+    )
+    SELECT
+      m.role || ' sid ' || m.sid || ' serial ' || m.serial_no
+        || ' (user ' || m.username || ', container ' || m.container || ', ' || m.status
+        || DECODE(m.xact_s, 'none', '', ', transaction open ' || m.xact_s || ' s') || ')'
+        || DECODE(m.waits, 1, ' has waited ' || m.wait_s || ' s on ' || m.event || ', blocked by sid ' || m.blocker_sid
+          || CASE WHEN m.blocker_instance NOT IN ('none', TO_CHAR(me.inst)) THEN ' on instance ' || m.blocker_instance END)
+        || CASE WHEN m.blocks > 0 THEN DECODE(m.waits, 1, ', blocks ', ' blocks ')
+          || m.blocks || ' session(s)' END
+        || CASE WHEN m.waits = 0 AND m.queue > m.blocks THEN
+          CASE WHEN m.blocks = 0 THEN ' blocks none' END || ' directly, ' || m.queue || ' in all' END
+        || CASE WHEN m.waits = 0 AND m.statement = 'previous'
+          THEN ', runs nothing: the statement is its last one, not necessarily the one that took the lock' END AS "body",
+      m.role AS "oracledb.lock.role",
+      TO_CHAR(m.sid) AS "oracledb.sid",
+      TO_CHAR(m.serial_no) AS "oracledb.serial",
+      TO_CHAR(m.blocks) AS "oracledb.lock.blocked_session.count",
+      m.blocker_sid AS "oracledb.blocking.blocker.sid",
+      m.blocker_instance AS "oracledb.lock.blocker_instance",
+      m.root_sid AS "oracledb.blocking.blocker.root_sid",
+      m.root_instance AS "oracledb.lock.root_blocker_instance",
+      m.wait_s AS "oracledb.blocking.wait_duration",
+      m.xact_s AS "oracledb.lock.transaction_age",
+      m.truncated AS "oracledb.lock.truncated",
+      m.object_id AS "oracledb.lock.object_id",
+      m.username AS "user.name",
+      m.container AS "db.namespace",
+      m.status AS "oracledb.status",
+      m.program AS "oracledb.program",
+      m.module AS "oracledb.module",
+      m.event AS "oracledb.event",
+      m.wait_class AS "oracledb.wait_class",
+      NVL(m.sql_key, 'none') AS "oracledb.sql_id",
+      m.statement AS "oracledb.lock.statement",
+      m.query_text AS "db.query.text",
+      db.db_unique_name AS "oracledb.database.unique_name"
+    FROM masked m
+    CROSS JOIN me
+    CROSS JOIN v$database db
+    ORDER BY m.waits, m.place
+  logs:
+    - {body_column: body, attribute_columns: ["oracledb.lock.role", "oracledb.sid", "oracledb.serial", "oracledb.lock.blocked_session.count", "oracledb.blocking.blocker.sid", "oracledb.lock.blocker_instance", "oracledb.blocking.blocker.root_sid", "oracledb.lock.root_blocker_instance", "oracledb.blocking.wait_duration", "oracledb.lock.transaction_age", "oracledb.lock.truncated", "oracledb.lock.object_id", "user.name", "db.namespace", "oracledb.status", "oracledb.program", "oracledb.module", "oracledb.event", "oracledb.wait_class", "oracledb.sql_id", "oracledb.lock.statement", "db.query.text", "oracledb.database.unique_name"]}

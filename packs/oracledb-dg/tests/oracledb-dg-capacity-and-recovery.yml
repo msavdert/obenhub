@@ -304,7 +304,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 35s for a lock held by another session'
-              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m
         groupname: oracledb-dg
@@ -313,7 +313,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 4m 20s for a lock held by another session'
-              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m15s
         groupname: oracledb-dg
@@ -322,7 +322,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 4m 35s for a lock held by another session'
-              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
       - eval_time: 7m30s
         groupname: oracledb-dg
@@ -345,7 +345,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19B, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19B has waited 31s for a lock held by another session'
-              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
   # The series starts above the threshold (a new series, or a restarted
@@ -372,7 +372,7 @@ tests:
           - exp_labels: {obenhub.cluster.name: cdb19, service.instance.id: CDB19, severity: warning}
             exp_annotations:
               summary: 'A session on Oracle instance CDB19 has waited 1m 30s for a lock held by another session'
-              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker; look for it in V$SESSION by blocking_session."
+              description: "A session has waited more than the limit (30 s) for a lock held by another session (V$SESSION, wait class Application). The alert does not name the blocker: the lock records in the logs do (oracledb.lock.role, queries-locks.yaml) where the Collector reads them; else look in V$SESSION by blocking_session."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleblockedsessions
 
   # One or two collections above 30 s between zeros do not fire: the lowest

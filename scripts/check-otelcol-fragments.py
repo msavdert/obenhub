@@ -325,6 +325,13 @@ ALLOW = [
         "identity from the data: transform/primary_role_in, groupbyattrs/primary_role, transform/primary_role_out (lab Collector only, no pack component)",
     ),
     (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "pipelines",
+        "logs/primary_locks",
+        "drop-processors:transform",
+        "identity from the data: transform/primary_role_logs (lab Collector only, no pack component), like metrics/primary_role",
+    ),
+    (
         "lab/k8s/otel/agent-values.yaml",
         "pipelines",
         "metrics/*",
@@ -424,6 +431,18 @@ UNMAPPED_OK = [
         "journald/observer",
         "journal of the Data Guard observers (owner-provided units); no pack fragment reads it",
     ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "receivers",
+        "sql_query/primary_activity",
+        "activity samples (queries-activity.yaml), on in the lab only and off in the pack (ADR 0009 decision 13)",
+    ),
+    (
+        "lab/oracle/files/otelcol-obs.yaml",
+        "processors",
+        "transform/primary_role_logs",
+        "sets service.instance.id of the log records of the receivers that follow the primary from the data; the pack fragments know one database per receiver",
+    ),
 ]
 
 SQL_QUERY = {
@@ -441,6 +460,7 @@ SQL_QUERY = {
         "oracledb-dg",
         "sql_query/obenhub-oracledb-dg-slow",
     ),
+    ("oracledb-dg", "queries-locks.yaml"): ("oracledb-dg", "sql_query/obenhub-oracledb-dg-locks"),
     ("oracledb-backup", "queries.yaml"): (
         "oracledb-backup",
         "sql_query/obenhub-oracledb-backup",
