@@ -282,7 +282,12 @@ scripts/check-panels.sh --need-rows "Top statements: execution time per 5 minute
 
 [tasks."lab:oracle:panels"]
 description = "run the panel queries of the Oracle Data Guard dashboard against the running oracle Grafana (scripts/check-panels.sh); needs the lab, not part of check"
-run = "scripts/check-panels.sh packs/oracledb-dg/dashboards/oracle-dg.json http://127.0.0.1:53000 lab/oracle/mon/.env"
+# the two wait panels have no series after an instance restart (planned-switchover) until the event waited 1 s again
+run = """
+scripts/check-panels.sh --may-be-empty "TM enqueue wait (table locks)" \\
+  --may-be-empty "Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)" \\
+  packs/oracledb-dg/dashboards/oracle-dg.json http://127.0.0.1:53000 lab/oracle/mon/.env
+"""
 
 [tasks."lab:k8s:panels"]
 description = "run the panel queries of the CloudNativePG/Kubernetes and PostgreSQL dashboards against the running k8s Grafana (scripts/check-panels.sh); needs the lab, not part of check"

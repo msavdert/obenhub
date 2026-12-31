@@ -4,9 +4,9 @@ One section for each alert of `packs/oracledb-backup/rules.yml` that a lab scena
 
 ## OracleBackupStale
 
-The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (26 h by default). The alert is per cluster: after a switchover the new primary's controlfile does not know the backups of the old one, so the rule keeps the last reading of each member (28 h window) and takes the newest, see `packs/oracledb-backup/README.md`, section "Backup age across a switchover". The alert needs the cluster to be observed, an open primary in the last 15 minutes (Data Guard pack, as for `OracleBackupMissing`): while the pair or its Collector is down for longer it resolves, and it fires again after the recovery if the age is still over the limit. A series that vanishes on a primary that used to report (the backup query failing, cron or the script missing) fires it once the last reading, extrapolated, passes the limit (archived log about 5 h, database about 26 h after the last reading). After 28 h the reading is forgotten: the database kind is then `OracleBackupMissing`'s (an open primary and no database backup series from any member in 28 h, after 30 minutes), the archived log kind is not covered by any rule. Reference: [OracleBackupStale](../reference/oracledb-backup-pack-alerts.md#oraclebackupstale).
+The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age (26 h by default). The alert is per cluster: each database, primary or physical standby, reports the jobs of its own control file, and the rule takes the newest of the members' last readings (28 h window), so backups taken on the standby count and a switchover does not fire it, see `packs/oracledb-backup/README.md`, sections "Backups on the standby" and "Backup age across a switchover". A site that backs up on both is not told that one of the two stopped. The alert needs the cluster to be observed, an open primary in the last 15 minutes (Data Guard pack, as for `OracleBackupMissing`): while the pair or its Collector is down for longer it resolves, and it fires again after the recovery if the age is still over the limit. A series that vanishes on a database that used to report (the backup query failing, cron or the script missing), with no newer backup on another member, fires it once the last reading, extrapolated, passes the limit (archived log about 5 h, database about 26 h after the last reading). After 28 h the reading is forgotten: the database kind is then `OracleBackupMissing`'s (an open primary and no database backup series from any member in 28 h, after 30 minutes), the archived log kind is not covered by any rule; when another member still reports an older backup, this alert goes on instead. Reference: [OracleBackupStale](../reference/oracledb-backup-pack-alerts.md#oraclebackupstale).
 
-Look first: On the primary, and on the other database of the cluster when it was primary within the last day.
+Look first: On the database that takes the backups (primary or mounted standby), and on the other database of the cluster when it took them within the last day.
 
 ```sql
 SELECT session_key, input_type, status, start_time, end_time
@@ -22,9 +22,9 @@ Seen in the lab:
 
 ## OracleBackupFailed
 
-The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Reference: [OracleBackupFailed](../reference/oracledb-backup-pack-alerts.md#oraclebackupfailed).
+The most recent finished RMAN job of a kind on the database named by `service.instance.id` failed and no later job of that kind has succeeded there. For a standby (Data Guard pack, `oracledb.database.primary` 0) the alert is quiet once the database has not been primary for 10 minutes and a database of the cluster has completed a backup of the same kind since the failed job: a failure left from the time it was primary, or one the primary has covered. So a standby's alert means that nothing of that kind has completed anywhere in the cluster since; on a site that backs up on the standby only, that is the normal sign of a failed backup. A primary's failed job is never quieted. Without the Data Guard pack or without `obenhub.cluster.name` nothing is quieted. With backups on both databases, a standby failure followed within the hold by a good job of the primary is never alerted. Reference: [OracleBackupFailed](../reference/oracledb-backup-pack-alerts.md#oraclebackupfailed).
 
-Look first: On the primary.
+Look first: On that database, as `SYSDBA` or `SYSDG` (the view answers on a mounted standby).
 
 ```sql
 SELECT session_key, input_type, status, start_time, end_time

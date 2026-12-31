@@ -67,7 +67,8 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 - [x] A pluggable database closed while the instance is open
       (`OraclePluggableDatabaseNotOpen`, scenario `pdb-closed`). What it does not
       see is in its runbook section.
-- [ ] Backups: level 0 and level 1 told apart.
+- [x] Backups: level 0 and level 1 told apart (`OracleBackupBaseStale`; unit
+      tests and the live series, no scenario).
 - [ ] Backups: a site that backs up on the standby (`OracleBackupMissing` would
       be false there).
 - [ ] Backups: the age of the last restore validation.

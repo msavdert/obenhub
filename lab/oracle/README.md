@@ -198,8 +198,8 @@ The database receivers of `ora-dg-obs` are of two kinds (header of
 [otelcol-obs.yaml](files/otelcol-obs.yaml)). `oracledb`, the top-query
 receiver, `sql_query/primary`, `sql_query/standby`, `sql_query/primary_host_backup`,
 `sql_query/standby_backup` and the two `tcp_check` receivers are pinned to a VM by name and carry that VM's
-`service.instance.id` and `server.address`. The three primary-only `sql_query`
-receivers (`primary_account`, `primary_slow`, `primary_backup`) follow the
+`service.instance.id` and `server.address`. The two primary-only `sql_query`
+receivers (`primary_account`, `primary_slow`) follow the
 primary: they connect to the database service `OBENHUB_PRIMARY`
 ([deploy/oracle/primary-service.sql](../../deploy/oracle/primary-service.sql),
 which `provision.sh` runs on the primary; two triggers start it on a primary
@@ -209,10 +209,10 @@ their next collection with no edit and no Collector restart (ADR 0008, decision 
 amended 2026-12-20). They know no host: their pipeline `metrics/primary_role`
 sets `service.instance.id` from the `oracledb.database.unique_name` of the
 rows, keeps that attribute on the data point and leaves `server.address` off.
-The recovery area belongs to a database, not to a role: it is read on each host by
-the pinned `sql_query/primary_host_backup` and `sql_query/standby_backup` (never through the
-service, whose pipeline drops it), and their `oracledb.backup.*` series are dropped because
-the service delivers them. The `oracledb` receiver is the part that does not
+The backup state and the recovery area belong to a database, not to a role: they
+are read on each host by the pinned `sql_query/primary_host_backup` and
+`sql_query/standby_backup`, so a standby reports the jobs of its own control file
+(the lab's schedule runs none there). The `oracledb` receiver is the part that does not
 follow: it reads role and open mode once at start and builds its identity from
 its data source, which has no database name in its rows (an upstream change is
 pending, roadmap section 6). To remove the service, the header of
@@ -350,21 +350,25 @@ standby` for the newest logs. That is the normal result of `delete all input`
 on a Data Guard primary, so the pack counts that status as completed.
 
 Monitoring: the [oracledb-backup pack](../../packs/oracledb-backup) reads
-`V$RMAN_BACKUP_JOB_DETAILS` on the primary through the observer's Collector
-(`oracledb.backup.age`, `oracledb.backup.failed`, per kind `database` or
-`archivelog`), the age of the base backup from `V$BACKUP_DATAFILE`
-(`oracledb.backup.base_age`) and the recovery area of both databases
+`V$RMAN_BACKUP_JOB_DETAILS` on each database through the observer's Collector
+(`oracledb.backup.age`, `oracledb.backup.failed`, `oracledb.backup.job_age`, per
+kind `database` or `archivelog`; the standby, which the schedule never backs up,
+has them only for jobs it ran itself: while it was primary, or by hand), the age of the base backup
+from `V$BACKUP_DATAFILE` (`oracledb.backup.base_age`; a standby only when it has
+a base of its own) and the recovery area of both databases
 (`oracledb.recovery_area.*`, readable on the mounted standby through `SYSDG`).
 `OracleBackupStale` fires, per cluster and kind, when the newest backup that any
 database of the pair has reported (its last reading plus the time since) is
 above 26 h (database) or 5 h (archived logs) and the pair has had an open
 primary in the last 15 minutes, so a switchover does not make it fire for the
 new primary (the new primary's controlfile does not know the old primary's
-backups), and a backup series that vanishes on a live primary fires it once
+backups), and a backup series that vanishes fires it once
 the extrapolated age passes the limit; after the 28 h window the reading is
-forgotten. The limits are recorded as `obenhub.backup_age.limit` in
+forgotten, and an older backup that the other database reports keeps it firing.
+The limits are recorded as `obenhub.backup_age.limit` in
 [mon/vmalert/inventory.yml](mon/vmalert/inventory.yml). `OracleBackupFailed`
-fires when the last finished job of a kind failed. `OracleBackupMissing` is per
+fires when the last finished job of a kind failed on a database; a standby's is
+quiet once the cluster has completed one of the kind since. `OracleBackupMissing` is per
 cluster: it fires, after 30 minutes, when the pair has an open primary and no
 database of it has reported a database backup series in the last 28 h (a fresh
 cluster until its first backup, or the database kind after a vanished series
@@ -650,7 +654,7 @@ Collector starts ([role-staleness-2026-11-13](results/role-staleness-2026-11-13)
 `sql_query` pack (role read again on every collection) report after the failover and after the
 switchback, and restarts the Collector only if the receiver's labels then differ from the database.
 `fsfo-failover` also checks the receivers that follow the primary (Collector above): one series of
-each of `sql_query/primary_account`, `primary_slow` and `primary_backup` must have a sample with
+each of `sql_query/primary_account` and `primary_slow` must have a sample with
 `service.instance.id` `CDB19_STBY` within the receiver's interval plus 60 s of the new primary being
 open, read before the roles are moved back, and again with `CDB19` after the switchback, with no
 Collector restart in between; the times are in `extra.follow_primary`.

@@ -139,7 +139,7 @@ tests:
               oracledb.backup.kind: archivelog
             exp_annotations:
               summary: 'The last RMAN archivelog backup of CDB19 failed'
-              description: "The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job."
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
       - eval_time: 30m
         groupname: oracledb-backup
@@ -170,7 +170,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'The last RMAN database backup of CDB19 failed'
-              description: "The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job."
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
           - exp_labels:
               obenhub.cluster.name: cdb19
@@ -179,7 +179,7 @@ tests:
               oracledb.backup.kind: archivelog
             exp_annotations:
               summary: 'The last RMAN archivelog backup of CDB19 failed'
-              description: "The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job."
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
       - eval_time: 30m
         groupname: oracledb-backup
@@ -192,7 +192,7 @@ tests:
               oracledb.backup.kind: database
             exp_annotations:
               summary: 'The last RMAN database backup of CDB19 failed'
-              description: "The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job."
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
               runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
 
   - name: a standby reports no backup series, so nothing fires (only its heartbeat exists)
@@ -243,7 +243,7 @@ tests:
               obenhub.cluster.name: cdb19
             exp_annotations:
               summary: 'Data Guard cluster cdb19 has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
   - name: a first database backup clears the missing alert, an archivelog series alone does not
@@ -267,7 +267,7 @@ tests:
               obenhub.cluster.name: cdb19
             exp_annotations:
               summary: 'Data Guard cluster cdb19 has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
       - eval_time: 50m
         groupname: oracledb-backup
@@ -331,7 +331,7 @@ tests:
               obenhub.cluster.name: cdb19
             exp_annotations:
               summary: 'Data Guard cluster cdb19 has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
   - name: "a mounted primary (open 0) is no open primary: nothing fires"
@@ -370,8 +370,355 @@ tests:
               obenhub.cluster.name: ORA2
             exp_annotations:
               summary: 'Data Guard cluster ORA2 has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
+
+  # A physical standby reports its own control file too (queries.yaml). Both
+  # databases carry the Data Guard pack's role series; "Mutant" names a change
+  # of the rules that the case fails on. Which rows a role gets is SQL and not
+  # tested here (a logical or snapshot standby and a standby without a base
+  # backup get none). Shapes are my own, not replays of a run.
+
+  # The primary has completed both kinds since. Also a control file made from
+  # the primary's records, and a switchover of weeks ago. Mutants: no
+  # suppression (the rule of the primary alone); the largest age of the members.
+  - name: "a standby's failed jobs from the time it was primary are quiet, and its old ages do not count against the cluster"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '0x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '2000000+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1900000+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '1800000+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1700000+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: oracledb-backup
+        alertname: OracleBackupMissing
+        exp_alerts: []
+
+  # Backups on both. The standby's job fails at 10 minutes, the primary's last
+  # good one was 10 minutes before that; the primary's next one ends at 30
+  # minutes. Mutants: any success of another member quiets, whenever it was; no
+  # suppression.
+  - name: "a standby job that fails after the primary's last good one fires, and the primary's next good one ends it"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x29 0+60x30'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '14400+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '0x9 1x50'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '14400+60x9 0+60x50'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+      - eval_time: 29m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+      - eval_time: 35m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+
+  # database: the primary took a backup weeks ago; the standby's nightly job has
+  # just failed, its last good one a day ago. archivelog: the standby's first
+  # jobs fail, no database ever completed one. Mutants: any success of another
+  # member quiets; a failure without any success to compare with is quieted.
+  - name: "a standby-only site hears a failed job of its standby, also when the primary holds an older success or none exists at all"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '2000000+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '86400+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '60+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '60+60x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'The last RMAN database backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+
+  # As before the standby was read: a failure on the primary stays until the
+  # primary's own next good job. Mutant: the suppression without the role
+  # condition.
+  - name: "a primary's failed job is never quieted by a later good one of the standby"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '14400+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '3600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19 failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+
+  # cdb19: no role series, so the standby is not known to be one. ORA1 and ORA2
+  # carry no cluster name, so ORA2's success is not ORA1's. Mutants: quiet
+  # unless the member is known to be primary; the cluster filter dropped from the
+  # job_age and age selectors.
+  - name: "without the role series of the Data Guard pack, and without obenhub.cluster.name, nothing is quieted"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1700000+60x60'
+      - series: 'oracledb.database.primary{service.instance.id="ORA1"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{service.instance.id="ORA2",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.failed{service.instance.id="ORA1",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{service.instance.id="ORA1",oracledb.backup.kind="archivelog"}'
+        values: '1700000+60x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+          - exp_labels:
+              severity: critical
+              service.instance.id: ORA1
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of ORA1 failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+
+  # The standby's archivelog job failed an hour ago. Since then cdb19 completed a
+  # database backup only, and cdb26 an archived log backup. Mutants: the kind, or
+  # the cluster, dropped from the grouping and matching.
+  - name: "a later good job of the other kind, or of another cluster, quiets nothing"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x60'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '7200+60x60'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb26",service.instance.id="CDB26",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '3600+60x60'
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: 'The last RMAN archivelog backup of CDB19_STBY failed'
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
+
+  # The primary reports until 20 minutes, its success is newer than the standby's
+  # failure. Mutant: the instant age instead of the remembered one.
+  - name: "the good job that covers a standby's failure is remembered when the primary stops reporting"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x120'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x120'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x120'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x120'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x20 _x100'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x120'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1700000+60x120'
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+
+  # The primary never ran a job. The standby's database backup is 25 h old at
+  # the start, and the standby is silent after 60 minutes. Mutants: Missing or
+  # Stale read on the primary members only; the instant age.
+  - name: "a standby-only site is not OracleBackupMissing, and is OracleBackupStale by the standby's age, also when the standby stops reporting"
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x200'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x200'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x200'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x200'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '90000+60x60 _x140'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: oracledb-backup
+        alertname: OracleBackupMissing
+        exp_alerts: []
+      - eval_time: 55m
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts: []
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 97200 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupMissing
+        exp_alerts: []
 
   - name: recovery area above 85% of what cannot be reclaimed fires after 10m, reclaimable space does not count
     interval: 1m
@@ -813,7 +1160,7 @@ tests:
               obenhub.cluster.name: cdb19
             exp_annotations:
               summary: 'Data Guard cluster cdb19 has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
   - name: a backup series without obenhub.cluster.name fires OracleBackupClusterNameMissing after 5 m
@@ -852,3 +1199,136 @@ tests:
         groupname: oracledb-backup
         alertname: OracleBackupClusterNameMissing
         exp_alerts: []
+
+  # The standby stops at 10m. Its failed series stays visible for some minutes after
+  # the role series. Mutant: the role read over 1 m.
+  - name: 'a standby that goes away does not bring back a failure that was quieted'
+    interval: 15s
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '1x80'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '0x40'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _ 3600 _ _ _'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _ 1 _ _ _'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _ 2592000 _ _ _'
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+      - eval_time: 13m30s
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+
+  # The primary stops reporting at 20m, the standby's job fails at 60m. Mutant: the
+  # primary's age as last read, without the time since.
+  - name: 'a primary that went silent quiets only what failed before its last good job'
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '1x200'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '0x200'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x20'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '0x59 1x140'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '90000+60x59 0+60x140'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: "The last RMAN archivelog backup of CDB19_STBY failed"
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed"
+
+  # A failed database job counts for both kinds. Mutant: the kind dropped from unless on().
+  - name: 'a failed database job of a standby stays when only archived logs were backed up since'
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '1x100'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '0x100'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '0+60x100'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '86400+60x100'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x100'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '1x100'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '600+60x100'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '600+60x100'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: "The last RMAN database backup of CDB19_STBY failed"
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed"
+
+  # The standby becomes primary at 30m; the role is a label, so each role is a
+  # series of its own. Mutant: min by on the role, which would hide
+  # the failure for the 10 minutes of the window.
+  - name: 'a promoted standby no longer has its failure quieted'
+    interval: 1m
+    input_series:
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.role="PRIMARY"}'
+        values: '1x29'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '_x29 0x30'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.role="PHYSICAL STANDBY"}'
+        values: '0x29'
+      - series: 'oracledb.database.primary{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.database.role="PRIMARY"}'
+        values: '_x29 1x30'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="archivelog"}'
+        values: '600+60x60'
+      - series: 'oracledb.backup.failed{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '1x60'
+      - series: 'oracledb.backup.job_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="archivelog"}'
+        values: '90000+60x60'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: oracledb-backup
+        alertname: OracleBackupFailed
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: critical
+              service.instance.id: CDB19_STBY
+              oracledb.backup.kind: archivelog
+            exp_annotations:
+              summary: "The last RMAN archivelog backup of CDB19_STBY failed"
+              description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
+              runbook_url: "https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed"

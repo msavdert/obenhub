@@ -63,12 +63,28 @@ max by (obenhub.cluster.name) (
 
 ## OracleBackupFailed
 
-The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job.
+The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job.
 
 **critical**, for 2m
 
 ```text
 oracledb.backup.failed == 1
+  unless on(service.instance.id, obenhub.cluster.name, oracledb.backup.kind)
+(
+  (
+    oracledb.backup.job_age{obenhub.cluster.name!=""}
+      > on(obenhub.cluster.name, oracledb.backup.kind) group_left()
+    min by (obenhub.cluster.name, oracledb.backup.kind) (
+      last_over_time(oracledb.backup.age{obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{obenhub.cluster.name!=""}[28h]))
+    )
+  )
+    and on(service.instance.id, obenhub.cluster.name)
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[10m])
+    ) == 0
+  )
+)
 ```
 
 ## OracleBackupClusterNameMissing
@@ -83,7 +99,7 @@ oracledb.backup.age{obenhub.cluster.name=""}
 
 ## OracleBackupMissing
 
-The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's.
+The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's.
 
 **warning**, for 30m
 

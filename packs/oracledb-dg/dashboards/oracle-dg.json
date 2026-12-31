@@ -893,7 +893,7 @@
           "legendFormat": "{{oracledb.database.unique_name}} {{oracledb.backup.kind}}"
         }
       ],
-      "description": "Time since the last completed RMAN backup (oracledb-backup pack), reported by the primary only. Alert limits: 26 h for database backups, 5 h for archived logs. No data before the first completed backup.",
+      "description": "Time since the last completed RMAN backup (oracledb-backup pack), per database from its own control file, primary or physical standby. Alert limits, on the newest of a cluster: 26 h for database backups, 5 h for archived logs. No data for a database before its first completed backup.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -942,7 +942,7 @@
           "legendFormat": "{{oracledb.database.unique_name}}"
         }
       ],
-      "description": "Oldest over the datafiles of the newest RMAN level 0 or full backup of each (oracledb-backup pack), primary only; a file without one counts from its creation, so a new primary after a switchover reads years until its own level 0. Alert limit: 8 days; the rule takes the smallest reading over the databases of the cluster, an old primary's last one included.",
+      "description": "Oldest over the datafiles of the newest RMAN level 0 or full backup of each (oracledb-backup pack), per database: every primary, and a physical standby that has a base backup; a file without one counts from its creation, so a new primary after a switchover reads years until its own level 0. Alert limit: 8 days; the rule takes the smallest reading over the databases of the cluster, the remembered one of a database that stopped reporting included.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -991,7 +991,7 @@
           "legendFormat": "{{oracledb.database.unique_name}} {{oracledb.backup.kind}}"
         }
       ],
-      "description": "1 when the most recent finished RMAN job of that kind failed (oracledb-backup pack), reported by the primary only.",
+      "description": "1 when the most recent finished RMAN job of that kind failed on that database (oracledb-backup pack), primary or physical standby. OracleBackupFailed is quiet for a standby once the cluster has completed one of the kind since.",
       "fieldConfig": {
         "defaults": {
           "custom": {

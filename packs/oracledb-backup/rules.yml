@@ -1,11 +1,13 @@
 # Oracle RMAN backup rules (queries: queries.yaml next to this file), ADR 0008
 # decision 9. Names follow the naming contract (ADR 0006); the shape is the
 # pgBackRest pack's (packs/pgbackrest/rules.yml).
-# oracledb.backup.* are reported for the primary only (see queries.yaml), so
-# the age and failure rules need no role join and stay quiet on a standby.
-# OracleBackupStale reads the newest backup of any database of a cluster, so a
-# switchover does not make it fire for the new primary; OracleBackupFailed
-# reads the primary's own latest job and is unchanged.
+# oracledb.backup.* are reported by a primary and by a physical standby, each
+# from its own control file (see queries.yaml). OracleBackupStale reads the
+# newest backup of any database of a cluster, so a switchover does not make it
+# fire for the new primary, and a site that backs up on the standby is seen.
+# OracleBackupFailed reads each database's own latest job; a standby's failed
+# job is quiet once a database of the cluster has completed one of the kind
+# since (it reads the role of the Data Guard pack), a primary's is not.
 # A cluster whose open primary has had no database backup series from any of
 # its databases for 28 h, or never (never backed up, never configured) is
 # OracleBackupMissing, which reads the role of the Data Guard pack
@@ -13,9 +15,12 @@
 # that used to report (backup query failing, cron or script missing) is
 # OracleBackupStale once its extrapolated age passes the limit (about 5 h for
 # archived logs, 26 h for database backups after the last reading), while the
-# cluster has an open primary; after the 28 h window the database kind is
-# OracleBackupMissing's and the archived log kind is not covered. A newly
-# promoted primary counts the backups of the old one.
+# cluster has an open primary and no other database of it has a newer backup;
+# after the 28 h window the database kind is OracleBackupMissing's and the
+# archived log kind is not covered, unless another database of the cluster
+# still reports an older backup, which keeps OracleBackupStale firing. A newly promoted primary counts the backups
+# of the old one. Because the smallest age of the members wins, a site that
+# backs up on both does not hear from this rule that one of the two stopped.
 # The tolerated age of the last backup is a per-lab parameter: the series
 # obenhub.backup_age.limit{oracledb.backup.kind=...} (seconds), recorded by the
 # lab's rules (lab/oracle/mon/vmalert/inventory.yml). Without it the defaults
@@ -43,17 +48,18 @@ groups:
     rules:
       # No completed backup of that kind for longer than the tolerated age, per
       # cluster: the newest backup that any database of the cluster has
-      # reported counts. The age series come from the primary only and from its
-      # own controlfile (queries.yaml), so after a switchover the new primary
-      # reports no age for the backups taken on the old one (no recovery
-      # catalog), and its first reading is a large number or none. Those
-      # backups belong to the same database (same DBID) and are usable on the
-      # other database of the configuration (see README.md of this pack for the
-      # source), so the rule remembers each member's newest reading: the age
-      # of a member's newest backup now is its last reading plus the time
-      # since that reading (last_over_time + (time() - tlast_over_time)), and
-      # the cluster's age is the minimum over its members. A member that stopped
-      # reporting (it is a standby now) is remembered for the window of 28 h,
+      # reported counts. Each age series comes from that database's own control
+      # file (queries.yaml), so after a switchover the new primary reports no
+      # age for the backups taken on the old one (no recovery catalog), and its
+      # first reading is a large number or none; the old primary, now a
+      # standby, goes on reporting them when it is up. Those backups belong to
+      # the same database (same DBID) and are usable on the other database of
+      # the configuration (see README.md of this pack for the source), so the
+      # rule takes each member's newest reading: the age of a member's newest
+      # backup now is its last reading plus the time since that reading
+      # (last_over_time + (time() - tlast_over_time)), and the cluster's age is
+      # the minimum over its members. A member that stopped reporting (it is
+      # down, or its Collector is) is remembered for the window of 28 h,
       # which must stay above the largest limit: at the end of the window its
       # extrapolated age is at least 28 h, over the 26 h default, so a
       # forgotten member never hides a stale cluster, and a limit set above 28 h
@@ -90,7 +96,8 @@ groups:
       # fresh, whether or not the new primary has any backup of its own.
       # After the 28 h window a vanished series is forgotten: the database kind
       # is then OracleBackupMissing's (after its 30m hold), the archived log
-      # kind is no longer covered by any rule.
+      # kind is no longer covered by any rule. If another member still reports
+      # an older backup, this alert goes on instead.
       # Quiet while the newest backup of any member is within the limit, also
       # across a switchover, and for a cluster that is not observed; fires when
       # the newest known backup of an observed cluster is older than the limit,
@@ -147,19 +154,55 @@ groups:
           description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database {{ with query `obenhub.backup_age.limit{oracledb.backup.kind=\"database\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}1d 2h 0m 0s{{ end }}, archivelog {{ with query `obenhub.backup_age.limit{oracledb.backup.kind=\"archivelog\"}` }}{{ . | first | value | humanizeDuration }}{{ else }}5h 0m 0s{{ end }}). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
 
-      # The most recent finished RMAN job of a kind failed. It stays until the
-      # next job of that kind succeeds (archived logs every 4 h, database
-      # daily). A database job counts for both kinds (queries.yaml), so a failed
-      # level 0 or 1 raises it for database and archivelog, and the archivelog
-      # one clears at the next good archived log job.
+      # The most recent finished RMAN job of a kind failed, per database, from
+      # that database's own control file. It stays until the next job of that
+      # kind succeeds there (archived logs every 4 h, database daily). A
+      # database job counts for both kinds (queries.yaml), so a failed level 0
+      # or 1 raises it for database and archivelog, and the archivelog one
+      # clears at the next good archived log job.
+      # One case is quieted: the database is not a primary, and a database of
+      # its cluster has completed a backup of the same kind since the failed
+      # job ended (job_age above the smallest age of the cluster, each age read
+      # as "last reading plus the time since"). That is a standby whose control
+      # file still holds a failed job from the time it was primary, and a
+      # failed job on the standby that a later good job of the primary has
+      # covered. On a site that backs up on the standby only, nothing newer
+      # exists and the alert fires. A primary's failed job is never quieted.
+      # "Not a primary" is positive evidence, oracledb.database.primary 0 all
+      # through the last 10 minutes (Data Guard pack). The window is longer than
+      # a stopped database's failed series stays visible (about 5 minutes), or
+      # the failure would fire while the standby goes down; a promoted standby
+      # counts as primary at once. Without that series, and for a database
+      # without obenhub.cluster.name, nothing is quieted. The age window of 28 h
+      # is OracleBackupStale's; once a success is forgotten the failure fires
+      # again. With backups on both databases at the same times, a standby
+      # failure followed within the hold by a good job of the primary is never
+      # alerted.
       - alert: OracleBackupFailed
-        expr: oracledb.backup.failed == 1
+        expr: |
+          oracledb.backup.failed == 1
+            unless on(service.instance.id, obenhub.cluster.name, oracledb.backup.kind)
+          (
+            (
+              oracledb.backup.job_age{obenhub.cluster.name!=""}
+                > on(obenhub.cluster.name, oracledb.backup.kind) group_left()
+              min by (obenhub.cluster.name, oracledb.backup.kind) (
+                last_over_time(oracledb.backup.age{obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{obenhub.cluster.name!=""}[28h]))
+              )
+            )
+              and on(service.instance.id, obenhub.cluster.name)
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[10m])
+              ) == 0
+            )
+          )
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: 'The last RMAN {{ (index $labels "oracledb.backup.kind") }} backup of {{ (index $labels "service.instance.id") }} failed'
-          description: "The most recent finished RMAN job of a kind failed and no later job of that kind has succeeded. Check V$RMAN_BACKUP_JOB_DETAILS for the status and the RMAN log of that job."
+          description: "The most recent finished RMAN job of a kind on this database failed and no later job of that kind has succeeded there; for a standby, no database of its cluster has completed one since either. Check V$RMAN_BACKUP_JOB_DETAILS on this database for the status and the RMAN log of that job."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupfailed
 
       # An RMAN backup series without obenhub.cluster.name (ADR 0006, decision
@@ -190,10 +233,14 @@ groups:
       # is inside the window the cluster counts as having a backup, and
       # OracleBackupStale fires once the extrapolated age passes the limit
       # (about 26 h after that reading for database backups); at 28 h the
-      # reading is forgotten and this rule takes over, after its 30m hold. A switchover does not raise it:
-      # the backups of the old primary, remembered for the window, count for
-      # the cluster (the new primary's controlfile does not know them,
-      # README.md of this pack). The key is the cluster name, or
+      # reading is forgotten and this rule takes over, after its 30m hold,
+      # unless another member still reports an older backup: OracleBackupStale
+      # then goes on. A switchover does not raise it:
+      # the backups of the old primary, which it goes on reporting as a standby
+      # (or which are remembered for the window), count for the cluster (the
+      # new primary's controlfile does not know them, README.md of this
+      # pack). A site that backs up on the standby is quiet for the same
+      # reason. The key is the cluster name, or
       # service.instance.id for a series without it (see OracleBackupStale), on
       # both sides. The hold of 30m lets a first run finish.
       # Quiet while any database of the cluster reported a database backup in
@@ -231,7 +278,7 @@ groups:
           severity: warning
         annotations:
           summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} has no completed RMAN database backup on record'
-          description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+          description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
       # The base backup is old: database backups go on, but some datafile of
@@ -244,16 +291,20 @@ groups:
       # and must stay above the limit: after a switchover the new primary's
       # control file has no base backup, so its own reading counts from the
       # creation of the datafiles (years) until it takes a level 0, and only
-      # the old primary's remembered reading keeps the cluster quiet. With a
+      # the old primary's reading keeps the cluster quiet (it goes on as a
+      # standby's, or is remembered while the old primary is down). With a
       # weekly level 0 the new primary takes one within 7 days, so that reading
       # stays at or under 7 days and a switchover does not fire. If the new
       # primary takes no level 0, the old primary's reading passes 8 days at
-      # most 8 days after the switchover and the alert fires; when the window
-      # forgets that reading at 10 days the value jumps to the new primary's
-      # own and the alert goes on. A limit above 10 d needs the window raised,
-      # or a switchover fires from the tenth day until the new primary's first
-      # level 0. With no remembered reading (rule or metric just installed, or
-      # an empty backend) a promoted database without a base of its own fires.
+      # most 8 days after the switchover and the alert fires. While the old
+      # primary is down, the window forgets its reading at 10 days and the
+      # value jumps to the new primary's own. A limit above 10 d needs the
+      # window raised, or a switchover with the old primary down fires from the
+      # tenth day until the new primary's first level 0. With no reading of
+      # the old primary (down when the rule or metric was installed, or an
+      # empty backend) a promoted database without a base of its own fires.
+      # A standby reports a base age only when it has a base of its own
+      # (queries.yaml), so a site that backs up on the standby is read there.
       # Quiet unless a database backup of the cluster is within its limit
       # (the second part, the negation of the database side of
       # OracleBackupStale): when database backups stop, that is
@@ -262,8 +313,8 @@ groups:
       # after the next database backup if the base is still old. It is not
       # quieted by OracleBackupFailed: a failed level 0 is cleared by the next
       # good level 1, and this alert is what is left of it.
-      # Not seen: a base backup taken on a standby (only the primary's control
-      # file is read); image copies, for example an incrementally updated copy,
+      # Not seen: on a site that backs up on both, one of the two that stops
+      # taking a level 0 (the smallest reading wins); image copies, for example an incrementally updated copy,
       # which are not in V$BACKUP_DATAFILE, so this alert fires for them; a
       # base whose pieces were removed outside RMAN. It can fire while nothing
       # is wrong for files a level 0 leaves out (SKIP READONLY, an excluded

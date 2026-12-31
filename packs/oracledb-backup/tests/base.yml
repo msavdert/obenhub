@@ -231,7 +231,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: 'Data Guard cluster none has no completed RMAN database backup on record'
-              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the database that takes the backups; a series that vanished more recently is OracleBackupStale's."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
 
   # The base is over the limit from the start. The database backups stop at
@@ -463,5 +463,38 @@ tests:
           - exp_labels: {obenhub.cluster.name: c, severity: warning}
             exp_annotations:
               summary: 'A datafile of Data Guard cluster c has no level 0 or full RMAN backup newer than 10d 10h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # A site that backs up on the standby: the primary has no base of its own and
+  # counts from the creation of its files; the standby's level 0 is at t=0 and
+  # none follows. Mutants: only the members that are primary are read; the
+  # largest reading of the members.
+  - name: a level 0 on the standby only counts, and fires after 8 days when no further one follows
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x400'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x400'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x400'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '220000000+1800x400'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '0+1800x400'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '3600x400'
+    alert_rule_test:
+      - {eval_time: 100h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 193h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 8d 1h 0m 0s'
               description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
               runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
