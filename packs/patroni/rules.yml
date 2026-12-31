@@ -20,28 +20,27 @@ groups:
   - name: patroni
     interval: 15s
     rules:
-      # No node reports itself as the primary. Two holds (owner, 2026-12-29):
-      # - every member of the inventory reports and none is primary (etcd quorum
-      #   lost): no failover comes to end it, fires after "for", 45 s. A gap of
-      #   that kind that does end by itself was 30 s long (pgha, 2026-12-27 07:32);
-      # - a member is missing (a failover can be running): the condition counts
-      #   only once no member has reported primary for 1 m (45 s without one
-      #   after the 15 s scrape that last saw one), then "for": about 90 s from
-      #   the first scrape without a primary.
-      # In the leader-killed runs of stage3-20261229T004833Z-c8c95e0 and
-      # pgha-20261229T011744Z-c8c95e0, failovers Patroni handled, no member
-      # reported primary for 40 s and 45 s with one member missing (stored
-      # metrics, 5 s steps), one evaluation from a 45 s hold.
-      # Missing (silent_member): an expected Patroni member without a
-      # patroni_primary sample in 30 s, two scrapes, so one lost scrape does not
-      # count and a member that just died counts before "for" is over. A cluster
-      # without obenhub.expected_scrape has no missing member: 45 s for all.
-      # The owner's 120 s to delivery hold for the first case. In the second it is
-      # about 135 to 150 s (88 s on stage3 and 105 s on pgha in quorum-lost, plus
-      # the 45 s; calculated, no scenario runs it).
-      # Known: with a member missing, a primary that comes and goes for one scrape
-      # in every 75 to 105 s never fires (tried on made-up series); a name in the
-      # inventory that no series has keeps the cluster in the second case.
+      # No node reports itself as the primary. Two holds (owner, 2026-12-29/30):
+      # every member reports, runs PostgreSQL and none is primary (etcd quorum
+      # lost): "for", 45 s. A member is missing (a failover can be running): it
+      # counts once no member has reported primary for 1 m, about 90 s in all.
+      # Missing: an expected member without patroni_primary in 30 s, or any member
+      # with patroni_postgres_running 0 in every sample of 30 s (normally two).
+      # No longer hold after repeated losses (lost_often): over 8 evaluations in
+      # 10 m without a primary that had one in the minute before, 3 or 4 for a loss
+      # of a minute (a failed scrape of the primary reads 1), so from the third
+      # on; else a primary back for one scrape every 60 to 90 s never fired with a
+      # member missing. Healed gaps (14 days of pgha, 5 of stage3) read at most 6,
+      # at most 15 s long with every member up, 30 s with one down, 50 s with one
+      # silent. quorum-lost, 8 runs replayed: the demoted leader's PostgreSQL ran
+      # again 0.8 to 2.2 s after its shutdown, delivery 76 to 102 s after the
+      # injection ended (owner's bound 120 s); with a member missing 121 to 147 s
+      # (no scenario).
+      # Known: a stopped PostgreSQL holds the alert back only while it is stopped.
+      # With a member missing, losses of 60 s that are 3.5 m or more apart, or of
+      # 90 s that are 5 m apart, never fire. A member down or gone for days, or an
+      # inventory name no series has, keeps the cluster at 90 s. A cluster without
+      # obenhub.expected_scrape has no silent member.
       # One rule, not two: two rules with the same labels would resolve one
       # while the other fires, and the notifications would flap.
       # Silent while there is no Patroni data at all (the target alerts own
@@ -63,7 +62,11 @@ groups:
             silent_member = obenhub.expected_scrape{service.name="patroni"}
               unless on(obenhub.cluster.name, service.instance.id)
             last_over_time(patroni_primary[30s]),
-            recent_primary = max_over_time(patroni_primary[1m]) == 1
+            down_member = max_over_time(patroni_postgres_running[30s]) == 0,
+            recent_primary = max_over_time(patroni_primary[1m]) == 1,
+            lost_often = count_over_time((
+              sum by (obenhub.cluster.name) (patroni_primary) == 0 and on(obenhub.cluster.name) recent_primary
+            )[10m:15s]) > 8
           )
           sum by (obenhub.cluster.name) (patroni_primary) == 0
             unless on(obenhub.cluster.name)
@@ -83,7 +86,8 @@ groups:
             max by (obenhub.cluster.name) (last_primary)
           )
             unless on(obenhub.cluster.name)
-          (recent_primary and on(obenhub.cluster.name) silent_member)
+          (recent_primary and on(obenhub.cluster.name) (silent_member or down_member)
+            unless on(obenhub.cluster.name) lost_often)
         for: 45s
         labels:
           severity: critical

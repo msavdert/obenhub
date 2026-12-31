@@ -37,8 +37,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Seconds. A target that vanished is the slowest by construction: for most targets a 2 minute window, a 1 minute hold,
 # then the scrape, the evaluation and the delivery (about 230 s in the labs). The rest is margin.
 BOUND = 300
-# These two are held to less: PostgreSQL is down, or the cluster takes no writes (while every member reports; with one
-# missing the rule waits 45 s longer on purpose, packs/patroni/rules.yml, and no scenario runs that case).
+# These two are held to less: PostgreSQL is down, or the cluster takes no writes (while every member reports and runs
+# PostgreSQL; with one missing the rule waits 45 s longer on purpose, packs/patroni/rules.yml, and no scenario runs that
+# case).
 BOUND_OF = {"PostgresTargetAbsent": 120, "PatroniNoWritablePrimary": 120}
 RUNS = 3  # the median of this many passing runs is held to the bound: one slow run does not fail the check
 # A rule made faster on purpose, or a scenario that measures something else since: the runs before the change measured another rule and are left out of the median (they
@@ -80,6 +81,12 @@ FROM_INJECT_END = {
     # turns failsafe_mode on and waits until every node has it; the two etcd members are stopped last
     ("pgha", "failsafe-active", "*"),
     ("stage3", "failsafe-active", "*"),
+    # reads the leader and the timeline, then stops two of the three etcd members one after the other: 4 to 17 s in all,
+    # of which the second stop took up to 8.4 s (suite pgha-20261230T032403Z-d4086b4), and quorum is lost only with the
+    # second. The first member's EtcdMemberAbsent reads too short by the time between the two stops, and where the loss
+    # starts with the second member's stop signal, PatroniNoWritablePrimary reads too short by that stop's duration
+    ("pgha", "quorum-lost", "*"),
+    ("stage3", "quorum-lost", "*"),
     # the leader loses its last standby in step 2, the end of inject(). The first standby is cut in step 1, some 35 s
     # or more earlier: its PostgresStandbyNotStreaming reads that much too short, the entry does not say which is which
     ("pgha", "synchronous-standby-cut", "PostgresSynchronousStandbyMissing:*"),
