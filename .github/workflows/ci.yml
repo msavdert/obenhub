@@ -12,20 +12,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  # mise run check in the three groups of mise.toml, one runner each (lint:ci-groups keeps this
+  # matrix equal to the groups)
+  check-part:
     runs-on: ubuntu-24.04
-    # 25: the job took 9m54s on main on 2026-12-18 and hit 15 twice the same day on a slow
-    # runner (the heavy tasks slower; lab:oracle:rules-test 8.6 minutes on main, still running at 11.7).
+    # 25: one job for everything took 16, 21 and 24 minutes on 2026-12-31 against this limit and
+    # was cancelled once. A part is expected to take about 10 minutes (an estimate from the task
+    # durations of one of those runs); the limit is over twice that, for slow runners.
     timeout-minutes: 25
     permissions:
       contents: read
+    strategy:
+      # one run shows every failure
+      fail-fast: false
+      matrix:
+        group: [rules, tests, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - run: mise run check
+      # in every part: in one group only it would go missing together with that group
+      - run: python3 -I scripts/check-ci-groups.py
+      - env:
+          GROUP: ${{ matrix.group }}
+        run: mise run "check:$GROUP"
+
+  # The status the ruleset requires: keep the name. It always runs, so that it is never reported
+  # as skipped, and passes only when every part succeeded.
+  check:
+    needs: check-part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          PARTS: ${{ needs.check-part.result }}
+        run: |
+          echo "check-part: $PARTS"
+          [ "$PARTS" = success ]
 
   release-evidence:
     if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')

@@ -102,6 +102,10 @@ run = "deploy/test/managed-test.sh"
 description = "install test of docs/guides/monitor/oracle.md: a container Collector against an Oracle Database Free 26ai container (deploy/test/oracle-test.sh); needs docker and 4 GiB of free memory, about 25 minutes, not part of check"
 run = "deploy/test/oracle-test.sh"
 
+[tasks."lint:ci-groups"]
+description = "fail when a check task is in none of the groups of check or in two, or the matrix of the CI workflow does not name exactly the groups (needs yq)"
+run = "python3 -I scripts/check-ci-groups.py"
+
 [tasks."lint:adb-queries"]
 description = "the two queries lab/adb copies from packs/oracledb-dg/queries.yaml still equal the pack's (needs yq)"
 run = "python3 -I scripts/check-adb-queries.py"
@@ -365,8 +369,66 @@ description = "Markdown list of the dictionary relations and columns the Oracle 
 run = "python3 scripts/pack-catalog-diff-oracle.py"
 
 [tasks.check]
-description = "all checks as CI runs them (needs docker for the compose, otelcol and rules tests, which pull images on first use)"
+description = "all checks CI runs (needs docker for the compose, otelcol, rules and SQL tests, which pull images on first use); CI runs its three groups as three jobs"
 depends = [
+  "check:rules",
+  "check:tests",
+  "check:rest",
+]
+
+# The groups of check: every task of check is in exactly one of them (lint:ci-groups). They are
+# balanced by the durations of one CI run of 2026-12-31; the longest tasks are listed first.
+[tasks."check:rules"]
+description = "part of check: the alert rule unit tests, the Collector, Compose and log rule checks (docker) and shellcheck"
+depends = [
+  "lab:host:rules-test",
+  "lab:oracle:rules-test",
+  "lab:pack:rules-test",
+  "lint:shell",
+  "lab:pgha:rules-test",
+  "lab:collector:rules-test",
+  "lab:stage3:rules-test",
+  "lab:rules-test",
+  "lint:otelcol",
+  "lab:pgbackrest:rules-test",
+  "lab:pgbouncer:rules-test",
+  "lab:k8s:rules-test",
+  "lab:cnpg:rules-test",
+  "lab:k8s-pack:rules-test",
+  "lint:log-rules",
+  "lint:compose",
+  "lint:config-files",
+]
+
+[tasks."check:tests"]
+description = "part of check: the tests of the scenario harness, the lab scripts and the event builder; no docker"
+depends = [
+  "lab:fault-reverts-test",
+  "agent:event-test",
+  "lab:oracle:build:test",
+  "lab:oracle:scenario-parts-test",
+  "lab:oracle:rman-test",
+  "lab:oracle:restore-roles-test",
+  "lab:harness-test",
+  "lab:write-accounting-test",
+  "lab:evidence-test",
+  "lab:guard-test",
+  "lab:logrule-test",
+  "lab:k8s:tools-test",
+  "target:homelab:windows-test",
+  "agent:eval-test",
+  "lab:detection-times-test",
+  "lab:acme:rate-test",
+  "docs:alert-limits-test",
+]
+
+[tasks."check:rest"]
+description = "part of check: evidence, pack SQL, the documentation and the other linters"
+depends = [
+  "lab:evidence",
+  "packs:sql-test",
+  "lab:affected-test",
+  "docs:build",
   "lint:actions",
   "lint:zizmor",
   "lint:yaml",
@@ -374,60 +436,23 @@ depends = [
   "lint:spell",
   "lint:links",
   "lint:editorconfig",
-  "lint:shell",
   "lint:python",
-  "lint:compose",
-  "lint:config-files",
-  "lint:log-rules",
-  "lint:otelcol",
+  "lint:ci-groups",
   "lint:deploy-pins",
   "lint:adb-queries",
-  "lab:guard-test",
-  "lab:harness-test",
-  "lab:write-accounting-test",
-  "lab:fault-reverts-test",
-  "lab:logrule-test",
-  "lab:k8s:tools-test",
-  "target:homelab:windows-test",
-  "agent:event-test",
-  "agent:eval-test",
-  "lab:evidence-test",
-  "lab:affected-test",
-  "lab:evidence",
-  "lab:detection-times-test",
   "lab:detection-times-check",
-  "lab:acme:rate-test",
   "lint:pack-names",
-  "packs:sql-test",
   "packs:queries-gen-check",
   "lint:series-vanished",
   "lint:alert-docs",
   "lint:oracle-user-sql",
   "lint:lab-parameters",
   "docs:reference-check",
-  "docs:alert-limits-test",
   "docs:nav-check",
   "packs:dashboards-check",
-  "lab:pack:rules-test",
-  "lab:collector:rules-test",
-  "lab:host:rules-test",
-  "lab:rules-test",
-  "lab:stage3:rules-test",
-  "lab:pgha:rules-test",
   "lab:pgha:rules-gen-check",
   "lab:inventory-check",
   "lab:stage3:otelcol-check",
-  "lab:k8s:rules-test",
-  "lab:cnpg:rules-test",
-  "lab:k8s-pack:rules-test",
-  "lab:pgbackrest:rules-test",
-  "lab:pgbouncer:rules-test",
-  "lab:oracle:rules-test",
-  "lab:oracle:rman-test",
-  "lab:oracle:build:test",
-  "lab:oracle:restore-roles-test",
-  "lab:oracle:scenario-parts-test",
-  "docs:build",
 ]
 
 [tasks."check:evidence"]
@@ -638,8 +663,8 @@ description = "the tests of agent/event/test_build.py that read docs/runbooks/ (
 run = "python3 -I agent/event/test_build.py -k runbook"
 
 [tasks."agent:event-test"]
-description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema, and watch.py; no docker, no lab"
-run = ["python3 -I agent/event/test_watch.py", "python3 -I agent/event/test_build.py"]
+description = "test agent/event/build.py against a fake VictoriaMetrics, VictoriaLogs and vmalert and validate every event with check-jsonschema, in one process per core up to 4, and watch.py; no docker, no lab"
+run = ["python3 -I agent/event/test_watch.py", "python3 -I scripts/unittest-shards.py agent/event/test_build.py"]
 
 [tasks."lab:oracle:pki"]
 description = "create the Oracle lab CA, gateway certificate and the three VMs client certificates in lab/oracle/pki (gitignored; existing files are kept)"
