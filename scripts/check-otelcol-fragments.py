@@ -322,21 +322,7 @@ ALLOW = [
         "pipelines",
         "metrics/primary_role",
         "drop-processors:transform,groupbyattrs,filter",
-        "identity from the data: transform/primary_role_in, groupbyattrs/primary_role, transform/primary_role_out, and filter/primary_role_no_recovery_area (lab Collector only, no pack component)",
-    ),
-    (
-        "lab/oracle/files/otelcol-obs.yaml",
-        "pipelines",
-        "metrics/standby_backup",
-        "drop-processors:filter",
-        "filter/host_backup drops the backup job series that sql_query/primary_backup already delivers (lab Collector only)",
-    ),
-    (
-        "lab/oracle/files/otelcol-obs.yaml",
-        "pipelines",
-        "metrics/primary_host_backup",
-        "drop-processors:filter",
-        "filter/host_backup drops the backup job series that sql_query/primary_backup already delivers (lab Collector only)",
+        "identity from the data: transform/primary_role_in, groupbyattrs/primary_role, transform/primary_role_out (lab Collector only, no pack component)",
     ),
     (
         "lab/k8s/otel/agent-values.yaml",
@@ -431,18 +417,6 @@ UNMAPPED_OK = [
         "processors",
         "transform/primary_role_out",
         "sets service.instance.id from the scratch attribute and removes it; the pack fragments know one database per receiver",
-    ),
-    (
-        "lab/oracle/files/otelcol-obs.yaml",
-        "processors",
-        "filter/host_backup",
-        "drops oracledb.backup.age, failed and base_age from the pinned per-host backup receivers, which would repeat sql_query/primary_backup; the pack has no pinned receivers",
-    ),
-    (
-        "lab/oracle/files/otelcol-obs.yaml",
-        "processors",
-        "filter/primary_role_no_recovery_area",
-        "drops oracledb.recovery_area.* from the receivers that follow the primary: the recovery area belongs to a database and is read by the pinned per-host receivers",
     ),
     (
         "lab/oracle/files/otelcol-obs.yaml",

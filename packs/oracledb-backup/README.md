@@ -1,7 +1,8 @@
 # Oracle RMAN backup pack
 
-`queries.yaml` reads the RMAN job history, the age of the base backup and the
-recovery area on both databases of a Data Guard pair; `rules.yml` holds the age,
+`queries.yaml` reads the RMAN job history and the age of the base backup on a
+primary and on a physical standby, each from its own control file, and the
+recovery area on any database; `rules.yml` holds the age,
 failure, missing-backup, base-backup and recovery-area alerts, unit-tested in
 `tests/`
 (`mise run lab:oracle:rules-test`).
@@ -20,46 +21,85 @@ Neither of the two limits has an override metric.
 ## Collection interval
 
 The two `sql_query` receivers that read `queries.yaml` collect every 60 s
-(`sql_query/primary_backup`, `sql_query/primary_host_backup`,
-`sql_query/standby_backup` in `lab/oracle/files/otelcol-obs.yaml`): a backup age moves in minutes.
-In the lab `sql_query/primary_backup` follows the primary through the role service
-(`deploy/oracle/primary-service.sql`) and carries the job series only; the recovery
-area belongs to a database, so it is read on each host by `sql_query/primary_host_backup`
-and `sql_query/standby_backup`, whose `oracledb.backup.*` series the lab drops
-(`primary_backup` already has them). The rules
+(`sql_query/primary_host_backup` and `sql_query/standby_backup` in
+`lab/oracle/files/otelcol-obs.yaml`): a backup age moves in minutes. There is
+one per database, whatever its role. A receiver that follows the primary through
+a service does not read a standby's backups. The rules
 read these series as instant values, with no window shorter than the interval,
 so a window holds at least two collections. The collection interval of the role series (`oracledb.database.primary` and `.open`, 15 s) must stay well under 15 minutes: `OracleBackupStale` is gated on an open primary in the last 15 minutes, and a longer interval would let the gate empty between samples and the alert flap. `OracleBackupMissing` reads the
 role from `oracledb.database.primary` of the Data Guard pack, which is
 collected every 15 s, with `[1m]`. The interval check of the pair is
 `OracleCollectionIntervalTooLong` in `packs/oracledb-dg`.
 
+## Backups on the standby
+
+Each database reports the jobs of its own control file, under its own
+`service.instance.id`; the rules put the members of a cluster together. A site
+may back up on the primary, on a physical standby or on both (Oracle: "backups
+be taken at both the primary and the standby databases", 19c Data Guard Concepts
+and Administration, "Using RMAN to Back Up and Restore Files", section 12.4,
+[the page](https://docs.oracle.com/en/database/oracle/oracle-database/19/sbydb/using-RMAN-in-oracle-data-guard-configurations.html),
+read 2026-12-31). A standby that never ran a job returns no rows. Logical and
+snapshot standbys are not read.
+
+- Ages (`OracleBackupStale`, `OracleBackupBaseStale`, `OracleBackupMissing`):
+  the newest backup of any member counts.
+- `OracleBackupFailed` is per database. A standby's failed job is quiet once a
+  database of the cluster has completed a backup of the same kind since
+  (`oracledb.backup.job_age` above the cluster's smallest age): a job from the
+  time it was primary, or one the primary has covered. A primary's failed job
+  stays until that database completes one. The quieting reads
+  `oracledb.database.primary` of the Data Guard pack and needs
+  `obenhub.cluster.name`; without either, a standby's old failed job fires. It
+  wants the database not primary for 10 minutes, so a demoted primary's failure
+  is quieted that much later.
+- Without a recovery catalog a backup taken on the standby is known only there
+  ("the primary database has no knowledge of backups taken on the standby
+  database", section 12.3 of the same page, which requires a catalog for its
+  case of backups on the standby): a restore on the other database has to reckon
+  with that. No alert says so.
+
+Not seen:
+
+- A site that backs up on both is not told that one of the two stopped: the
+  newest reading wins.
+- With backups on both, a standby job that fails and is followed within the 2
+  minute hold by a good job of the primary is never alerted.
+- A standby that stops reporting: its ages are remembered (28 h, base 10 d), a
+  firing `OracleBackupFailed` of it resolves.
+
+Measured on the mounted `CDB19_STBY` of the lab (19.33, 2026-12-31), by hand and
+as `SYSDBA`: before, no row in the job queries; after one cumulative level 1 of the
+database, an age for both kinds, `failed` 0, and a base age. RMAN recorded the
+files without a parent backup as level 0 and one file as level 1, so the base
+age counted that file from its creation (30.5 days). After the backup was
+deleted the base age had no row, but the job rows stayed: `oracledb.backup.age`
+is the age of the last good job, not proof that its pieces still exist. The
+rules have unit tests only for backups on a standby.
+
 ## Backup age across a switchover
 
-`oracledb.backup.age` comes from the primary only, from the RMAN history in its
-own controlfile. After a switchover the new primary's controlfile has no record
-of the backups taken on the old one, because the lab has no recovery catalog.
-Oracle says the same: "It is not sufficient to use only the control file as the
-RMAN repository because the primary database has no knowledge of backups taken
-on the standby database", and that backups of a physical standby and of the
-primary are usable on the other ("you can back up a tablespace on a physical
-standby database and restore and recover it on the primary database. Similarly,
-you can back up a tablespace on a primary database and restore and recover it on
-a physical standby database"; "Backups of standby control files and nonstandby
-control files are interchangeable"), Oracle Database 26ai Data Guard Concepts
-and Administration, "Using RMAN to Back Up and Restore Files"
-(docs.oracle.com/en/database/oracle/oracle-database/26/sbydb/using-RMAN-in-oracle-data-guard-configurations.html,
-read 2026-12-18; the 19c page was not read, so for 19c the statement is an
-assumption). Backups of a logical standby are not usable at the primary; the
-pack covers physical standbys.
+After a switchover the new primary's control file has no record of the backups
+taken on the old one, unless it took them itself earlier or a recovery catalog
+is used (the lab has none). Those backups are still usable: "you can back up a
+tablespace on a physical standby database and restore and recover it on the
+primary database. Similarly, you can back up a tablespace on a primary database
+and restore and recover it on a physical standby database" (section 12.1.1 of
+the page above; "Backups of logical standby databases are not usable at the
+primary database", same section).
 
 So `OracleBackupStale` is per cluster and kind and reads the newest backup that
-any database of the cluster has reported (rule comment in `rules.yml`). The
-window of 28 h that remembers a database that stopped being primary must stay
-above the largest `obenhub.backup_age.limit`. `OracleBackupStale` needs the Data Guard pack (an open primary in the last 15 minutes) so that a vanished series on a live primary still fires it, and stays quiet for a cluster that is no longer observed. `OracleBackupMissing` is per cluster too: it fires when
-the cluster has an open primary and no database of it has reported a completed
-database backup in the same 28 h, so a newly promoted primary does not raise it.
-Both rules use `obenhub.cluster.name` as the key and `service.instance.id` for
-a series without it, so standalone databases are never merged.
+any database of the cluster has reported (rule comment in `rules.yml`). The old
+primary goes on reporting as a standby; the window of 28 h that remembers a
+database that stopped reporting must stay above the largest
+`obenhub.backup_age.limit`. `OracleBackupStale` needs the Data Guard pack (an
+open primary in the last 15 minutes) so that a vanished series still fires it,
+and stays quiet for a cluster that is no longer observed. `OracleBackupMissing`
+is per cluster too: it fires when the cluster has an open primary and no database
+of it has reported a completed database backup in the same 28 h, so neither a
+newly promoted primary nor a site that backs up on the standby raises it. Both
+rules use `obenhub.cluster.name` as the key and `service.instance.id` for a
+series without it, so standalone databases are never merged.
 
 ## Base backup age
 
@@ -75,7 +115,7 @@ whose database backups are within their own limit; when they are not, that is
 0 backups plus a margin. Above 10 days, the window that remembers an old primary
 in the rule has to be raised with it.
 
-Look first, on the primary, as `SYSDBA` or `SYSDG`:
+Look first, on the database that takes the backups, as `SYSDBA` or `SYSDG`:
 
 ```sql
 SELECT f.file#, f.con_id, f.creation_time, MAX(b.completion_time) AS base
@@ -92,8 +132,8 @@ from backups (`SHOW EXCLUDE` in RMAN), or a file skipped by backup optimization.
 
 Not seen, or reported wrongly:
 
-- A level 0 taken on a standby: only the primary's control file is read, so the
-  alert fires although the cluster has a base.
+- A site that backs up on both is not told that one of the two stopped taking a
+  level 0: the smallest reading wins.
 - Image copies, also incrementally updated ones, are not in
   `V$BACKUP_DATAFILE`: with that strategy the alert fires and says nothing.
 - A base whose pieces were removed outside RMAN is assumed to stay counted
@@ -112,9 +152,10 @@ Not seen, or reported wrongly:
 - There is no exemption for one file: raise `obenhub.backup_base_age.limit`, or
   silence the alert.
 - A new primary after a switchover has no base of its own until its next level
-  0; the rule covers that with the old primary's last reading. Right after the
-  rule or the metric is installed there is none, and a promoted database
-  without a base of its own fires.
+  0; the rule covers that with the old primary's reading (it goes on as a
+  standby's, or is remembered). With no such reading (the old primary down since
+  before the rule or the metric was installed) a promoted database without a
+  base of its own fires. A standby without any base backup reports none.
 - `control_file_record_keep_time` is how long the control file keeps a record at
   least (19c Database Reference; default 7 days). Set it to the limit plus a
   margin, 14 days or more for a weekly level 0: at the default a record may be

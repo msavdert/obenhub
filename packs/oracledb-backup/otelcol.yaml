@@ -1,8 +1,9 @@
 # Collector fragment of the Oracle backup pack: the pack's sql_query list (RMAN
 # job state) over the same connection and with the same identity as the
 # oracledb-dg fragment. Variables: README.md, "Collector fragment". Base:
-# ../otelcol-base.yaml. The queries return rows on the primary only, so the
-# pair keeps reporting after a role change.
+# ../otelcol-base.yaml. One Collector per database, standby included: each
+# reports the RMAN history of its own control file, so the pair keeps reporting
+# after a role change and a backup taken on the standby is seen.
 receivers:
   sql_query/obenhub-oracledb-backup:
     driver: oracle

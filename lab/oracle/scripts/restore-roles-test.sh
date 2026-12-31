@@ -139,25 +139,25 @@ curl() {
 }
 # store lines: METRIC [SET] AGE...   (AGE = seconds before NOW)
 FROM=$((NOW - 1000))
-mkstore() { # mkstore ACCOUNT_AGE SLOW_AGE BACKUP_AGE [SET]
-  { echo "oracledb.user.open ${4:-} $1"; echo "oracledb.instance.version ${4:-} $2"; echo "oracledb.backup.age ${4:-} $3"; } | sed 's/  / /' >"$T/store"
+mkstore() { # mkstore ACCOUNT_AGE SLOW_AGE [SET]
+  { echo "oracledb.user.open ${3:-} $1"; echo "oracledb.instance.version ${3:-} $2"; } | sed 's/  / /' >"$T/store"
 }
 FAILS=()
-mkstore 980 900 960   # first samples at FROM+20, +100, +40: all within the bounds (75, 360, 120)
+mkstore 980 900   # first samples at FROM+20, +100: both within the bounds (75, 360)
 FAILS=(); follow_check test CDB19_STBY $((NOW - 1000)) "$FROM" 0
 expect "follow_check: on-time samples pass" "0" "${#FAILS[@]}"
-mkstore 980 900 400   # backup sample at FROM+600 > 120
+mkstore 980 400   # slow sample at FROM+600 > 360
 FAILS=(); follow_check test CDB19_STBY $((NOW - 1000)) "$FROM" 0
 expect "follow_check: a late sample fails (one failure)" "1" "${#FAILS[@]}"
-case "${FAILS[0]:-}" in *oracledb.backup.age*) ok "follow_check: the late one is the backup series" ;; *) bad "follow_check: the late one is the backup series" "${FAILS[0]:-none}" "backup.age" ;; esac
-printf '%s\n' "oracledb.user.open 980" "oracledb.instance.version 900" >"$T/store"   # no backup series at all
+case "${FAILS[0]:-}" in *oracledb.instance.version*) ok "follow_check: the late one is the slow series" ;; *) bad "follow_check: the late one is the slow series" "${FAILS[0]:-none}" "instance.version" ;; esac
+printf '%s\n' "oracledb.user.open 980" >"$T/store"   # no slow series at all
 FAILS=(); follow_check test CDB19_STBY $((NOW - 1000)) "$FROM" 0
 expect "follow_check: a missing series fails (one failure)" "1" "${#FAILS[@]}"
-mkstore 980 900 960 SET   # every series has a server.address: the receivers that follow the primary have none
+mkstore 980 900 SET   # every series has a server.address: the receivers that follow the primary have none
 FAILS=(); follow_check test CDB19_STBY $((NOW - 1000)) "$FROM" 0
-expect "follow_check: samples of series with a server.address are not counted (three failures)" "3" "${#FAILS[@]}"
+expect "follow_check: samples of series with a server.address are not counted (two failures)" "2" "${#FAILS[@]}"
 # a partial failover: no reference time, nothing is read and nothing fails here
-mkstore 980 900 960
+mkstore 980 900
 FAILS=(); CURLS=0; FAILOVER_OPEN_AT=""; FOLLOW_FAILOVER=null; rr_before_switchover
 expect "rr_before_switchover with an empty FAILOVER_OPEN_AT: nothing read, nothing added" "0 0" "$CURLS ${#FAILS[@]}"
 case "$FOLLOW_FAILOVER" in *skipped*) ok "rr_before_switchover with an empty FAILOVER_OPEN_AT: recorded as skipped" ;; *) bad "recorded as skipped" "$FOLLOW_FAILOVER" "skipped" ;; esac

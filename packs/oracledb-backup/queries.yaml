@@ -3,12 +3,33 @@
 # ADR 0007). Read on both databases of a Data Guard pair through the SYSDG-only
 # user, like the oracledb-dg pack, so the pair keeps reporting after a role
 # change.
-# Primary only: every query joins V$DATABASE and keeps DATABASE_ROLE =
-# 'PRIMARY'. RMAN job history is in the controlfile of the database that was
-# backed up; a standby has none of the primary's jobs (backups run only on the
-# primary, lab/oracle/files/rman-backup.sh), so a standby returns no rows
-# instead of a misleading "no backup", and after a switchover the new primary
-# reports once it has run its own first job.
+# Primaries and physical standbys: the job and base queries join V$DATABASE and
+# keep DATABASE_ROLE 'PRIMARY' or 'PHYSICAL STANDBY', so a site that backs up on
+# the standby is seen. Each database reports what its own control file holds,
+# under its own service.instance.id; the rules put the members of a cluster
+# together. "The primary database has no knowledge of backups taken on the
+# standby database" (19c Data Guard Concepts and Administration, "Using RMAN to
+# Back Up and Restore Files", section 12.3, read 2026-12-31). A logical standby
+# is left out, its backups "are not usable at the primary database" (same page,
+# 12.1.1); a snapshot standby and a far sync are left out too (a choice). Until
+# 2026-12-31 the queries were primary only; what that protected:
+#   - "a standby has none of the primary's jobs": each database still reports
+#     only its own records. A standby without a backup job on record returns no
+#     age and no failed row (inner join), and a job run on a mounted standby is
+#     on record there: both read on CDB19_STBY 2026-12-31 (README.md). It had
+#     reported an age on 2026-12-25, as primary in a failover run; why that job
+#     was no longer on record was not traced. A control
+#     file made from the primary's may hold the primary's records (assumed, not
+#     tried): its ages only grow, and the rules take the smallest.
+#   - "no rows instead of a misleading no backup": the base age query is the one
+#     that would mislead (CDB19_STBY, without a base, would read 7.7 years), so
+#     a standby without any base backup returns no row there.
+#   - "after a switchover the new primary reports once it has run its own first
+#     job": still so for a database that never ran one. One that was primary
+#     before reports its old records as soon as they are there, now also while
+#     it is a standby: ages are harmless in the minimum, and an old failed job
+#     of a standby is quieted by the rule (rules.yml, OracleBackupFailed, which
+#     reads job_age for that).
 # Jobs: V$RMAN_BACKUP_JOB_DETAILS has one row per RMAN job with INPUT_TYPE
 # 'DB FULL', 'DB INCR' or 'ARCHIVELOG', seen on the lab databases on
 # 2026-11-14. A level 0 shows as DB INCR on CDB19 (its first backup) and as
@@ -29,7 +50,10 @@
 # still RUNNING is left out, so a long backup does not hide the result of the
 # one before it. Failed reads the most recent job of the kind by START_TIME,
 # then SESSION_KEY (both columns read on CDB19 2026-11-19), so two jobs with
-# the same start time still give one row.
+# the same start time still give one row. job_age is the age of that same job
+# (END_TIME, else START_TIME): failed alone does not say when the failure was,
+# and the rules need it to tell whether a later job of another database of the
+# cluster completed.
 # Aliases are quoted so that go-ora returns them in lower case.
 - sql: |
     SELECT
@@ -42,19 +66,21 @@
       ON j.status IN ('COMPLETED', 'COMPLETED WITH WARNINGS')
       AND ((k.kind = 'database' AND j.input_type IN ('DB FULL', 'DB INCR'))
         OR (k.kind = 'archivelog' AND j.input_type IN ('ARCHIVELOG', 'DB FULL', 'DB INCR')))
-    WHERE d.database_role = 'PRIMARY'
+    WHERE d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
     GROUP BY d.db_unique_name, k.kind
   metrics:
-    - {metric_name: oracledb.backup.age, value_column: age, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: s, description: "Time since the last completed (also with warnings) RMAN backup of that kind ended (V$RMAN_BACKUP_JOB_DETAILS), on the primary; no series before the first completed backup"}
+    - {metric_name: oracledb.backup.age, value_column: age, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: s, description: "Time since the last completed (also with warnings) RMAN backup of that kind ended (V$RMAN_BACKUP_JOB_DETAILS), as this database's control file has it, primary or physical standby; no series before its first completed backup"}
 - sql: |
     SELECT
       d.db_unique_name AS "oracledb.database.unique_name",
       r.kind AS "oracledb.backup.kind",
-      CASE WHEN r.status LIKE 'FAILED%' OR r.status = 'COMPLETED WITH ERRORS' THEN 1 ELSE 0 END AS "failed"
+      CASE WHEN r.status LIKE 'FAILED%' OR r.status = 'COMPLETED WITH ERRORS' THEN 1 ELSE 0 END AS "failed",
+      ROUND((SYSDATE - r.ended) * 86400) AS "job_age"
     FROM (
       SELECT
         k.kind,
         j.status,
+        NVL(j.end_time, j.start_time) AS ended,
         ROW_NUMBER() OVER (PARTITION BY k.kind ORDER BY j.start_time DESC, j.session_key DESC) AS rn
       FROM (SELECT 'database' AS kind FROM dual UNION ALL SELECT 'archivelog' FROM dual) k
       JOIN v$rman_backup_job_details j
@@ -63,9 +89,10 @@
           OR (k.kind = 'archivelog' AND j.input_type IN ('ARCHIVELOG', 'DB FULL', 'DB INCR')))
     ) r
     CROSS JOIN v$database d
-    WHERE r.rn = 1 AND d.database_role = 'PRIMARY'
+    WHERE r.rn = 1 AND d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
   metrics:
-    - {metric_name: oracledb.backup.failed, value_column: failed, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: "1", description: "1 when the most recent finished RMAN job of that kind (database or archivelog) FAILED or COMPLETED WITH ERRORS, on the primary"}
+    - {metric_name: oracledb.backup.failed, value_column: failed, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: "1", description: "1 when the most recent finished RMAN job of that kind (database or archivelog) FAILED or COMPLETED WITH ERRORS, on a primary or a physical standby"}
+    - {metric_name: oracledb.backup.job_age, value_column: job_age, attribute_columns: ["oracledb.database.unique_name", "oracledb.backup.kind"], value_type: int, data_type: gauge, unit: s, description: "Time since the most recent finished RMAN job of that kind ended, whatever its status (the job that oracledb.backup.failed reads)"}
 # Base backup age: the job view above does not tell a level 0 from a level 1,
 # so a level 0 that stops while the daily level 1 goes on is not seen there.
 # V$BACKUP_DATAFILE has one row per file in a backup set, from the control file.
@@ -96,9 +123,14 @@
 # elsewhere and of a restored file was not read; an old date there would fire
 # until the next level 0. Image copies are not in this
 # view (V$DATAFILE_COPY is not read).
-# Primary only, as the job queries: after a switchover the new primary's control
+# A primary always returns a row: after a switchover the new primary's control
 # file has none of the old one's backups, and every file counts from its
-# creation until the new primary takes its own base.
+# creation until the new primary takes its own base. A physical standby returns
+# a row only when its control file has a base backup of at least one file
+# (HAVING): a standby that takes no backups would otherwise add a number of
+# years. A standby with a base of some files only counts the others from their
+# creation, which the smallest reading of the cluster hides while the primary
+# reads less.
 # Cost on CDB19, 2026-12-31 (11 datafiles, 649 records used): 0.03 s the first
 # time, 0.01 s or less after.
 - sql: |
@@ -113,10 +145,11 @@
       WHERE NVL(incremental_level, 0) = 0
       GROUP BY file#, creation_change#
     ) b ON b.file# = f.file# AND b.creation_change# = f.creation_change#
-    WHERE d.database_role = 'PRIMARY'
-    GROUP BY d.db_unique_name
+    WHERE d.database_role IN ('PRIMARY', 'PHYSICAL STANDBY')
+    GROUP BY d.db_unique_name, d.database_role
+    HAVING d.database_role = 'PRIMARY' OR COUNT(b.completion_time) > 0
   metrics:
-    - {metric_name: oracledb.backup.base_age, value_column: base_age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Largest over the datafiles of the time since the newest RMAN level 0 or full backup of the file ended (V$BACKUP_DATAFILE), or since the file was created when it has none; on the primary"}
+    - {metric_name: oracledb.backup.base_age, value_column: base_age, attribute_columns: ["oracledb.database.unique_name"], value_type: int, data_type: gauge, unit: s, description: "Largest over the datafiles of the time since the newest RMAN level 0 or full backup of the file ended (V$BACKUP_DATAFILE), or since the file was created when it has none; on a primary, and on a physical standby that has a base backup on record"}
 # Recovery area (FRA) fullness on both databases, standby included: backups,
 # archived logs and flashback logs share it, and a full area stops archiving.
 # Reclaimable space is what Oracle deletes by itself when it needs room, so the

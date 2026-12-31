@@ -86,6 +86,10 @@ produced that metric; connection reuse is an assumption); the receiver's query s
    needs a change in the upstream receiver (roadmap Adoption item 5 stays open
    until it lands); until then the lab restarts the Collector after the
    switchback when its role labels differ from the database.
+   Amended 2026-12-31 (roadmap section 6): the `oracledb-backup` queries answer
+   on a physical standby too, so each database's backup state is read by its own
+   pinned receiver and `sql_query/primary_backup` is removed; only the account
+   and slow receivers follow the primary.
 3. **First slice: the `CDB19` Data Guard pair.** Then `CDB26` as a second
    major version in the same lab. `CDB19B` stays out until a scenario needs a
    second configuration (for example rolling patching). (Amended 2026-11-16:

@@ -143,6 +143,12 @@ takes the identity from the data, in its pipeline `metrics/primary_role`
 (`transform/primary_role_in`, `groupbyattrs/primary_role`,
 `transform/primary_role_out`); copy that, or keep the receivers pinned to a host.
 
+Keep the `oracledb-backup` receivers pinned, one per database: each database has
+its own RMAN history, so a receiver that follows the primary does not see a
+backup taken on the standby
+([packs/oracledb-backup](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-backup/README.md#backups-on-the-standby)).
+The test does not run a pair.
+
 The receiver's `db.server.top_query` event (top statements as log records) is off in the
 packs and needs two more grants for `C##OBENHUB_MON` besides `V$SQL`, which the script
 gives for the cursor queries: `GRANT SELECT ON SYS.V_$SQL_PLAN_STATISTICS_ALL` and
@@ -264,7 +270,7 @@ inactive.
 | Protection level | Series present, value 0: on the Free image the protection mode and level are both `MAXIMUM PERFORMANCE`, so `OracleProtectionDegraded` stays quiet | test run: the series `oracledb.dataguard.protection.degraded` is asserted to be 0, labels read in a debug run |
 | Fast-start failover | Series present: `status` `DISABLED`, `enabled` 0, `observer_present` 0, `synchronized` 0. The two FSFO alerts need `enabled` 1 and so cannot fire | test run |
 | Redo destinations | One series for the local destination (`VALID`, no gap); a remote destination appears when one is configured | test run |
-| RMAN backup age and failure, `OracleBackupStale`, `OracleBackupFailed` | Series appear after the first completed RMAN job, as the primary only. **Without one, `OracleBackupMissing` fires 30 minutes after the first heartbeat of a primary**: that is the rule working, and it is the one alert a fresh database will show. The test takes one online `backup database` before the Collector starts and asserts that the rule's own expression returns nothing | `packs/oracledb-backup/rules.yml`; test run |
+| RMAN backup age and failure, `OracleBackupStale`, `OracleBackupFailed` | Series appear after the first completed RMAN job of the database (a physical standby reports its own, none while it has run none). **Without one, `OracleBackupMissing` fires 30 minutes after the first heartbeat of a primary**: that is the rule working, and it is the one alert a fresh database will show. The test takes one online `backup database` before the Collector starts and asserts that the rule's own expression returns nothing | `packs/oracledb-backup/rules.yml`; test run |
 | Base backup age, `OracleBackupBaseStale` | A series from the first collection of a primary; a file without a level 0 or full backup counts from its creation, which on a database made from a template can be years. The alert waits for a database backup, so a database that was never backed up is `OracleBackupMissing`'s alone; one that takes only level 1 incrementals fires it. An account made by an earlier `monitoring-user.sql` needs the script again, for the grant on `V_$BACKUP_DATAFILE` | [packs/oracledb-backup](https://github.com/msavdert/obenhub/blob/main/packs/oracledb-backup/README.md#base-backup-age) |
 | Recovery area | No series when `db_recovery_file_dest` is unset (the Free image leaves it unset): the panel "Recovery area used, reclaimable counted as free" is empty and `OracleRecoveryAreaFull` and `OracleRecoveryAreaNearlyFull` cannot fire | `packs/oracledb-backup/queries.yaml`; test run |
 | Alert log | Not run in the test, see step 3 | |
