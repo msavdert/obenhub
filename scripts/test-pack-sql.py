@@ -456,6 +456,8 @@ def check_lock_sessions(fleet, queries, majors):
         lines = [ln.split("\t") for ln in p.stdout.split("\n") if ln]
         return [dict(zip(lines[0], ln, strict=True)) for ln in lines[1:]], ""
 
+    connected = "postgresql.backend.connection.start"
+
     def scalar(major, query):
         return fleet.psql(major, query, role="postgres", tuples=True).stdout.strip()
 
@@ -580,12 +582,17 @@ def check_lock_sessions(fleet, queries, majors):
                 and edge(w, b)
                 and int(w["postgresql.blocking.wait_duration"]) >= 10
                 and f"blocked by {b['postgresql.pid']}" in w["body"]
+                # both connect over TCP from 127.0.0.1; a Unix socket has port -1
+                and {(r["network.peer.address"], int(r["network.peer.port"]) > 0) for r in got} == {("127.0.0.1", True)}
+                and all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", r[connected]) for r in got)
             )
 
         judge("plain", plain)
         got, err = rows(major, "lr_bare")
         if got is None or len(got) != 2:
             out.append(f"lock records on {major} without grants: want two rows and no error, got {got} {err}")
+        elif any(r["network.peer.address"] or r["network.peer.port"] or r[connected] for r in got):
+            out.append(f"lock records on {major} without grants: want no client address or start, got {got}")
         for statement, want in LOCK_CLAUSES:
             quoted = "'" + statement.replace("'", "''") + "'"
             expression = re.search(r"(CASE WHEN r\.query .*) AS clause\n", sql)[1].replace("r.query", quoted)

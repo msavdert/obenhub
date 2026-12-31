@@ -114,7 +114,7 @@
       "required": ["query", "lines", "counts", "truncated"],
       "properties": {
         "query": {"type": ["string", "null"]},
-        "reports": {"description": "Whether a log line of the target is stored from 1 hour before the first firing to the window's end; false also when no log source of the service was searched. Absent in events built before 2026-12-25.", "type": "boolean"},
+        "reports": {"description": "Whether a log line of the target is stored from 1 hour before the first firing to the window's end; false also when no log source of the service was searched. Of a pgBackRest target: whether an entry of pgBackRest's own log files is stored in the 7 days before the window's end (only WARN and ERROR are collected). Absent in events built before 2026-12-25.", "type": "boolean"},
         "statement": {"description": "What was searched. Absent in events built before 2026-12-25.", "type": "string"},
         "lines": {
           "type": "array",
@@ -128,7 +128,10 @@
               "severity": {"type": ["string", "null"]},
               "state_code": {"type": ["string", "null"]},
               "message": {"type": "string"},
-              "instance": {"description": "Oracle only: the database whose alert log has the entry.", "type": ["string", "null"]}
+              "instance": {"description": "Of an Oracle target: the database whose alert log has the entry. Of a pgBackRest target: whose entry it is, pgBackRest or the server whose archive_command wrote it.", "type": ["string", "null"]},
+              "host": {"description": "Of a pgBackRest target: the host that wrote the entry, where the record says it (host.name).", "type": "string"},
+              "file": {"description": "Of a pgBackRest target: the log file of the entry (log.file.name).", "type": "string"},
+              "stanza_unmatched": {"description": "Of a pgBackRest target whose alert names a stanza: the name of this entry's file gives no stanza, so it may be of another.", "const": true}
             }
           }
         },
@@ -297,6 +300,8 @@
               "state": {"type": ["string", "null"]},
               "lock_clause": {"description": "The row lock the statement ends with, also when the statement is cut before it; null: none found. Absent in events built before 2026-12-27.", "enum": ["FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE", null]},
               "statement": {"type": ["string", "null"]},
+              "connected_at": {"description": "PostgreSQL: when the session was opened (backend_start, to the second); null: the record does not say (the monitoring role may not see it, or a prepared transaction). Absent of Oracle and in events built before 2027-01-01.", "type": ["string", "null"]},
+              "connected_from": {"description": "PostgreSQL: \"local socket\" for a Unix socket on the database host, else the address of what connects to PostgreSQL (behind a pooler the pooler's); null: not known (also a background process). No operating-system user: PostgreSQL does not show one. Absent of Oracle and in events built before 2027-01-01.", "type": ["string", "null"]},
               "serial": {"description": "Only of Oracle: SERIAL# of the session. Absent in events of PostgreSQL, as are object_id, root_blocker and previous_statement.", "type": ["integer", "null"]},
               "object_id": {"description": "Only of Oracle: DBA_OBJECTS.OBJECT_ID, in the session's container, of the object waited on (a table, or an index for some TX waits); of TX and TM enqueue waits only, the name is not looked up.", "type": ["integer", "null"]},
               "root_blocker": {"description": "Only of Oracle: SID at the head of the chain a waiter is in; null of a blocker row.", "type": ["integer", "null"]},

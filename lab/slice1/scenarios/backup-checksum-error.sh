@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario backup-checksum-error: damage one page of a table on the primary's disk and let pgBackRest find it. A table (autovacuum off, frozen, so nothing dirties or reads its pages afterwards) is written in the postgres database, which is not published; the periodic backups are paused with one backup, whose checkpoint flushes the table (pause_backups); the run waits for headroom under PostgresCheckpointsRequested (checkpoint_headroom); 16 bytes in the tuple area of one page are overwritten in the data file (page header and LSN untouched, so the page checksum no longer matches); an incremental backup is taken. pgBackRest logs "invalid page checksum found", ends "completed successfully" with exit code 0 and sets the backup's error flag (seen 2026-11-17); expect PgBackRestBackupChecksumError. PgBackRestBackupStale stays silent: the backup completed. The revert drops the table, takes a clean incremental backup (which clears pgbackrest_backup_last_error_status) and starts the periodic backups again; it takes no backup when the service could not be stopped. The damaged backup stays in the repository until retention expires it. Time to detect counts from the start of inject() and so includes the headroom wait (inject_seconds; the smoke run of 2026-11-17 waited 339 s of its 390 s).
+# Scenario backup-checksum-error: damage one page of a table on the primary's disk and let pgBackRest find it. A table (autovacuum off, frozen, so nothing dirties or reads its pages afterwards) is written in the postgres database, which is not published; the periodic backups are paused with one backup, whose checkpoint flushes the table (pause_backups); the run waits for headroom under PostgresCheckpointsRequested (checkpoint_headroom); 16 bytes in the tuple area of one page are overwritten in the data file (page header and LSN untouched, so the page checksum no longer matches); an incremental backup is taken. pgBackRest logs "invalid page checksum found", ends "completed successfully" with exit code 0 and sets the backup's error flag (seen 2026-11-17); expect PgBackRestBackupChecksumError. PgBackRestBackupStale stays silent: the backup completed. The revert drops the table, takes a clean incremental backup (which clears pgbackrest_backup_last_error_status) and starts the periodic backups again; it takes no backup when the service could not be stopped. pgBackRest's warning with the file and page must be in VictoriaLogs, and the alert's diagnosis event (agent/event/build.py) must list it; pgBackRest writes a WARN here and no ERROR, because the backup completes. The damaged backup stays in the repository until retention expires it. Time to detect counts from the start of inject() and so includes the headroom wait (inject_seconds; the smoke run of 2026-11-17 waited 339 s of its 390 s).
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -52,5 +52,26 @@ revert() {
   fi
   dc start "$BACKUP_SVC" >/dev/null || rc=1
   return "$rc"
+}
+event_lists_page_warning() {
+  local at want; at=$(jq -r '.["PgBackRestBackupChecksumError:pgbackrest"] // empty' <<<"$DETECTED_AT")
+  [ -n "$at" ] || return 1
+  want=$(jq -r '"invalid page checksum found in file \(.damaged_file) at page \(.damaged_page)"' <<<"$EXTRA_JSON") || return 1
+  VM=$VM VL=$VL VMALERT=$VMALERT VMALERT_LOGS=$VMALERT_LOGS python3 -I "$LAB_DIR/../../agent/event/build.py" \
+    --lab slice1 --alertname PgBackRestBackupChecksumError --instance pgbackrest --at "$at" \
+    | jq -e --arg m "$want" '.logs.lines | any(.[]; .instance == "pgbackrest" and .severity == "WARNING" and (.message | contains($m)))' >/dev/null
+}
+after_detect() {
+  wait_until 90 "a diagnosis event that lists pgBackRest's warning about the damaged page" event_lists_page_warning \
+    || { FAILS+=("the diagnosis event of PgBackRestBackupChecksumError does not list pgBackRest's warning about the damaged page"); return 1; }
+  extra_set event_lists_page_warning true
+}
+# the file and page must be readable where the alert's reader looks: pgBackRest's own warning in VictoriaLogs
+# (packs/pgbackrest/otelcol-log.yaml)
+extra_checks() {
+  local n
+  n=$(vl_count "_time:>$T_INJECT service.name:=pgbackrest error_severity:=WARNING \"invalid page checksum found\"") || n=0
+  extra_set pgbackrest_log_warnings "$n"
+  [ "$n" -ge 1 ] || FAILS+=("no pgBackRest warning about the damaged page in VictoriaLogs")
 }
 run_scenario backup-checksum-error

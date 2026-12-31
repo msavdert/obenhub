@@ -123,8 +123,8 @@ Limits:
 
 `queries-locks.yaml` is read by `sql_query/obenhub-postgresql-locks` every 30 s in a logs pipeline of its own: while a
 session has waited more than 10 s, one log record per blocking and waiting session (at most 10 of each), with the attributes
-`postgresql.lock.role`, `postgresql.lock.truncated` and `postgresql.lock.clause` (the row lock the statement ends with, which the cut of the text at 200 characters would hide). The file's header has the bounds, the cost, the attribute names and how to leave it out;
-`db.query.text` is raw statement text, which may hold personal data.
+`postgresql.lock.role`, `postgresql.lock.truncated` and `postgresql.lock.clause` (the row lock the statement ends with, which the cut of the text at 200 characters would hide), and where each session came from: `network.peer.address`, `network.peer.port` (-1: a Unix socket) and `postgresql.backend.connection.start`. The file's header has the bounds, the cost, the attribute names and how to leave it out;
+`db.query.text` is raw statement text, which may hold personal data, and the client address can be a person's machine.
 
 ## Activity samples
 

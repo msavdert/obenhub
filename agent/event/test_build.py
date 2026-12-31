@@ -44,6 +44,9 @@ QUERIES: list[tuple[str, dict]] = []
 STATE = {
     "extra_rows": [],
     "series": 1,
+    "filesystem": True,
+    "volumes": [],
+    "stanza": "",
     "points": 5,
     "lines": 3,
     "resolved": True,
@@ -97,6 +100,8 @@ def alert(name, status, ends, instance="pg-primary", starts=START, severity="war
                 del a["labels"][label]
     elif STATE["cluster"]:
         a["labels"]["obenhub_cluster_name"] = STATE["cluster"]
+    if STATE["stanza"]:
+        a["labels"]["stanza"] = STATE["stanza"]
     if STATE["unlabelled"]:
         del a["labels"]["obenhub_cluster_name"], a["labels"]["service_instance_id"]
     if STATE.get("database"):
@@ -295,6 +300,11 @@ class Fake(BaseHTTPRequestHandler):
                 total = STATE["wal_total"]
                 result = [] if total is None else [{"metric": {}, "values": [[start, str(total)]]}]
                 return self.reply(json.dumps({"status": "success", "data": {"result": result}}))
+            if "system.filesystem.usage" in query:
+                volume = re.search(r'k8s\.volume\.available\{[^}]*k8s\.volume\.name="([^"]+)"', query)
+                stored = STATE["filesystem"] or bool(volume and volume.group(1) in STATE["volumes"])
+                result = [{"metric": {}, "values": [[start, "3"]]}] if stored else []
+                return self.reply(json.dumps({"status": "success", "data": {"result": result}}))
             result = []
             for i in range(STATE["series"]):
                 # series 0..n-1 belong to pg-primary, one more to another instance (must be filtered out)
@@ -325,6 +335,8 @@ class Fake(BaseHTTPRequestHandler):
         elif "session_id:in(" in query:
             wanted = json.loads("[" + re.search(r"session_id:in\(([^)]*)\)", query).group(1) + "]")
             rows = [r for r in selected(STATE["ddl_errors"], query) if r["session_id"] in wanted]
+        elif 'service.name:="pgbackrest"' in query or "backend_type:=archive_command" in query:
+            rows = pgbackrest_answer(query, int(form.get("limit", "100000")))
         elif "/filelogreceiver$" in query:
             rows = oracle_rows(query, int(form.get("limit", "100000")))
         elif "stats max(_time) v" in query:
@@ -473,6 +485,77 @@ def entry(time_, msg, severity="INFO", instance="CDB19", code=""):
         "severity_text": severity,
         "db.response.status_code": code,
         "service.instance.id": instance,
+    }
+
+
+def pgbackrest_answer(query, limit):
+    """The rows of STATE["pgbackrest"] a query of the pgBackRest search selects: each source in its own period, then
+    the severity and the file of the filter."""
+    clauses = re.findall(
+        r'_time:\[([^,]+), ([^\]]+)\] (?:obenhub\.cluster\.name:="[^"]*" )?(service\.name:="pgbackrest"|'
+        r"backend_type:=archive_command)",
+        query,
+    )
+    severity = re.search(r"error_severity:(?:in\(([^)]*)\)|=(\w+))", query)
+    wanted = (severity.group(1) or severity.group(2)).split(", ") if severity else None
+    string = r'("(?:\\.|[^"\\])*")'
+    group = re.search(
+        rf"\(log\.file\.name:~{string} or !log\.file\.name:~{string} or log\.file\.name:~{string}\)", query
+    )
+    theirs, named_one, nobody = (json.loads(g) for g in group.groups()) if group else (None, None, None)
+    file = re.search(rf"log\.file\.name:~{string}", query.replace(group.group(0), "") if group else query)
+    rows = []
+    for r in STATE["pgbackrest"]:
+        name = r.get("log.file.name", "")
+        if (
+            group
+            and r.get("service.name") == "pgbackrest"
+            and not (re.search(theirs, name) or not re.search(named_one, name) or re.search(nobody, name))
+        ):
+            continue
+        source = (
+            'service.name:="pgbackrest"' if r.get("service.name") == "pgbackrest" else "backend_type:=archive_command"
+        )
+        in_a_clause = any(
+            s == source and build.parse_time(lo) <= build.parse_time(r["_time"]) <= build.parse_time(hi)
+            for lo, hi, s in clauses
+        )
+        if not in_a_clause or (wanted and r["error_severity"] not in wanted):
+            continue
+        if file and not re.search(json.loads(file.group(1)), name):
+            continue
+        rows.append(r)
+    if "stats max(_time) v" in query:
+        return [{"v": max((r["_time"] for r in rows), default="")}]
+    for field in ("error_severity", "state_code"):
+        if f"stats by ({field})" in query:
+            found = [r.get(field, "") for r in rows]
+            return [{field: v, "n": str(found.count(v))} for v in sorted(set(found))]
+    return sorted(rows, key=lambda r: build.parse_time(r["_time"]), reverse=True)[:limit]
+
+
+def backrest_row(time_, severity, msg, file="slice1-backup.log", host="db-1"):
+    """A record of packs/pgbackrest/otelcol-log.yaml."""
+    return {
+        "_time": time_,
+        "service.name": "pgbackrest",
+        "service.instance.id": "pgbackrest",
+        "log.file.name": file,
+        "host.name": host,
+        "error_severity": severity,
+        "_msg": msg,
+    }
+
+
+def archive_row(time_, msg="[104]: archive-push command encountered error(s)"):
+    """A record of archive_command from PostgreSQL's standard error (lab/slice1/otelcol/config.yaml)."""
+    return {
+        "_time": time_,
+        "service.name": "postgresql",
+        "service.instance.id": "pg-primary",
+        "backend_type": "archive_command",
+        "error_severity": "ERROR",
+        "_msg": msg,
     }
 
 
@@ -1190,6 +1273,9 @@ class BuildTest(unittest.TestCase):
             wal=[],
             wal_total=1_000_000,
             logged=True,
+            filesystem=True,
+            volumes=[],
+            stanza="",
             unlabelled=False,
             beats=[],
             database=None,
@@ -1207,6 +1293,7 @@ class BuildTest(unittest.TestCase):
             requests=[],
             ddl=[],
             ddl_errors=[],
+            pgbackrest=[],
         )
 
     def event(self, **kw):
@@ -2025,6 +2112,26 @@ class BuildTest(unittest.TestCase):
             ],
         )
 
+    def test_missing_filesystem_metric_is_said(self):
+        def said(e):
+            return [n for n in e["notes"] if "system.filesystem.usage" in n]
+
+        self.assertEqual(said(self.event()), [])
+        STATE["filesystem"] = False
+        e = self.event()
+        self.assertEqual(len(said(e)), 1)
+        self.assertIn("obenhub.cluster.name slice1", said(e)[0])
+        query = next(f["query"] for p, f in reversed(QUERIES) if "system.filesystem.usage" in f.get("query", ""))
+        self.assertIn('{obenhub.cluster.name="slice1"}', query)
+
+    def test_a_cnpg_cluster_with_data_volume_metrics_needs_no_note(self):
+        # the fake answers by the metrics the query names: here only the kubelet's volume metrics are stored
+        STATE.update(filesystem=False, volumes=["pgdata"])
+        self.assertFalse([n for n in self.event()["notes"] if "filesystem" in n])
+        # scratch space and shared memory say nothing of the data volume
+        STATE.update(volumes=["scratch-data", "shm"])
+        self.assertTrue([n for n in self.event()["notes"] if "k8s.volume.available" in n])
+
     def test_blocking_sessions_newest_run_of_every_instance(self):
         STATE["locks"] = [
             lock_row(
@@ -2154,6 +2261,28 @@ class BuildTest(unittest.TestCase):
         ]
         b = self.event()["blocking_sessions"]
         self.assertEqual(([s["pid"] for s in b["sessions"]], b["truncated"]), ([1, 3], False))
+
+    def test_blocking_sessions_say_where_each_session_came_from(self):
+        def row(pid, **attributes):
+            return {**lock_row("2026-12-11T11:31:20Z", "pg-primary", "blocker", pid, blocks="1"), **attributes}
+
+        start = "postgresql.backend.connection.start"
+        STATE["locks"] = [
+            row(1, **{"network.peer.port": "-1", start: "2026-12-11T10:00:00Z"}),
+            row(2, **{"network.peer.address": "10.0.0.7", "network.peer.port": "50312"}),
+            # without pg_monitor, a background process, or a record of an older query: not known
+            row(3, **{"network.peer.address": "", "network.peer.port": "", start: ""}),
+            row(4),
+        ]
+        self.assertEqual(
+            [(s["pid"], s["connected_from"], s["connected_at"]) for s in self.event()["blocking_sessions"]["sessions"]],
+            [
+                (1, "local socket", "2026-12-11T10:00:00Z"),
+                (2, "10.0.0.7", None),
+                (3, None, None),
+                (4, None, None),
+            ],
+        )
 
     def test_blocking_sessions_keep_the_old_run_of_the_alert_instance(self):
         STATE["locks"] = [
@@ -2842,6 +2971,189 @@ class BuildTest(unittest.TestCase):
         STATE.update(service="pgbouncer", instance="pgbouncer", logged=False)
         e = self.event(instance="pgbouncer")
         self.no_log_source(e, "pgbouncer")
+
+    def backrest_logs(self, *rows):
+        STATE.update(service="pgbackrest", instance="pgbackrest", pgbackrest=list(rows))
+        return self.event(instance="pgbackrest")["logs"]
+
+    def test_pgbackrest_alert_searches_its_log_records_and_archive_command(self):
+        logs = self.backrest_logs(
+            backrest_row("2026-12-11T11:00:00Z", "ERROR", "[056]: unable to find primary cluster"),
+            archive_row("2026-12-11T11:30:00Z"),
+        )
+        self.assertEqual(
+            [(x["instance"], x.get("host"), x["severity"]) for x in logs["lines"]],
+            [("pg-primary", None, "ERROR"), ("pgbackrest", "db-1", "ERROR")],
+        )
+        self.assertEqual(logs["counts"]["error_severity"], {"ERROR": 2})
+        self.assertTrue(logs["reports"])
+        self.assertFalse(logs["truncated"])
+        self.assertIn('service.name:="pgbackrest" service.instance.id:="pgbackrest"', logs["query"])
+        self.assertIn('obenhub.cluster.name:="slice1" backend_type:=archive_command', logs["query"])
+
+    def test_pgbackrest_alert_finds_a_backup_that_failed_hours_before_it(self):
+        # the pack's own limit, not the labs': a daily backup whose age passes 26 h failed hours before the alert
+        rules = (build.ROOT / "packs" / "pgbackrest" / "rules.yml").read_text(encoding="utf-8")
+        limit = int(re.search(r"vector\((\d+)\)", rules).group(1))
+        self.assertEqual(limit, 26 * 3600)
+        self.assertGreater(build.PGBACKREST_LOOKBACK, limit + 24 * 3600)
+        logs = self.backrest_logs(
+            backrest_row("2026-12-10T10:31:00Z", "ERROR", "[056]: the backup of 25 hours before the alert"),
+            backrest_row("2026-12-11T09:31:00Z", "ERROR", "[041]: the backup of 2 hours before the alert"),
+            backrest_row("2026-12-07T09:31:00Z", "ERROR", "[041]: four days before"),
+        )
+        self.assertEqual(
+            [x["message"].split(": ")[1] for x in logs["lines"]],
+            ["the backup of 2 hours before the alert", "the backup of 25 hours before the alert"],
+        )
+        since = "2026-12-08T11:31:15Z"  # 3 days before the first firing
+        self.assertIn(f"pgBackRest's own log files: searched from {since} to ", logs["statement"])
+        self.assertIn(f"Entries before {since} are not listed.", logs["statement"])
+        self.assertNotIn("nothing failed", logs["statement"])
+        self.assertIn(f"_time:[{since}, ", logs["query"])
+
+    def test_pgbackrest_errors_are_not_pushed_out_by_archive_command(self):
+        failed = backrest_row("2026-12-11T09:00:00Z", "ERROR", "[041]: the failed backup")
+        flood = [archive_row(f"2026-12-11T11:{m:02d}:{sec:02d}Z") for m in range(10, 30) for sec in range(10)]
+        warnings = [backrest_row(f"2026-12-11T11:25:{sec:02d}Z", "WARNING", f"page {sec}") for sec in range(60)]
+        logs = self.backrest_logs(failed, *flood, *warnings)
+        self.assertEqual(len(logs["lines"]), build.MAX_LINES)
+        self.assertTrue(logs["truncated"])
+        by_source = [x["instance"] for x in logs["lines"]]
+        self.assertEqual((by_source.count("pgbackrest"), by_source.count("pg-primary")), (25, 25))
+        self.assertIn("[041]: the failed backup", [x["message"] for x in logs["lines"]])
+
+    def test_pgbackrest_newest_backup_error_is_always_listed(self):
+        failed = backrest_row("2026-12-11T09:00:00Z", "ERROR", "[041]: the failed backup")
+        older = backrest_row("2026-12-11T08:00:00Z", "ERROR", "[041]: an older failed backup")
+        others = [
+            backrest_row(f"2026-12-11T11:{m:02d}:00Z", "ERROR", f"restore {m}", file="slice1-restore.log")
+            for m in range(31)
+        ] + [backrest_row(f"2026-12-11T11:{m:02d}:30Z", "ERROR", f"expire {m}", file="x-expire.log") for m in range(31)]
+        messages = [x["message"] for x in self.backrest_logs(failed, older, *others)["lines"]]
+        self.assertIn("[041]: the failed backup", messages)
+        self.assertNotIn("[041]: an older failed backup", messages)
+
+    def test_pgbackrest_a_warning_a_minute_before_firing_is_not_pushed_out_by_old_errors(self):
+        old = [backrest_row(f"2026-12-09T11:{m:02d}:00Z", "ERROR", f"old {m}") for m in range(60)]
+        warning = backrest_row("2026-12-11T11:30:00Z", "WARNING", "invalid page checksum found")
+        second = backrest_row("2026-12-11T11:29:00Z", "WARNING", "and on the page before")
+        messages = [x["message"] for x in self.backrest_logs(warning, second, *old)["lines"]]
+        self.assertEqual(messages, [warning["_msg"], second["_msg"], *[f"old {m}" for m in range(59, 11, -1)]])
+
+    def test_pgbackrest_newest_warning_has_a_place_among_newer_errors(self):
+        errors = [
+            backrest_row(f"2026-12-11T11:{m:02d}:00Z", "ERROR", f"newer {m}", file="x-check.log") for m in range(30)
+        ]
+        errors += [
+            backrest_row(f"2026-12-11T11:{m:02d}:30Z", "ERROR", f"newest {m}", file="x-info.log") for m in range(30)
+        ]
+        warnings = [backrest_row(f"2026-12-10T11:0{m}:00Z", "WARNING", f"warning {m}") for m in range(3)]
+        messages = [x["message"] for x in self.backrest_logs(*errors, *warnings)["lines"]]
+        self.assertEqual(len(messages), build.MAX_LINES)
+        self.assertEqual([m for m in messages if m.startswith("warning")], ["warning 2"])
+        self.assertEqual(messages[-1], "warning 2")  # by time, not by rank
+
+    def stanza_logs(self, *stanzas):
+        rows = [
+            backrest_row("2026-12-11T09:00:00Z", "ERROR", "main failed", file="main-backup.log"),
+            backrest_row("2026-12-11T09:01:00Z", "ERROR", "dr failed", file="main-dr-backup.log"),
+            backrest_row("2026-12-11T09:02:00Z", "WARNING", "main remote", file="main-backup-async-remote-001.log"),
+            backrest_row("2026-12-11T09:03:00Z", "WARNING", "dr check", file="main-dr-stanza-create.log"),
+            backrest_row("2026-12-11T09:04:00Z", "ERROR", "no stanza", file="all-server.log"),
+            backrest_row("2026-12-11T09:05:00Z", "ERROR", "other name", file="pgbackrest.log"),
+        ]
+        STATE.update(service="pgbackrest", instance="pgbackrest", pgbackrest=rows)
+        target = {"service.name": "pgbackrest", "service.instance.id": "pgbackrest", "obenhub.cluster.name": "slice1"}
+        lo, hi = build.parse_time("2026-12-11T11:00:00Z"), build.parse_time("2026-12-11T11:40:00Z")
+        return build.build_pgbackrest_logs(build.Endpoints(self.env), target, list(stanzas), [], AT, lo, hi, [])
+
+    def test_pgbackrest_alert_of_a_stanza_lists_no_other_stanza(self):
+        for stanza, expected in (
+            ("main", ["other name", "no stanza", "main remote", "main failed"]),
+            ("main-dr", ["other name", "no stanza", "dr check", "dr failed"]),
+        ):
+            with self.subTest(stanza=stanza):
+                logs = self.stanza_logs(stanza)
+                self.assertEqual([x["message"] for x in logs["lines"]], expected)
+                self.assertEqual([x.get("stanza_unmatched", False) for x in logs["lines"]], [True, True, False, False])
+                self.assertEqual(logs["counts"]["error_severity"], {"ERROR": 3, "WARNING": 1})
+                self.assertIn(f"log files of stanza {stanza} (and those whose name gives no stanza)", logs["statement"])
+        both = self.stanza_logs("main", "main-dr")
+        self.assertEqual(len(both["lines"]), 6)
+        self.assertEqual(both["lines"][-1]["file"], "main-backup.log")
+        unnamed = self.stanza_logs()
+        self.assertEqual(len(unnamed["lines"]), 6)
+        self.assertFalse(any("stanza_unmatched" in x for x in unnamed["lines"]))
+
+    def test_pgbackrest_event_takes_the_stanza_from_the_alert(self):
+        STATE.update(stanza="main-dr")
+        logs = self.backrest_logs(
+            backrest_row("2026-12-11T09:00:00Z", "ERROR", "main failed", file="main-backup.log"),
+            backrest_row("2026-12-11T09:01:00Z", "ERROR", "dr failed", file="main-dr-backup.log"),
+        )
+        self.assertEqual([(x["message"], x["file"]) for x in logs["lines"]], [("dr failed", "main-dr-backup.log")])
+
+    def test_pgbackrest_statement_says_that_success_leaves_no_entry_and_when_it_last_was(self):
+        age = {"__name__": build.BACKUP_AGE, "stanza": "main"}
+        at = int(build.parse_time("2026-12-11T11:00:00Z").timestamp())
+        series = [
+            {"labels": age, "values": [[at - 600, "90000"], [at, "93600"]]},
+            {"labels": {**age, "stanza": "main-dr"}, "values": [[at, "100"]]},
+            {"labels": {"__name__": "pgbackrest_stanza_status", "stanza": "main"}, "values": [[at, "99"]]},
+        ]
+        said = build.last_completed(series, ["main"])
+        self.assertEqual(said, " The last completed backup of stanza main was at about 2026-12-10T09:00:00Z.")
+        self.assertEqual(build.last_completed(series[2:], ["main"]), "")
+        self.assertEqual(build.last_completed(series, []).count("last completed backup"), 2)
+        statement = self.backrest_logs()["statement"]
+        self.assertIn("succeeds without a warning leaves no entry here, so an older ERROR may be resolved", statement)
+        self.assertNotIn("last completed backup", statement)
+        target = {"service.name": "pgbackrest", "service.instance.id": "pgbackrest", "obenhub.cluster.name": "slice1"}
+        lo, hi = build.parse_time("2026-12-11T11:00:00Z"), build.parse_time("2026-12-11T11:40:00Z")
+        logs = build.build_pgbackrest_logs(build.Endpoints(self.env), target, ["main"], series, AT, lo, hi, [])
+        self.assertIn(said, logs["statement"])
+
+    def test_pgbackrest_places_unused_by_one_source_go_to_the_other(self):
+        flood = [archive_row(f"2026-12-11T11:{m:02d}:00Z") for m in range(30)]
+        flood += [archive_row(f"2026-12-11T11:{m:02d}:30Z") for m in range(30)]
+        logs = self.backrest_logs(backrest_row("2026-12-11T11:00:00Z", "ERROR", "one"), *flood)
+        self.assertEqual(len(logs["lines"]), build.MAX_LINES)
+        self.assertEqual([x["instance"] for x in logs["lines"]].count("pgbackrest"), 1)
+
+    def test_pgbackrest_statement_says_each_source_by_its_evidence(self):
+        own, archive = "pgBackRest's own log files: ", "archive_command in the PostgreSQL servers: "
+        unknown = "no entry of it is stored in the 7 days before "
+        # neither source has ever stored an entry: no search is claimed for either
+        logs = self.backrest_logs()
+        self.assertFalse(logs["reports"])
+        for source in (own, archive):
+            said = logs["statement"].split(source)[1]
+            self.assertTrue(said.startswith(unknown), said)
+            self.assertIn("it is not known whether it is collected", said)
+        self.assertNotIn("searched from", logs["statement"])
+        # one is collected and empty in its period, the other has an entry
+        logs = self.backrest_logs(
+            backrest_row("2026-12-06T11:00:00Z", "WARNING", "five days before"),
+            archive_row("2026-12-11T11:30:00Z"),
+        )
+        self.assertTrue(logs["reports"])
+        said = logs["statement"].split(own)[1].split(archive)[0]
+        self.assertIn("no entry is stored in that time; one of 2026-12-06T11:00:00Z is stored", said)
+        self.assertIn("the newest entry found is of 2026-12-11T11:30:00Z", logs["statement"].split(archive)[1])
+        # archive_command alone is no evidence of pgBackRest's files
+        logs = self.backrest_logs(archive_row("2026-12-11T11:30:00Z"))
+        self.assertFalse(logs["reports"])
+        self.assertIn("it is not known whether it is collected", logs["statement"].split(own)[1].split(archive)[0])
+
+    def test_pgbackrest_alert_without_a_cluster_does_not_search_archive_command(self):
+        STATE["pgbackrest"] = [archive_row("2026-12-11T11:30:00Z")]
+        target = {"service.name": "pgbackrest", "service.instance.id": "pgbackrest", "obenhub.cluster.name": ""}
+        lo, hi = build.parse_time("2026-12-11T11:00:00Z"), build.parse_time("2026-12-11T11:40:00Z")
+        logs = build.build_pgbackrest_logs(build.Endpoints(self.env), target, [], [], AT, lo, hi, [])
+        self.assertEqual(logs["lines"], [])
+        self.assertNotIn("backend_type", logs["query"])
+        self.assertIn("archive_command was not searched: the alert names no cluster.", logs["statement"])
 
     def test_patroni_alert_still_searches_the_postgresql_log_of_its_instance(self):
         STATE.update(service="patroni")

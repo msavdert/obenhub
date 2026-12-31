@@ -30,7 +30,10 @@ access to `apt.postgresql.org`.
 - One `otelcol-contrib` Collector: `postgresqlreceiver`, the shared
   PostgreSQL pack ([packs](../../packs)) and `filelog` on `jsonlog`, plus the
   WARN and ERROR entries of `archive_command` (pgBackRest) from the primary's
-  standard error file, `backend_type:=archive_command` in VictoriaLogs.
+  standard error file, `backend_type:=archive_command` in VictoriaLogs, and the
+  WARN and ERROR entries of pgBackRest's own log files (a volume the primary and
+  the backup service share, [add-on](../../packs/pgbackrest/README.md#log-records)),
+  `service.name:=pgbackrest`.
   `postgresqlreceiver` v0.164.0 has no replication slot or subscription
   metrics, so the pack queries `pg_replication_slots`, `pg_subscription`,
   `pg_stat_subscription`, `pg_stat_subscription_stats` and `pg_stat_archiver`.

@@ -173,6 +173,36 @@ receivers:
         field: attributes.backend_type
         value: archive_command
       - *body
+  # The WARN and ERROR entries of pgBackRest's log files, the pack's add-on
+  # (packs/pgbackrest/otelcol-log.yaml says what they hold that `info` does
+  # not). The periodic backups and the backups of a scenario write the same
+  # volume. The files are 0640 of the postgres user (compose.yaml: group_add).
+  file_log/pgbackrest:
+    include: [/var/log/pgbackrest/*.log]
+    start_at: beginning
+    storage: file_storage
+    multiline:
+      line_start_pattern: '^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} |-{10})'
+    operators:
+      - type: filter
+        expr: 'not (body matches "^[0-9: .-]+ P[0-9]+ +(WARN|ERROR): ")'
+      - type: regex_parser
+        regex: '^(?P<timestamp>\S+ \S+) P\d+ +(?P<error_severity>WARN|ERROR): (?s:(?P<message>.*))$'
+        timestamp:
+          parse_from: attributes.timestamp
+          layout: '%Y-%m-%d %H:%M:%S.%L'
+          location: UTC
+        severity:
+          parse_from: attributes.error_severity
+          mapping:
+            warn: WARN
+            error: ERROR
+      - type: add
+        if: 'attributes.error_severity == "WARN"'
+        field: attributes.error_severity
+        value: WARNING
+      - *body
+
   file_log/standby:
     include: [/var/log/pg-standby/postgresql-*.json]
     start_at: beginning
@@ -431,6 +461,13 @@ processors:
       - {key: server.address, value: pgbackrest-exporter, action: upsert}
       - {key: server.port, value: '9854', action: upsert}
       - {key: obenhub.cluster.name, value: slice1, action: upsert}
+  # the log records: the identity of the exporter's series without its address
+  resource/pgbackrest-log:
+    attributes:
+      - {key: service.namespace, value: obenhub-lab, action: upsert}
+      - {key: service.name, value: pgbackrest, action: upsert}
+      - {key: service.instance.id, value: pgbackrest, action: upsert}
+      - {key: obenhub.cluster.name, value: slice1, action: upsert}
   # SHOW output cannot be aliased in SQL, so the console's column names are
   # renamed here: database (SHOW POOLS, SHOW STATS) and name (SHOW DATABASES)
   # are the same thing. `insert` keeps an existing value and does nothing when
@@ -544,6 +581,10 @@ service:
       receivers: [prometheus/pgbackrest]
       processors: [memory_limiter, resource/pgbackrest, batch]
       exporters: [otlp_http/vm]
+    logs/pgbackrest:
+      receivers: [file_log/pgbackrest]
+      processors: [memory_limiter, resource/pgbackrest-log, batch]
+      exporters: [otlp_http/vl]
     logs/primary:
       receivers: [file_log/primary, file_log/primary-stderr]
       processors: [memory_limiter, transform/cut-secrets, resource/primary, batch]

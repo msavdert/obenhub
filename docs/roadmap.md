@@ -129,9 +129,17 @@ The rule of this section: a report that misses the cause because the data
 was not there, or that names data under "Open" that nobody collects, adds a
 row to sections 1 to 6 or gets a written no.
 
-- [ ] Data the first two reports asked for and slice1 does not have (2026-12-28):
-      a filesystem metric, and pgBackRest's own log. A row or a written no
-      for each.
+- [ ] pgBackRest's own log, asked for by the first reports (2026-12-28): the
+      pack's add-on collects its warnings and errors, and the event of a
+      pgBackRest alert lists them with those of `archive_command`. pgha,
+      stage3 and k8s run no pgBackRest. Done: `backup-checksum-error` (which
+      requires the warning in the log store), `archiver-failing` and `control`
+      passed on slice1 on `main`.
+      Written no (2026-12-31) to the other item of that report, a filesystem
+      metric on slice1: its data directories are Docker volumes on the
+      filesystem of the box, which is watched as a target of its own, so
+      hostmetrics there would report it a second time and no scenario could
+      fill it. The event says when a cluster has no filesystem metric.
 - [ ] Acme's database `orders_prod` collected per table, index and sequence,
       by Acme's own Collector with slice1's resource attributes, because the
       database exists only while Acme is up. The instance is monitored, the
@@ -152,8 +160,10 @@ row to sections 1 to 6 or gets a written no.
       report's own call in the recorded cost, a planned incident that the lab
       lock does not hide, and a limit of runs per alert. Done: seven consecutive
       days in which every delivered alert has a report with its cost
-      recorded, and the owner has graded them. A grade is the owner's words
-      in two parts, mechanism and origin; two planned faults a day come from
+      recorded, and the owner has graded them. A grade is in two parts,
+      mechanism and origin: the assistant may propose it with its reasons,
+      without having read the draw, and the owner confirms or changes it
+      (owner, 2026-12-31). Two planned faults a day come from
       a vetted list with a kind per scenario, Acme-side incidents included,
       and a percentage is read from 20 graded faults on (owner, 2026-12-29).
       A scenario whose session, object, slot or role names the fault is not
@@ -167,9 +177,18 @@ row to sections 1 to 6 or gets a written no.
       and a week ago, the hour before only where neither exists, and the event
       says which. The report of 2026-12-30 called the hourly step of Acme's
       load an unexplained fall.
-- [ ] Who starts a session over the local socket is not collected (the same
-      report asked, and the owner graded its origin as not found): connection
-      logging with the operating-system user, or a written no.
+- [ ] Where a blocking or waiting session came from (a report of 2026-12-30
+      asked who starts a session over the local socket, and its origin was
+      graded as not found): the lock records and the event say when it was
+      opened and whether over the local socket or from which address. Done:
+      `lock-blocked` (which requires both in the log store) and `control`
+      passed on slice1 on `main`.
+      Written no (2026-12-31) to connection logging for the operating-system
+      user: PostgreSQL knows it only under peer or ident authentication,
+      without a user map it is there the role the record already names (slice1
+      uses trust and has none), and it costs a log line per connection at the
+      least: from 18 on, `log_connections = 'authentication'` writes one, about
+      0.43 KB of jsonlog; three lines, 1.1 KB, with every aspect or before 18.
 - [ ] Later, in the order the owner set on 2026-12-21, each with the details
       written under "LLM layer" at `fa8ac37`: shadow mode with memory on
       slice1, pgha and k8s (cause right in at least 80 % of the graded

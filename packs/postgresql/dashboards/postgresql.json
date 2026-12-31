@@ -4344,6 +4344,43 @@
             "textMode": "value"
           },
           "description": "pgbackrest_backup_last_error_status{backup_type=\"incr\"}: 1 when the last backup of any kind found invalid page checksums in the data files (the backup still completes); it stays 1 while a damaged file is part of the last backup, also when later incremental backups only reference it. Alert: PgBackRestBackupChecksumError (scenario backup-checksum-error)."
+        },
+        {
+          "id": 252,
+          "title": "pgBackRest warnings and errors (log records)",
+          "type": "logs",
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "vl"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 108,
+            "w": 24,
+            "h": 8
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-logs-datasource",
+                "uid": "vl"
+              },
+              "expr": "obenhub.cluster.name:=\"$cluster\" (service.name:=pgbackrest or backend_type:=archive_command) error_severity:in(WARNING,ERROR)",
+              "refId": "A",
+              "queryType": "range"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "options": {
+            "showTime": true,
+            "wrapLogMessage": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true
+          },
+          "description": "The WARN and ERROR entries of pgBackRest's log files (packs/pgbackrest/otelcol-log.yaml) and of archive_command in the servers' standard error files, for the cluster."
         }
       ]
     },

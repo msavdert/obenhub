@@ -16,6 +16,8 @@ pgbackrest --stanza=slice1 info
 
 From `pgbr` in `lab/slice1/scenarios/lib.sh` (the stanza is the lab's; `--output=json` there is for the harness).
 
+`info` does not list a backup that failed: its reason is an ERROR entry of the backup's log file, in the log store as `service.name:=pgbackrest` where the pack's log add-on (`packs/pgbackrest/otelcol-log.yaml`) is installed.
+
 Seen in the lab:
 
 - slice1: `backup-stale` (suite `slice1-20261118T134118Z-37e22f2`)

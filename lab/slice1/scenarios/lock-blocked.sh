@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions). after_detect also requires the lock records of the blocker and the waiter and an activity sample of the waiter in VictoriaLogs (its long statement ends in FOR UPDATE, which the record must name) and a diagnosis event that names both.
+# Scenario lock-blocked: one session takes ACCESS EXCLUSIVE on a scratch table in database postgres and stays idle in its transaction; a second session waits for the table. Expect PostgresBlockedSessions for pg-primary, and two more alerts that any realistic blocker brings with it. PostgresIdleInTransaction for pg-primary: the blocker is by nature a session idle in a transaction (warning after 60 s idle). PostgresSnapshotHeldTooLong for pg-primary: a plain SELECT gets its snapshot before parse analysis, which is where the table lock is requested, so the waiter holds backend_xmin while it waits and snapshot.oldest_age rises past 120 s (observed in VictoriaMetrics during the development runs of 2026-11-08; the run record of a rerun will show it). run_scenario waits for every EXPECT entry before it reverts, so the run is deterministic, not a race against the thresholds. The wait-event series with wait event type Lock must be above 0 during the block (after_detect, recorded as lock_wait_sessions). after_detect also requires the lock records of the blocker and the waiter and an activity sample of the waiter in VictoriaLogs (its long statement ends in FOR UPDATE, which the record must name, and the blocker's record says that it came over the local socket and when) and a diagnosis event that names both.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -37,7 +37,8 @@ lock_records() {
   vl_count "_time:>$T_INJECT service.instance.id:=pg-primary postgresql.lock.role:=$1 postgresql.application_name:=$2"
 }
 lock_records_seen() {
-  [ "$(lock_records blocker "$BLOCKER")" -ge 1 ] && [ "$(lock_records waiter "$WAITER postgresql.lock.clause:=\"FOR UPDATE\"")" -ge 1 ]
+  # the blocker is a psql in the container: port -1, the local socket, and the start of its session
+  [ "$(lock_records blocker "$BLOCKER network.peer.port:=\"-1\" postgresql.backend.connection.start:*")" -ge 1 ] && [ "$(lock_records waiter "$WAITER postgresql.lock.clause:=\"FOR UPDATE\"")" -ge 1 ]
 }
 # activity samples (queries-activity.yaml) of the waiter: active, waiting for a lock. No query id: the lock is taken before it is computed.
 activity_records() {
@@ -55,7 +56,7 @@ event_names_blocker() {
 }
 after_detect() {
   wait_until 90 "lock records of the blocker and the waiter in VictoriaLogs" lock_records_seen \
-    || { FAILS+=("VictoriaLogs has no blocker record of $BLOCKER, or no waiter record of $WAITER with the clause FOR UPDATE, for pg-primary"); return 1; }
+    || { FAILS+=("VictoriaLogs has no blocker record of $BLOCKER with its socket and session start, or no waiter record of $WAITER with the clause FOR UPDATE, for pg-primary"); return 1; }
   extra_set lock_blocker_records "$(lock_records blocker "$BLOCKER")"
   extra_set lock_waiter_records "$(lock_records waiter "$WAITER")"
   wait_until 60 "an activity sample of the waiter in VictoriaLogs" activity_records_seen \

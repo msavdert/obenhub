@@ -148,7 +148,22 @@ DSN_PASSWORD_ENV = re.compile(r"://[^:/@]*:\$\{env:[A-Za-z0-9_]+\}@")
 #   ignore:<k1,k2>    these keys (at any depth) are not compared
 #   receivers-subset  (pipelines) the lab pipeline has fewer receivers
 #   drop-processors:<t1,t2>  (pipelines) lab processors of these types are not compared
+#   omit-processors:<t1,t2>  (pipelines) the lab pipeline has not the fragment's processors of these types
 ALLOW = [
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "pipelines",
+        "logs/pgbackrest",
+        "omit-processors:resource_detection",
+        "slice1's Collector does not run on the hosts that write the files: host.name would name the Collector",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "receivers",
+        "file_log/pgbackrest",
+        "param:location",
+        "slice1's containers write pgBackRest's log times in UTC",
+    ),
     (
         "lab/slice1/otelcol/config.yaml",
         "pipelines",
@@ -501,8 +516,13 @@ def load_fragments():
             fail(f"{where}: an add-on of a pack that has no otelcol.yaml")
             continue
         add = yq(p)
-        if set(add) - {"receivers", "service"} or set(add.get("service") or {}) - {"pipelines"}:
-            fail(f"{where}: an add-on holds receivers and pipelines only")
+        if set(add) - {"receivers", "processors", "service"} or set(add.get("service") or {}) - {"pipelines"}:
+            fail(f"{where}: an add-on holds receivers, processors and pipelines only")
+        # processors of its own, for an add-on that is loaded without the fragment; one the fragment also has must be
+        # the same, because the Collector merges the two
+        for cid, cfg in (add.get("processors") or {}).items():
+            if fr.setdefault("processors", {}).setdefault(cid, cfg) != cfg:
+                fail(f"{where}: processor {cid} differs from the one of the pack's fragment")
         for kind, dst, src in (
             ("receiver", fr.setdefault("receivers", {}), add.get("receivers") or {}),
             ("pipeline", fr["service"]["pipelines"], (add.get("service") or {}).get("pipelines") or {}),
@@ -643,6 +663,8 @@ def classify(kind, cid, cfg):
                 return None
             if "postgresql-" in inc:
                 return [("postgresql", "file_log/obenhub-postgresql")]
+            if "/pgbackrest/" in inc:
+                return [("pgbackrest", "file_log/obenhub-pgbackrest")]
             if "ALERT_LOG" in inc:
                 return [("oracledb-dg", "file_log/obenhub-oracledb-dg-alert")]
             if "cnpg-json" in json.dumps(cfg.get("operators", "")):
@@ -718,6 +740,9 @@ def classify(kind, cid, cfg):
                     ("oracledb-dg", "resource/obenhub-oracledb-dg"),
                     ("oracledb-backup", "resource/obenhub-oracledb-backup"),
                 ]
+            # the log records carry no address of the exporter: the add-on's processor, not the fragment's
+            if svc == "pgbackrest" and attr_value(cfg, "server.address") is None:
+                return [("pgbackrest", "resource/obenhub-pgbackrest-log")]
             if svc in RESOURCE:
                 p = RESOURCE[svc]
                 return [(p, f"resource/obenhub-{p}")]
@@ -811,10 +836,12 @@ def check_pipelines(frags, label, doc, used_allow):
             if tg:
                 by_pack.setdefault(tg[0][0], []).append(tg[0][1])
         modes = modes_for(label, "pipelines", pname, used_allow)
-        drop = set()
+        drop, omit = set(), set()
         for m in modes:
             if m.startswith("drop-processors:"):
                 drop |= set(m.split(":", 1)[1].split(","))
+            if m.startswith("omit-processors:"):
+                omit |= set(m.split(":", 1)[1].split(","))
         for pack, rec in by_pack.items():
             fps = [
                 (n, p)
@@ -842,8 +869,9 @@ def check_pipelines(frags, label, doc, used_allow):
                     mapped.append(f"?{pr}")
                 else:
                     mapped.append(pick[0])
-            if mapped != fp.get("processors"):
-                fail(f"{where}: processors {mapped} vs fragment {fname} {fp.get('processors')}")
+            wanted = [x for x in fp.get("processors") or [] if x.split("/")[0] not in omit]
+            if mapped != wanted:
+                fail(f"{where}: processors {mapped} vs fragment {fname} {wanted}")
 
 
 def check_lab(frags, label, path, used_allow, used_unmapped):
@@ -980,6 +1008,7 @@ def dummy(name):
         "OBENHUB_HOST_JOURNAL_UNITS": "[otelcol-contrib]",
         "OBENHUB_HOST_UNITS": "[otelcol-contrib.service]",
         "OBENHUB_PATRONI_SCHEME": "https",
+        "OBENHUB_PGBACKREST_LOG_TIMEZONE": "UTC",
         # nothing listens here: the startup test must not need a backend
         "OBENHUB_GATEWAY_ENDPOINT": "http://127.0.0.1:4318",
         "OBENHUB_ETCD_METRICS_ENDPOINT": "127.0.0.1:2381",
