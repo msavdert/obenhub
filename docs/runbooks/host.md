@@ -120,7 +120,7 @@ When the collection fails: as for [HostFilesystemInodesLow](#hostfilesysteminode
 
 Seen in the lab:
 
-- pgha: `filesystem-read-only` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 127 s)
+- pgha: `filesystem-read-only` (suite `pgha-20261230T221901Z-8f95641`, delivered after 116 s)
 
 ## HostFilesystemShutdown
 
@@ -142,7 +142,7 @@ When the collection fails: without the kernel journal receiver nothing fires, an
 
 Seen in the lab:
 
-- pgha: `filesystem-shutdown` (suite `pgha-20261229T225257Z-f4a40b9`, delivered after 83 s)
+- pgha: `filesystem-shutdown` (suite `pgha-20261230T221901Z-8f95641`, delivered after 123 s)
 
 ## HostMemoryAvailableLow
 
@@ -211,7 +211,7 @@ When the collection fails: without `system.paging.operations` nothing fires and 
 
 Seen in the lab:
 
-- oracle: `swap-activity` (suite `oracle-20261229T225059Z-f4a40b9`, delivered after 684 s)
+- oracle: `swap-activity` (suite `oracle-20261230T201142Z-adf5da8`, delivered after 685 s)
 
 ## HostDiskIOSaturation
 
@@ -227,7 +227,7 @@ Form from `queue_depth` in `lab/pgha/scenarios/disk-saturated.sh`, which reads t
 
 Seen in the lab:
 
-- pgha: `disk-saturated` (suite `pgha-20261128T040758Z-8b8aa66`)
+- pgha: `disk-saturated` (suite `pgha-20261230T221901Z-8f95641`, delivered after 1896 s)
 
 ## HostDiskLatencyHigh
 
@@ -273,7 +273,7 @@ When the collection fails: without `system.disk.operation_time` or `system.disk.
 
 Seen in the lab:
 
-- pgha: `disk-latency` (suite `pgha-20261230T005937Z-2ef0d3a`, delivered after 1026 s)
+- pgha: `disk-latency` (suite `pgha-20261230T221901Z-8f95641`, delivered after 1052 s)
 
 ## HostDiskStalled
 
@@ -300,7 +300,7 @@ When the collection fails: without `system.disk.operations`, or without both `sy
 
 Seen in the lab:
 
-- pgha: `disk-stalled` (suite `pgha-20261230T171135Z-a175137`, delivered after 187 s, on a disk that was new to the store; with a healthy past expect about 4 to 5 minutes, calculated, not yet run)
+- pgha: `disk-stalled` (suite `pgha-20261230T221901Z-8f95641`, delivered after 269 s; 187 s on a disk that was new to the store, suite `pgha-20261230T171135Z-a175137`)
 
 ## HostOOMKill
 
@@ -342,7 +342,7 @@ Both lines were fired into the rule on a scratch Debian 13 VM (2026-12-29). The 
 
 Seen in the lab:
 
-- pgha: `file-descriptors` (added 2026-12-30, no run on record yet)
+- pgha: `file-descriptors` (suite `pgha-20261230T221901Z-8f95641`, delivered after 88 s; the scenario writes the two lines by hand, no real shortage)
 
 ## HostNetworkErrors
 
@@ -361,7 +361,7 @@ When the collection fails: without `system.network.errors` or `system.network.pa
 
 Seen in the lab:
 
-- pgha: `network-errors` (suite `pgha-20261230T032403Z-d4086b4`, delivered after 3663 s, an hour of it the rule's `for`; it is not in the full suite and runs on request)
+- pgha: `network-errors` (suite `pgha-20261230T221901Z-8f95641`, delivered after 3651 s, an hour of it the rule's `for`; it is not in the full suite and runs on request)
 
 ## HostNetworkErrorsPersistent
 
@@ -375,7 +375,7 @@ When the collection fails: as for [HostNetworkErrors](#hostnetworkerrors).
 
 Seen in the lab:
 
-- pgha: `network-errors` (the scenario expects it since 2026-12-30, no run with it on record yet; it runs on request)
+- pgha: `network-errors` (suite `pgha-20261230T221901Z-8f95641`; firing in the store about 30 minutes after the errors began, and until about an hour after they stopped; it runs on request)
 
 ## HostClockOffset
 
