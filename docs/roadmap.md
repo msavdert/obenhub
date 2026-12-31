@@ -72,12 +72,12 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 - [x] Backups: a site that backs up on the standby (`OracleBackupMissing` would
       be false there).
 - [x] Backups: the age of the last restore validation.
-- [ ] Statements and blockers. The receiver's `db.server.top_query` event is
-      enabled in the lab, `db.server.query_sample` is not. The blocking session
-      as an event, after an amendment of ADR 0009.
-- [ ] Wait samples as events, after a written reading of what sampling
-      `V$SESSION` needs in licences (the owner agreed to the reading,
-      2026-12-30).
+- [x] Statements and blockers. The receiver's `db.server.top_query` event is
+      enabled in the lab; the blocking session is a log record of the pack's own
+      query (ADR 0009, decision 12).
+- [x] Wait samples as events (ADR 0009, decision 13), after a written reading
+      of what sampling `V$SESSION` needs in licences (the owner agreed to the
+      reading, 2026-12-30).
 - [ ] Waits for the owner's pick: account and session limits seen in real
       incidents: sessions of one
       user against the profile limit, a locked account retried in a storm,

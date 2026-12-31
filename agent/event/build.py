@@ -27,6 +27,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import typing
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,7 +42,7 @@ import sqlmask  # noqa: E402
 
 SCHEMA_VERSION = "obenhub.diagnosis/v1"
 MAX_SERIES, MAX_POINTS, MAX_LINES, MAX_CHANGES = 20, 240, 50, 50
-MAX_SESSIONS = 20  # of the event; one run of packs/postgresql/queries-locks.yaml has at most as many
+MAX_SESSIONS = 20  # of the event; one run of a pack's queries-locks.yaml has at most as many
 # the lock records are searched from this long before the first firing to this long after it
 BLOCK_BEFORE, BLOCK_AFTER = 5 * 60, 60
 # a run of another instance this much older than the newest one is left out; so is, for first_symptom only, any run this
@@ -121,7 +122,7 @@ DDL_UNSEEN = (
     "(log_min_error_statement), also one refused because its transaction was aborted; a transaction rolled back "
     "later is not detected. A log line longer than 1 MiB may be stored without its text."
 )
-STATEMENT_CUT = 200  # characters: left(query, 200) of queries-locks.yaml
+STATEMENT_CUT = 200  # characters: left(query, 200) of queries-locks.yaml, SUBSTR of the Oracle one
 MIN_PAD, EXTRA_PAD, END_PAD = 30 * 60, 15 * 60, 10 * 60
 LOOKBACK = 7 * 24 * 3600  # VictoriaLogs keeps about 7 days
 SEVERITIES = ("WARNING", "ERROR", "FATAL", "PANIC")
@@ -244,10 +245,6 @@ ORACLE_ADVICE = "Use the following SQL commands on the standby database"
 ORACLE_ADVISED = re.compile(r"(?i)^(?:\S+\([0-9]+\):)?ALTER +DATABASE +ADD +STANDBY +LOGFILE\b")
 ORACLE_REMARK = re.compile(r"^(?:\S+\([0-9]+\):)?ALTER DATABASE FORCE LOGGING command is waiting\b")
 ORACLE_COVERAGE = COVERAGE.format("changes of tables, indexes and other objects (DDL)")
-ORACLE_NO_SESSIONS = (
-    "No records of blocking or waiting sessions exist for Oracle: none were searched. An empty list does not mean "
-    "that no session was blocked."
-)
 
 
 class BuildError(Exception):
@@ -856,8 +853,8 @@ def first_lines(statement):
 
 def oracle_changes(rows, first_firing, room, cuts):
     """(entries, truncated) from alert log rows, newest first, at most `room` entries. The same statement in the same
-    alert log is one entry with the number of its `occurrences` and the time of the last one, separately up to the
-    first firing and after it. When there are more, the newest half of `room` up to the first firing stays, then come the
+    alert log is one entry with the number of its `occurrences`, the time of the last one and, of the first one that was
+    read, `first_time`, separately up to the first firing and after it. When there are more, the newest half of `room` up to the first firing stays, then come the
     other statements up to it, those that occurred least often first (the broker repeats its own at every role change)
     and the newer of two, and last the ones after it, which cannot be the cause."""
     seen = {}
@@ -869,6 +866,7 @@ def oracle_changes(rows, first_firing, room, cuts):
             key = (instance, ORACLE_PID.sub("", text), at <= first_firing)
             item = seen.setdefault(key, {"at": at, "before": key[2], "instance": instance, "text": text, "n": 0})
             item["n"] += 1
+            item["first"] = at
     found = sorted(seen.values(), key=lambda f: f["at"], reverse=True)
     near = [f for f in found if f["before"]][: room // 2]
     rest = [f for f in found if not any(f is n for n in near)]
@@ -881,6 +879,7 @@ def oracle_changes(rows, first_firing, room, cuts):
             **dict.fromkeys(CHANGE_FIELDS),
             "instance": f["instance"],
             "occurrences": f["n"],
+            **({"first_time": fmt_precise(f["first"])} if f["n"] > 1 else {}),
         }
         for f in sorted(near + rest[: room - len(near)], key=lambda f: f["at"], reverse=True)
     ]
@@ -2039,6 +2038,8 @@ SYMPTOM = (
     "window. Trouble may have begun earlier (an ended wait, or a symptom that is not a lock wait, is not seen) or "
     "later (the wait may have nothing to do with this alert)."
 )
+# Oracle's records hold every wait on another session outside the class Idle, not only lock waits
+ORACLE_SYMPTOM = SYMPTOM.replace("a lock wait", "a wait on another session")
 
 
 def number(text):
@@ -2052,6 +2053,8 @@ def number(text):
 
 
 def session_of(row, cuts):
+    """The session of a PostgreSQL lock record."""
+
     def text(key):
         value = row.get(key)
         return cut_text(value, cuts) if value else None
@@ -2076,32 +2079,105 @@ def session_of(row, cuts):
     }
 
 
-def blocking_coverage(ep, tf, found, lo, hi, end):
+def oracle_session_of(row, cuts):
+    """The session of an Oracle lock record (packs/oracledb-dg/queries-locks.yaml), where "none" stands for no value."""
+
+    def value(key):
+        found = row.get(key)
+        return None if found == "none" else found or None
+
+    def text(key):
+        found = value(key)
+        return cut_text(found, cuts) if found else None
+
+    role = row.get("oracledb.lock.role")
+    blocker = number(value("oracledb.blocking.blocker.sid"))
+    return {
+        "time": fmt_precise(parse_time(row["_time"])),
+        "instance": text("service.instance.id"),
+        "role": role,
+        "pid": number(value("oracledb.sid")),
+        "blocks": number(value("oracledb.lock.blocked_session.count")),
+        # a row is a blocker when its session does not wait for another one (the query's definition)
+        "blocked_by": [blocker] if blocker is not None else ([] if role == "blocker" else None),
+        "wait_age": number(value("oracledb.blocking.wait_duration")),
+        "transaction_age": number(value("oracledb.lock.transaction_age")),
+        "database": text("db.namespace"),
+        "user": text("user.name"),
+        "application": text("oracledb.module") or text("oracledb.program"),
+        "state": text("oracledb.status"),
+        "statement": text("db.query.text"),
+        "serial": number(value("oracledb.serial")),
+        "object_id": number(value("oracledb.lock.object_id")),
+        "root_blocker": number(value("oracledb.blocking.blocker.root_sid")),
+        "previous_statement": {"previous": True, "current": False}.get(row.get("oracledb.lock.statement")),
+    }
+
+
+class LockRecords(typing.NamedTuple):
+    """What differs between the lock records of the two engines."""
+
+    role: str  # the attribute every record has
+    truncated: str  # "true" on every row of a run that left a row out
+    session: typing.Callable
+    symptom: str
+    what: str  # when there is a record
+    unknown: str  # why none may be stored around the alert although older ones are
+    never: str  # what it can mean that none is stored at all
+    # whether the alert's own instance keeps a run that is over and comes first: not where only the primary writes,
+    # there an old run of an instance that is a standby now is over
+    own_run_stays: bool
+
+
+POSTGRESQL_LOCKS = LockRecords(
+    "postgresql.lock.role",
+    "postgresql.lock.truncated",
+    session_of,
+    SYMPTOM,
+    "Lock records exist only while a session has waited over 10 s for a lock.",
+    "Whether they were still being collected around this alert is not known.",
+    "Either nothing ships them here or there was no such wait; which one is not known.",
+    True,
+)
+ORACLE_LOCKS = LockRecords(
+    "oracledb.lock.role",
+    "oracledb.lock.truncated",
+    oracle_session_of,
+    ORACLE_SYMPTOM,
+    "Lock records exist only while a session has waited over 10 s on another session, and are read on the primary only.",
+    "Either no wait on another session was over 10 s around this alert, or the records were not collected then; which "
+    "one is not known.",
+    "Either no wait on another session was over 10 s, or the installation lacks the grant or the receiver that ships "
+    "the records; which one is not known.",
+    False,
+)
+
+
+def blocking_coverage(ep, tf, found, lo, hi, end, kind=POSTGRESQL_LOCKS):
     """(reports, statement) of the lock records. They have no heartbeat and exist only while a wait is over 10 s, so
     the only sign that something ships them is a record in the logs that are kept."""
-    what = "Lock records exist only while a session has waited over 10 s for a lock."
     period = f"from {fmt_time(lo)} to {fmt_time(hi)}"
     if found:
-        return True, f"{what} These are the newest ones {period}."
-    last = last_received(ep, f"{tf} postgresql.lock.role:*", end)
+        return True, f"{kind.what} These are the newest ones {period}."
+    last = last_received(ep, f"{tf} {kind.role}:*", end)
     if last:
         return True, (
-            f"{what} None is stored {period}; the last one of this target was at {fmt_time(last)}. Whether they were "
-            "still being collected around this alert is not known."
+            f"{kind.what} None is stored {period}; the last one of this target was at {fmt_time(last)}. {kind.unknown}"
         )
     return False, (
         f"No lock record of this target is stored in the 7 days of logs before the window's end: nothing was reported. "
-        f"{what} Either nothing ships them here or there was no such wait; which one is not known. An empty list does "
-        "not mean that no session was blocked."
+        f"{kind.what} {kind.never} An empty list does not mean that no session was blocked."
     )
 
 
-def build_blocking(ep, target, first_firing, start, end, cuts):
+def build_blocking(ep, target, first_firing, start, end, cuts, kind=POSTGRESQL_LOCKS):
     """(blocking sessions, earliest start of a wait among them (see SYMPTOM) or None).
-    The sessions of the newest lock-record run of every instance (queries-locks.yaml): of the whole cluster,
-    because an alert on PgBouncer can have its blocker in PostgreSQL; of the instance when the alert has no cluster.
-    A run more than BLOCK_SPREAD seconds older than the newest of them is over and left out, but never the run of the
-    alert's own instance, whose sessions also come first, so the cap cuts those of other instances."""
+    The sessions of the newest lock-record run of every instance (the pack's queries-locks.yaml): of the whole cluster,
+    because an alert on PgBouncer can have its blocker in PostgreSQL and one on an Oracle standby in the primary; of the
+    instance when the alert has no cluster.
+    A run more than BLOCK_SPREAD seconds older than the newest of them is over and left out. PostgreSQL never leaves
+    out the run of the alert's own instance and lists its sessions first, so the cap cuts those of other instances; of
+    Oracle, where only the primary writes records, the alert's instance counts like any other."""
     cluster, instance = target["obenhub.cluster.name"], target["service.instance.id"]
     if cluster:
         tf = f"obenhub.cluster.name:={q(cluster)}"
@@ -2112,25 +2188,26 @@ def build_blocking(ep, target, first_firing, start, end, cuts):
         return {"query": None, "reports": False, "statement": statement, "sessions": [], "truncated": False}, None
     lo = first_firing - dt.timedelta(seconds=BLOCK_BEFORE)
     hi = min(ceil_second(first_firing + dt.timedelta(seconds=BLOCK_AFTER)), end)
-    query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} postgresql.lock.role:* | sort by (_time desc)"
+    query = f"_time:[{fmt_time(lo)}, {fmt_time(hi)}] {tf} {kind.role}:* | sort by (_time desc)"
     newest = {}  # instance -> rows of its newest run; all rows of one run share _time
     for r in ep.vl_rows(query):
         run = newest.setdefault(r.get("service.instance.id", ""), [r])
         if run[0] is not r and run[0]["_time"] == r["_time"]:
             run.append(r)
     runs = list(newest.values())
+    own = instance if kind.own_run_stays else None
     if runs:
         oldest = max(parse_time(run[0]["_time"]) for run in runs) - dt.timedelta(seconds=BLOCK_SPREAD)
         runs = [
             run
             for run in runs
-            if parse_time(run[0]["_time"]) >= oldest or (instance and run[0].get("service.instance.id") == instance)
+            if parse_time(run[0]["_time"]) >= oldest or (own and run[0].get("service.instance.id") == own)
         ]
-    truncated = any(r.get("postgresql.lock.truncated") == "true" for run in runs for r in run)
-    sessions = [session_of(r, cuts) for run in runs for r in run]
+    truncated = any(r.get(kind.truncated) == "true" for run in runs for r in run)
+    sessions = [kind.session(r, cuts) for run in runs for r in run]
     sessions.sort(
         key=lambda s: (
-            bool(instance) and s["instance"] != instance,
+            bool(own) and s["instance"] != own,
             s["role"] != "blocker",
             -(s["blocks"] or 0),
             -(s["wait_age"] or 0),
@@ -2147,7 +2224,7 @@ def build_blocking(ep, target, first_firing, start, end, cuts):
         for s in sessions
         if s["wait_age"] is not None and parse_time(s["time"]) >= near
     ]
-    reports, statement = blocking_coverage(ep, tf, bool(sessions), lo, hi, end)
+    reports, statement = blocking_coverage(ep, tf, bool(sessions), lo, hi, end, kind)
     return {
         "query": query,
         "reports": reports,
@@ -2328,17 +2405,8 @@ def build_event(ep, lab, alertname, instance, at, now, history_from=None, cluste
     if alertname == SEQUENCE_ALERT:
         databases = {dotted_labels(i["a"].get("labels", {})).get("postgresql.database.name") for i in items}
         sequences = build_sequences(ep, target, sorted(d for d in databases if d), first_firing, end, cuts)
-    if is_oracle(scope):
-        blocking = {
-            "query": None,
-            "reports": False,
-            "statement": ORACLE_NO_SESSIONS,
-            "sessions": [],
-            "truncated": False,
-        }
-        notes.append(ORACLE_NO_SESSIONS)
-    else:
-        blocking, symptom = build_blocking(ep, target, first_firing, start, end, cuts)
+    locks = ORACLE_LOCKS if is_oracle(scope) else POSTGRESQL_LOCKS
+    blocking, symptom = build_blocking(ep, target, first_firing, start, end, cuts, locks)
     if symptom:
         changes = mark_changes(changes, symptom)
     related = build_related(ep, (alertname, instance or target["service.instance.id"]), start, end)
@@ -2367,7 +2435,7 @@ def build_event(ep, lab, alertname, instance, at, now, history_from=None, cluste
         "recent_changes_truncated": configuration_cut or ddl_cut or deployments_cut or changes_cut or incomplete,
         "recent_changes_coverage": coverage,
         "blocking_sessions": blocking,
-        "first_symptom": {"time": fmt_precise(symptom), "statement": SYMPTOM} if symptom else None,
+        "first_symptom": {"time": fmt_precise(symptom), "statement": locks.symptom} if symptom else None,
         "related_alerts": related,
         "related_alerts_statement": RELATED,
         "application": application,

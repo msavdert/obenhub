@@ -650,7 +650,7 @@ description = "test lab/oracle/build/build.sh against a fake ssh and a fake op: 
 run = "lab/oracle/build/test-build.sh"
 
 [tasks."lab:oracle:rman"]
-description = "converge RMAN backups of the CDB19 pair over ssh: rman-backup.sh, oracle crontab lines, RMAN configuration by role, block change tracking; prints every change; starts no backup, restarts nothing"
+description = "converge RMAN backups of the CDB19 pair and the CDB26 schedule over ssh: rman-backup.sh, oracle crontab lines, RMAN configuration by role, block change tracking; prints every change; starts no backup, restarts nothing"
 run = "lab/oracle/scripts/rman.sh"
 
 [tasks."lab:oracle:rman-test"]

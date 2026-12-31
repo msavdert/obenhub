@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Converge RMAN backups of the CDB19 Data Guard pair (ADR 0008 decision 9) from
-# this box over ssh. Per database VM (lab/oracle/pair.sh: PRIMARY_HOST with
+# Converge RMAN backups of the CDB19 Data Guard pair (ADR 0008 decision 9), and
+# the backup script and schedule of the 26ai database beside its primary, from this box
+# over ssh. Per database VM (lab/oracle/pair.sh: PRIMARY_HOST with
 # PRIMARY_SID, STANDBY_HOST with STANDBY_SID):
 #   - files/rman-backup.sh as /home/oracle/scripts/rman-backup.sh (oracle,
 #     0750, as the CDB26 copy was); it backs up only while the database role
 #     is PRIMARY, so the same script is on both hosts and the backups follow
 #     the primary;
 #   - the crontab lines of the oracle user for that instance, same schedule as
-#     the hand-made CDB26 lines (level 0 Sunday, cumulative level 1 Monday to
-#     Saturday, archived logs every 4 h) shifted to :45 so they never start
-#     with CDB26's :30 and :15 jobs, and a restore validation Wednesday 02:45,
+#     CDB26's (level 0 Sunday, cumulative level 1 Monday to Saturday, archived
+#     logs every 4 h) shifted to :45 so they never start with CDB26's :30 and
+#     :15 jobs, and a restore validation Wednesday 02:45,
 #     an hour after a level 1 starts and two before the next archived log job
 #     (the scenarios' list of cron times, scenarios/lib-backup.sh, holds it too).
 #     Every managed line ends in the tag
@@ -24,16 +25,32 @@
 #     configuration, so a promoted standby gets the settings by itself.
 #     Current settings are read first and every change is printed as
 #     "old -> new".
+# Then, on the primary's host, the instance CDB26_SID of pair.sh (CDB26 when
+# pair.sh does not name one, empty: none; skipped when /etc/oratab of the host
+# does not have it): the same script and its crontab lines (level 0 Sunday
+# 01:30, level 1 Monday to Saturday 01:30, archived logs every 4 h at :15, no
+# validation). They replace a line made by hand only when it is exactly the five
+# time fields, the script, the SID and level0, level1 or arch, single spaces and
+# nothing after, and the comment that begins "# obenhub: <SID> RMAN, "; another
+# form stays and runs beside the tagged one. Its level 0 took about 11 minutes
+# (2026-12-31); at that length it ends before CDB19's starts at 01:45.
+# No "configure" for it: that would set the archived log deletion policy "applied
+# on all standby" on a database that has no standby. Its RMAN settings stay the
+# ones made by hand (read 2026-12-31: deletion policy backed up 1 times to disk,
+# recovery window of 7 days, controlfile autobackup on, compressed backupset).
+# CDB26_SID equal to PRIMARY_SID or STANDBY_SID is refused before anything.
 # Nothing is stopped or restarted and no backup is started here. Idempotent: a
 # second run prints "unchanged" everywhere.
 # Revert: crontab -e as oracle and delete the lines tagged "# obenhub:"; per
 # database RMAN "CONFIGURE ... CLEAR;" for the settings, "ALTER DATABASE
 # DISABLE BLOCK CHANGE TRACKING;" for the tracking file, and ALTER SYSTEM SET
 # control_file_record_keep_time = 7 (README.md, Backups).
-# Usage: rman.sh [host ...]   (default: both database VMs)
+# Usage: rman.sh [host ...]   (default: both database VMs; CDB26 goes with the
+# primary's host)
 # Assumes the ssh aliases of pair.sh, passwordless sudo on the VMs, operating
 # system authentication for the oracle user, ORACLE_HOME read from /etc/oratab.
-# Test hooks: SSH_BIN replaces ssh, SCRIPT_DEST moves the script (stub tests).
+# Test hooks: SSH_BIN replaces ssh, SCRIPT_DEST moves the script, ORATAB the
+# oratab of the VM (stub tests).
 # shellcheck disable=SC2029  # remote command lines are built here on purpose
 set -euo pipefail
 
@@ -41,6 +58,13 @@ dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 . "$dir/../pgha/lab-config.sh"
 lab_config "$dir/pair.sh"
+CDB26_SID=${CDB26_SID-CDB26}
+ORATAB=${ORATAB:-/etc/oratab}
+# the pair's SID would get the other schedule
+if [ "$CDB26_SID" = "$PRIMARY_SID" ] || [ "$CDB26_SID" = "$STANDBY_SID" ]; then
+  echo "rman: CDB26_SID ($CDB26_SID) must not be PRIMARY_SID or STANDBY_SID (pair.sh); nothing changed" >&2
+  exit 2
+fi
 
 SSH_BIN=${SSH_BIN:-ssh}
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
@@ -64,9 +88,9 @@ ora() {
   timeout --foreground 600 "$SSH_BIN" "${SSH_OPTS[@]}" "$host" "sudo -u oracle bash -c $(printf '%q' "$1")"
 }
 
+# converge <host> <SID> <pair|beside>
 converge() {
-  host="$1"
-  if [ "$host" = "$PRIMARY_HOST" ]; then sid=$PRIMARY_SID; else sid=$STANDBY_SID; fi
+  host="$1" sid="$2"
 
   # --- script ----------------------------------------------------------------
   local want have
@@ -100,6 +124,7 @@ converge() {
     fi
   fi
   local sched=("45 1 * * 0 level0" "45 1 * * 1-6 level1" "45 */4 * * * arch" "45 2 * * 3 validate") l
+  if [ "$3" = beside ]; then sched=("30 1 * * 0 level0" "30 1 * * 1-6 level1" "15 */4 * * * arch"); fi
   : >"$tmp/want"
   for l in "${sched[@]}"; do
     # "<m h dom mon dow> <kind>" -> the line
@@ -123,7 +148,19 @@ converge() {
   fi
 
   # --- RMAN settings, block change tracking, record keep time ----------------
-  ora "$SCRIPT_DEST $sid configure" </dev/null
+  # the pair only (see the header)
+  if [ "$3" = pair ]; then ora "$SCRIPT_DEST $sid configure" </dev/null; fi
 }
 
-for h in "${hosts[@]}"; do converge "$h"; done
+for h in "${hosts[@]}"; do
+  if [ "$h" = "$PRIMARY_HOST" ]; then converge "$h" "$PRIMARY_SID" pair; else converge "$h" "$STANDBY_SID" pair; fi
+done
+# after the pair, so that a failure here does not hold back the standby
+for h in "${hosts[@]}"; do
+  if [ "$h" != "$PRIMARY_HOST" ] || [ -z "$CDB26_SID" ]; then continue; fi
+  host=$h sid=$CDB26_SID
+  # read here and searched here: a failed ssh must not look like a missing instance
+  oratab=$(ora "cat $ORATAB" </dev/null) || { log "cannot read $ORATAB" >&2; exit 1; }
+  if ! grep -q "^$sid:" <<<"$oratab"; then log "not in $ORATAB: skipped"; continue; fi
+  converge "$h" "$sid" beside
+done

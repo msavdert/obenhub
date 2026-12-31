@@ -23,7 +23,8 @@
 # A blocker that is a background process has no user; one that V$SESSION does
 # not show (another instance, gone between two reads) has no row.
 # oracledb.lock.object_id is the DBA_OBJECTS.OBJECT_ID, in the waiter's
-# container, of the table waited on: ROW_WAIT_OBJ# for "enq: TX - ..." waits,
+# container, of the object waited on (a table, or an index for some TX
+# waits): ROW_WAIT_OBJ# for "enq: TX - ..." waits,
 # P2 for "enq: TM - contention" (the scenario tm-lock-unindexed-fk reads the
 # same). The name is not looked up: DBA_OBJECTS of a PDB is not readable from
 # the root without a CDB_ view over every object (ADR 0009, decision 12).

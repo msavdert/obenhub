@@ -209,20 +209,34 @@ cat >"$T/bin/ssh" <<'EOF'
 cmd=${*: -1}
 cmd=${cmd#sudo -u oracle }
 case $cmd in
-  *" configure"*) echo "configure-called" >>"$STUB/vm/configure.log"; exit 0 ;;
+  *" configure"*) echo "$cmd" >>"$STUB/vm/configure.log"; exit 0 ;;
+  *oratab*) [ ! -e "$STUB/vm/ssh-fail" ] || exit 255 ;;
 esac
 PATH="$STUB/bin:$PATH" eval "$cmd"
 EOF
 printf '#!/bin/bash\n[ "$*" = "-p /home/oracle/scripts" ] || exec /bin/mkdir "$@"\n' >"$T/bin/mkdir"
 chmod +x "$T/bin/ssh" "$T/bin/mkdir"
-export SSH_BIN="$T/bin/ssh" SCRIPT_DEST="$T/vm/rman-backup.sh"
-cdb26='# obenhub: CDB26 RMAN, recovery window 7 days
-30 1 * * 0 /home/oracle/scripts/rman-backup.sh CDB26 level0
-30 1 * * 1-6 /home/oracle/scripts/rman-backup.sh CDB26 level1
-15 */4 * * * /home/oracle/scripts/rman-backup.sh CDB26 arch'
-printf '%s\n' "$cdb26" >"$T/vm/crontab"
-cp "$T/vm/crontab" "$T/vm/crontab.orig"
+export SSH_BIN="$T/bin/ssh" SCRIPT_DEST="$T/vm/rman-backup.sh" ORATAB="$T/vm/oratab"
+printf 'CDB19:/h:Y\nCDB26:/h26:N\n' >"$ORATAB"
 dest=$SCRIPT_DEST
+# the CDB26 lines as made by hand (untagged, with their comment) among lines of somebody else
+other='MAILTO=""
+  5 3 * * *   /usr/local/bin/something   # two spaces kept   '
+cdb26="# obenhub: CDB26 RMAN, recovery window 7 days
+30 1 * * 0 $dest CDB26 level0
+30 1 * * 1-6 $dest CDB26 level1
+15 */4 * * * $dest CDB26 arch"
+# a tag that begins with a managed SID: the line of another database
+longer="0 4 * * * $dest CDB260 arch # obenhub: CDB260"
+other="$other
+$longer"
+printf '%s\n%s\n' "$other" "$cdb26" >"$T/vm/crontab"
+cp "$T/vm/crontab" "$T/vm/crontab.orig"
+# the wanted CDB26 lines
+printf '%s\n' "30 1 * * 0 $dest CDB26 level0 # obenhub: CDB26" "30 1 * * 1-6 $dest CDB26 level1 # obenhub: CDB26" \
+  "15 */4 * * * $dest CDB26 arch # obenhub: CDB26" >"$T/vm/want26"
+lines26() { grep -w 'CDB26' "$T/vm/crontab" || true; }
+others() { grep -vw 'CDB19\|CDB26' "$T/vm/crontab" || true; }
 
 touch "$T/vm/crontab-fail"
 rc=0; "$rmansh" ora-au-lab >"$T/out" 2>&1 || rc=$?
@@ -233,10 +247,17 @@ rm "$T/vm/crontab-fail"
 "$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
 check "first run adds four tagged lines" test "$(grep -c " # obenhub: CDB19\$" "$T/vm/crontab")" = 4
 check "the validation runs Wednesday 02:45" has "^45 2 \* \* 3 $dest CDB19 validate # obenhub: CDB19\$" "$T/vm/crontab"
-check "CDB26 lines are byte-identical" cmp -s <(head -n 4 "$T/vm/crontab") "$T/vm/crontab.orig"
-check "first run calls configure" has configure-called "$T/vm/configure.log"
+check "CDB26: the hand-made lines and comment are replaced by three tagged lines" cmp -s <(lines26) "$T/vm/want26"
+check "lines of others are byte-identical" cmp -s <(others) <(printf '%s\n' "$other")
+check "first run calls configure" has 'CDB19.*configure' "$T/vm/configure.log"
+check "first run never calls configure for CDB26" lacks 'CDB26' "$T/vm/configure.log"
+check "the tag of a longer SID survives" grep -Fxq -- "$longer" "$T/vm/crontab"
+# no two managed jobs of the two databases start in the same minute, whatever the hour
+check "CDB26 and CDB19 jobs share no minute" test -z "$(comm -12 <(awk '/CDB19 /{print $1}' "$T/vm/crontab" | sort -u) <(awk '/CDB26 /{print $1}' "$T/vm/crontab" | sort -u))"
+cp "$T/vm/crontab" "$T/vm/crontab.first"
 "$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
-check "second run: crontab unchanged" has 'crontab unchanged' "$T/out"
+check "second run: both crontabs unchanged" test "$(grep -c 'crontab unchanged' "$T/out")" = 2
+check "second run: not one byte changed" cmp -s "$T/vm/crontab" "$T/vm/crontab.first"
 check "second run: script unchanged" has 'unchanged' "$T/out"
 
 # a hand-edited managed line and a legacy untagged line are replaced, not duplicated
@@ -246,10 +267,53 @@ printf '%s\n' "45 1 * * 1-6 $dest CDB19 level1" "# unmanaged note" >>"$T/vm/cron
 check "hand-edited line: four tagged lines, no duplicate" test "$(grep -c "CDB19 " "$T/vm/crontab")" = 4
 check "hand-edited line: back to the wanted schedule" has "^45 1 \* \* 0 $dest CDB19 level0 # obenhub: CDB19\$" "$T/vm/crontab"
 check "unmanaged line kept" has '^# unmanaged note$' "$T/vm/crontab"
-check "CDB26 lines still byte-identical" cmp -s <(head -n 4 "$T/vm/crontab") "$T/vm/crontab.orig"
+check "CDB26 lines as before" cmp -s <(lines26) "$T/vm/want26"
 
 rm -f "$T/vm/crontab"
 "$rmansh" ora-dg-stby >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
 check "no crontab at all counts as empty" test "$(grep -c " # obenhub: CDB19_STBY\$" "$T/vm/crontab")" = 4
+check "the standby host gets nothing of CDB26" lacks CDB26 "$T/vm/crontab"
+
+# a site whose host has no CDB26, or that names none: its lines are not touched
+cp "$T/vm/crontab.orig" "$T/vm/crontab"; rm -f "$T/vm/configure.log"
+printf 'CDB19:/h:Y\nCDB260:/x:N\n#CDB26:/h26:N\n' >"$ORATAB"
+rc=0; "$rmansh" ora-au-lab >"$T/out" 2>&1 || rc=$?
+check "no CDB26 in oratab: no failure" test "$rc" = 0
+check "no CDB26 in oratab: says so" has 'CDB26\] not in .*: skipped' "$T/out"
+check "no CDB26 in oratab: its lines stay" cmp -s <(lines26) <(printf '%s\n' "$cdb26")
+printf 'CDB19:/h:Y\nCDB26:/h26:N\n' >"$ORATAB"
+cp "$T/vm/crontab.orig" "$T/vm/crontab"
+touch "$T/vm/ssh-fail"
+rc=0; "$rmansh" ora-au-lab >"$T/out" 2>&1 || rc=$?
+check "an unreadable oratab fails and is not a skip" test "$rc" != 0
+check "an unreadable oratab: the CDB26 lines stay" cmp -s <(lines26) <(printf '%s\n' "$cdb26")
+# both hosts: what fails for CDB26 comes after the pair
+cp "$T/vm/crontab.orig" "$T/vm/crontab"; rm -f "$T/vm/configure.log"
+rc=0; "$rmansh" >"$T/out" 2>&1 || rc=$?
+check "a failure at CDB26: non-zero exit" test "$rc" != 0
+check "a failure at CDB26: the primary is converged" test "$(grep -c " # obenhub: CDB19\$" "$T/vm/crontab")" = 4
+check "a failure at CDB26: the standby is converged" test "$(grep -c " # obenhub: CDB19_STBY\$" "$T/vm/crontab")" = 4
+check "a failure at CDB26: the standby is configured" has 'CDB19_STBY.*configure' "$T/vm/configure.log"
+rm "$T/vm/ssh-fail"
+cp "$T/vm/crontab.orig" "$T/vm/crontab"; rm -f "$T/vm/configure.log"
+printf 'CDB26_SID=\n' >>"$T/tree/lab/oracle/pair.sh"
+"$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
+check "CDB26_SID empty: its lines stay" cmp -s <(lines26) <(printf '%s\n' "$cdb26")
+# a pair.sh from before the variable
+sed -i '/^CDB26_SID=/d' "$T/tree/lab/oracle/pair.sh"
+"$rmansh" ora-au-lab >"$T/out" 2>&1 || { cat "$T/out" >&2; exit 1; }
+check "pair.sh without CDB26_SID: CDB26 is managed" cmp -s <(lines26) "$T/vm/want26"
+check "pair.sh without CDB26_SID: CDB26 is not configured" lacks 'CDB26' "$T/vm/configure.log"
+# a CDB26_SID that is one of the pair's would rewrite that schedule: refused before anything is written
+for clash in CDB19 CDB19_STBY; do
+  cp "$T/vm/crontab.orig" "$T/vm/crontab"; rm -f "$T/vm/configure.log" "$SCRIPT_DEST"
+  printf 'CDB26_SID=%s\n' "$clash" >>"$T/tree/lab/oracle/pair.sh"
+  rc=0; "$rmansh" >"$T/out" 2>&1 || rc=$?
+  check "CDB26_SID=$clash: non-zero exit" test "$rc" != 0
+  check "CDB26_SID=$clash: says why" has 'must not be PRIMARY_SID or STANDBY_SID' "$T/out"
+  check "CDB26_SID=$clash: the crontab is as before" cmp -s "$T/vm/crontab" "$T/vm/crontab.orig"
+  check "CDB26_SID=$clash: no script installed, nothing configured" test ! -e "$SCRIPT_DEST" -a ! -e "$T/vm/configure.log"
+  sed -i '/^CDB26_SID=/d' "$T/tree/lab/oracle/pair.sh"
+done
 
 exit "$fail"

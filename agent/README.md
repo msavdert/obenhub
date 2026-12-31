@@ -16,8 +16,8 @@ deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired
 `avoided deadlock for`, `detected deadlock while waiting for`; for an Oracle target see
 [Oracle targets](#oracle-targets)), the
 changes (`recent_changes`: configuration-change log lines of the target, the DDL log and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
-of each instance of the lock records of `packs/postgresql/queries-locks.yaml` in the whole cluster, from 5 minutes
-before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
+of each instance of the lock records of `packs/postgresql/queries-locks.yaml`, for an Oracle target of
+`packs/oracledb-dg/queries-locks.yaml`, in the whole cluster, from 5 minutes before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
 sessions, blockers first; `truncated` when the records or this cap left something out), for
 `PostgresSequenceNearExhaustion` only the names of the sequences (`sequences`: the newest reading of
 `packs/postgresql/queries-sequences.yaml` of the instance, per database of the alerts, from 15 minutes before the
@@ -38,11 +38,13 @@ Watchdog and the alerts that have the name and the instance of this one, on what
 - `logs.reports`: a log line of the target is stored from 1 hour before the first firing on. For a PgBouncer, etcd or
   pgBackRest alert this builder searches no log (`query` is null). A host, Patroni or CNPG instance manager alert
   searches the PostgreSQL log of its instance.
-- `blocking_sessions.reports`: lock records exist only while a wait is over 10 s and have no heartbeat, so it is true
+- `blocking_sessions.reports`: lock records exist only while a wait is over 10 s and have no heartbeat (Oracle: a
+  wait on another session, and the records are written by the primary only), so it is true
   only when a record of the cluster is stored in the 7 days before the window's end. False means that nothing was
   reported, not that nothing blocked; true does not show that records were collected around the alert.
 
-`first_symptom` is the earliest start of a lock wait in those runs, null when there is none (always for Oracle). With
+`first_symptom` is the earliest start of a lock wait in those runs (Oracle: of any wait on another session outside the
+wait class `Idle`), null when there is none. With
 it every entry of `recent_changes` has `recorded_after_first_symptom`: true when its time is over 10 s later. A wrong
 true would clear the change that caused the trouble, so doubt reads false:
 
@@ -122,15 +124,23 @@ was inferred from.
 - `recent_changes` (source `oracle_alert_log`): the statements the alert log recorded that change configuration or
   state (`ORACLE_CHANGE`), of every database of the cluster, because an alert of a standby often has its cause on the
   primary; `instance` names the database. A statement that an alert log has several times is one entry with its
-  `occurrences` and the time of the last one, counted separately up to the first firing and after it; at most
+  `occurrences` and the time of the last one, counted separately up to the first firing and after it (`first_time`,
+  the time of the first one read, is there when there are several, and decides `recorded_after_first_symptom`); at most
   1000 log entries are read. Over the cap the newest 25 up to the first firing stay (fewer when change records need the
   room), then the others up to it that occurred least often, because the broker repeats its own at every role change,
   and last those after it. The log does not mark the end of a statement, so a message line can follow one.
   Standby redo logs that a role change only advises to add are not listed. The 24 hours, the cap and the redaction are those of the other sources, and
   Oracle events have further rules (see Redaction). `reports` is true when an alert log line of the alert's database
   (of any database, when the alert names none) is stored from 1 hour before the first firing on; the statement says what the alert log does not record.
-- `blocking_sessions`: nothing records blocking sessions of Oracle, so nothing is searched: `query` is null,
-  `sessions` is empty, `reports` false and `statement` (also in `notes`) says so.
+- `blocking_sessions`: the lock records of the primary (`packs/oracledb-dg/queries-locks.yaml`), read by the same
+  rules as PostgreSQL's with one exception: the alert's own instance keeps no run that is over and is not listed first,
+  because only a primary writes, so an old run of an instance that is a standby now is over. `pid` and `blocked_by` are SIDs, `database` is the container, `application` the session's
+  module (else its program), `state` its status. A session also has `serial`, `object_id`, `root_blocker` and
+  `previous_statement` (true: the statement is the last one the session ran, not one that is running); PostgreSQL
+  sessions have none of the four, Oracle sessions no `lock_clause`. The record's `none` is null; `blocked_by` of a
+  blocker row is empty. No record can mean that no wait on another session was over 10 s, or that the installation
+  lacks the grant or the receiver: the `statement` says so. On RAC a blocker of another instance is not told apart
+  (not tried). The activity samples (`queries-activity.yaml`) are not read, as PostgreSQL's are not.
 
 The other caps keep the newest entries: `truncated` or `recent_changes_truncated` says so, and an older line or change, such
 as the statement or shutdown that began the incident, may be missing.
