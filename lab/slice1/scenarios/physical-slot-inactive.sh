@@ -5,7 +5,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PostgresPhysicalSlotInactive:pg-primary")
-SLOT=obenhub_spare
+SLOT=obenhub_stoat
 inject() {
   local since
   psql_p -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '$SLOT'" >/dev/null || return 1

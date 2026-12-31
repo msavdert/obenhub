@@ -5,8 +5,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 EXPECT=("PostgresReplicationSlotNearLoss:pg-primary" "PostgresPhysicalSlotInactive:pg-primary")
-SLOT=obenhub_nearloss
-WRITER=obenhub_nearloss_writer   # application_name of the background writer, so that revert can end it
+SLOT=obenhub_bison
+WRITER=slice1-bison   # application_name of the background writer, so that revert can end it
 SECONDS_WRITING=420              # about 1 MiB a second, 420 MiB at most: under the 512 MiB of PostgresReplicationSlotRetainingWAL
 MIN_KEEP_MB=1024                 # the guard must be at least this: the time to loss stays above the writes at 1 MiB/s
 WAL_SIZE=4GB                     # max_wal_size during the inject, reset by revert

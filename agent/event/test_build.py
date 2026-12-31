@@ -653,7 +653,7 @@ def sequence_row(time_, name, share, database="app"):
 
 
 FROM_READING, UNTIL_READING = "2026-12-11T11:25:00Z", "2026-12-11T11:31:00Z"  # first firing 11:31:15, `for:` 6m
-JOB = "INSERT INTO obenhub_wal_scratch SELECT g, md5(g::text) FROM generate_series($1, $2) g"
+JOB = "INSERT INTO obenhub_newt SELECT g, md5(g::text) FROM generate_series($1, $2) g"
 
 
 def wal_row(time_, query_id, written, statement=JOB, calls=1, images=0, since="2026-12-11T10:00:00.000000Z", **kw):

@@ -195,8 +195,8 @@ class AnswerKeys(unittest.TestCase):
     def test_the_held_out_keys_match_their_scripts(self):
         for name, made in (
             ("pgbouncer-queueing", ("CLIENTS=${CLIENTS:-15}", "pg_sleep(0.1)")),
-            ("wal-spike", ("JOB=slice1-wal-job", "TABLE=obenhub_wal_scratch")),
-            ("physical-slot-inactive", ("SLOT=obenhub_spare",)),
+            ("wal-spike", ("JOB=slice1-newt", "TABLE=obenhub_newt")),
+            ("physical-slot-inactive", ("SLOT=obenhub_stoat",)),
         ):
             key, script = self.key(name), (SCENARIOS / f"{name}.sh").read_text(encoding="utf-8")
             self.assertLessEqual(len(key["facts"]), 4, name)
