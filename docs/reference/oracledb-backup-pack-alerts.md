@@ -10,6 +10,8 @@ Each row is a limit a rule compares against: the default is in the rule, and a l
 | --- | --- | --- | --- | --- | --- |
 | OracleBackupStale | `obenhub.backup_age.limit` | `oracledb.backup.kind="database"` | 93600 | `s` | above the limit |
 | OracleBackupStale | `obenhub.backup_age.limit` | `oracledb.backup.kind="archivelog"` | 18000 | `s` | above the limit |
+| OracleBackupBaseStale | `obenhub.backup_base_age.limit` |  | 691200 | `s` | above the limit |
+| OracleBackupBaseStale | `obenhub.backup_age.limit` | `oracledb.backup.kind="database"` | 93600 | `s` | at or below the limit |
 
 ## OracleBackupStale
 
@@ -108,6 +110,52 @@ max by (obenhub.cluster.name) (
   present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])
     or
   label_replace(present_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+)
+```
+
+## OracleBackupBaseStale
+
+Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s unless the lab sets obenhub.backup_base_age.limit). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0.
+
+**warning**, for 5m
+
+```text
+(
+  min by (obenhub.cluster.name) (
+    (last_over_time(oracledb.backup.base_age{obenhub.cluster.name!=""}[10d]) + (time() - tlast_over_time(oracledb.backup.base_age{obenhub.cluster.name!=""}[10d])))
+      or
+    label_replace(last_over_time(oracledb.backup.base_age{obenhub.cluster.name=""}[10d]) + (time() - tlast_over_time(oracledb.backup.base_age{obenhub.cluster.name=""}[10d])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+  )
+    > on() group_left()
+  (obenhub.backup_base_age.limit or on() vector(691200))
+)
+  and on(obenhub.cluster.name)
+(
+  min by (obenhub.cluster.name) (
+    (last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])))
+      or
+    label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+  )
+    <= on() group_left()
+  (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+)
+  and on(obenhub.cluster.name)
+max by (obenhub.cluster.name) (
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+        or
+      label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
+    and on(service.instance.id, obenhub.cluster.name)
+  (
+    max by (service.instance.id, obenhub.cluster.name) (
+      last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[15m])
+        or
+      label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+    ) == 1
+  )
 )
 ```
 

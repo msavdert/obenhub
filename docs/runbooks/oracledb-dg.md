@@ -308,7 +308,7 @@ Then the alert log around `open_time` or around the time the alert started, for 
 - `MIGRATE`: an upgrade or a maintenance step is using it. Find out who runs it before doing anything.
 - Closed on purpose, or being restored: silence the alert.
 
-To connect to a PDB without an administrative privilege the PDB must be open (same guide). `ORA-01109` was seen on a closed PDB on Oracle Database Free 26ai (2026-11-02); what 19c answers an application is not on record yet.
+To connect to a PDB without an administrative privilege the PDB must be open (same guide). An application gets `ORA-01109` from a closed PDB and `ORA-01035` from a restricted one (19c, run below; the first also on Oracle Database Free 26ai, 2026-11-02).
 
 Do not: restart the instance or fail over to open one PDB.
 
@@ -316,7 +316,7 @@ Not seen: a PDB left `READ ONLY` by mistake (it is open, so it counts as open); 
 
 Seen in the lab:
 
-- oracle: `pdb-closed` (added 2026-12-31, no run on record yet)
+- oracle: `pdb-closed` (suite `oracle-20261231T061539Z-f2f5a5c`, delivered after 224 s; an application login got ORA-01109 while the PDB was closed and ORA-01035 while it was restricted; the tablespace and application user series of the PDB were gone meanwhile)
 
 ## OraclePrimaryForceLoggingOff
 

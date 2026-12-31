@@ -295,6 +295,7 @@ processors:
       metric:
         - 'name == "oracledb.backup.age"'
         - 'name == "oracledb.backup.failed"'
+        - 'name == "oracledb.backup.base_age"'
   # The recovery area belongs to a database: it is read by the pinned receivers, never through
   # the role service (it would repeat their series for the database that is primary).
   filter/primary_role_no_recovery_area:

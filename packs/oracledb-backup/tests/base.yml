@@ -1,0 +1,467 @@
+# OracleBackupBaseStale. Shapes are my own: no run has produced an old base
+# backup (an age of 8 days cannot be made in a lab run). t=0 is the end of a
+# Sunday level 0. Samples and evaluations are 30 minutes apart, so a case of
+# weeks stays short; 48 samples are a day. A database backup age that stays at
+# 3600 means "level 1 backups go on". The pack's default limits apply unless a
+# case records its own. "Mutant" names a change of the rule that the case fails
+# on. How the query picks the age (levels, a new file, a reused file number) is
+# SQL and not tested here.
+rule_files:
+  - ../rules.yml
+evaluation_interval: 30m
+
+tests:
+  # Mutant: a default limit at or under 7 days (the level 0 of the third week
+  # ends two hours late, so the age reaches 7 d 1 h 30 m at the peak).
+  - name: a weekly level 0 keeps it quiet, also when one ends two hours late
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x1066'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x1066'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x335 0+1800x339 0+1800x335'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x1066'
+    alert_rule_test:
+      - {eval_time: 167h30m, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 337h30m, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 504h30m, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+
+  # Mutant: a default limit over 8 days, or one so low that the level 0 of the
+  # third week does not end it.
+  - name: one missed Sunday fires after 8 days while level 1 goes on, the next level 0 ends it
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x800'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x800'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x671 0+1800x100'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x800'
+    alert_rule_test:
+      - {eval_time: 192h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 193h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 8d 1h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+      - {eval_time: 337h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+
+  # CDB19_STBY is primary from 48 h to 49 h; its own reading counts from the
+  # creation of the datafiles. Mutant: the largest reading of the members
+  # instead of the smallest.
+  - name: a switchover of an hour is quiet
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x95 0x1 1x66'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x166'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x95 1x1 0x66'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '_x96 1x1'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x95 _x2 176400+1800x66'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '_x96 220000000+1800x1'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x166'
+    alert_rule_test:
+      - {eval_time: 48h30m, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 60h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+
+  # Switchover on Monday (t = 24 h); the new primary never takes a level 0.
+  # Quiet for five days of swapped roles (and longer), then the old primary's
+  # reading, extrapolated, passes 8 days. The 10 d window forgets it about
+  # 264 h, and the new primary's own reading keeps the alert firing. Mutants: no
+  # extrapolation (the last reading as it is); a window of 5 days or of 28 h.
+  - name: swapped roles and no level 0 on the new primary are quiet for 5 days and fire after 8
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x47 0x666'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x714'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x47 1x666'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '_x48 1x666'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x47'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '_x48 220000000+1800x666'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '_x48 3600x666'
+    alert_rule_test:
+      - {eval_time: 144h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 193h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 8d 1h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+      - eval_time: 300h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 2557d 19h 6m 40s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # Switchover at t = 24 h, the new primary takes its Sunday level 0 from the
+  # second week on, switchover back at t = 384 h (15 days later). CDB19's own
+  # base is then 16 days old; CDB19_STBY's remembered reading keeps the cluster
+  # quiet until CDB19's own level 0 at 504 h. Mutant: the reading of the
+  # current primary alone (no window over the members).
+  - name: swapped roles for 15 days with a weekly level 0, and the switchover back, are quiet
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x47 0x719 1x300'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x1100'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '0x47 1x719 0x300'
+      - series: 'oracledb.database.open{service.instance.id="CDB19_STBY",obenhub.cluster.name="cdb19"}'
+        values: '_x48 1x719'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x47 _x720 1382400+1800x239 0+1800x66'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY"}'
+        values: '_x48 220000000+1800x287 0+1800x335 0+1800x95'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x47 _x720 3600x300'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19_STBY",oracledb.backup.kind="database"}'
+        values: '_x48 3600x719'
+    alert_rule_test:
+      - {eval_time: 144h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 264h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 383h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 385h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 503h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - {eval_time: 530h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+
+  # A file added at 72 h that no level 0 takes (an excluded tablespace): after
+  # the level 0 of 168 h the oldest file is the new one, 4 days old there, and
+  # it fires 8 days after its creation. For the rule this is only a number.
+  - name: a new datafile that no level 0 takes fires 8 days after its creation
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x666'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x666'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x335 345600+1800x300'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x666'
+    alert_rule_test:
+      - {eval_time: 263h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 265h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 8d 1h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # "incr" takes level 1 only (no level 0 ever; the age counts from datafiles
+  # created years ago); "none" takes archived logs and no database backup,
+  # which is OracleBackupMissing's alone. Mutant: a gate on any backup kind.
+  - name: a database that never had a base backup fires when backups run, and only OracleBackupMissing when none does
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="INCR",obenhub.cluster.name="incr"}'
+        values: '1x100'
+      - series: 'oracledb.database.open{service.instance.id="INCR",obenhub.cluster.name="incr"}'
+        values: '1x100'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="incr",service.instance.id="INCR"}'
+        values: '220000000+1800x100'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="incr",service.instance.id="INCR",oracledb.backup.kind="database"}'
+        values: '3600x100'
+      - series: 'oracledb.database.primary{service.instance.id="NONE",obenhub.cluster.name="none"}'
+        values: '1x100'
+      - series: 'oracledb.database.open{service.instance.id="NONE",obenhub.cluster.name="none"}'
+        values: '1x100'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="none",service.instance.id="NONE"}'
+        values: '220000000+1800x100'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="none",service.instance.id="NONE",oracledb.backup.kind="archivelog"}'
+        values: '3600x100'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: incr
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster incr has no level 0 or full RMAN backup newer than 2546d 9h 6m 40s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupMissing
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: none
+              severity: warning
+            exp_annotations:
+              summary: 'Data Guard cluster none has no completed RMAN database backup on record'
+              description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
+
+  # The base is over the limit from the start. The database backups stop at
+  # 24 h (age 3600, then growing): 26 h later OracleBackupStale speaks and this
+  # one is quiet; a level 1 at 72 h brings it back. Mutant: no gate on the
+  # database backup age.
+  - name: database backups that stop are OracleBackupStale's alone, and the next level 1 brings this one back
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x166'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x166'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '694800+1800x166'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x47 4200+1800x95 3600x20'
+    alert_rule_test:
+      - eval_time: 12h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 8d 13h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+      - {eval_time: 60h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 60h   # 4200 + 600 * (360 - 144) = 133800 s
+        groupname: oracledb-backup
+        alertname: OracleBackupStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+              oracledb.backup.kind: database
+            exp_annotations:
+              summary: 'No completed RMAN database backup of Data Guard cluster cdb19 for 133800 s'
+              description: "The newest completed RMAN job of a kind (database or archivelog) that any database of the cluster has reported is older than the tolerated age of its kind (database 1d 2h 0m 0s, archivelog 5h 0m 0s). Check V$RMAN_BACKUP_JOB_DETAILS and the scheduler that runs the backups."
+              runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclebackupstale
+      - eval_time: 73h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 11d 2h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # A limit of 2 days of its own. The database limit beside it keeps its own
+  # meaning. Mutant: the default alone, or the database limit for the base.
+  - name: the override obenhub.backup_base_age.limit replaces the 8 days
+    interval: 30m
+    input_series:
+      - series: 'obenhub.backup_base_age.limit'
+        values: '172800x133'
+      - series: 'obenhub.backup_age.limit{oracledb.backup.kind="database"}'
+        values: '93600x133'
+      - series: 'oracledb.database.primary{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x133'
+      - series: 'oracledb.database.open{service.instance.id="CDB19",obenhub.cluster.name="cdb19"}'
+        values: '1x133'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="cdb19",service.instance.id="CDB19"}'
+        values: '0+1800x133'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="cdb19",service.instance.id="CDB19",oracledb.backup.kind="database"}'
+        values: '3600x133'
+    alert_rule_test:
+      - {eval_time: 48h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+      - eval_time: 49h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: cdb19
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster cdb19 has no level 0 or full RMAN backup newer than 2d 1h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (2d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # Mutants: no open-primary gate; "primary" without "open".
+  - name: a mounted primary and a cluster with only a standby are quiet
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="P",obenhub.cluster.name="mounted"}'
+        values: '1x33'
+      - series: 'oracledb.database.open{service.instance.id="P",obenhub.cluster.name="mounted"}'
+        values: '0x33'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="mounted",service.instance.id="P"}'
+        values: '900000+1800x33'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="mounted",service.instance.id="P",oracledb.backup.kind="database"}'
+        values: '3600x33'
+      - series: 'oracledb.database.primary{service.instance.id="S",obenhub.cluster.name="standby"}'
+        values: '0x33'
+      - series: 'oracledb.database.open{service.instance.id="S",obenhub.cluster.name="standby"}'
+        values: '1x33'
+      - series: 'oracledb.backup.base_age{obenhub.cluster.name="standby",service.instance.id="S"}'
+        values: '900000+1800x33'
+      - series: 'oracledb.backup.age{obenhub.cluster.name="standby",service.instance.id="S",oracledb.backup.kind="database"}'
+        values: '3600x33'
+    alert_rule_test:
+      - {eval_time: 2h, groupname: oracledb-backup, alertname: OracleBackupBaseStale, exp_alerts: []}
+
+  # Mutant: no label_replace in the age part (the two databases merge and the
+  # fresh one hides the old one).
+  - name: of two standalone databases without obenhub.cluster.name only the one with an old base fires
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="ORA1"}'
+        values: '1x33'
+      - series: 'oracledb.database.open{service.instance.id="ORA1"}'
+        values: '1x33'
+      - series: 'oracledb.backup.base_age{service.instance.id="ORA1"}'
+        values: '900000+1800x33'
+      - series: 'oracledb.backup.age{service.instance.id="ORA1",oracledb.backup.kind="database"}'
+        values: '3600x33'
+      - series: 'oracledb.database.primary{service.instance.id="ORA2"}'
+        values: '1x33'
+      - series: 'oracledb.database.open{service.instance.id="ORA2"}'
+        values: '1x33'
+      - series: 'oracledb.backup.base_age{service.instance.id="ORA2"}'
+        values: '3600+1800x33'
+      - series: 'oracledb.backup.age{service.instance.id="ORA2",oracledb.backup.kind="database"}'
+        values: '3600x33'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels:
+              obenhub.cluster.name: ORA1
+              severity: warning
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster ORA1 has no level 0 or full RMAN backup newer than 10d 12h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # After a switchover the database backup reading of the old primary, remembered
+  # and extrapolated, keeps the second condition true for 26 h. Mutants: a window
+  # of 1 h there; no extrapolation there (30 h would still fire).
+  - name: the old primary's database backup reading counts after a switchover, until it is too old
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '1x11 0x60'
+      - series: 'oracledb.database.open{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '1x72'
+      - series: 'oracledb.database.primary{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '0x11 1x60'
+      - series: 'oracledb.database.open{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '_x12 1x60'
+      - series: 'oracledb.backup.base_age{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '900000+1800x11'
+      - series: 'oracledb.backup.base_age{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '_x12 220000000+1800x60'
+      - series: 'oracledb.backup.age{service.instance.id="A",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '3600+1800x11'
+    alert_rule_test:
+      - eval_time: 12h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: c, severity: warning}
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster c has no level 0 or full RMAN backup newer than 10d 22h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+      - eval_time: 30h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts: []
+
+  # Mutant: the database limit fixed at its default.
+  - name: a site's own database backup limit is read by the second condition
+    interval: 30m
+    input_series:
+      - series: 'obenhub.backup_age.limit{oracledb.backup.kind="database"}'
+        values: '691200x8'
+      - series: 'oracledb.database.primary{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '1x8'
+      - series: 'oracledb.database.open{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '1x8'
+      - series: 'oracledb.backup.base_age{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '900000+0x8'
+      - series: 'oracledb.backup.age{service.instance.id="A",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '172800+0x8'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: c, severity: warning}
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster c has no level 0 or full RMAN backup newer than 10d 10h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+  # 25 h, just under the default limit. Mutants: the largest over the members in
+  # the second condition; a default of 8 h there.
+  - name: one member with a database backup within its limit is enough
+    interval: 30m
+    input_series:
+      - series: 'oracledb.database.primary{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '0x8'
+      - series: 'oracledb.database.open{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '1x8'
+      - series: 'oracledb.database.primary{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '1x8'
+      - series: 'oracledb.database.open{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '1x8'
+      - series: 'oracledb.backup.base_age{service.instance.id="A",obenhub.cluster.name="c"}'
+        values: '900000+0x8'
+      - series: 'oracledb.backup.base_age{service.instance.id="Bx",obenhub.cluster.name="c"}'
+        values: '900000+0x8'
+      - series: 'oracledb.backup.age{service.instance.id="A",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '200000+0x8'
+      - series: 'oracledb.backup.age{service.instance.id="Bx",obenhub.cluster.name="c",oracledb.backup.kind="database"}'
+        values: '90000+0x8'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: oracledb-backup
+        alertname: OracleBackupBaseStale
+        exp_alerts:
+          - exp_labels: {obenhub.cluster.name: c, severity: warning}
+            exp_annotations:
+              summary: 'A datafile of Data Guard cluster c has no level 0 or full RMAN backup newer than 10d 10h 0m 0s'
+              description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age (8d 0h 0m 0s). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+              runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale

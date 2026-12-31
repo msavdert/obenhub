@@ -25,13 +25,18 @@
 # not measured values. Units of the limit series, read by
 # scripts/gen-pack-alerts.py for docs/reference/oracledb-backup-pack-alerts.md:
 # unit obenhub.backup_age.limit s
+# The base backup age of OracleBackupBaseStale has a limit series of its own,
+# obenhub.backup_base_age.limit (seconds, default 691200, 8 days: the lab's
+# weekly level 0 plus one day, a choice), not a kind of obenhub.backup_age.limit,
+# which the pgBackRest pack reads without a label.
+# unit obenhub.backup_base_age.limit s
 # Scenarios (lab/oracle/scenarios): backup-failed has delivered OracleBackupFailed
 # in trial runs; backup-stale is written for OracleBackupStale but only its
 # trial mode (no alert) has run, the real path has not; recovery-area-full fires
 # OracleRecoveryAreaFull and OracleRecoveryAreaNearlyFull; archiver-stuck makes
 # both conditions true, ends before the 10 minute hold of the warning and may see
 # the critical one (3 minutes).
-# OracleBackupMissing has unit tests only.
+# OracleBackupMissing and OracleBackupBaseStale have unit tests only.
 groups:
   - name: oracledb-backup
     interval: 15s
@@ -228,6 +233,94 @@ groups:
           summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} has no completed RMAN database backup on record'
           description: "The cluster has an open primary and no database of it has reported a completed RMAN database backup series in the last 28 hours, for 30 minutes: backups were never set up or have not finished the first run, or none has been reported for over 28 hours. Check the backup job of the primary; a series that vanished more recently is OracleBackupStale's."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupmissing
+
+      # The base backup is old: database backups go on, but some datafile of
+      # the cluster has had no level 0 or full backup for longer than the limit
+      # (oracledb.backup.base_age, queries.yaml; the job view behind
+      # oracledb.backup.age does not tell a level 0 from a level 1). Built as
+      # OracleBackupStale: per cluster, the smallest over the members of the
+      # last reading plus the time since it, the same key and the same gate on
+      # an open primary in the last 15 m. The window is 10 d and not 28 h,
+      # and must stay above the limit: after a switchover the new primary's
+      # control file has no base backup, so its own reading counts from the
+      # creation of the datafiles (years) until it takes a level 0, and only
+      # the old primary's remembered reading keeps the cluster quiet. With a
+      # weekly level 0 the new primary takes one within 7 days, so that reading
+      # stays at or under 7 days and a switchover does not fire. If the new
+      # primary takes no level 0, the old primary's reading passes 8 days at
+      # most 8 days after the switchover and the alert fires; when the window
+      # forgets that reading at 10 days the value jumps to the new primary's
+      # own and the alert goes on. A limit above 10 d needs the window raised,
+      # or a switchover fires from the tenth day until the new primary's first
+      # level 0. With no remembered reading (rule or metric just installed, or
+      # an empty backend) a promoted database without a base of its own fires.
+      # Quiet unless a database backup of the cluster is within its limit
+      # (the second part, the negation of the database side of
+      # OracleBackupStale): when database backups stop, that is
+      # OracleBackupStale's, and after 28 h OracleBackupMissing's, one alert for
+      # one cause; a firing OracleBackupBaseStale then resolves and comes back
+      # after the next database backup if the base is still old. It is not
+      # quieted by OracleBackupFailed: a failed level 0 is cleared by the next
+      # good level 1, and this alert is what is left of it.
+      # Not seen: a base backup taken on a standby (only the primary's control
+      # file is read); image copies, for example an incrementally updated copy,
+      # which are not in V$BACKUP_DATAFILE, so this alert fires for them; a
+      # base whose pieces were removed outside RMAN. It can fire while nothing
+      # is wrong for files a level 0 leaves out (SKIP READONLY, an excluded
+      # tablespace, backup optimization) and for an incremental-forever
+      # strategy (README.md of this pack). A failing
+      # base age query leaves no series: the alert fires once the last reading
+      # passes the limit and resolves when the 10 d window forgets it, and with
+      # no reading at all (a missing grant) it is never seen.
+      # for: 5m is a choice; the age moves by the second and the limit is days.
+      # Scenario: none; an age of 8 days cannot be made in a lab run without
+      # changing the backup records. Unit tests only (tests/base.yml).
+      - alert: OracleBackupBaseStale
+        expr: |
+          (
+            min by (obenhub.cluster.name) (
+              (last_over_time(oracledb.backup.base_age{obenhub.cluster.name!=""}[10d]) + (time() - tlast_over_time(oracledb.backup.base_age{obenhub.cluster.name!=""}[10d])))
+                or
+              label_replace(last_over_time(oracledb.backup.base_age{obenhub.cluster.name=""}[10d]) + (time() - tlast_over_time(oracledb.backup.base_age{obenhub.cluster.name=""}[10d])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+            )
+              > on() group_left()
+            (obenhub.backup_base_age.limit or on() vector(691200))
+          )
+            and on(obenhub.cluster.name)
+          (
+            min by (obenhub.cluster.name) (
+              (last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name!=""}[28h])))
+                or
+              label_replace(last_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h]) + (time() - tlast_over_time(oracledb.backup.age{oracledb.backup.kind="database",obenhub.cluster.name=""}[28h])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+            )
+              <= on() group_left()
+            (obenhub.backup_age.limit{oracledb.backup.kind="database"} or on() vector(93600))
+          )
+            and on(obenhub.cluster.name)
+          max by (obenhub.cluster.name) (
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+              and on(service.instance.id, obenhub.cluster.name)
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A datafile of Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} has no level 0 or full RMAN backup newer than {{ $value | humanizeDuration }}'
+          description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age ({{ with query `obenhub.backup_base_age.limit` }}{{ . | first | value | humanizeDuration }}{{ else }}8d 0h 0m 0s{{ end }}). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
 
       # The recovery area fills, counting what Oracle can delete by itself
       # (reclaimable) as free. Both databases of the pair. "The database issues a

@@ -436,7 +436,7 @@ UNMAPPED_OK = [
         "lab/oracle/files/otelcol-obs.yaml",
         "processors",
         "filter/host_backup",
-        "drops oracledb.backup.age and oracledb.backup.failed from the pinned per-host backup receivers, which would repeat sql_query/primary_backup; the pack has no pinned receivers",
+        "drops oracledb.backup.age, failed and base_age from the pinned per-host backup receivers, which would repeat sql_query/primary_backup; the pack has no pinned receivers",
     ),
     (
         "lab/oracle/files/otelcol-obs.yaml",

@@ -241,8 +241,8 @@
 # Open for applications is READ WRITE or READ ONLY and RESTRICTED not YES.
 # RESTRICTED is NULL on a mounted database, the label then reads none.
 # Lab read of 2026-12-31 UTC, AS SYSDG with operating-system authentication (the
-# same session user SYSDG as C##OBENHUB_DG AS SYSDG; that account itself was not
-# tried by hand, an assumption until the Collector loads the query): the CDB19
+# same session user SYSDG as C##OBENHUB_DG AS SYSDG; the
+# Collector reads the query with that account since the same day): the CDB19
 # primary lists CDB$ROOT READ WRITE, PDB$SEED READ ONLY and PDB19 READ WRITE,
 # all RESTRICTED NO; the mounted CDB19_STBY lists the three MOUNTED, RESTRICTED
 # NULL.

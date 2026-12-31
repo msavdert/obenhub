@@ -689,7 +689,7 @@ groups:
       # two states that are both not open keeps one alert. After a close the
       # old series with value 1 stays in the 30s window, so the hold starts up
       # to 30s after the first 0 sample.
-      # Scenario: pdb-closed (lab/oracle; no run on record yet).
+      # Scenario: pdb-closed (lab/oracle).
       - alert: OraclePluggableDatabaseNotOpen
         expr: |
           (
