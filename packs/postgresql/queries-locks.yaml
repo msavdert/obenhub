@@ -27,6 +27,12 @@
 # or a pid of a list. blocking.pids is empty, not "{}", on a waiter that was
 # not asked about. A wait whose pg_locks.waitstart is NULL never starts a run
 # (waitstart is not guaranteed to be set; PostgreSQL 18 docs, view pg_locks).
+# network.peer.address, network.peer.port and postgresql.backend.connection.start
+# say where a session came from and when it was opened: client_addr, client_port
+# (-1: a Unix socket) and backend_start of pg_stat_activity. They are the
+# names of the receiver's query_sample event (metadata.yaml, contrib
+# v0.167.0). The address is that of whatever connects to PostgreSQL, behind a
+# pooler the pooler's. No operating-system user is known to PostgreSQL here.
 # Cost: one scan of pg_locks and one of pg_stat_activity per run; "Frequent
 # calls to this function could have some impact on database performance,
 # because it needs exclusive access to the lock manager's shared state for a
@@ -36,7 +42,10 @@
 # pid 0 (same page). No column is NULL: the receiver logs an error for a NULL
 # attribute.
 # Personal data: db.query.text is the raw statement of pg_stat_activity,
-# literals included, which may hold personal data or secrets. To leave the
+# literals included, which may hold personal data or secrets, and the client's
+# address can be a person's own machine: to keep it out, delete
+# "network.peer.address" from attribute_columns below in the installed file (a
+# TCP session then has no connected_from in the diagnosis event). To leave the
 # records out, delete the receiver sql_query/obenhub-postgresql-locks and the
 # pipeline logs/obenhub-postgresql-locks from the installed otelcol.yaml.
 # Names (ADR 0006, decision 3): db.namespace, user.name, db.query.text,
@@ -47,14 +56,14 @@
 # contrib v0.166.0); postgresql.lock.* are this pack's. All values are strings
 # and, with no tracking column, every poll emits every row; logs stability of
 # sqlqueryreceiver is Development at that tag.
-# Without pg_monitor other users' state and statement are not shown, and
-# their parallel workers are not mapped to the leader.
+# Without pg_monitor other users' state, statement, client address and start
+# are not shown, and their parallel workers are not mapped to the leader.
 # pg-min: 15
 - sql: |
     WITH ungranted AS MATERIALIZED (
       SELECT pid, waitstart FROM pg_locks WHERE NOT granted
     ), activity AS MATERIALIZED (
-      SELECT pid, leader_pid, xact_start, usename, application_name, datname, state, query FROM pg_stat_activity
+      SELECT pid, leader_pid, xact_start, usename, application_name, datname, state, query, client_addr, client_port, backend_start FROM pg_stat_activity
     ), waiter AS MATERIALIZED (
       SELECT coalesce(a.leader_pid, u.pid) AS pid, min(u.waitstart) AS waitstart
       FROM ungranted u LEFT JOIN activity a ON a.pid = u.pid
@@ -86,7 +95,7 @@
     ), session AS (
       SELECT n.pid, w.pid IS NOT NULL AS waits, w.waitstart, n.pid IN (SELECT pid FROM asked) AS asked,
         (SELECT count(*) FROM edge WHERE edge.blocker = n.pid) AS blocks,
-        a.xact_start, a.usename, a.application_name, a.datname, a.state, a.query
+        a.xact_start, a.usename, a.application_name, a.datname, a.state, a.query, a.client_addr, a.client_port, a.backend_start
       FROM (SELECT pid FROM waiter UNION SELECT blocker FROM edge) n
       LEFT JOIN waiter w ON w.pid = n.pid
       LEFT JOIN activity a ON a.pid = n.pid
@@ -114,6 +123,9 @@
         coalesce(r.datname, '') AS datname,
         coalesce(r.state, CASE WHEN r.pid = 0 THEN 'prepared transaction' ELSE '' END) AS state,
         coalesce(left(r.query, 200), '') AS query,
+        coalesce(host(r.client_addr), '') AS peer_address,
+        coalesce(r.client_port::text, '') AS peer_port,
+        coalesce(to_char(r.backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS connected,
         CASE WHEN r.query ~ '--[^\n]*\s*$' OR r.query ~* '\mcreate\s+policy\M' THEN '' ELSE coalesce(upper(regexp_replace((regexp_match(r.query, '(?i)\mfor\s+(no\s+key\s+update|update|key\s+share|share)(\s+of\s+([\w.$]|"[^"]*")+(\s*,\s*([\w.$]|"[^"]*")+)*)?(\s+nowait|\s+skip\s+locked)?[\s;]*$'))[1], '\s+', ' ', 'g')), '') END AS clause
       FROM ranked r CROSS JOIN cut c
       WHERE r.place <= 10
@@ -140,8 +152,11 @@
       datname AS "db.namespace",
       state AS "postgresql.state",
       CASE WHEN clause = '' THEN '' ELSE 'FOR ' || clause END AS "postgresql.lock.clause",
-      query AS "db.query.text"
+      query AS "db.query.text",
+      peer_address AS "network.peer.address",
+      peer_port AS "network.peer.port",
+      connected AS "postgresql.backend.connection.start"
     FROM detail
     ORDER BY waits, place
   logs:
-    - {body_column: body, attribute_columns: ["postgresql.lock.role", "postgresql.pid", "postgresql.lock.blocked_session.count", "postgresql.blocking.pids", "postgresql.blocking.wait_duration", "postgresql.lock.transaction_age", "postgresql.lock.truncated", "user.name", "postgresql.application_name", "db.namespace", "postgresql.state", "postgresql.lock.clause", "db.query.text"]}
+    - {body_column: body, attribute_columns: ["postgresql.lock.role", "postgresql.pid", "postgresql.lock.blocked_session.count", "postgresql.blocking.pids", "postgresql.blocking.wait_duration", "postgresql.lock.transaction_age", "postgresql.lock.truncated", "user.name", "postgresql.application_name", "db.namespace", "postgresql.state", "postgresql.lock.clause", "db.query.text", "network.peer.address", "network.peer.port", "postgresql.backend.connection.start"]}

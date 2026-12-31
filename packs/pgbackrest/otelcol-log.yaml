@@ -1,0 +1,79 @@
+# Optional add-on of the pgBackRest pack: the WARN and ERROR entries of
+# pgBackRest's own log files (log-path, log-level-file at its default info), as
+# log records of the same identity as the exporter's metrics. It says what
+# `pgbackrest info` cannot: why a backup failed (a failed backup is not listed
+# there at all) and which file and page failed the checksum (info says only
+# that the backup has an error). INFO and lower entries are dropped, so a
+# healthy schedule stores nothing.
+# Load it on every host that writes the files, with ../otelcol-base.yaml; this
+# pack's otelcol.yaml is not needed there (it scrapes the exporter, once for the
+# repository). Each record names its host (host.name, from resource detection)
+# and carries the identity of the exporter's series: give every host the same
+# OBENHUB_PGBACKREST_INSTANCE_ID and OBENHUB_CLUSTER_NAME as the exporter has,
+# or the event of an alert does not find them. pgBackRest creates the files
+# with mode 0640, so the Collector needs the group of the user that runs
+# pgBackRest (usually postgres). The times in the files carry no zone: set
+# OBENHUB_PGBACKREST_LOG_TIMEZONE where the host is not on UTC.
+# archive-push and archive-get write no log file unless archive-async is on
+# (assumption, from their behaviour in the lab): their errors are in
+# PostgreSQL's standard error file (lab/slice1/otelcol/config.yaml).
+# Variables: README.md, "Collector fragment". The file format, one
+# "<time> P<nn> <level>: " line and indented continuation lines, is what
+# pgBackRest 2.60.2 wrote in slice1's image.
+receivers:
+  file_log/obenhub-pgbackrest:
+    include: ["${env:OBENHUB_PGBACKREST_LOG_GLOB}"]
+    start_at: beginning
+    storage: file_storage/obenhub
+    # a line of dashes opens each process in the file and ends the entry before it
+    multiline:
+      line_start_pattern: '^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} |-{10})'
+    operators:
+      - type: filter
+        expr: 'not (body matches "^[0-9: .-]+ P[0-9]+ +(WARN|ERROR): ")'
+      - type: regex_parser
+        regex: '^(?P<timestamp>\S+ \S+) P\d+ +(?P<error_severity>WARN|ERROR): (?s:(?P<message>.*))$'
+        timestamp:
+          parse_from: attributes.timestamp
+          layout: '%Y-%m-%d %H:%M:%S.%L'
+          location: ${env:OBENHUB_PGBACKREST_LOG_TIMEZONE:-UTC}
+        severity:
+          parse_from: attributes.error_severity
+          mapping:
+            warn: WARN
+            error: ERROR
+      # the name PostgreSQL's records use, so one query on error_severity finds both
+      - type: add
+        if: 'attributes.error_severity == "WARN"'
+        field: attributes.error_severity
+        value: WARNING
+      # the log body is the message, not the raw line
+      - type: move
+        from: attributes.message
+        to: body
+
+processors:
+  memory_limiter/obenhub:
+    check_interval: 1s
+    limit_mib: 256
+  batch/obenhub: {}
+  resource_detection/obenhub-pgbackrest-log:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
+    override: false
+  # names of its own: loaded next to otelcol.yaml it must not replace the
+  # exporter's resource processor
+  resource/obenhub-pgbackrest-log:
+    attributes:
+      - {key: service.namespace, value: "${env:OBENHUB_SERVICE_NAMESPACE}", action: upsert}
+      - {key: service.name, value: pgbackrest, action: upsert}
+      - {key: service.instance.id, value: "${env:OBENHUB_PGBACKREST_INSTANCE_ID}", action: upsert}
+      - {key: obenhub.cluster.name, value: "${env:OBENHUB_CLUSTER_NAME}", action: upsert}
+
+service:
+  pipelines:
+    logs/obenhub-pgbackrest:
+      receivers: [file_log/obenhub-pgbackrest]
+      processors: [memory_limiter/obenhub, resource_detection/obenhub-pgbackrest-log, resource/obenhub-pgbackrest-log, batch/obenhub]
+      exporters: [otlp_http/obenhub]

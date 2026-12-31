@@ -167,7 +167,20 @@ CHANGE = re.compile(
 ORACLE_SERVICE = "oracledb"
 # services of the packs for which this builder searches no log. host, patroni and cnpg-instance-manager are not listed:
 # their instance can be that of a PostgreSQL server (lab/pgha, a host alert), whose log is the one to search
-NO_LOG_SOURCE = frozenset({"pgbouncer", "etcd", "pgbackrest"})
+NO_LOG_SOURCE = frozenset({"pgbouncer", "etcd"})
+# the records of packs/pgbackrest/otelcol-log.yaml, next to what archive_command (archive-push) writes to
+# PostgreSQL's standard error file (lab/slice1/otelcol/config.yaml, file_log/primary-stderr)
+PGBACKREST_SERVICE = "pgbackrest"
+# The backup that failed is as old as the alert's age limit (26 h by default, and a weekly full is waited for up
+# to 30 h): pgBackRest's own entries are searched this far before the first firing, whatever the window is
+PGBACKREST_LOOKBACK = 3 * 24 * 3600
+# what follows the stanza in the name of a pgBackRest log file (cfgLoadLogFileName, src/config/load.c at 2.60.2);
+# a command without a stanza writes all-<command>.log
+PGBACKREST_LOG_FILE = (
+    "-(?:annotate|archive-get|archive-push|backup|check|expire|info|manifest|repo-[a-z]+|restore|server|server-ping|"
+    "stanza-create|stanza-delete|stanza-upgrade|start|stop|verify)(?:-async)?(?:-(?:local|remote)-[0-9]+)?[.]log$"
+)
+BACKUP_AGE = "pgbackrest_backup_since_last_completion_seconds"
 ORACLE_ALERT_LOG = 'service.name:=oracledb scope.name:~"/filelogreceiver$" -event_name:*'
 ORACLE_SEVERITIES = ("WARN", "ERROR")
 # INFO entries that are kept next to WARN and ERROR, searched anywhere in the entry. The same regex is the LogsQL
@@ -715,6 +728,29 @@ def series_statement(step, found, kept):
     )
 
 
+def filesystem_note(ep, target, start, end):
+    """A note when no filesystem metric of a PostgreSQL target's cluster is stored in the window: a report would
+    else list the space left as data to look for, or read its absence as room enough."""
+    cluster = target["obenhub.cluster.name"]
+    if target["service.name"] != "postgresql" or not cluster:
+        return None
+    window = max(1, int((end - start).total_seconds()))
+    named = f"obenhub.cluster.name={q(cluster)}"
+    # pgdata is CloudNativePG's name of the data volume (pkg/specs/volumes.go at v1.31.0); the other volumes of a
+    # pod (scratch space, shared memory) say nothing of it
+    expr = (
+        f"count(last_over_time(system.filesystem.usage{{{named}}}[{window}s])) or "
+        f'count(last_over_time(k8s.volume.available{{{named}, k8s.volume.name="pgdata"}}[{window}s]))'
+    )
+    if ep.query_range(expr, end, end, 60):
+        return None
+    return (
+        f"No filesystem metric (system.filesystem.usage) and no kubelet metric of a data volume (k8s.volume.available "
+        f"of the volume pgdata) with obenhub.cluster.name {cluster} is stored for the window (host metrics need not "
+        "carry that name). That neither is stored does not mean that there is room."
+    )
+
+
 def build_series(ep, expr, start, end, target):
     span = max(1, int((end - start).total_seconds()))
     step = max(15, math.ceil(span / (MAX_POINTS - 1)))
@@ -779,6 +815,129 @@ def logs_coverage(ep, target, first_firing, end):
         f"No {kind} line of this target is stored from {fmt_time(since)} to {fmt_time(end)}: it is not known that "
         "its errors would be seen (an idle server also reads so). An empty list does not mean that nothing was logged."
     )
+
+
+def pgbackrest_sources(target, stanzas):
+    """The LogsQL filters of the two sources of a pgBackRest target's logs: pgBackRest's own files (those of the
+    alert's stanzas and those whose name gives no stanza), and what archive_command wrote to the standard error of the
+    cluster's servers (None when the alert names no cluster)."""
+    instance, cluster = target["service.instance.id"], target["obenhub.cluster.name"]
+    own = f"service.name:={q(PGBACKREST_SERVICE)}"
+    if instance:
+        own += f" service.instance.id:={q(instance)}"
+    if stanzas:
+        theirs = q(f"^(?:{'|'.join(map(re.escape, stanzas))}){PGBACKREST_LOG_FILE}")
+        named_one, nobody = q(f"^.+{PGBACKREST_LOG_FILE}"), q(f"^all{PGBACKREST_LOG_FILE}")
+        own += f" (log.file.name:~{theirs} or !log.file.name:~{named_one} or log.file.name:~{nobody})"
+    if not cluster:
+        return own, None
+    named = f"obenhub.cluster.name:={q(cluster)}"
+    return f"{named} {own}", f"{named} backend_type:=archive_command"
+
+
+def source_statement(ep, what, scope, rows, lo, end):
+    """What one source of the pgBackRest search says. A search is claimed only where something shows that the source
+    is collected: an entry found, or one stored in the 7 days of logs before the window's end."""
+    searched = f"searched from {fmt_time(lo)} to {fmt_time(end)}"
+    if rows:
+        newest = max(parse_time(r["_time"]) for r in rows)
+        return True, f"{what}: {searched}; the newest entry found is of {fmt_time(newest)}."
+    last = last_received(ep, f"{scope} error_severity:*", end)
+    if last:
+        return True, (
+            f"{what}: {searched}, no entry is stored in that time; one of {fmt_time(last)} is stored, so it has been "
+            "collected."
+        )
+    return False, (
+        f"{what}: no entry of it is stored in the 7 days before {fmt_time(end)}: it is not known whether it is "
+        "collected, and nothing is known from it here."
+    )
+
+
+def last_completed(series, stanzas):
+    """The time of the last completed backup of each stanza, where the event's series hold the age of it (the
+    stale-backup rule's expression); a sentence each, or nothing."""
+    newest = {}
+    for s in series:
+        stanza = s["labels"].get("stanza")
+        if s["labels"].get("__name__") == BACKUP_AGE and s["values"] and (not stanzas or stanza in stanzas):
+            at, age = s["values"][-1]
+            newest[stanza] = max(newest.get(stanza, 0), int(float(at) - float(age)))
+    return "".join(
+        f" The last completed backup of stanza {stanza} was at about {fmt_time(dt.datetime.fromtimestamp(at, dt.UTC))}."
+        for stanza, at in sorted(newest.items(), key=str)
+    )
+
+
+def build_pgbackrest_logs(ep, target, stanzas, series, first_firing, start, end, cuts):
+    """The WARN and ERROR entries of a pgBackRest target: its own files since PGBACKREST_LOOKBACK, archive_command
+    in the window, newest first. The newest ERROR of a backup and the newest WARNING of pgBackRest have a place each;
+    archive_command, which repeats once a second while the repository is away, has at most half of the places when
+    pgBackRest has entries to fill the rest."""
+    own, archive = pgbackrest_sources(target, stanzas)
+    since = first_firing - dt.timedelta(seconds=PGBACKREST_LOOKBACK)
+    severity = f"error_severity:in({', '.join(SEVERITIES)})"
+    fields = " | fields _time, error_severity, _msg, service.instance.id, host.name, log.file.name"
+    own_base = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {own}"
+
+    def read(base, limit):
+        return ep.vl_rows(f"{base} | sort by (_time desc){fields}", limit=limit)
+
+    backup = read(f'{own_base} error_severity:=ERROR log.file.name:~"-backup[.]log$"', 1)
+    errors = read(f"{own_base} error_severity:in(ERROR, FATAL, PANIC)", MAX_LINES + 1)
+    warnings = read(f"{own_base} error_severity:=WARNING", MAX_LINES + 1)
+    kept = backup + warnings[:1]
+    rest = [r for r in errors + warnings if r not in kept]
+    owned = kept + sorted(rest, key=lambda r: parse_time(r["_time"]), reverse=True)
+    clauses, archived = [f"({own_base})"], []
+    if archive:
+        archive_base = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {archive}"
+        clauses.append(f"({archive_base})")
+        archived = read(f"{archive_base} {severity}", MAX_LINES + 1)
+    taken = owned[: MAX_LINES - min(len(archived), MAX_LINES // 2)]
+    taken += archived[: MAX_LINES - len(taken)]
+    taken.sort(key=lambda r: parse_time(r["_time"]), reverse=True)
+
+    base = f"({' or '.join(clauses)}) {severity}"
+    by_sev = ep.vl_rows(f"{base} | stats by (error_severity) count() n")
+    by_state = ep.vl_rows(f"{base} | stats by (state_code) count() n")
+    what = "pgBackRest's own log files"
+    if stanzas:
+        what += f" of stanza {', '.join(stanzas)} (and those whose name gives no stanza)"
+    reports, said = source_statement(ep, what, own, owned, since, end)
+    statements = [
+        said + (f" Entries before {fmt_time(since)} are not listed." if reports else ""),
+        "A backup that succeeds without a warning leaves no entry here, so an older ERROR may be resolved since."
+        + last_completed(series, stanzas),
+    ]
+    theirs = re.compile(f"(?:{'|'.join(map(re.escape, stanzas))}){PGBACKREST_LOG_FILE}")
+    unmatched = {id(r) for r in owned if stanzas and not theirs.match(r.get("log.file.name", ""))}
+    if archive:
+        statements.append(
+            source_statement(ep, "archive_command in the PostgreSQL servers", archive, archived, start, end)[1]
+        )
+    else:
+        statements.append("archive_command was not searched: the alert names no cluster.")
+    return {
+        "query": f"{base} | sort by (_time desc)",
+        "lines": [
+            {
+                "time": fmt_precise(parse_time(r["_time"])),
+                "severity": r.get("error_severity") or None,
+                "state_code": None,
+                "message": cut_text(r.get("_msg", ""), cuts),
+                "instance": r.get("service.instance.id") or None,
+                **({"host": r["host.name"]} if r.get("host.name") else {}),
+                **({"file": r["log.file.name"]} if r.get("log.file.name") else {}),
+                **({"stanza_unmatched": True} if id(r) in unmatched else {}),
+            }
+            for r in taken
+        ],
+        "counts": {"error_severity": counts(by_sev, "error_severity"), "state_code": counts(by_state, "state_code")},
+        "truncated": len(owned) + len(archived) > len(taken),
+        "reports": reports,
+        "statement": "Only WARN and ERROR entries of these sources are collected. " + " ".join(statements),
+    }
 
 
 def build_logs(ep, target, first_firing, start, end, cuts):
@@ -2200,7 +2359,17 @@ def session_of(row, cuts):
         "state": text("postgresql.state"),
         "lock_clause": row.get("postgresql.lock.clause") or None,
         "statement": text("db.query.text"),
+        "connected_at": text("postgresql.backend.connection.start"),
+        "connected_from": connected_from(row),
     }
+
+
+def connected_from(row):
+    """Where the session of a PostgreSQL lock record came from: "local socket" (client_port -1), the client address,
+    or None when the record does not say (no pg_monitor, a background process, a record written before 2027)."""
+    if row.get("network.peer.port") == "-1":
+        return "local socket"
+    return row.get("network.peer.address") or None
 
 
 def oracle_session_of(row, cuts):
@@ -2513,7 +2682,14 @@ def build_event(ep, lab, alertname, instance, at, now, history_from=None, cluste
             f"the alert carries no service.name: read as an Oracle (oracledb) target, inferred from {inferred}"
         )
     cuts = []
-    logs, note = build_logs(ep, scope, first_firing, start, end, cuts)
+    if service == PGBACKREST_SERVICE:
+        stanzas = sorted({i["a"].get("labels", {}).get("stanza") or "" for i in items} - {""})
+        logs, note = build_pgbackrest_logs(ep, scope, stanzas, series, first_firing, start, end, cuts), None
+    else:
+        logs, note = build_logs(ep, scope, first_firing, start, end, cuts)
+    if note:
+        notes.append(note)
+    note = filesystem_note(ep, scope, start, end)
     if note:
         notes.append(note)
     deployments, deployments_cut = build_deployments(ep, target, since, end, cuts, notes, now)

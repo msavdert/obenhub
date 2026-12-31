@@ -101,6 +101,8 @@ services:
       - primary-log:/var/log/postgresql
       - primary-run:/var/run/postgresql
       - pgbackrest-repo:/var/lib/pgbackrest
+      # pgBackRest's own log files, read by the Collector
+      - pgbackrest-log:/var/log/pgbackrest
       - ./postgres/entrypoint.sh:/entrypoint.sh:ro
       - ./postgres/10-init-primary.sh:/docker-entrypoint-initdb.d/10-init-primary.sh:ro
       # outside /docker-entrypoint-initdb.d: the image would also run it in `postgres`
@@ -214,6 +216,7 @@ services:
       - primary-data:/var/lib/postgresql:ro
       - primary-run:/var/run/postgresql
       - pgbackrest-repo:/var/lib/pgbackrest
+      - pgbackrest-log:/var/log/pgbackrest
       - ./postgres/pgbackrest-backup.sh:/opt/obenhub/pgbackrest-backup.sh:ro
     network_mode: none
 
@@ -252,6 +255,8 @@ services:
     mem_limit: 384m
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
+    # gid of the postgres user of the postgres image: pgBackRest's log files are 0640
+    group_add: ["999"]
     environment:
       OTEL_MONITOR_PASSWORD: "${OTEL_MONITOR_PASSWORD:?run: mise run lab:up (it generates lab/slice1/.env)}"
     volumes:
@@ -267,6 +272,7 @@ services:
       - primary-log:/var/log/pg-primary:ro
       - standby-log:/var/log/pg-standby:ro
       - subscriber-log:/var/log/pg-subscriber:ro
+      - pgbackrest-log:/var/log/pgbackrest:ro
     depends_on:
       otelcol-init:
         condition: service_completed_successfully
@@ -439,6 +445,7 @@ volumes:
   primary-log: {}
   primary-run: {}
   pgbackrest-repo: {}
+  pgbackrest-log: {}
   standby-log: {}
   subscriber-data: {}
   subscriber-log: {}

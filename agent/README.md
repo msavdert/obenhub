@@ -18,7 +18,12 @@ deadlocks that `log_lock_waits` writes: `process N still waiting for`, `acquired
 changes (`recent_changes`: configuration-change log lines of the target, the DDL log and the change records of the cluster, see below) and what they cover (`recent_changes_coverage`), the blocking and waiting sessions (`blocking_sessions`: the newest run
 of each instance of the lock records of `packs/postgresql/queries-locks.yaml`, for an Oracle target of
 `packs/oracledb-dg/queries-locks.yaml`, in the whole cluster, from 5 minutes before the first firing to 60 s after it, without runs more than 60 s older than the newest one, at most 20
-sessions, blockers first; `truncated` when the records or this cap left something out), for
+sessions, blockers first; `truncated` when the records or this cap left something out; a PostgreSQL session with
+when it was opened and whether over the local socket or from which address, `connected_at` and `connected_from`,
+from `pg_stat_activity`; PostgreSQL shows no operating-system user and connection logging is not collected: it
+names one only under peer or ident, and costs a log line per connection at the least, from 18 on with
+`log_connections = 'authentication'`, about 0.43 KB of jsonlog, and three lines, 1.1 KB, with every aspect or
+before 18), for
 `PostgresSequenceNearExhaustion` only the names of the sequences (`sequences`: the newest reading of
 `packs/postgresql/queries-sequences.yaml` of the instance, per database of the alerts, from 15 minutes before the
 first firing to 60 s after it, with its time; `statement` says so when there is no record), for `PostgresWalSpike`
@@ -30,14 +35,35 @@ the matching inventory entry and what the applications report about their reques
 see [Requests](#requests)). Secrets from outside the repository are masked (see Redaction below) and counted in `redactions`. The schema is `event/schema-v1.json`; the caps (20 series, 240 points, 50 log
 lines, 50 changes, 20 sessions) are in the schema and every cut sets a `truncated` flag.
 
+For a PostgreSQL target whose cluster has neither a `system.filesystem.usage` series nor a kubelet series of a
+data volume (`k8s.volume.available` of CloudNativePG's volume `pgdata`; not every storage driver reports it) in the
+window, `notes` says so (slice1 has none: its data directories are Docker
+volumes on the host's root filesystem, which the [box target](../targets/box) watches).
+
+### Log entries of a pgBackRest alert
+
+Two sources, WARN and ERROR only: pgBackRest's own log files
+([add-on](../packs/pgbackrest/README.md#log-records)), searched from 3 days before the first firing, because a
+backup fails up to the alert's age limit (26 h by default) before the alert; and what `archive_command` wrote to
+the standard error of the cluster's servers, in the event's window. Where the alert names a stanza, of pgBackRest's
+files only those of that stanza (`<stanza>-<command>.log`) and those whose name gives no stanza
+(`stanza_unmatched`) are searched. Each line has its `instance`, and its `file` and `host` where the record names
+them. The lines are the newest; the newest ERROR of a backup and the newest WARNING have a place each, and of the
+50 places `archive_command` gets at most half while pgBackRest has entries for the rest. A backup that succeeds
+without a warning leaves no entry, so an older ERROR may be resolved: `statement` says so, with the time of the
+last completed backup where the event's series hold its age. `statement` says for each source the period searched,
+and claims a search only when an entry of the source is stored in the 7 days of logs before the window's end;
+else that it is not known whether the source is collected. `reports` is that of pgBackRest's own files.
+
 `series_statement` and `related_alerts_statement` say what was searched for these two lists and what an empty one
 means. The related alerts are those of every target in the log store, by the time of their notifications, without
 Watchdog and the alerts that have the name and the instance of this one, on whatever cluster.
 `logs` and `blocking_sessions` carry `reports` and `statement`, so that an empty list is not read as "nothing there":
 
-- `logs.reports`: a log line of the target is stored from 1 hour before the first firing on. For a PgBouncer, etcd or
-  pgBackRest alert this builder searches no log (`query` is null). A host, Patroni or CNPG instance manager alert
-  searches the PostgreSQL log of its instance.
+- `logs.reports`: a log line of the target is stored from 1 hour before the first firing on. For a PgBouncer or etcd
+  alert this builder searches no log (`query` is null). A host, Patroni or CNPG instance manager alert
+  searches the PostgreSQL log of its instance. A pgBackRest alert is searched as
+  [below](#log-entries-of-a-pgbackrest-alert).
 - `blocking_sessions.reports`: lock records exist only while a wait is over 10 s and have no heartbeat (Oracle: a
   wait on another session, and the records are written by the primary only), so it is true
   only when a record of the cluster is stored in the 7 days before the window's end. False means that nothing was
@@ -295,6 +321,14 @@ scanned. Three rules:
   replaced.
 - URL: in `scheme://user:password@host` the password, up to the last `@` before the first `/`, `?`, `#` or
   whitespace, is replaced by `***`.
+
+A multi-line message is masked from such a header (`authorization: <redacted>`, as pgBackRest prints a failed
+request) to its end, so an error code after it is lost.
+
+Addresses are not masked: `blocking_sessions[].connected_from` is the client's address as `pg_stat_activity` has
+it, like the addresses in log lines. The rules are for secrets (ADR 0012, decision 9: "No secrets in prompts"),
+and where a session came from is what the field is there to say. Where a client address is personal data, leave
+the lock records' `network.peer.address` out (the header of `packs/postgresql/queries-locks.yaml`).
 
 A statement of `blocking_sessions` that was cut (200 characters long) and ends inside the user-info of a URL, before
 the `@`, is masked from the password to the end.
