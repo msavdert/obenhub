@@ -243,6 +243,17 @@ def until(moment, rate):
     return lambda t: rate if t <= epoch(moment) else 0
 
 
+def step_at_eleven(day):
+    """Acme's load changes by the hour: 30 requests a second up to 11:00 of `day`, 12 after it."""
+    return lambda t: 30 if t <= epoch(f"{day}T11:00:00Z") else 12
+
+
+def earlier_day(rate, day="10", route="/orders/{id}", **kw):
+    """The same series on December `day`, around the window of before_firing (11:26:15 to 11:31:15)."""
+    kw = {"start": f"2026-12-{day}T11:00:00Z", "end": f"2026-12-{day}T11:40:00Z", **kw}
+    return counted(route, rate, **kw)
+
+
 def exported(rows, form):
     """The lines of /api/v1/export: the series of the cluster of match[], their samples from start to end."""
     cluster = re.search(r'"obenhub\.cluster\.name"="([^"]*)"', form["match[]"]).group(1)
@@ -1358,6 +1369,230 @@ class BuildTest(unittest.TestCase):
     def built(self, *series, at="2026-12-11T11:31:45Z"):
         return self.application(*series, at=build.parse_time(at))
 
+    def test_application_usual_rate_across_the_hourly_step_of_the_load(self):
+        today = counted(rate=step_at_eleven("2026-12-11"), start="2026-12-11T10:00:00Z")
+        # the hour before the alert holds both steps: the load of 11 o'clock reads as a fall
+        (service,) = self.built(today)["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("hour_before", 19.65))
+        self.assertEqual(service["before_firing"]["requests_per_second"], 12.0)
+        got = self.built(today, earlier_day(step_at_eleven("2026-12-10"), start="2026-12-10T10:00:00Z"))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("yesterday", 12.0))
+        self.assertEqual(service["routes"][0]["usual_requests_per_second"], 12.0)
+        self.assertIn("The usual rate of order-api is of yesterday", got["statement"])
+
+    def test_application_a_fall_against_yesterday_still_shows(self):
+        got = self.built(counted(rate=3), earlier_day(12))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("yesterday", 12.0))
+        self.assertEqual(service["before_firing"]["requests_per_second"], 3.0)
+
+    def test_application_the_window_of_before_firing_one_day_and_seven_days_earlier(self):
+        def only(day, rate):  # `rate` in the 5 minutes up to 11:31:15, 99 a second around them
+            return lambda t: rate if epoch(f"2026-12-{day}T11:26:20Z") <= t <= epoch(f"2026-12-{day}T11:31:20Z") else 99
+
+        got = self.built(counted(rate=1), earlier_day(only("10", 7)), earlier_day(only("04", 5), day="04"))
+        self.assertEqual(got["windows"]["yesterday"], {"from": "2026-12-10T11:26:15Z", "to": "2026-12-10T11:31:15Z"})
+        self.assertEqual(got["windows"]["week_ago"], {"from": "2026-12-04T11:26:15Z", "to": "2026-12-04T11:31:15Z"})
+        self.assertEqual(got["windows"]["usual"], {"from": "2026-12-11T10:30:45Z", "to": "2026-12-11T11:30:45Z"})
+        (service,) = got["services"]
+        for entry in (service, service["routes"][0]):
+            self.assertEqual((entry["usual_yesterday"], entry["usual_week_ago"]), (7.0, 5.0))
+            self.assertEqual((entry["usual_from"], entry["usual_requests_per_second"]), ("yesterday", 7.0))
+        self.assertIn("the same time yesterday: 7 a second; a week ago: 5 a second.", got["statement"])
+
+    def test_application_a_week_ago_where_yesterday_is_not_stored(self):
+        # another process then: the usual rate is the service's, not one instance's
+        got = self.built(counted(rate=1), earlier_day(5, day="04", instance="api-0"))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("week_ago", 5.0))
+        self.assertEqual((service["usual_yesterday"], service["usual_week_ago"]), (None, 5.0))
+        self.assertIn("The usual rate of order-api is of a week ago", got["statement"])
+        self.assertIn("yesterday: no rate (reports of less than 90% of those 5 minutes: not running", got["statement"])
+
+    def test_application_each_route_has_its_own_usual_rate(self):
+        got = self.built(
+            counted("/a", 1), counted("/b", 1), counted("/c", 1), earlier_day(6, route="/a"), earlier_day(2, route="/b")
+        )
+        (service,) = got["services"]
+        routes = {r["route"]: (r["usual_from"], r["usual_requests_per_second"]) for r in service["routes"]}
+        self.assertEqual(routes, {"/a": ("yesterday", 6.0), "/b": ("yesterday", 2.0), "/c": ("hour_before", 1.0)})
+        self.assertEqual(service["usual_requests_per_second"], 8.0)
+
+    def test_application_a_day_without_requests_is_not_a_usual_one(self):
+        def stated(yesterday, week_ago):
+            got = self.built(counted(rate=2), earlier_day(yesterday, first=100), earlier_day(week_ago, "04", first=100))
+            (service,) = got["services"]
+            return service, got["statement"]
+
+        service, statement = stated(0, 5)
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("week_ago", 5.0))
+        self.assertEqual(service["usual_yesterday"], 0.0)
+        self.assertIn("yesterday: 0 a second, too few to be usual; a week ago: 5 a second.", statement)
+        service, statement = stated(0, 0)
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("hour_before", 2.0))
+        self.assertEqual((service["usual_yesterday"], service["usual_week_ago"]), (0.0, 0.0))
+        self.assertIn("is of the hour before the alert only", statement)
+        self.assertIn("a week ago: 0 a second, too few to be usual.", statement)
+        # 5 requests in the 5 minutes are the least
+        self.assertEqual(stated(4 / 300, 5)[0]["usual_from"], "week_ago")
+        self.assertEqual(stated(6 / 300, 5)[0]["usual_from"], "yesterday")
+
+    def test_application_one_sample_or_a_part_of_the_window_is_no_usual_rate(self):
+        def read(**kw):
+            (service,) = self.built(counted(rate=2), earlier_day(9, **kw))["services"]
+            return service["usual_yesterday"], service["usual_from"]
+
+        unread = (None, "hour_before")
+        self.assertEqual(read(start="2026-12-10T11:31:10Z", end="2026-12-10T11:31:10Z"), unread)
+        self.assertEqual(read(start="2026-12-10T11:31:00Z"), unread)
+        self.assertEqual(read(start="2026-12-10T11:27:50Z"), unread)  # reports of 68 % of the window
+        self.assertEqual(read(start="2026-12-10T11:26:50Z"), unread)  # of 88 %
+        self.assertEqual(read(start="2026-12-10T11:26:30Z"), (9.0, "yesterday"))  # of 95 %
+
+    def test_application_the_hour_before_is_named_when_neither_day_is_stored(self):
+        got = self.built(counted(rate=2))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("hour_before", 2.0))
+        self.assertEqual((service["usual_yesterday"], service["usual_week_ago"]), (None, None))
+        self.assertIn(
+            "The usual rate of order-api, 2 a second, is of the hour before the alert only, so a change of load by the "
+            "time of day is not allowed for; the same time yesterday: no rate (reports of less than 90% of",
+            got["statement"],
+        )
+        got = self.built(counted(rate=2, start="2026-12-11T11:21:00Z"))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), (None, None))
+        self.assertIn(
+            "order-api has no usual rate; the same time yesterday: no rate (reports of less than 90% of",
+            got["statement"],
+        )
+
+    def test_application_stopped_is_judged_by_yesterday(self):
+        # they stopped an hour ago: the hour before the alert has none, yesterday at this time had 4 a second
+        series = counted(rate=until("2026-12-11T10:35:00Z", 2), start="2026-12-11T09:00:00Z")
+        got = self.built(series, earlier_day(4))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["usual_requests_per_second"]), ("yesterday", 4.0))
+        self.assertEqual(service["stopped"], True)
+        self.assertIn(
+            "at this time yesterday there were 4.0 a second. There is no rate for a week ago at this time.",
+            got["statement"],
+        )
+        # before they stopped they were busier than yesterday was: that is the rate named
+        got = self.built(series, earlier_day(1))
+        self.assertIn("before that there were 2.0 a second.", got["statement"])
+        self.assertNotIn("There is no rate for", got["statement"])
+        # a Monday: none on Sunday, 4 a second a week ago
+        got = self.built(series, earlier_day(0, first=100), earlier_day(4, "04"))
+        self.assertIn(
+            "at this time a week ago there were 4.0 a second. At the same time yesterday there were too few to count: "
+            "that may be usual on such a day.",
+            got["statement"],
+        )
+
+    def test_application_a_day_on_which_little_ran_cannot_hide_a_stop(self):
+        # 10 a second until 11:30; the event is 100 s later, too short for a poor usual rate to expect 5 requests
+        today = counted(rate=until("2026-12-11T11:30:00Z", 10))
+        for yesterday in (0.017, 0.03, 0.049, 0.06):
+            got = self.built(today, earlier_day(yesterday), earlier_day(10, day="04"))
+            (service,) = got["services"]
+            for entry in (service, service["routes"][0]):
+                shown = (entry["usual_from"], entry["usual_requests_per_second"], entry["stopped"])
+                self.assertEqual(shown, ("yesterday", round(yesterday, 4), True))
+            self.assertIn(
+                "s before the last report); in the hour before the alert there were 10.0 a second.", got["statement"]
+            )
+            self.assertNotIn("usual are", got["statement"])
+        # the rate of the day is the larger one: it is named as that, for the service and for a route
+        got = self.built(today, earlier_day(12))
+        for to in ("order-api", "GET /orders/{id} of order-api"):
+            self.assertRegex(
+                got["statement"],
+                rf"No request to {re.escape(to)} ended [^;]*; at this time yesterday there were 12.0 a second\.",
+            )
+        self.assertNotIn("in the hour before the alert there were", got["statement"])
+
+    def test_application_the_earlier_days_take_no_stop_away(self):
+        # `stopped` as the builder answered before it read earlier days, written down; the first firing is 11:31:15
+        cases = [  # stopped at, reports from, requests a second, stopped
+            ("10:25:00", "09:00:00", 2, None),  # under 5 minutes of them in what is read
+            ("10:31:00", "09:00:00", 2, True),
+            ("10:40:00", "09:00:00", 2, True),
+            ("10:50:00", "09:00:00", 2, True),  # the median of the hour before is 0
+            ("10:58:00", "09:00:00", 2, True),
+            ("11:30:00", "11:21:00", 10, True),  # no hour before
+            ("11:25:00", "11:21:00", 10, None),
+        ]
+        days = {"not stored": (), "down": (0,), "a trickle": (0.03,), "a lesser trickle": (0.06,), "busy": (10,)}
+        for stop, start, rate, stopped in cases:
+            series = counted(rate=until(f"2026-12-11T{stop}Z", rate), start=f"2026-12-11T{start}Z")
+            for name, rates in days.items():
+                if stop not in ("10:40:00", "11:30:00") and name == "a lesser trickle":
+                    continue
+                with self.subTest(stop=stop, start=start, yesterday=name):
+                    (service,) = self.built(series, *(earlier_day(r, first=100) for r in rates))["services"]
+                    self.assertEqual((service["stopped"], service["routes"][0]["stopped"]), (stopped, stopped))
+
+    def test_application_the_usual_rate_of_an_earlier_day_can_find_a_stop(self):
+        # a route used on working days, on a Saturday: flat all morning, busy on Friday, not used a week ago. Before
+        # the earlier days were read it was not called stopped
+        got = self.built(
+            counted("/a", 5),
+            counted("/b", lambda t: 0, first=500),
+            earlier_day(5, route="/a"),
+            earlier_day(10, route="/b"),
+            earlier_day(5, "04", route="/a"),
+            earlier_day(0, "04", route="/b", first=500),
+        )
+        routes = {r["route"]: r["stopped"] for r in got["services"][0]["routes"]}
+        self.assertEqual(routes, {"/a": False, "/b": True})
+        self.assertRegex(
+            got["statement"],
+            r"No request to GET /b of order-api ended, [^;]*; at this time yesterday there were 10\.0 a second\. At the "
+            r"same time a week ago there were too few to count: that may be usual on such a day\.",
+        )
+
+    def test_application_a_stop_that_the_earlier_days_have_too_is_still_one(self):
+        today = counted(rate=until("2026-12-11T11:25:00Z", 10))
+        got = self.built(today, earlier_day(0, first=100), earlier_day(0, "04", first=100))
+        (service,) = got["services"]
+        self.assertEqual((service["usual_from"], service["stopped"]), ("hour_before", True))
+        self.assertIn(
+            "in the hour before the alert there were 10.0 a second. At the same time yesterday and a week ago there "
+            "were too few to count as well: it may end every day at this time, or requests failed to run then too.",
+            got["statement"],
+        )
+        self.assertIn("At the same time yesterday there were", self.built(today, earlier_day(0, first=1))["statement"])
+        self.assertNotIn("At the same time", self.built(today)["statement"])
+        # too rare in the hour before to have been expected since: not stopped, and no words about it
+        got = self.built(counted(rate=until("2026-12-11T11:30:00Z", 0.02)), earlier_day(0, first=100))
+        self.assertEqual(got["services"][0]["stopped"], False)
+        self.assertNotIn("No request to", got["statement"])
+
+    def test_application_past_days_with_reports_every_60_s(self):
+        # yesterday the report before the window is needed (45 s after its start the next), a week ago the one after
+        # it (35 s before its end the last)
+        got = self.built(
+            counted(rate=1),
+            earlier_day(9, every=60),
+            earlier_day(5, "04", every=60, start="2026-12-04T11:00:40Z"),
+        )
+        (service,) = got["services"]
+        self.assertEqual((service["usual_yesterday"], service["usual_week_ago"]), (9.0, 5.0))
+
+    def test_application_five_requests_are_the_least_of_a_usual_day(self):
+        def read(requests):
+            got = self.built(counted(rate=2), earlier_day(requests / 300))
+            (service,) = got["services"]
+            said = re.search(r"the same time yesterday: ([^;]*);", got["statement"]).group(1)
+            return service["usual_yesterday"], service["usual_from"], said
+
+        self.assertEqual(read(5), (0.0167, "yesterday", "0.0167 a second"))
+        # the choice and the sentence are of the number the event gives, to 4 places
+        self.assertEqual(read(4.996), (0.0167, "yesterday", "0.0167 a second"))
+        self.assertEqual(read(4.98), (0.0166, "hour_before", "0.0166 a second, too few to be usual"))
+
     def test_application_requests_stopped_30_s_after_the_first_firing(self):
         hang = "2026-12-11T11:30:30Z"
         got = self.built(counted("/orders", 4, "POST", stop=hang), counted("/orders/{id}", 2, stop=hang))
@@ -1559,6 +1794,9 @@ class BuildTest(unittest.TestCase):
             [
                 (epoch("2026-12-11T10:20:45Z"), epoch("2026-12-11T11:36:15Z")),
                 (epoch("2026-12-11T14:48:00Z"), epoch("2026-12-11T15:00:00Z")),
+                # the window of before_firing yesterday and a week ago, whatever the time of the event
+                (epoch("2026-12-10T11:16:15Z"), epoch("2026-12-10T11:36:15Z")),
+                (epoch("2026-12-04T11:16:15Z"), epoch("2026-12-04T11:36:15Z")),
             ],
         )
 

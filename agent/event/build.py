@@ -72,18 +72,27 @@ WAL_FLOOR = 60  # seconds: the least age in the rate of group (b), as in its SQL
 APP_LAST, APP_BEFORE = 2 * 60, 5 * 60
 APP_USUAL_SPAN, APP_USUAL_STEP = 60 * 60, 5 * 60
 APP_USUAL_MIN = 3  # fewer of the 5-minute rates of the hour do not make a usual one
+# the usual rate is that of the window of before_firing on these days; the hour above only where neither counts
+APP_SAME_TIME = (("yesterday", 24 * 3600), ("week_ago", 7 * 24 * 3600))
+APP_SAME_COVER = 0.9  # of such a window the reports cover at least this share, or it is not read
+APP_DAY_WORDS = {"yesterday": "yesterday", "week_ago": "a week ago"}
 APP_STALE = 90  # SDKs export every 60 s by default (OTEL_METRIC_EXPORT_INTERVAL, specification v1.50.0)
 APP_GAP = 5 * 60  # two samples further apart are not a series that went on
 APP_EDGE = 10  # seconds a report may be late and still hold its instance's rate to the edge of a window
 # requests expected and none seen: by chance under 1 % (e^-5) for requests that arrive independently
 APP_EXPECTED = 5
+# the least rate that day is usual with: APP_EXPECTED requests in its window, to the 4 places the event gives a rate
+APP_SAME_FLOOR = round(APP_EXPECTED / APP_BEFORE, 4)
 MAX_APP_SERVICES, MAX_APP_ROUTES = 5, 10
 APPLICATION_UNKNOWN = "No application reports requests for this cluster: what users notice is not known."
 APPLICATION_COVERAGE = (
     "Requests as the applications of this cluster report them (http.server.request.duration, cumulative): all of "
     "them, not only those that use a database. A request with error.type is an error. A request is counted when it "
     "ends, so one that hangs is in no number here. The last 2 minutes can still hold requests from before they "
-    "stopped (no_request_since). null: not reported or not enough to tell, not zero."
+    "stopped (no_request_since). null: not reported or not enough to tell, not zero. usual_requests_per_second: the "
+    "rate in the window of before_firing one day earlier (usual_yesterday), a week earlier (usual_week_ago) where "
+    "yesterday has none, and in the hour before the alert only where neither has one; usual_from says which. A day "
+    "with fewer than 5 requests in that window is not taken. Either day may itself have been unusual."
 )
 COVERAGE = (
     "recent_changes holds only what the sources listed here recorded, in the period each was searched. Nothing else "
@@ -1788,11 +1797,11 @@ def read_requests(ep, query, reads):
     return found, cover
 
 
-def request_factors(instances, cover, limits, lo, hi):
+def request_factors(instances, cover, limits, lo, hi, least=0.5):
     """{instance: what one request of it in (lo, hi] adds to the requests a second of its service}, or None when the
-    reports are of less than half of the window. An instance's rate is its requests over the time it reported, held
-    to an edge of the window that it reported close to (within its report interval); over the rest of the window it
-    adds nothing, so that a replaced process does not count twice."""
+    reports are of less than the share `least` of the window. An instance's rate is its requests over the time it
+    reported, held to an edge of the window that it reported close to (within its report interval); over the rest of
+    the window it adds nothing, so that a replaced process does not count twice."""
     factors, spans = {}, []
     for instance in instances:
         got = cover[instance].within(lo, hi)
@@ -1805,7 +1814,7 @@ def request_factors(instances, cover, limits, lo, hi):
     for first, last in sorted(spans):
         union += max(0, last - max(first, reached))
         reached = max(reached, last)
-    if union < (hi - lo) / 2:
+    if union < (hi - lo) * least:
         return None
     return factors
 
@@ -1848,19 +1857,46 @@ def request_silence(series, reporting):
     return (since, at_least, last) if since < last else None
 
 
-def request_numbers(series, factors, windows, at, counted, reporting, earlier):
+def usual_rate(same_time, rates):
+    """(the usual rate, where it is from). `same_time`: {day: rate or None} of APP_SAME_TIME, rounded as the event
+    gives them, in the order in which they are taken; `rates`: the 5-minute rates of the hour before the alert. A day
+    with fewer than APP_EXPECTED requests (nothing ran, or it hung) is not a usual one."""
+    for day, rate in same_time.items():
+        if rate is not None and rate >= APP_SAME_FLOOR:
+            return rate, day
+    if len(rates) >= APP_USUAL_MIN:
+        return statistics.median(rates), "hour_before"
+    return None, None
+
+
+def request_numbers(series, factors, windows, at, counted, reporting, earlier, same_time):
     """The numbers of a service or of one of its routes. `earlier`: (series, time) -> their window from the start of what
-    was read to that time. `quiet` is for the statement and not part of the event."""
+    was read to that time. `same_time`: {day: its rate in the window of before_firing, or None}. `quiet` is for the
+    statement and not part of the event.
+
+    `stopped` asks whether requests were to be expected. What ran before the alert answers that; the usual rate of an
+    earlier day is taken instead only where it is larger, after everything else, so that it can find a stop and never
+    takes one away, nor gives an answer where there is none."""
     last, before, *hour = [request_window(series, f, *w) for f, w in zip(factors, windows, strict=True)]
     rates = [w["rate"] for w in hour if w]
-    usual = statistics.median(rates) if len(rates) >= APP_USUAL_MIN else None
-    baseline = usual if usual is not None else (before["rate"] if before else None)
-    normally = "usual are" if usual is not None else "before the first firing there were"
+    same_time = {day: None if rate is None else round(rate, 4) for day, rate in same_time.items()}
+    usual, usual_from = usual_rate(same_time, rates)
+    recent = statistics.median(rates) if len(rates) >= APP_USUAL_MIN else None
+    if recent is None:
+        baseline, normally = before["rate"] if before else None, "before the first firing there were"
+    else:
+        baseline = recent
+        # "usual" only where no earlier day is stored to say otherwise
+        stored = any(rate is not None for rate in same_time.values())
+        normally = "in the hour before the alert there were" if stored else "usual are"
     quiet = request_silence(series, reporting) if counted else None
     if quiet and not baseline and not quiet[1]:
         # they stopped so long before the alert that the hour before it says nothing
         before_that = earlier(series, quiet[0])
         baseline, normally = before_that["rate"] if before_that else None, "before that there were"
+    of_day = usual_from in same_time and baseline is not None and usual > baseline
+    if of_day:
+        baseline, normally = usual, f"at this time {APP_DAY_WORDS[usual_from]} there were"
     if quiet:
         stopped = None if baseline is None else baseline * (quiet[2] - quiet[0]) >= APP_EXPECTED
         if quiet[1] and not stopped:
@@ -1881,9 +1917,11 @@ def request_numbers(series, factors, windows, at, counted, reporting, earlier):
         "last": shown(last),
         "before_firing": shown(before),
         "usual_requests_per_second": None if usual is None else round(usual, 4),
+        "usual_from": usual_from,
+        **{f"usual_{day}": rate for day, rate in same_time.items()},
         "no_request_since": fmt_time(dt.datetime.fromtimestamp(quiet[0], dt.UTC)) if quiet else None,
         "stopped": stopped,
-        "quiet": (*quiet, normally, baseline) if quiet and stopped else None,
+        "quiet": (*quiet, normally, baseline, usual_from, of_day, dict(same_time)) if quiet and stopped else None,
     }
 
 
@@ -1895,17 +1933,59 @@ def request_order(entry, *names):
     return (entry["stopped"] is not True, -rate, *((entry[n] or "") for n in names))
 
 
+def request_groups(found, cover):
+    """One pass over what read_requests() returned: {service: {(method, route): its series}}, {service: its
+    instances}, and per instance its report interval (`limits`) and covered time."""
+    services, instances = {}, {}
+    for key, x in found.items():
+        labels = dict(key)
+        x["instance"] = app_instance(labels)
+        x["error"] = bool(labels.get("error.type"))
+        x["steps"] = Steps(x["steps"])
+        service = x["instance"][:2]
+        route = (labels.get("http.request.method"), labels.get("http.route"))
+        services.setdefault(service, {}).setdefault(route, []).append(x)
+        instances.setdefault(service, set()).add(x["instance"])
+    # an instance reported close to an edge: within the time between two of its reports and APP_EDGE more
+    limits = {
+        k: min(APP_STALE, statistics.median(n for _, _, n in v) + APP_EDGE) if v else APP_STALE
+        for k, v in cover.items()
+    }
+    return services, instances, limits, {k: Steps(v) for k, v in cover.items()}
+
+
+def same_time_rates(ep, query, window):
+    """(service, route or None for the whole service) -> the requests a second in `window`, or None: reports of less
+    than APP_SAME_COVER of it, because the application did not run then, a process was replaced or the store no longer
+    holds that time."""
+    lo, hi = window
+    reads = [(lo - dt.timedelta(seconds=2 * APP_GAP), hi + dt.timedelta(seconds=APP_GAP))]
+    services, instances, limits, cover = request_groups(*read_requests(ep, query, reads))
+    bounds = (lo.timestamp(), hi.timestamp())
+
+    def rate(service, route=None):
+        routes = services.get(service, {})
+        part = routes.get(route, []) if route else [x for p in routes.values() for x in p]
+        names = sorted(instances.get(service, ()), key=str)
+        got = request_window(part, request_factors(names, cover, limits, *bounds, APP_SAME_COVER), *bounds)
+        return got["rate"] if got else None
+
+    return rate
+
+
 def build_application(ep, target, first_firing, period, at, cuts):
     """What the applications of the cluster report about their requests (http.server.request.duration): per service
-    and route the rate and the error share before `at` and before the first firing, the usual rate, taken in the hour
-    before the alert's condition began to hold (`period` seconds before the first firing), and since when no request
-    ended."""
+    and route the rate and the error share before `at` and before the first firing, the usual rate (usual_rate(): of
+    the window of before_firing yesterday or a week ago, else of the hour before the alert's condition began to hold,
+    `period` seconds before the first firing), and since when no request ended."""
     usual_end = first_firing - dt.timedelta(seconds=period)
     spans = {
         "last": (at - dt.timedelta(seconds=APP_LAST), at),
         "before_firing": (first_firing - dt.timedelta(seconds=APP_BEFORE), first_firing),
         "usual": (usual_end - dt.timedelta(seconds=APP_USUAL_SPAN), usual_end),
     }
+    for day, back in APP_SAME_TIME:
+        spans[day] = tuple(t - dt.timedelta(seconds=back) for t in spans["before_firing"])
     section = {
         "query": None,
         "statement": "The alert names no cluster: no request series was searched, so what users notice is not known.",
@@ -1930,23 +2010,8 @@ def build_application(ep, target, first_firing, period, at, cuts):
         section["statement"] = APPLICATION_UNKNOWN
         return section
 
-    # one pass: {service: {route: its series}}
-    services, instances = {}, {}
-    for key, x in found.items():
-        labels = dict(key)
-        x["instance"] = app_instance(labels)
-        x["error"] = bool(labels.get("error.type"))
-        x["steps"] = Steps(x["steps"])
-        service = x["instance"][:2]
-        route = (labels.get("http.request.method"), labels.get("http.route"))
-        services.setdefault(service, {}).setdefault(route, []).append(x)
-        instances.setdefault(service, set()).add(x["instance"])
-    # an instance reported close to an edge: within the time between two of its reports and APP_EDGE more
-    limits = {
-        k: min(APP_STALE, statistics.median(n for _, _, n in v) + APP_EDGE) if v else APP_STALE
-        for k, v in cover.items()
-    }
-    cover = {k: Steps(v) for k, v in cover.items()}
+    services, instances, limits, cover = request_groups(found, cover)
+    past = {day: same_time_rates(ep, section["query"], spans[day]) for day, _ in APP_SAME_TIME}
     hour = int(spans["usual"][0].timestamp())
     windows = [
         tuple(t.timestamp() for t in spans["last"]),
@@ -1973,14 +2038,32 @@ def build_application(ep, target, first_firing, period, at, cuts):
 
         entries = []
         for route in sorted(routes, key=lambda r: tuple(v or "" for v in r)):
-            numbers = request_numbers(routes[route], factors, windows, at.timestamp(), counted, reporting, earlier)
+            numbers = request_numbers(
+                routes[route],
+                factors,
+                windows,
+                at.timestamp(),
+                counted,
+                reporting,
+                earlier,
+                {day: rate(service, route) for day, rate in past.items()},
+            )
             entries.append({"method": route[0], "route": route[1], **numbers})
         entries.sort(key=lambda r: request_order(r, "route", "method"))
         entry = {
             "namespace": service[0],
             "name": service[1],
             "last_report": fmt_time(dt.datetime.fromtimestamp(max(reporting.values()), dt.UTC)),
-            **request_numbers(own, factors, windows, at.timestamp(), counted, reporting, earlier),
+            **request_numbers(
+                own,
+                factors,
+                windows,
+                at.timestamp(),
+                counted,
+                reporting,
+                earlier,
+                {day: rate(service) for day, rate in past.items()},
+            ),
             "routes": entries[:MAX_APP_ROUTES],
             "routes_truncated": len(entries) > MAX_APP_ROUTES,
             "idle": not counted,
@@ -1997,11 +2080,51 @@ def build_application(ep, target, first_firing, period, at, cuts):
 
 
 def no_request_sentence(to, quiet):
-    since, at_least, last, normally, rate = quiet
+    since, at_least, last, normally, rate, usual_from, of_day, same_time = quiet
     moment = fmt_time(dt.datetime.fromtimestamp(since, dt.UTC))
     ended = f"ended, not since at least {moment}" if at_least else f"ended since {moment}"
     number = f"{rate:.1f}" if rate >= 1 else f"{rate:.2g}"
-    return f"No request to {to} {ended} ({round(last - since)} s before the last report); {normally} {number} a second."
+    text = f"No request to {to} {ended} ({round(last - since)} s before the last report); {normally} {number} a second."
+    few = " and ".join(APP_DAY_WORDS[d] for d, r in same_time.items() if r is not None and r < APP_SAME_FLOOR)
+    if few and usual_from in same_time:  # the other day had traffic
+        text += f" At the same time {few} there were too few to count: that may be usual on such a day."
+    elif few:
+        text += (
+            f" At the same time {few} there were too few to count as well: it may end every day at this time, or "
+            "requests failed to run then too."
+        )
+    elif of_day:
+        for day, r in same_time.items():
+            if r is None:
+                text += f" There is no rate for {APP_DAY_WORDS[day]} at this time."
+    return text
+
+
+def usual_sentence(name, entry):
+    """Where the usual rate of a service is from, and what the two days at this time were."""
+
+    def said(day):
+        rate = entry[f"usual_{day}"]
+        if rate is None:
+            return (
+                f"no rate (reports of less than {APP_SAME_COVER:.0%} of those 5 minutes: not running then, a process "
+                "replaced, or past what the store keeps)"
+            )
+        if rate < APP_SAME_FLOOR:
+            return f"{rate:.3g} a second, too few to be usual"
+        return f"{rate:.4g} a second"
+
+    days = f"the same time yesterday: {said('yesterday')}; a week ago: {said('week_ago')}."
+    source, usual = entry["usual_from"], entry["usual_requests_per_second"]
+    if source is None:
+        return f"{name} has no usual rate; {days}"
+    if source == "hour_before":
+        return (
+            f"The usual rate of {name}, {usual:.4g} a second, is of the hour before the alert only, so a change of "
+            f"load by the time of day is not allowed for; {days}"
+        )
+    taken = "yesterday" if source == "yesterday" else "a week ago"
+    return f"The usual rate of {name} is of {taken}; {days}"
 
 
 def application_statement(services, read_from):
@@ -2017,6 +2140,7 @@ def application_statement(services, read_from):
             if quiet:
                 route = " ".join(v for v in (r["method"], r["route"]) if v) or "a request without a route"
                 text.append(no_request_sentence(f"{route} of {name}", quiet))
+        text.append(usual_sentence(name, s))
         if s.pop("idle"):
             text.append(
                 f"{name} reports but counted no request in what was read, from {read_from} on: idle, or its requests "
