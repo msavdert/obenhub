@@ -4534,6 +4534,228 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 104,
+      "title": "Application accounts that are not OPEN, by status",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 350,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "last_over_time(oracledb.application_user.open{oracledb.user.status!~\"OPEN.*\"}[1m]) + 1",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}} {{oracledb.user.status}}"
+        }
+      ],
+      "description": "Data only during a scenario or on a database with a closed application account: one line per account that is not OPEN (CDB_USERS, accounts that Oracle does not maintain, the project's own left out; value 1). OracleApplicationAccountNotOpen reports expired, LOCKED(TIMED) and, for 24 hours, a new plain LOCKED.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 105,
+      "title": "Sessions of an account as a share of SESSIONS_PER_USER",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 350,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "last_over_time(oracledb.user.session.count[1m]) / last_over_time(oracledb.user.session.limit[1m])",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(obenhub.oracledb.user_sessions_ratio.limit or on() vector(0.85))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "alert share"
+        }
+      ],
+      "description": "Data only during a scenario or on a database with a numeric SESSIONS_PER_USER: V$SESSION count over the limit of the account's profile, only accounts with a number above 1 as limit and RESOURCE_LIMIT TRUE, at most 20, read on the primary. OracleUserSessionsNearLimit fires above the share for 10 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 106,
+      "title": "Refused logins per account in the last 15 minutes",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 358,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "last_over_time(oracledb.user.logon.failed.count[10m])",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}} {{oracledb.logon.failure.class}} mostly from {{oracledb.session.machine}}"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "(obenhub.oracledb.locked_logons.limit or on() vector(10))",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "alert limit (locked)"
+        }
+      ],
+      "description": "Data only during a scenario or while logins of an existing account are refused: class locked (ORA-28000) or session_limit (ORA-02391) from the unified audit trail, read on the primary every 5 minutes, a sliding 15 minute window. One line per account and class, all machines together, labelled with the machine that has the most; per class the 20 accounts with the most.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 107,
+      "title": "Time since the lock of an account that is still tried",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 358,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "max by (obenhub.cluster.name, service.instance.id, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.user.lock.age{oracledb.logon.failure.class=\"locked\"}[10m]))",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{service.instance.id}} {{oracledb.container.name}} {{oracledb.user.name}}"
+        }
+      ],
+      "description": "Data only during a scenario or while logins of a locked account are refused: seconds since its LOCK_DATE.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

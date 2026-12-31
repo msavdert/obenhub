@@ -39,6 +39,8 @@
 # unit obenhub.oracledb.session_idle.limit s
 # unit obenhub.oracledb.failed_logins.limit {logon}
 # unit obenhub.oracledb.redo_single_member.limit {group}
+# unit obenhub.oracledb.user_sessions_ratio.limit 1
+# unit obenhub.oracledb.locked_logons.limit {logon}
 #
 # Labels, read from the VictoriaMetrics of the Oracle lab on 2026-11-13 (a
 # healthy CDB19 / CDB19_STBY pair): every oracledb.* series carries
@@ -46,7 +48,9 @@
 # Data Guard configuration), the sql_query series also
 # oracledb.database.unique_name. A cluster is identified by obenhub.cluster.name,
 # a target by that and service.instance.id together (ADR 0006, decision 7); every
-# join below matches on both.
+# join below matches on both, except where an account is compared with its own
+# past (OracleApplicationAccountNotOpen, OracleUserSessionsNearLimit: an account is the database's, so the
+# history is joined on the cluster and survives a role change).
 #
 # Label-valued state: oracledb.database.role, open_mode, protection_level and
 # fast_start_failover.status are labels, so when the value changes the old
@@ -912,20 +916,32 @@ groups:
           description: "The password of an account that Oracle does not maintain expires within 7 days (EXPIRY_DATE in CDB_USERS, any open container, monitoring accounts included). After the date and its grace period (PASSWORD_GRACE_TIME) a login has to change the password first, which an application usually cannot do. Change the password, or the PASSWORD_LIFE_TIME of its profile, before then."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleaccountexpiringsoon
 
+      # Third arm (roadmap section 6): an account that is plain LOCKED now (LOCKED,
+      # EXPIRED & LOCKED, EXPIRED(GRACE) & LOCKED, with or without & IN ROLLOVER)
+      # and was OPEN at some time in the last 24 hours. A lock that stays is an
+      # administrator's decision; the change is news. It resolves 24 hours after the
+      # last OPEN sample (assumption: long enough to be read the next working
+      # morning, not a standing list). The history, not LOCK_DATE: whether a repeated
+      # ALTER USER ... ACCOUNT LOCK moves LOCK_DATE is not known. Joined on the
+      # cluster, the container and the user, not the instance, so that a failover
+      # keeps the history. Silent: an account created locked, one already locked at
+      # the first sample, and a lock during a Collector or backend gap of more than
+      # 24 hours. A lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED reads
+      # LOCKED and is reported by this arm (Database Reference, DBA_USERS,
+      # ACCOUNT_STATUS). That a lock for inactivity reads plain LOCKED too is
+      # assumed (the lab has no such account). Scenario: account-lock-transition
+      # (lab/oracle).
       # An application account (not Oracle-maintained, not C##OBENHUB_* or
       # OBENHUB_*) whose ACCOUNT_STATUS contains EXPIRED (EXPIRED, EXPIRED(GRACE),
       # EXPIRED & LOCKED, ...) or is LOCKED(TIMED), the failed-login lockout
       # with a PASSWORD_LOCK_TIME that has not elapsed (Oracle Database 19c
       # Database Reference, DBA_USERS, ACCOUNT_STATUS, fetched 2026-12-04).
-      # Decision: plain LOCKED is NOT matched, it is a deliberate
-      # administrative state (ALTER USER ... ACCOUNT LOCK is how a DBA
-      # retires an account). Consequence, per the same page: a lockout by
-      # failed logins in a profile with PASSWORD_LOCK_TIME UNLIMITED also reads
-      # LOCKED and is invisible to this alert. An administratively locked
-      # account whose password has also expired (EXPIRED & LOCKED, a retired
-      # account) is not matched either, by the same decision; EXPIRED alone,
-      # in grace, or with LOCKED(TIMED) is. RE2 has no lookahead, hence the
-      # two selectors joined with `or`. The failed-login status value
+      # Decision: plain LOCKED is not matched by the first two arms, it is a
+      # deliberate administrative state (ALTER USER ... ACCOUNT LOCK is how a DBA
+      # retires an account), and so is EXPIRED & LOCKED (a retired account);
+      # EXPIRED alone, in grace, or with LOCKED(TIMED) is. The third arm reports
+      # the change into those states. RE2 has no lookahead, hence the
+      # separate selectors joined with `or`. The failed-login status value
       # LOCKED(TIMED) is as documented and was seen in the account-locked
       # trial run of 2026-12-04 (two ORA-01017 logins, CDB19 19.33). The project's own
       # accounts stay with OracleMonitoringAccountNotOpen. Warning, `for: 5m`
@@ -939,14 +955,72 @@ groups:
       # new one waits out its own hold, a gap of about 5 minutes (unit test
       # by the round-2 audit, accepted).
       - alert: OracleApplicationAccountNotOpen
-        expr: (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*LOCKED[(]TIMED[)].*"}[30s]) == 0) or (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*EXPIRED.*",oracledb.user.status!~".*LOCKED.*"}[30s]) == 0)
+        expr: |
+          (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*LOCKED[(]TIMED[)].*"}[30s]) == 0)
+            or
+          (last_over_time(oracledb.application_user.open{oracledb.user.status=~".*EXPIRED.*",oracledb.user.status!~".*LOCKED.*"}[30s]) == 0)
+            or
+          (
+            (last_over_time(oracledb.application_user.open{oracledb.user.status=~"(.* & )?LOCKED( & IN ROLLOVER)?"}[30s]) == 0)
+              and on (obenhub.cluster.name, oracledb.container.name, oracledb.user.name)
+            last_over_time(oracledb.application_user.open{oracledb.user.status=~"OPEN.*"}[24h])
+          )
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: 'Application account {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on {{ (index $labels "service.instance.id") }} is {{ (index $labels "oracledb.user.status") }}'
-          description: "An application account (not Oracle-maintained, not a project monitoring account) is expired (including in grace) or locked by failed logins (LOCKED(TIMED)) in CDB_USERS for 5 minutes. An administrative lock (LOCKED, alone or with EXPIRED) is not reported. Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, and the source of the failed logins."
+          description: "An application account (not Oracle-maintained, not a project monitoring account) is, in CDB_USERS for 5 minutes, expired (including in grace), locked by failed logins (LOCKED(TIMED)), or newly locked: LOCKED (alone or with EXPIRED) now and OPEN at some time in the last 24 hours. A lock that has stood for 24 hours is taken as decided and is not reported, nor is an account created locked. LOCKED without (TIMED) is an ALTER USER ... ACCOUNT LOCK (the unified audit trail has who and when), a lockout by failed logins with PASSWORD_LOCK_TIME UNLIMITED, or a lock for inactivity (INACTIVE_ACCOUNT_TIME). Check ACCOUNT_STATUS, LOCK_DATE and EXPIRY_DATE, the profile limits, the source of the failed logins and the audit trail."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleapplicationaccountnotopen
+
+      # Sessions of an account against SESSIONS_PER_USER (roadmap section 6):
+      # oracledb.user.session.count and .limit (queries-primary.yaml, which has the
+      # sources, the accounts read and the assumptions: parallel servers, RAC). Only
+      # accounts with a number as limit have series, so UNLIMITED never fires. Above
+      # 0.85, the share the pack's other limit warnings use (processes,
+      # V$RESOURCE_LIMIT): the warning comes before ORA-02391; with a limit below 7
+      # only the full limit is above it. Override with
+      # obenhub.oracledb.user_sessions_ratio.limit. A pool sized at the limit is not
+      # reported for ever: an account that was above the share at every 5 minute step
+      # of the past day is left out, unless logins of it were refused with ORA-02391
+      # in that day (oracledb.user.logon.failed.count, class session_limit; the audit
+      # trail records them: measured on CDB19 19.33, 2026-12-31; without the policy,
+      # the grant or a place among the 20 of the slow query there is no such series).
+      # The query has no series for a limit of 1. A step without a sample
+      # counts as 0 (`default 0`): an account without a session, a first deployment
+      # and a Collector gap above 5 minutes are not "at the limit all day". The
+      # history is taken per cluster, not per instance. Hold 10 minutes (assumption):
+      # a connection storm at a restart settles. A pool that is full by day and empty
+      # by night fires each day. A leak that nobody repairs and that is never refused
+      # is silent after a day. Scenario: user-session-limit (lab/oracle).
+      - alert: OracleUserSessionsNearLimit
+        expr: |
+          (
+            max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (
+              last_over_time(oracledb.user.session.count[1m]) / last_over_time(oracledb.user.session.limit[1m])
+            )
+              > on() group_left() (obenhub.oracledb.user_sessions_ratio.limit or on() vector(0.85))
+          )
+            unless on (obenhub.cluster.name, oracledb.container.name, oracledb.user.name)
+          (
+            (
+              min_over_time((
+                max by (obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (
+                  last_over_time(oracledb.user.session.count[5m]) / last_over_time(oracledb.user.session.limit[5m])
+                ) default 0
+              )[1d:5m])
+                > on() group_left() (obenhub.oracledb.user_sessions_ratio.limit or on() vector(0.85))
+            )
+              unless on (obenhub.cluster.name, oracledb.container.name, oracledb.user.name)
+            (max_over_time(oracledb.user.logon.failed.count{oracledb.logon.failure.class="session_limit"}[1d]) > 0)
+          )
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Account {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on {{ (index $labels "service.instance.id") }} holds {{ $value | humanizePercentage }} of its SESSIONS_PER_USER limit'
+          description: "The sessions of one account are above {{ with query \"obenhub.oracledb.user_sessions_ratio.limit\" }}{{ . | first | value | humanizePercentage }}{{ else }}85%{{ end }} of SESSIONS_PER_USER of its profile for 10 minutes, with RESOURCE_LIMIT TRUE. {{ with query (printf `max(last_over_time(oracledb.user.session.limit{obenhub.cluster.name=%q,service.instance.id=%q,oracledb.container.name=%q,oracledb.user.name=%q}[5m]))` (index $labels \"obenhub.cluster.name\") (index $labels \"service.instance.id\") (index $labels \"oracledb.container.name\") (index $labels \"oracledb.user.name\")) }}The limit is {{ . | first | value | printf \"%.10g\" }} sessions. {{ else }}{{ end }}At the limit the next login fails with ORA-02391. Look in V$SESSION at which machines and programs hold them: a leak or a pool that grew is repaired in the application, a pool that needs them gets a higher limit. An account that has stayed above the share for a day is no longer reported unless the audit trail records a refused login (ORA-02391) of it in that day. It records none for this rule when the policy ORA_LOGON_FAILURES is off, when the Collector's login may not read the trail, or when the account is not among the 20 with the most refusals."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oracleusersessionsnearlimit
 
       # Instance process slots in use against the PROCESSES parameter:
       # oracledb.processes.usage / oracledb.processes.limit from the oracledb
@@ -2199,8 +2273,40 @@ groups:
           severity: warning
         annotations:
           summary: '{{ $value | printf "%.0f" }} failed logins in the last 15 minutes in {{ (index $labels "oracledb.container.name") }} on Oracle instance {{ (index $labels "service.instance.id") }}'
-          description: "The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than {{ with query \"obenhub.oracledb.failed_logins.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}100{{ end }}, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000 (never seen in the lab), expired ORA-28001, other); who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project."
+          description: "The failed LOGON records of the unified audit trail (ORA_LOGON_FAILURES, enabled by default in 19c) of the container, in the last 15 minutes, are more than {{ with query \"obenhub.oracledb.failed_logins.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}100{{ end }}, for 5 minutes. The project's own users (C##OBENHUB_*, OBENHUB_*) are not counted, so guessing against those accounts is not seen here. A container open in RESTRICTED mode has no series. The metric splits them by class (bad_credentials ORA-01017, locked ORA-28000, expired ORA-28001, other); an existing account that is still tried while locked is OracleLockedAccountLogins, which names it; who and from where is in CDB_UNIFIED_AUDIT_TRAIL (DBUSERNAME, USERHOST, CLIENT_PROGRAM_NAME, RETURN_CODE), the runbook has the query. A client with a wrong or expired password is the usual cause; many different or unknown user names from one host is guessing. A lockout of one account is OracleApplicationAccountNotOpen. The audit records are not purged by this project."
           runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclefailedloginshigh
+
+      # An existing account that is locked and that something keeps trying (roadmap
+      # section 6): oracledb.user.logon.failed.count{class locked} (queries-slow.yaml:
+      # ORA-28000 records of the unified audit trail in the last 15 minutes, per
+      # account and machine, existing accounts only, so a mistyped name is never a
+      # label; the trail records them: measured on CDB19 19.33, 2026-12-31). It
+      # says what no other alert does: OracleApplicationAccountNotOpen says an
+      # account is locked, not that it is still tried, and says nothing of a lock
+      # that has stood for a day; OracleFailedLoginsHigh counts a container, names
+      # no account and needs 100. Above 10 in 15 minutes (assumption: a client that
+      # retries once a minute makes 15, a person a few; override with
+      # obenhub.oracledb.locked_logons.limit) as the account's total, for 5
+      # minutes, two samples of the 5 minute tier; last_over_time[10m] covers one
+      # missed sample. It resolves after the account is unlocked or the client stops,
+      # when the records leave the window. A timed lock with a retrying client fires
+      # this and OracleApplicationAccountNotOpen: locked, and still tried.
+      # The query gives one series per account, labelled with the machine that has
+      # the most refusals; when that changes, the old and the new series are both in
+      # the 10 minute window, so the rule takes the max, not the sum, and the text
+      # takes the machine of the newest sample.
+      # Scenario: locked-account-login (lab/oracle).
+      - alert: OracleLockedAccountLogins
+        expr: |
+          max by (service.instance.id, obenhub.cluster.name, oracledb.container.name, oracledb.user.name) (last_over_time(oracledb.user.logon.failed.count{oracledb.logon.failure.class="locked"}[10m]))
+            > on() group_left() (obenhub.oracledb.locked_logons.limit or on() vector(10))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} logins to the locked account {{ (index $labels "oracledb.user.name") }} in {{ (index $labels "oracledb.container.name") }} on {{ (index $labels "service.instance.id") }} were refused in 15 minutes'
+          description: "A locked account is still being tried: more than {{ with query \"obenhub.oracledb.locked_logons.limit\" }}{{ . | first | value | printf \"%.10g\" }}{{ else }}10{{ end }} logins failed with ORA-28000 in the last 15 minutes (unified audit trail), for 5 minutes. {{ with query (printf `topk(1, tlast_over_time(oracledb.user.logon.failed.count{obenhub.cluster.name=%q,service.instance.id=%q,oracledb.container.name=%q,oracledb.user.name=%q,oracledb.logon.failure.class='locked'}[10m]))` (index $labels \"obenhub.cluster.name\") (index $labels \"service.instance.id\") (index $labels \"oracledb.container.name\") (index $labels \"oracledb.user.name\")) }}Most come from {{ . | first | label \"oracledb.session.machine\" }}. {{ else }}{{ end }}{{ with query (printf `max(last_over_time(oracledb.user.logon.failed.machine.count{obenhub.cluster.name=%q,service.instance.id=%q,oracledb.container.name=%q,oracledb.user.name=%q,oracledb.logon.failure.class='locked'}[10m]))` (index $labels \"obenhub.cluster.name\") (index $labels \"service.instance.id\") (index $labels \"oracledb.container.name\") (index $labels \"oracledb.user.name\")) }}Client machines refused: {{ . | first | value | printf \"%.10g\" }}. {{ else }}{{ end }}{{ with query (printf `round(max(last_over_time(oracledb.user.lock.age{obenhub.cluster.name=%q,service.instance.id=%q,oracledb.container.name=%q,oracledb.user.name=%q,oracledb.logon.failure.class='locked'}[10m])) / 3600, 0.1)` (index $labels \"obenhub.cluster.name\") (index $labels \"service.instance.id\") (index $labels \"oracledb.container.name\") (index $labels \"oracledb.user.name\")) }}It has been locked for {{ . | first | value | printf \"%.10g\" }} hours. {{ else }}{{ end }}Usually a client that still has the old password, or one that was not told the account was retired. Stop it or give it the right password before unlocking: an unlock alone is locked again. All the machines are in the audit trail."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-dg/#oraclelockedaccountlogins
 
       # ADR 0010 tier 3, group 9 (parameter and standards drift, version change). The gauges are read from the
       # primary every 5 minutes (queries-slow.yaml, which has the allow-list of 27 parameters with the reason for

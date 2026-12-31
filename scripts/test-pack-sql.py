@@ -337,7 +337,8 @@ def check_slot_safe_wal(fleet, queries, majors):
                 f"safe_wal_size on {major} with 64MB: want one row for sw_reserved in (0, 80 MiB], got {got} {err}"
             )
         got1, _ = rows(major, wal_sql)
-        adm("SELECT pg_logical_emit_message(false, 'obenhub', 'x')")
+        # transactional: the commit flushes it, a message without a transaction waits for the WAL writer
+        adm("SELECT pg_logical_emit_message(true, 'obenhub', 'x')")
         got2, err = rows(major, wal_sql)
         if not (got1 and got2 and len(got1) == 1 and len(got2) == 1 and int(got2[0]) > int(got1[0]) > 0):
             out.append(f"wal.written on {major}: want one growing row, got {got1} then {got2} {err}")

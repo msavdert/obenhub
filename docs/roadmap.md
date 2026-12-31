@@ -78,12 +78,11 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 - [x] Wait samples as events (ADR 0009, decision 13), after a written reading
       of what sampling `V$SESSION` needs in licences (the owner agreed to the
       reading, 2026-12-30).
-- [ ] Waits for the owner's pick: account and session limits seen in real
-      incidents: sessions of one
-      user against the profile limit, a locked account retried in a storm,
-      accounts in plain `LOCKED` state (`OracleApplicationAccountNotOpen`
-      leaves that state out on purpose). The owner picks which before one is
-      built.
+- [ ] Account and session limits seen in real incidents (owner, 2026-12-31:
+      all three): sessions of one user against the profile limit, a locked
+      account retried in a storm, and accounts that turn plain `LOCKED`. Closes
+      when `account-lock-transition`, `locked-account-login` and
+      `user-session-limit` have passed with `control` on `main`.
 - [ ] Primary signals follow a failover (owner, 2026-12-20). The three
       primary-only `sql_query` receivers do, through the role service
       `OBENHUB_PRIMARY`; the `oracledb` receiver still reads the host it
