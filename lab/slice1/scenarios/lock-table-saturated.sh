@@ -9,7 +9,7 @@ EXPECT=("PostgresLockTableSaturation:pg-primary")
 ALLOW=("PostgresAdvisoryLockHeld:pg-primary")
 DETECT_TIMEOUT=300
 RESOLVE_TIMEOUT=300
-HOLDER=slice1-lock-table-holder
+HOLDER=slice1-wombat
 LOCKS=11000
 advisory_count() { psql_p -c "SELECT count(*) FROM pg_locks pl JOIN pg_stat_activity a USING (pid) WHERE pl.locktype = 'advisory' AND a.application_name = '$HOLDER'"; }
 holder_holds() { [ "$(advisory_count)" = "$LOCKS" ]; }

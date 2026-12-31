@@ -7,7 +7,7 @@ set -uo pipefail
 EXPECT=("PgBackRestBackupChecksumError:pgbackrest")
 # exporter refresh 30 s + scrape 30 s + evaluation 15 s + Alertmanager and margin 120 s, rounded up
 DETECT_TIMEOUT=300
-TABLE=backup_checksum_error
+TABLE=obenhub_tapir
 PAGE=2        # damaged block of the table's first segment
 OFFSET=4096   # byte inside that block: the tuple area, past the 24-byte page header
 

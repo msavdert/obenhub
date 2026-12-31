@@ -7,7 +7,7 @@ set -uo pipefail
 EXPECT=("PostgresCheckpointsRequested:pg-primary")
 # the paused run can last longer than the 780 s stale limit + for 1m on a slow path (the 550 s detection seen under host load, 2026-11-13, plus the revert)
 ALLOW=("PgBackRestBackupStale:pgbackrest")
-DB=obenhub_ckpt
+DB=obenhub_ibis
 WAL_SIZE=${WAL_SIZE:-48MB}
 RATE=${RATE:-400}       # pgbench transactions per second, all clients together
 requested() { psql_p -c "SELECT num_requested FROM pg_stat_checkpointer"; }

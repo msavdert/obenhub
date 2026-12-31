@@ -8,8 +8,8 @@ EXPECT=("PostgresWalSpike:pg-primary")
 # above about 5 MB a second, as in hard/planned-import: checkpoints by WAL volume, and an archiver that lags on a busy box
 ALLOW=("PostgresCheckpointsRequested:pg-primary" "PostgresArchiveBacklog:pg-primary")
 DETECT_TIMEOUT=900   # a 5 minute rate and "for: 6m"
-JOB=slice1-wal-job
-TABLE=obenhub_wal_scratch
+JOB=slice1-newt
+TABLE=obenhub_newt
 MAX_LIMIT=7000000    # the scenario waits while five times the usual rate is above this many bytes per second
 ROW_BYTES=135        # WAL of one inserted row
 WAL_RATE=""

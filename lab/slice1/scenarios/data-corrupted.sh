@@ -11,8 +11,8 @@ DETECT_TIMEOUT=300
 # both rules look back 10 minutes, then Alertmanager has to deliver the resolution
 RESOLVE_TIMEOUT=900
 SETTLE_TIMEOUT=900
-TABLE=data_corrupted
-MARKER=obenhub-data-corrupted
+TABLE=obenhub_koala
+MARKER=obenhub-koala
 OFFSET=4096   # byte inside block 0: the tuple area, past the 24-byte page header
 PAUSE_STARTED=0
 

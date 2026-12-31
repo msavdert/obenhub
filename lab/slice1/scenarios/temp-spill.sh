@@ -12,15 +12,15 @@ set -uo pipefail
 EXPECT=("PostgresTempFileSpill:pg-primary")
 DETECT_TIMEOUT=900 # about a minute to fill the 5 minute window to the limit, and "for: 6m"
 RATE=0.2
-APP_NAME=temp_report
-SCRIPT_FILE=/tmp/temp_report.sql
+APP_NAME=slice1-gecko
+SCRIPT_FILE=/tmp/slice1-gecko.sql
 temp_bytes() { psql_p -c "SELECT temp_bytes FROM pg_stat_database WHERE datname = 'app'"; }
 BEFORE=""
 spilled() { local now; now=$(temp_bytes) && [ $((now - BEFORE)) -ge 40000000 ]; }
 inject() {
   BEFORE=$(temp_bytes) || return 1
   # OFFSET 0 keeps the padding below the sort, or the planner adds it above and the sort stays small
-  printf '%s\n' "SELECT count(pad) FROM (SELECT g, pad FROM (SELECT g, repeat('x', 200) AS pad FROM generate_series(1, 100000) AS g OFFSET 0) AS t ORDER BY -g OFFSET 0) AS temp_report;" \
+  printf '%s\n' "SELECT count(pad) FROM (SELECT g, pad FROM (SELECT g, repeat('x', 200) AS pad FROM generate_series(1, 100000) AS g OFFSET 0) AS t ORDER BY -g OFFSET 0) AS obenhub_gecko;" \
     | docker exec -i "$PRIMARY" sh -c 'cat >"$1"' sh "$SCRIPT_FILE" || return 1
   docker exec -d -e PGAPPNAME="$APP_NAME" -e PGOPTIONS='-c work_mem=1MB' "$PRIMARY" \
     timeout 1200 pgbench -U postgres -n -c 1 -R "$RATE" -T 1200 -f "$SCRIPT_FILE" app || return 1
@@ -36,7 +36,7 @@ revert() {
   docker exec "$PRIMARY" pkill -x pgbench 2>/dev/null
   psql_quiet -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '$APP_NAME'" >/dev/null || rc=1
   docker exec "$PRIMARY" rm -f "$SCRIPT_FILE" || rc=1
-  forget_statements 'temp_report' || rc=1
+  forget_statements 'obenhub_gecko' || rc=1
   return "$rc"
 }
 run_scenario temp-spill

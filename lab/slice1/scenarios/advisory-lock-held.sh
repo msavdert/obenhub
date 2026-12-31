@@ -7,7 +7,7 @@ set -uo pipefail
 EXPECT=("PostgresAdvisoryLockHeld:pg-primary")
 DETECT_TIMEOUT=300
 RESOLVE_TIMEOUT=300
-HOLDER=slice1-advisory-lock-holder
+HOLDER=slice1-lynx
 # advisory keys are local to a database (PostgreSQL 19 docs, view-pg-locks); the number means nothing
 KEY=4200001
 holder_count() { # extra condition on a (pg_stat_activity)

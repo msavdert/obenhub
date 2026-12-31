@@ -241,8 +241,8 @@ subscription_enabled() {
 # first would make one read the damaged page.
 no_damaged_table() {
   local damaged
-  damaged=$(psql_quiet -d postgres -c "SELECT to_regclass('public.data_corrupted') IS NOT NULL") || { PRE_ERR="cannot check for the table public.data_corrupted on pg-primary"; return 1; }
-  [ "$damaged" = f ] || { PRE_ERR="table public.data_corrupted is left over from a killed run of data-corrupted and may hold a damaged page: drop it first (docker exec $PRIMARY psql -U postgres -c 'DROP TABLE public.data_corrupted'), then start the backups (docker compose -p $PROJECT start $BACKUP_SVC)"; return 1; }
+  damaged=$(psql_quiet -d postgres -c "SELECT to_regclass('public.obenhub_koala') IS NOT NULL") || { PRE_ERR="cannot check for the table of data-corrupted on pg-primary"; return 1; }
+  [ "$damaged" = f ] || { PRE_ERR="table public.obenhub_koala is left over from a killed run of data-corrupted and may hold a damaged page: drop it first (docker exec $PRIMARY psql -U postgres -c 'DROP TABLE public.obenhub_koala'), then start the backups (docker compose -p $PROJECT start $BACKUP_SVC)"; return 1; }
 }
 eval "$(declare -f precondition | sed '1s/^precondition/core_precondition/')"
 # The prepared transaction of prepared-transaction-orphaned outlives a killed run, a restart and lab:up, and its alert

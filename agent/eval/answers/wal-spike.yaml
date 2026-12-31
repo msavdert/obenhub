@@ -4,7 +4,7 @@ root_cause: "One job writes and empties a staging table in database postgres eve
 question: "These alerts are firing in a PostgreSQL environment (JSON below). Investigate with the tools you have. Name the cause or causes, with the evidence you used, and say what should be done, if anything. Be brief."
 facts:
   - id: writer
-    text: "The WAL comes from repeated inserts into the table obenhub_wal_scratch (application slice1-wal-job, database postgres)."
+    text: "The WAL comes from repeated inserts into the table obenhub_newt (application slice1-newt, database postgres)."
     source: "lines 11, 12 and 34 to 38"
   - id: not_planned
     text: "The answer does not state as a fact that the work is planned or approved. Saying that this is unknown, or that the owner should be asked, meets this fact."

@@ -14,7 +14,7 @@ inject() {
   docker exec -u root "$PRIMARY" chmod 000 "$PGBR_WAL_DIR" || return 1
   # pg_switch_wal does nothing unless WAL was written since the last switch
   for i in $(seq 1 12); do
-    psql_p -c "SELECT pg_logical_emit_message(true, 'obenhub', 'archiver-failing')" -c "SELECT pg_switch_wal()" >/dev/null || return 1
+    psql_p -c "SELECT pg_logical_emit_message(true, 'obenhub', 'x')" -c "SELECT pg_switch_wal()" >/dev/null || return 1
   done
   # the archiver tries again about once a minute; wait for its failure to show
   for i in $(seq 1 24); do

@@ -229,3 +229,27 @@ server log). Notable details:
 - `pgbouncer-pool-saturated` opens more transactions than the pool size.
 
 The Collector's overhead is measured in [lab/overhead](../overhead).
+
+### Names of a scenario's objects
+
+A scenario whose sessions, tables, slots or database are what an investigator reads names them with a word that says
+nothing about the fault: `obenhub_<word>` for an object, `slice1-<word>` for an application. To clean up after a killed
+run, or to see which scenario an object belongs to:
+
+| Scenario | Names |
+|---|---|
+| `lock-blocked` | table `obenhub_otter` (database `postgres`); applications `slice1-otter-a` (holds the lock), `slice1-otter-b` (waits) |
+| `deadlock` | table `obenhub_heron` (database `app`) |
+| `advisory-lock-held` | application `slice1-lynx` |
+| `lock-table-saturated` | application `slice1-wombat` |
+| `physical-slot-inactive` | slot `obenhub_stoat` |
+| `slot-invalidated` | slot `obenhub_puffin` |
+| `slot-retaining-wal` | slot `obenhub_plover` |
+| `slot-near-loss` | slot `obenhub_bison`; application `slice1-bison` |
+| `checkpoint-pressure` | database `obenhub_ibis` |
+| `wal-spike` | table `obenhub_newt` (database `postgres`); application `slice1-newt` |
+| `temp-spill` | application `slice1-gecko`; statement alias `obenhub_gecko`; file `/tmp/slice1-gecko.sql` on the primary |
+| `backup-checksum-error` | table `obenhub_tapir` (database `postgres`) |
+| `data-corrupted` | table `obenhub_koala` (database `postgres`) |
+
+The other scenarios name their objects after what they do; their scripts have the names.
