@@ -332,7 +332,7 @@
         "query": {"type": ["string", "null"]},
         "statement": {"description": "What the numbers are; says so when no application reports.", "type": "string"},
         "windows": {
-          "description": "last: up to the event's time; before_firing: up to the first firing; usual: the hour whose 5-minute rates give the usual one by their median, up to the rule's `for:` before the first firing.",
+          "description": "last: up to the event's time; before_firing: up to the first firing; usual: the hour whose 5-minute rates give the usual one by their median, up to the rule's `for:` before the first firing, taken only where neither yesterday nor week_ago counts; yesterday and week_ago: the window of before_firing 24 hours and 7 days earlier (absent in events built before 2026-12-31, where the usual rate is always of `usual`).",
           "type": "object",
           "additionalProperties": false,
           "required": ["last", "before_firing", "usual"],
@@ -354,7 +354,9 @@
               "additionalProperties": false,
               "required": ["from", "to"],
               "properties": {"from": {"$ref": "#/$defs/time"}, "to": {"$ref": "#/$defs/time"}}
-            }
+            },
+            "yesterday": {"$ref": "#/$defs/window"},
+            "week_ago": {"$ref": "#/$defs/window"}
           }
         },
         "services": {
@@ -382,12 +384,15 @@
               "last": {"$ref": "#/$defs/requests"},
               "before_firing": {"$ref": "#/$defs/requests"},
               "usual_requests_per_second": {"type": ["number", "null"]},
+              "usual_from": {"$ref": "#/$defs/usual_from"},
+              "usual_yesterday": {"$ref": "#/$defs/usual_day"},
+              "usual_week_ago": {"$ref": "#/$defs/usual_day"},
               "no_request_since": {
                 "description": "The last report in which its count grew, when the later ones show no growth; the statement says when this is only an \"at least\". null also when nothing was counted in what was read and nothing was to be expected.",
                 "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]
               },
               "stopped": {
-                "description": "true: no_request_since is set and 5 or more requests were to be expected since then; false: a request ended in the last report, or fewer were to be expected; null: not known.",
+                "description": "true: no_request_since is set and 5 or more requests were to be expected since then, by what ran before the alert or by the usual rate where that is larger; false: a request ended in the last report, or fewer were to be expected; null: not known.",
                 "type": ["boolean", "null"]
               },
               "routes": {
@@ -403,12 +408,15 @@
                     "last": {"$ref": "#/$defs/requests"},
                     "before_firing": {"$ref": "#/$defs/requests"},
                     "usual_requests_per_second": {"type": ["number", "null"]},
+                    "usual_from": {"$ref": "#/$defs/usual_from"},
+                    "usual_yesterday": {"$ref": "#/$defs/usual_day"},
+                    "usual_week_ago": {"$ref": "#/$defs/usual_day"},
                     "no_request_since": {
                       "description": "The last report in which its count grew, when the later ones show no growth; the statement says when this is only an \"at least\". null also when nothing was counted in what was read and nothing was to be expected.",
                       "oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]
                     },
                     "stopped": {
-                      "description": "true: no_request_since is set and 5 or more requests were to be expected since then; false: a request ended in the last report, or fewer were to be expected; null: not known.",
+                      "description": "true: no_request_since is set and 5 or more requests were to be expected since then, by what ran before the alert or by the usual rate where that is larger; false: a request ended in the last report, or fewer were to be expected; null: not known.",
                       "type": ["boolean", "null"]
                     }
                   }
@@ -454,6 +462,20 @@
         "requests_per_second": {"type": ["number", "null"]},
         "error_share": {"description": "Of the requests, those with error.type.", "type": ["number", "null"]}
       }
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {"from": {"$ref": "#/$defs/time"}, "to": {"$ref": "#/$defs/time"}}
+    },
+    "usual_from": {
+      "description": "Which window usual_requests_per_second is from: yesterday, else week_ago, else hour_before (windows.usual); null: there is none. Absent in events built before 2026-12-31.",
+      "enum": ["yesterday", "week_ago", "hour_before", null]
+    },
+    "usual_day": {
+      "description": "Requests a second in that window (windows.yesterday, windows.week_ago), also when too few to be taken as usual (under 5 requests in it); null: no rate (reports of less than 90% of those 5 minutes: not running then, a process replaced, or past what the store keeps). Absent in events built before 2026-12-31.",
+      "type": ["number", "null"]
     },
     "strings": {"type": "object", "additionalProperties": {"type": "string"}},
     "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}

@@ -201,16 +201,35 @@ VictoriaMetrics:
 
 `application` holds, per service (at most 5) and route (at most 10, stopped ones first): requests a second and the
 share of errors in the 2 minutes up to the event's time and in the 5 minutes up to the first firing, and the usual
-rate, the median of the 5-minute rates in the hour before the first firing minus the rule's `for:`. A service's rate
+rate (below). A service's rate
 is the sum over its instances. `no_request_since`: the last report in which the count grew, when every instance
 that still reports has a later one without growth. `stopped`: 5 or more requests were to be expected between then
-and the last report, by the usual rate or, when the hour before the alert had none, by the rate before they
-stopped. While a process is replaced a rate can read up to twice too high. A request is counted when it ends, so hanging requests are in no number, and the 2 minutes can
+and the last report, by what ran before the alert (the median of the hour before it; without that, the 5 minutes up
+to the first firing; when that is 0, the rate before they stopped) or by the usual rate where that is larger. The usual
+rate of an earlier day only adds: it takes no stop away and answers nothing where the rest cannot (null stays null).
+The statement names the rate used, and says when at this time yesterday or a week ago there were too few requests,
+because the stop may be usual then. While a process is replaced a rate can read up to twice too high. A request is counted when it ends, so hanging requests are in no number, and the 2 minutes can
 still hold requests from before they stopped. A null is not zero: nothing or too little was reported, and
 `statement` says so.
 
 A series that appears in a process that was already reporting (the first 503) counts from zero; the first value of
 any other series is not counted, and a counter that starts again counts from zero.
+
+The usual rate is the rate in the same 5 minutes as `before_firing`, 24 hours earlier; 7 days earlier where yesterday
+has none; and only where neither has one, the median of the 5-minute rates in the hour before the first firing minus
+the rule's `for:`. `usual_from` says which; `usual_yesterday` and `usual_week_ago` give both days, so that they can
+disagree in the open: an average of the two would be a rate that no window had. The window of `before_firing` is
+shifted and not the whole hour, because a load that changes with the clock gives yesterday's hour the same mix of two
+levels as today's.
+
+A day counts when the service's reports cover 90 % of the window and it holds 5 or more requests; fewer can mean that
+nothing ran or that requests hung. A day is null when its reports cover less than that: the application did not
+report then, or the store keeps less than that far back (no error). A process replaced inside the window (a new
+`service.instance.id`) also drops the day at a 60 s export interval, the SDKs' default (at 10 s only when nothing
+reported for about 30 s). Not detected: a day on which a fault or an unusual load
+left part of the traffic, a weekend or holiday beside a working day (the value of a week ago is there to compare), and
+a step of the load that comes some minutes earlier or later than the day before. The rate is of the clock time of the
+first firing, also in an event built hours later, whose `last` is of another time of day.
 
 ## DDL log
 

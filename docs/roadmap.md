@@ -164,7 +164,7 @@ row to sections 1 to 6 or gets a written no.
       tools may read raw SQL text; on the homelab the first stage has no
       tools, only the event, whose SQL literals are masked (owner,
       2026-12-26).
-- [ ] The event's usual request rate is taken from the same window yesterday
+- [x] The event's usual request rate is taken from the same window yesterday
       and a week ago, the hour before only where neither exists, and the event
       says which. The report of 2026-12-30 called the hourly step of Acme's
       load an unexplained fall.
