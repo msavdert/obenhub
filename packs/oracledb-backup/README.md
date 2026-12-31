@@ -1,11 +1,85 @@
 # Oracle RMAN backup pack
 
-`queries.yaml` reads the RMAN job history and the age of the base backup on a
-primary and on a physical standby, each from its own control file, and the
-recovery area on any database; `rules.yml` holds the age,
-failure, missing-backup, base-backup and recovery-area alerts, unit-tested in
-`tests/`
+`queries.yaml` reads the RMAN job history, the age of the base backup and the
+restore validations on a primary and on a physical standby, each from its own
+control file, and the recovery area on any database; `rules.yml` holds the age,
+failure, missing-backup, base-backup, restore-validation and recovery-area
+alerts, unit-tested in `tests/`
 (`mise run lab:oracle:rules-test`).
+
+## BACKUP VALIDATE is not a backup
+
+`BACKUP VALIDATE` reads the data files and writes no backup, but
+`V$RMAN_BACKUP_JOB_DETAILS` lists it as a `DB FULL` job, completed or failed.
+The age and failed queries therefore leave out a job whose session ran `BACKUP
+VALIDATE` and no `BACKUP` of the kind (read from `V$RMAN_STATUS`): after `BACKUP
+VALIDATE DATABASE` and `BACKUP ARCHIVELOG` in one session the job counts for
+archived logs only. A session that validated and backed up the database is a job
+like any other, with the status of the whole session, so a failed validation beside a good backup reads as a failed job; a job whose status rows
+are gone stays counted. Until 2026-12-31 a database with no backup at all and
+one `BACKUP VALIDATE` read as freshly backed up (`CDB26` of the lab: age 1671 s
+before the change, no series after it; `CDB19`: the four such jobs of
+2026-12-05 left the 286, no other).
+
+An account made by an earlier `deploy/oracle/monitoring-user.sql` has no grant
+on `V_$RMAN_STATUS`: **run the script again** (a plain login only; `SYSDG` needs
+no grant). Without it the age and failed queries fail every collection, so the
+backup series disappear: a firing `OracleBackupFailed` resolves at once,
+`OracleBackupStale` fires only when the last readings pass their limits (about
+5 h for archived logs, 26 h for the database), and after 28 h nothing covers the
+archived logs.
+
+## Restore validation
+
+`RESTORE DATABASE VALIDATE` reads the backups a restore of the database would
+use and writes nothing: it "is identical to a real restore operation except
+that RMAN does not write output files" (19c Backup and Recovery Reference,
+RESTORE). The pack reads the finished ones from `V$RMAN_STATUS`
+(`oracledb.backup.restore_validation.age`, since the last completed one, and
+`.failed`, of the newest finished one), per database, primary or physical
+standby.
+
+- `OracleRestoreValidationFailed` (warning), per database and never quieted by
+  another member: the backups of a site are checked where they are. A failure on
+  a database that becomes a standby stays until a validation succeeds there.
+- `OracleRestoreValidationStale` (warning), per cluster, the newest of any
+  member, **only for a site that records
+  `obenhub.restore_validation_age.limit`** (seconds) as a series, as the lab
+  does in `lab/oracle/mon/vmalert/inventory.yml`. There is no default: no source
+  read names a frequency. With the limit set and no validation on record it
+  fires after 30 minutes on an open primary, so run one when you set it.
+
+```yaml
+- record: obenhub.restore_validation_age.limit
+  expr: vector(864000)   # 10 days, for a weekly validation
+```
+
+The control file forgets its records, so the rule remembers a reading for 100
+days, bounded by the retention of the backend (15 days in `deploy/compose` and
+the labs). Keep `control_file_record_keep_time` above the limit and the limit
+under 100 days; past what is remembered the alert reads "none on record".
+
+What a validation proves, and what it does not:
+
+- That RMAN found a backup of every datafile and could read the pieces it
+  chose, at that time. Not the recovery: no redo or incremental is applied, and
+  archived logs are a command of their own, which this pack does not read.
+- Not that the age of the last backup (`oracledb.backup.age`) still has its
+  pieces: that is the age of a job.
+- `VALIDATE DATABASE`, `BACKUP VALIDATE` and `RESTORE ... PREVIEW` do not count:
+  the first two read the data files, the last reads no backup. Only the
+  database form counts, not one of the control file, the archived logs or a
+  tablespace. A `RESTORE DATABASE UNTIL` validation of an older point counts
+  like any other. What `RESTORE PLUGGABLE DATABASE VALIDATE` records was not
+  tried.
+- A restore test on another host leaves no row here and is not seen.
+- With validations on two members, one that stops is not told while the other
+  goes on.
+
+Read on `CDB26` (26ai) on 2026-12-31: a `FAILED` row for a `RESTORE DATABASE`
+validation before RESETLOGS. Read on `CDB19` (19.33) the same day: one
+`COMPLETED` row for `RESTORE DATABASE VALIDATE`, visible to `SYSDG` too; 3 min 37 s
+for 1.9 GB of backups, and 42 s for the archived logs of the last day.
 
 ## Recovery area
 
@@ -73,7 +147,8 @@ as `SYSDBA`: before, no row in the job queries; after one cumulative level 1 of 
 database, an age for both kinds, `failed` 0, and a base age. RMAN recorded the
 files without a parent backup as level 0 and one file as level 1, so the base
 age counted that file from its creation (30.5 days). After the backup was
-deleted the base age had no row, but the job rows stayed: `oracledb.backup.age`
+deleted the base age had no row, but the job rows stayed, also over a switchover and
+a failover of the lab the same day: `oracledb.backup.age`
 is the age of the last good job, not proof that its pieces still exist. The
 rules have unit tests only for backups on a standby.
 

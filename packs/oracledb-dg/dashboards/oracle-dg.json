@@ -877,7 +877,7 @@
       "gridPos": {
         "x": 0,
         "y": 36,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -924,9 +924,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 8,
+        "x": 6,
         "y": 36,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -973,9 +973,9 @@
         "uid": "vm"
       },
       "gridPos": {
-        "x": 16,
+        "x": 12,
         "y": 36,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -1002,6 +1002,83 @@
           "unit": "short"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 101,
+      "title": "RMAN restore validation: age and last failed",
+      "type": "timeseries",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "vm"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 36,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.backup.restore_validation.age",
+          "refId": "A",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.database.unique_name}} age"
+        },
+        {
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "vm"
+          },
+          "expr": "oracledb.backup.restore_validation.failed",
+          "refId": "B",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{oracledb.database.unique_name}} failed"
+        }
+      ],
+      "description": "RMAN RESTORE DATABASE VALIDATE (oracledb-backup pack), per database from its own control file: time since the last completed one (left axis) and 1 when the most recent finished one failed (right axis). It reads the backup pieces, it recovers nothing. No data for a database with none on record. The age alert exists only for a site that sets obenhub.restore_validation_age.limit, and takes the newest of a cluster.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {

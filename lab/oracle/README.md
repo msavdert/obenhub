@@ -293,7 +293,7 @@ RMAN on the `CDB19` pair (ADR 0008 decision 9), converged by
 `mise run lab:oracle:rman` ([scripts/rman.sh](scripts/rman.sh), idempotent; it
 prints every change and starts no backup; `mise run lab:oracle:rman-test` runs
 its stub tests). The same [rman-backup.sh](files/rman-backup.sh) is on both
-database VMs; the script backs up only while `v$database.database_role` is
+database VMs; the script backs up and validates only while `v$database.database_role` is
 `PRIMARY` and otherwise logs one line to `rman-logs/<SID>-skipped.log` (kept to
 200 lines) and exits 0 (on a broker standby after setting its deletion policy,
 below), so backups follow the primary after a switchover. One
@@ -310,9 +310,23 @@ rather than overwrite a crontab it could not read.
 | level 0 | Sunday 01:45 | `backup incremental level 0 database plus archivelog delete all input` |
 | level 1 | Monday to Saturday 01:45 | the same, `level 1 cumulative` |
 | archived logs | every 4 h at :45 | `backup archivelog all not backed up 1 times delete all input` |
+| restore validation | Wednesday 02:45 | `restore database validate`, then `restore archivelog from time 'sysdate-1' validate` |
 
-Each run ends with `delete obsolete` and an archived log crosscheck. Logs are in
-`/home/oracle/rman-logs` (RMAN logs for 30 days).
+Each backup run ends with `delete obsolete` and an archived log crosscheck; the
+validation deletes and backs up nothing (like a backup it first converges the
+RMAN settings of the database). Logs are in
+`/home/oracle/rman-logs` (RMAN logs for 30 days). The pack reads the database
+command of the validation alone: a failure of the archived log command raises
+no alert, only the RMAN log and the exit status of the cron line. That command
+also completed on `CDB26`, which has no backup job on record (2026-12-31), so
+it is assumed to read logs still on disk. RMAN runs it also when the database
+command failed, and exits 1 then. Both together took 4 min 21 s on `CDB19`
+(2026-12-31); an archived log job that finds the lock held skips.
+
+The lab records `obenhub.restore_validation_age.limit` (10 days), so after
+`lab:oracle:rman` run one validation once, as `oracle` on `ora-au-lab`
+(`/home/oracle/scripts/rman-backup.sh CDB19 validate`): until one is on record
+`OracleRestoreValidationStale` fires 30 minutes after the rules are loaded.
 
 Settings, per database controlfile (`rman-backup.sh <SID> configure` reads the
 current ones and prints `old -> new`): on a primary a retention recovery window
@@ -356,7 +370,11 @@ kind `database` or `archivelog`; the standby, which the schedule never backs up,
 has them only for jobs it ran itself: while it was primary, or by hand), the age of the base backup
 from `V$BACKUP_DATAFILE` (`oracledb.backup.base_age`; a standby only when it has
 a base of its own) and the recovery area of both databases
-(`oracledb.recovery_area.*`, readable on the mounted standby through `SYSDG`).
+(`oracledb.recovery_area.*`, readable on the mounted standby through `SYSDG`),
+and the restore validations from `V$RMAN_STATUS`
+(`oracledb.backup.restore_validation.age` and `.failed`;
+`OracleRestoreValidationFailed` per database, `OracleRestoreValidationStale` per
+cluster above the lab's limit).
 `OracleBackupStale` fires, per cluster and kind, when the newest backup that any
 database of the pair has reported (its last reading plus the time since) is
 above 26 h (database) or 5 h (archived logs) and the pair has had an open
@@ -378,10 +396,11 @@ fires when used minus reclaimable space is above 85% of the limit for 10
 minutes, `OracleRecoveryAreaNearlyFull` above 97% for 3 minutes.
 `OracleBackupBaseStale` fires when a datafile has had no level 0 or full backup
 for 8 days while database backups go on: a level 0 that stops on Sunday while
-the level 1 goes on. All six
+the level 1 goes on. All of these
 alerts have unit tests. `OracleBackupBaseStale` has no scenario (an age of 8
 days cannot be made in a run without changing the backup records). The scenario
 `backup-failed` (below) delivered `OracleBackupFailed` in the suite;
+`restore-validation-failed` (below) has not run yet;
 `backup-stale` delivered `OracleBackupStale` in a single run on 2026-11-15
 (`seconds_to_detect` 17221.6); `recovery-area-full` delivered both
 recovery area alerts (suite `oracle-20261231T042812Z-5d3066c`); `archiver-stuck` makes both
@@ -409,13 +428,13 @@ pack rules ([packs/oracledb-backup](../../packs/oracledb-backup/rules.yml):
 `OracleRecoveryAreaNearlyFull`); the rules are unit-tested
 (`mise run lab:oracle:rules-test`). The suite waits for 12 of the 18 Data
 Guard pack alerts (20 rules: `OracleProcessesSaturation` and
-`OracleTablespaceUsageHigh` have two tiers each), for `OracleBackupFailed` and
-for both recovery area alerts;
+`OracleTablespaceUsageHigh` have two tiers each), for `OracleBackupFailed`,
+for `OracleRestoreValidationFailed` and for both recovery area alerts;
 the unit-tested-only ones are listed under Scenarios. Grafana provisions the shared host dashboard and "Oracle Data Guard"
 ([oracle-dg.json](../../packs/oracledb-dg/dashboards/oracle-dg.json)): lag and
 data age, apply state, fast-start failover, protection level and redo
 destination, heartbeat and the observer Collector, and the firing alerts, plus
-the panels "RMAN backup age" and "RMAN last job failed", "Processes in use and limit", "Tablespace usage against its maximum size",
+the panels "RMAN backup age", "RMAN last job failed" and "RMAN restore validation: age and last failed", "Processes in use and limit", "Tablespace usage against its maximum size",
 "Oldest lock wait", "Monitoring accounts open", "Recovery area used, reclaimable
 counted as free", "Alert log: entries with an ORA- code" (the alert-log entries that carry an
 ORA- code, from VictoriaLogs; empty while no entry arrives in the time range),
@@ -570,6 +589,8 @@ and restricted. Everything in `PDB19` stops during the run. Not run yet.
 `account-expiring` creates the profile `LAB_EXPIRING_PROF` (`PASSWORD_LIFE_TIME 3`, days) and the user `LAB_APP_EXPIRING` in `PDB19` of the CDB19 primary, with a random password that reaches `sqlplus` on stdin only and is never used; the user's `EXPIRY_DATE` is about 3 days away, `oracledb.user.expiry_remaining` falls under the 7 day limit and `OracleAccountExpiringSoon` (warning, hold 10 m) is expected, nothing else (`OracleApplicationAccountNotOpen` must stay quiet: the account is OPEN). The run records the `EXPIRY_DATE` and the seconds to it. `account-locked` creates `LAB_LOCK_PROF` (`FAILED_LOGIN_ATTEMPTS 2`, `PASSWORD_LOCK_TIME 1`) and `LAB_APP_LOCKED`, sends up to four logins with a wrong password to the `pdb19` service from `ora-dg-obs` until `DBA_USERS` shows a locked status, and expects `OracleApplicationAccountNotOpen` (warning, hold 5 m); the run records the `ACCOUNT_STATUS` seen (the Reference says `LOCKED(TIMED)` for a lockout with a `PASSWORD_LOCK_TIME` that has not elapsed, and the trial run of 2026-12-04 saw it after two ORA-01017 logins; plain `LOCKED` would not match the rule by design). Both drop user and profile in the revert (three attempts, from the exit trap) and fail when either is left. The names start neither with `OBENHUB_` nor with `C##`, so they are application accounts to the query. No grant was added: `C##OBENHUB_DG` reads `CDB_USERS` for `CDB$ROOT` and `PDB19` through `SYSDG` (read 2026-12-04 through the listener as `SYSDG`). Not changed: `PDBADMIN` of `PDB19` has the `DEFAULT` profile and expires on 2027-05-29 (read 2026-12-04), which the alert will report from 2027-05-22 on; the scenario pre-flight (only `Watchdog` firing) then refuses every Oracle scenario until it is handled (roadmap, known gaps).
 
 `backup-failed` runs `backup archivelog all format '/nonexistent-obenhub/arch-%U'` as `oracle` on `ora-au-lab` under the managed script's lock, so one RMAN job ends in error and nothing else changes (no deletion, no parameter, no cron line); `OracleBackupFailed` is expected, and the revert is the managed script's own `rman-backup.sh CDB19 arch`, after which the newest job is completed and the alert resolves. The failed job row stays in the controlfile (21 days). It waits up to 25 min for the minutes around a managed cron job to pass before it starts. That the failed job is recorded as `FAILED` is an assumption the run checks and records.
+
+`restore-validation-failed` (in `suite.txt`, not run yet) runs `restore database until time 'sysdate-3000' validate` as `oracle` on `ora-au-lab` under the managed script's lock. The point is before RESETLOGS, so RMAN ends with RMAN-20207 and leaves a `FAILED` row, and reads and changes nothing (seen on `CDB26`, assumed for `CDB19` until the run); `OracleRestoreValidationFailed` is expected. The revert is the managed `rman-backup.sh CDB19 validate`, which reads the backups of the whole database. The run needs a completed validation on record before it starts and records how long the revert's took (`extra.validate_elapsed_s`). It waits up to 50 minutes so that no managed cron job is due within 30 minutes. A killed run leaves the alert firing until the next validation.
 
 `backup-stale` is long (about 5 h) and is not in `suite.txt` (it is listed in `scenarios/long.txt`, which `scripts/check-evidence.sh` reads). It comments out the managed archived log line in the crontab of `oracle` (`lab/oracle/files/cron-pause.sh`, installed as `/usr/local/sbin/obenhub-cron-pause`) until `OracleBackupStale` fires for `archivelog`, then restores the line, compares the whole crontab with the copy taken before, and runs one archived log backup. The alert fires 5 h (`obenhub.backup_age.limit`) after the END of the last completed archived log job, and a daily level job (01:45, not paused) counts too: the scenario prints the expected fire time, bounds the wait at 6 h and refuses to start when that is not enough. A safety net is installed first, a systemd timer on `ora-au-lab` (`obenhub-cron-restore.timer`, enabled, restores at start + 7 h, 5 min after any boot once the deadline has passed, and every 15 min after it until a restore succeeds, without a cap; the runs before the deadline do nothing), so a killed script or box does not leave the line paused. Start it detached: `setsid nohup mise run lab:oracle:scenario backup-stale > ~/work/obenhub-runs/backup-stale-$(date +%Y%m%d).log 2>&1 &`. `BACKUP_STALE_TRIAL_SECONDS=300` holds the pause for 300 s and expects no alert (the limit is a constant recording rule, so the alert itself cannot be shortened); it checks the mechanics only.
 

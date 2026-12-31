@@ -9,7 +9,10 @@
 #   - the crontab lines of the oracle user for that instance, same schedule as
 #     the hand-made CDB26 lines (level 0 Sunday, cumulative level 1 Monday to
 #     Saturday, archived logs every 4 h) shifted to :45 so they never start
-#     with CDB26's :30 and :15 jobs. Every managed line ends in the tag
+#     with CDB26's :30 and :15 jobs, and a restore validation Wednesday 02:45,
+#     an hour after a level 1 starts and two before the next archived log job
+#     (the scenarios' list of cron times, scenarios/lib-backup.sh, holds it too).
+#     Every managed line ends in the tag
 #     "# obenhub: <SID>"; lines carrying that tag for this SID (and the
 #     untagged lines of the first version of this script) are replaced by the
 #     wanted ones, every other line is kept byte for byte. A crontab that
@@ -96,7 +99,7 @@ converge() {
       return 1
     fi
   fi
-  local sched=("45 1 * * 0 level0" "45 1 * * 1-6 level1" "45 */4 * * * arch") l
+  local sched=("45 1 * * 0 level0" "45 1 * * 1-6 level1" "45 */4 * * * arch" "45 2 * * 3 validate") l
   : >"$tmp/want"
   for l in "${sched[@]}"; do
     # "<m h dom mon dow> <kind>" -> the line

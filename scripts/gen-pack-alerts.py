@@ -16,7 +16,8 @@ A pack with thresholds that a lab can override gets a `## Thresholds` table, par
 the rule expressions (the one form `<op> on() group_left() (obenhub.*.limit{...} or on()
 vector(<default>))`, see packs/etcd/rules.yml), with the unit of each series from the
 `# unit <series> <unit>` lines of the rules file. An expression that mentions a limit
-series in any other form, or a series without a unit line, fails here.
+series in any other form, or a series without a unit line, fails here. A series the file declares
+`# no-default` is read without a fallback (packalerts.NO_DEFAULT_FORM) and its default reads "none".
 
 A description or summary states the limit in force through a `query` template (packalerts.render_annotations);
 the page shows it as `<default> (unless the lab sets <series>)`, and a query that does not match the
@@ -71,10 +72,15 @@ def render_thresholds(rows):
         "reads one series with a `severity` label per tier. The selector is the label "
         "matcher of the series the rule reads. An alert description states the limit in "
         "force with the `query` template form of `scripts/packalerts.py`.\n",
+    ]
+    if any(r[3] is None for r in rows):
+        out.append("A default of `none` means that the alert is off until the series is recorded.\n")
+    out += [
         "| Alert | Series | Selector | Default | Unit | Fires when the value is |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for alert, series, sel, default, unit, op in rows:
+        default = "none" if default is None else default
         out.append(
             f"| {alert} | `{series}` | {'`' + sel + '`' if sel else ''} | {default} | `{unit}` | {op} the limit |"
         )

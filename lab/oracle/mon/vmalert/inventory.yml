@@ -45,6 +45,11 @@ groups:
         expr: label_set(vector(93600), "oracledb.backup.kind", "database")
       - record: obenhub.backup_age.limit
         expr: label_set(vector(18000), "oracledb.backup.kind", "archivelog")
+      # Opts the lab into OracleRestoreValidationStale (no pack default): the
+      # weekly "validate" job (lab/oracle/scripts/rman.sh) plus 3 days, in
+      # seconds; a lab value.
+      - record: obenhub.restore_validation_age.limit
+        expr: vector(864000)
   # Oracle Data Guard thresholds: lab values, chosen so the scenario fires within its limit;
   # the production default is in the pack rule (packs/oracledb-dg/rules.yml).
   - name: oracledb-dg-parameters

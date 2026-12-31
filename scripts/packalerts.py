@@ -117,6 +117,13 @@ LIMIT_FORM = re.compile(
     r"(?P<op>>=|<=|>|<) on\(\) group_left\(\) \("
     r"(?P<series>obenhub\.[a-z0-9_.]*\.limit)(?P<sel>\{[^{}]*\})? or on\(\) vector\((?P<default>[0-9]+(?:\.[0-9]+)?)\)\)"
 )
+# A limit without a default, of an alert that a site opts into: the rules file declares the series with a line
+# `# no-default <series>`, and the expression compares with `<op> on() group_left() <series>` and may gate a part
+# that compares nothing with `and on() <series>`. A series without that line keeps the one form above.
+NO_DEFAULT_LINE = re.compile(r"^# no-default (obenhub\.[a-z0-9_.]*\.limit)$")
+NO_DEFAULT_FORM = re.compile(
+    r"(?:(?P<op>>=|<=|>|<) on\(\) group_left\(\)|\band on\(\)) (?P<series>obenhub\.[a-z0-9_.]*\.limit)(?![\w.{])"
+)
 UNIT_LINE = re.compile(r"^# unit (obenhub\.[a-z0-9_.]*\.limit) (\S+)$")
 OPS = {">": "above", ">=": "at or above", "<": "below", "<=": "at or below"}
 
@@ -127,11 +134,21 @@ def alert_limits(path, alert):
     Every `obenhub.*.limit` name in an expression must sit in the one form
     `<op> on() group_left() (<series>{<selector>} or on() vector(<default>))`
     (whitespace is free, tokens are not); anything else exits with the alert named.
+    A series the file declares `# no-default` is read in NO_DEFAULT_FORM instead; its
+    default is None.
     """
     expr = " ".join(alert["expr"].split())
     names = LIMIT_NAME.findall(expr)
     found = list(LIMIT_FORM.finditer(expr))
-    if len(found) != len(names):
+    opted = []
+    if names and NO_DEFAULT_FORM.search(expr):
+        declared = no_defaults(path)
+        opted = [m for m in NO_DEFAULT_FORM.finditer(expr) if m["series"] in declared]
+        if any(m["series"] in declared for m in found):
+            sys.exit(
+                f"{path}:{alert['line']}: {alert['name']}: a `# no-default` series has a default in the expression"
+            )
+    if len(found) + len(opted) != len(names):
         sys.exit(
             f"{path}:{alert['line']}: {alert['name']}: {len(names)} obenhub.*.limit names but {len(found)} in the form "
             "`<op> on() group_left() (obenhub.<component>.<thing>.limit{...} or on() vector(<default>))`"
@@ -139,7 +156,12 @@ def alert_limits(path, alert):
     return [
         {"series": m["series"], "selector": (m["sel"] or "")[1:-1], "default": m["default"], "op": m["op"]}
         for m in found
-    ]
+    ] + [{"series": m["series"], "selector": "", "default": None, "op": m["op"]} for m in opted if m["op"]]
+
+
+def no_defaults(path):
+    """The series a rules file declares with a `# no-default <series>` line."""
+    return {m[1] for line in Path(path).read_text(encoding="utf-8").split("\n") if (m := NO_DEFAULT_LINE.match(line))}
 
 
 def units(path):
@@ -162,6 +184,13 @@ QUERY_FORM = re.compile(
     r"\{\{ with query (?P<q>\\?\"|`)(?P<series>obenhub\.[a-z0-9_.]*\.limit)(?:\{(?P<sel>[^{}]*)\})?(?P=q) \}\}"
     r"\{\{ \. \| first \| value \| (?P<format>humanize1024|humanizePercentage|humanizeDuration|printf \\?\"%\.10g\\?\") \}\}"
     r"(?P<unit>[^{}]*)\{\{ else \}\}(?P<default>[^{}]*)\{\{ end \}\}"
+)
+# The form of a limit without a default in a description: no else branch, there is nothing to state.
+#   {{ with query `<series>` }}{{ . | first | value | <format> }}<unit>{{ end }}
+NO_DEFAULT_QUERY_FORM = re.compile(
+    r"\{\{ with query (?P<q>\\?\"|`)(?P<series>obenhub\.[a-z0-9_.]*\.limit)(?P=q) \}\}"
+    r"\{\{ \. \| first \| value \| (?:humanize1024|humanizePercentage|humanizeDuration|printf \\?\"%\.10g\\?\") \}\}"
+    r"(?P<unit>[^{}]*)\{\{ end \}\}"
 )
 QUERY_ACTION = re.compile(r"\{\{(?:(?!\}\}).)*?\bquery\b")
 # The one form of a query that is no limit: a value, or one label, of a series that vmalert looks up with the
@@ -220,10 +249,14 @@ def render_annotation(path, tiers, key, text):
     """
     where = f"{path}:{tiers[0]['line']}: {tiers[0]['name']}: {key}"
     read = {}
+    opted = set()
     for tier in tiers:
         for lim in alert_limits(path, tier):
-            read.setdefault((lim["series"], lim["selector"]), set()).add(float(lim["default"]))
-    if QUERY_ACTION.search(LOOKUP_FORM.sub("", QUERY_FORM.sub("", text))):
+            if lim["default"] is None:
+                opted.add(lim["series"])
+            else:
+                read.setdefault((lim["series"], lim["selector"]), set()).add(float(lim["default"]))
+    if QUERY_ACTION.search(LOOKUP_FORM.sub("", NO_DEFAULT_QUERY_FORM.sub("", QUERY_FORM.sub("", text)))):
         sys.exit(
             f"{where}: `query` is used outside the forms "
             '`{{ with query "<series>" }}{{ . | first | value | <format> }}<unit>{{ else }}<default>{{ end }}` and '
@@ -254,7 +287,14 @@ def render_annotation(path, tiers, key, text):
             return f"{m['default']} {note}"
         return f"{m['default']} ({note})"
 
-    return LOOKUP_FORM.sub(looked_up, QUERY_FORM.sub(render, text))
+    def no_default(m):
+        if m["series"] not in opted:
+            sys.exit(
+                f"{where}: queries {m['series']} without an else branch, but the expression does not read it without a default"
+            )
+        return f"`{m['series']}` as the site records it"
+
+    return LOOKUP_FORM.sub(looked_up, NO_DEFAULT_QUERY_FORM.sub(no_default, QUERY_FORM.sub(render, text)))
 
 
 def render_annotations(path, tiers, tier):

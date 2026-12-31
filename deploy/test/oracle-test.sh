@@ -42,6 +42,7 @@
 #    have data: the queries return DISABLED and 0 on a database without a broker.
 #  - the recovery area panel: the Free image sets no db_recovery_file_dest
 #    (read in the container), so V$RECOVERY_FILE_DEST has no row.
+#  - the restore validation panel: no RESTORE DATABASE VALIDATE is run.
 #  - the alert log pipeline is not run: the log is inside the Oracle container
 #    (owner oracle, mode 640) and the Collector of this test is another
 #    container; OBENHUB_ORACLE_ALERT_LOG points at a path that does not exist.
@@ -290,6 +291,7 @@ assert_oracle_panels() {
     ["Lag data age"]="no standby: V\$DATAGUARD_STATS has no rows on a primary"
     ["Redo apply and archive gap"]="no standby: apply state and V\$ARCHIVE_GAP are read on a standby only"
     ["Recovery area used, reclaimable counted as free"]="the image sets no db_recovery_file_dest, so V\$RECOVERY_FILE_DEST has no row"
+    ["RMAN restore validation: age and last failed"]="no series: the test runs no RESTORE DATABASE VALIDATE, so V\$RMAN_STATUS has no row of that operation"
     ["TM enqueue wait (table locks)"]="no series: V\$SYSTEM_EVENT lists an event only above 1 s of wait time in total (queries-primary.yaml), and an idle database has no table lock contention"
     ["Cursor mutex wait (cursor: pin S wait on X)"]="no series: the same 1 s floor, and an idle database has no cursor mutex waits (a series appeared in one of three runs)"
     ["Sequence and dictionary cache wait (row cache lock, enq: SQ - contention)"]="no series: the same 1 s floor, and an idle database has neither row cache lock nor SQ contention waits"

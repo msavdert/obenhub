@@ -9,15 +9,18 @@
 # (packs/oracledb-backup/queries.yaml): the newest END_TIME of a job in
 # V$RMAN_BACKUP_JOB_DETAILS with status COMPLETED or COMPLETED WITH WARNINGS
 # and input type ARCHIVELOG, DB FULL or DB INCR (a level 0 or 1 run backs up
-# archived logs too).
+# archived logs too). Unlike the pack, these helpers do not leave out a job of
+# a BACKUP VALIDATE session: nothing runs one on the lab's primary (assumed).
 
 BK_SCRIPT=/home/oracle/scripts/rman-backup.sh
 BK_LOGDIR=/home/oracle/rman-logs
 # cron of lab/oracle/scripts/rman.sh: archived logs at :45 of hours 0, 4, ...
-# 20, level 0 or 1 at 01:45. A job of either kind started within BK_NEAR_BEFORE
-# minutes before to BK_NEAR_AFTER minutes after those times would reset the age
-# or collide with a manual run (the level jobs run about 6 minutes on the lab
-# data: 326 s measured on 2026-11-14).
+# 20, level 0 or 1 at 01:45, restore validation Wednesday 02:45 (taken as daily
+# here: cron_near knows the minute of the day only). A job started within
+# BK_NEAR_BEFORE minutes before to BK_NEAR_AFTER minutes after those times
+# would reset the age or collide with a manual run (the level jobs run about 6
+# minutes on the lab data: 326 s measured on 2026-11-14, the validation 262 s on
+# 2026-12-31).
 BK_NEAR_BEFORE=8
 BK_NEAR_AFTER=15
 
@@ -43,7 +46,7 @@ host_minute_of_day() {
 # around that minute of the day (also across midnight)
 cron_near() {
   local t=$1 f d
-  for f in 45 105 285 525 765 1005 1245; do
+  for f in 45 105 165 285 525 765 1005 1245; do
     for d in -1440 0 1440; do
       [ "$((t - f - d))" -ge "-$BK_NEAR_BEFORE" ] && [ "$((t - f - d))" -le "$BK_NEAR_AFTER" ] && return 0
     done

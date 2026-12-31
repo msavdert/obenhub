@@ -35,6 +35,13 @@
 # weekly level 0 plus one day, a choice), not a kind of obenhub.backup_age.limit,
 # which the pgBackRest pack reads without a label.
 # unit obenhub.backup_base_age.limit s
+# Restore validation (RMAN RESTORE DATABASE VALIDATE,
+# oracledb.backup.restore_validation.*): OracleRestoreValidationFailed always,
+# OracleRestoreValidationStale only for a site that records
+# obenhub.restore_validation_age.limit (seconds). There is no default: no
+# source read names a frequency and many sites run none.
+# unit obenhub.restore_validation_age.limit s
+# no-default obenhub.restore_validation_age.limit
 # Scenarios (lab/oracle/scenarios): backup-failed has delivered OracleBackupFailed
 # in trial runs; backup-stale is written for OracleBackupStale but only its
 # trial mode (no alert) has run, the real path has not; recovery-area-full fires
@@ -42,6 +49,8 @@
 # both conditions true, ends before the 10 minute hold of the warning and may see
 # the critical one (3 minutes).
 # OracleBackupMissing and OracleBackupBaseStale have unit tests only.
+# restore-validation-failed is written for OracleRestoreValidationFailed, no
+# run yet; OracleRestoreValidationStale has unit tests only.
 groups:
   - name: oracledb-backup
     interval: 15s
@@ -372,6 +381,113 @@ groups:
           summary: 'A datafile of Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} has no level 0 or full RMAN backup newer than {{ $value | humanizeDuration }}'
           description: "Database backups of the cluster go on, but for some datafile the newest level 0 or full backup (or, when it has none, the creation of the file) is older than the tolerated base age ({{ with query `obenhub.backup_base_age.limit` }}{{ . | first | value | humanizeDuration }}{{ else }}8d 0h 0m 0s{{ end }}). A restore starts from that backup and needs every incremental and archived log since. Check V$BACKUP_DATAFILE per file and the job that takes the level 0."
           runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclebackupbasestale
+
+      # The newest finished RMAN RESTORE DATABASE VALIDATE of a database failed
+      # (queries.yaml): RMAN found no backup to restore some file from, or could
+      # not read one. Per database and never quieted by another member: the
+      # backups of a site are checked where they are. So a failure stays until
+      # that database validates with success, also after it became a standby
+      # where nothing runs a validation, or until its control file reuses the
+      # record. for: 2m as OracleBackupFailed (two collections of 60 s).
+      - alert: OracleRestoreValidationFailed
+        expr: oracledb.backup.restore_validation.failed == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The last RMAN restore validation of {{ (index $labels "service.instance.id") }} failed'
+          description: "The most recent finished RMAN RESTORE DATABASE VALIDATE on this database ended in error: it found no backup to restore some file from, could not read a piece, or the command itself failed, so a restore from the backups is not proven. Read the RMAN log of that run and V$RMAN_STATUS on this database."
+          runbook_url: https://msavdert.github.io/obenhub/runbooks/oracledb-backup/#oraclerestorevalidationfailed
+
+      # No completed restore validation within the limit the site sets, per
+      # cluster (the newest of any member, as OracleBackupStale: after a
+      # switchover the new primary's control file has none of its own). Only
+      # with obenhub.restore_validation_age.limit; without that series both
+      # parts below are empty.
+      # First part: the last reading of each member plus the time since it, the
+      # smallest of the cluster, over the limit. The control file forgets its
+      # records (CONTROL_FILE_RECORD_KEEP_TIME is the least it keeps them), so
+      # the reading is remembered for 100 days. Keep the limit under that
+      # window and under the retention of the backend, which bounds the memory
+      # too (15 days in deploy/compose and the labs): a reading that is older
+      # than either is gone, and the second part takes over.
+      # Second part, value -1: the cluster has no reading at all in the window
+      # (never validated, none with success, the record reused and forgotten by
+      # the backend, or the query fails, as with an account without the grant on
+      # V_$RMAN_STATUS). Both parts give the same labels, so a firing alert goes
+      # on when the window ends.
+      # Gated, both parts, on a primary and open database of the cluster in the
+      # last 15 m, as OracleBackupStale. for: 30m is a choice: the age is days.
+      # It lets a first reading arrive after a start of the Collector or the
+      # backend. A site that records the limit and has not validated yet gets
+      # the alert after 30m: run one validation when the limit is set.
+      # Not seen: one of two members that stopped validating while the other
+      # goes on (the newest wins).
+      # Cost of a 100 d window, read on the Oracle lab's VictoriaMetrics
+      # 2026-12-31 with oracledb.backup.age (7 series, at most 15356 samples
+      # each, 15 d retention): 5 to 23 ms per query. Not measured on 100 days
+      # of samples.
+      # Scenario: none; unit tests only (tests/restore-validation.yml).
+      - alert: OracleRestoreValidationStale
+        expr: |
+          (
+            (
+              min by (obenhub.cluster.name) (
+                (last_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name!=""}[100d]) + (time() - tlast_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name!=""}[100d])))
+                  or
+                label_replace(last_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name=""}[100d]) + (time() - tlast_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name=""}[100d])), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              )
+                > on() group_left()
+              obenhub.restore_validation_age.limit
+            )
+              or
+            (
+              -1 * (
+                max by (obenhub.cluster.name) (
+                  (
+                    max by (service.instance.id, obenhub.cluster.name) (
+                      last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+                        or
+                      label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+                    ) == 1
+                  )
+                )
+                  unless on(obenhub.cluster.name)
+                max by (obenhub.cluster.name) (
+                  present_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name!=""}[100d])
+                    or
+                  label_replace(present_over_time(oracledb.backup.restore_validation.age{obenhub.cluster.name=""}[100d]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+                )
+              )
+                and on()
+              obenhub.restore_validation_age.limit
+            )
+          )
+            and on(obenhub.cluster.name)
+          max by (obenhub.cluster.name) (
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.primary{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.primary{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+              and on(service.instance.id, obenhub.cluster.name)
+            (
+              max by (service.instance.id, obenhub.cluster.name) (
+                last_over_time(oracledb.database.open{obenhub.cluster.name!=""}[15m])
+                  or
+                label_replace(last_over_time(oracledb.database.open{obenhub.cluster.name=""}[15m]), "obenhub.cluster.name", "$1", "service.instance.id", "(.+)")
+              ) == 1
+            )
+          )
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Data Guard cluster {{ (index $labels "obenhub.cluster.name") }} {{ if lt $value 0.0 }}has no completed RMAN restore validation on record{{ else }}has had no completed RMAN restore validation for {{ $value | humanizeDuration }}{{ end }}'
+          description: "No database of the cluster has reported a completed RMAN RESTORE DATABASE VALIDATE within the limit of this site ({{ with query `obenhub.restore_validation_age.limit` }}{{ . | first | value | humanizeDuration }}{{ end }}): the newest one is older, or none is on record. Check the job that runs the validation, its RMAN log and V$RMAN_STATUS."
+          runbook_url: https://msavdert.github.io/obenhub/reference/oracledb-backup-pack-alerts/#oraclerestorevalidationstale
 
       # The recovery area fills, counting what Oracle can delete by itself
       # (reclaimable) as free. Both databases of the pair. "The database issues a

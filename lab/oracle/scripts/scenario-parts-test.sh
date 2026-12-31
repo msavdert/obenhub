@@ -3,7 +3,9 @@
 # back, without a VM or a database. The scripts that primary-corrupt-block.sh
 # and redo-gap.sh run on the primary VM are run here on scratch files: what they
 # change, what they refuse, and that the reverts restore the file. The reverts of
-# pair-down.sh and redo-gap.sh run against a stub pair, from every stage.
+# pair-down.sh and redo-gap.sh run against a stub pair, from every stage. The
+# inject, revert and guard of restore-validation-failed.sh run against a stub
+# database, and the list of managed cron times of lib-backup.sh is read.
 # Run by mise run lab:oracle:scenario-parts-test (part of mise run check).
 # shellcheck disable=SC1090,SC2016,SC2034,SC2317,SC2329
 set -uo pipefail
@@ -17,7 +19,7 @@ cp -R "$here/../../scenarios" "$T/lab/"
 cp "$here/../../pgha/lab-config.sh" "$T/lab/pgha/"
 cp -R "$here/../scenarios" "$here/../scripts" "$T/lab/oracle/"
 cp "$here/../pair.example.sh" "$T/lab/oracle/pair.sh"
-for s in primary-corrupt-block redo-gap pair-down planned-switchover; do sed -i 's/^run_scenario .*//' "$T/lab/oracle/scenarios/$s.sh"; done
+for s in primary-corrupt-block redo-gap pair-down planned-switchover restore-validation-failed; do sed -i 's/^run_scenario .*//' "$T/lab/oracle/scenarios/$s.sh"; done
 fail=0
 ok() { echo "[lab:oracle:scenario-parts-test] ok   $1"; }
 expect() { # expect DESCRIPTION WANTED GOT
@@ -334,4 +336,68 @@ printf '%s\n' '100.0 100.4 PHYSICAL STANDBY|MOUNTED' '106.0 106.4 PHYSICAL STAND
 expect "an unreadable sample inside the window is skipped (not taken as not open) and flagged" '[3.6,10.5] [1,1] 1' "$(gap_of "$T/old" "$T/new3" | jq -r '"\(.no_open_primary_s|tojson) \(.unreadable|tojson) \(.unreadable_in_window)"')"
 head -n 2 "$T/new" >"$T/new2"; expect "never seen open: null" null "$(gap_of "$T/old" "$T/new2")"
 head -n 2 "$T/old" >"$T/old2"; expect "never seen closed: null" null "$(gap_of "$T/old2" "$T/new")"
+
+# --- restore-validation-failed against a stub database ---
+# The stub: $T/val holds the newest finished restore validation as "status|start epoch|seconds run"; a managed run
+# writes a row only when RUN says so.
+rv() ( # STUBS CALL: the scenario with stub SQL and RMAN; prints the status, the number of managed runs and the failures
+  load restore-validation-failed
+  : >"$T/runs"
+  val_row() { echo "$1|$(($(date +%s) - $2))|7"; }
+  last_validation() {
+    local v s e; [ -s "$T/val" ] || return 0
+    IFS='|' read -r v s e <"$T/val"; echo "$v|$(($(date +%s) - s))|$e"
+  }
+  put() { echo "$1|$(($(date +%s) - ${2:-0}))|7" >"$T/val"; }
+  wait_until() { shift 2; "$@"; }; sleep() { :; }
+  run_validate() { echo run >>"$T/runs"; RUN; }
+  RUN() { put COMPLETED; }
+  put FAILED 10
+  eval "$1"
+  FAILS=()
+  eval "$2" >/dev/null 2>&1; echo "$? $(wc -l <"$T/runs")${FAILS[*]:+ FAILS}"
+)
+expect "restore-validation revert without an inject runs nothing" "0 0" "$(rv '' revert)"
+expect "restore-validation revert: one managed validation that completes" "0 1" "$(rv 'TRIED=1' revert)"
+expect "restore-validation revert: COMPLETED WITH WARNINGS counts" "0 1" "$(rv 'TRIED=1; RUN() { put "COMPLETED WITH WARNINGS"; }' revert)"
+expect "restore-validation revert: a run that found the lock held is run again" "0 2" "$(rv 'TRIED=1; RUN() { [ "$(wc -l <"$T/runs")" -lt 2 ] || put COMPLETED; }' revert)"
+expect "restore-validation revert: three runs that leave no row fail the run" "1 3 FAILS" "$(rv 'TRIED=1; RUN() { :; }' revert)"
+expect "restore-validation revert: an earlier success does not stand for the revert's run" "1 3 FAILS" "$(rv 'TRIED=1; put COMPLETED 500; RUN() { :; }' revert)"
+expect "restore-validation revert: a validation that ran and failed is not run again" "1 1 FAILS" "$(rv 'TRIED=1; RUN() { put FAILED; }' revert)"
+rvp() ( # STUBS: the pre-flight with the shared one stubbed; prints the status and the refusal
+  load restore-validation-failed
+  base_pre() { :; }; wait_cron_clear() { :; }; bk_script_present() { :; }; cron_clear() { :; }
+  rn() { [ -z "${NO_KIND:-}" ]; }
+  ora_sql() { cat >/dev/null; echo "${RESET:-yes}"; }
+  last_validation() { echo "${NEWEST-COMPLETED|100|7}"; }
+  val_series() { echo "${SERIES-0}"; }
+  eval "$1"; PRE_ERR=""; lab_precondition; echo "$? $PRE_ERR"
+)
+rvp_is() { local d=$1 want=$2 got; got=$(rvp "$3"); case $got in "$want"*) ok "$d" ;; *) expect "$d" "$want" "$got" ;; esac; }
+rvp_is "restore-validation pre-flight: a completed validation and a 0 series pass" "0 " ''
+rvp_is "restore-validation pre-flight: a managed script without the kind is refused" "1 /home/oracle/scripts/rman-backup.sh" 'NO_KIND=1'
+rvp_is "restore-validation pre-flight: no validation on record is refused" "1 the newest restore validation of CDB19 is 'none on record'" 'NEWEST='
+rvp_is "restore-validation pre-flight: a failed newest validation is refused" "1 the newest restore validation of CDB19 is 'FAILED|" 'NEWEST="FAILED|10|1"'
+rvp_is "restore-validation pre-flight: an old RESETLOGS is refused" "1 the RESETLOGS of CDB19 is not within" 'RESET=no'
+rvp_is "restore-validation pre-flight: no series from the receiver is refused" "1 the receiver does not report" 'SERIES='
+rvi() ( # RMAN_OUTPUT CODES_IN_LOG: inject against a stub; prints the status and whether it failed the run
+  load restore-validation-failed
+  OUT=$1 CODES=$2
+  ora_sh() { echo "$OUT"; }
+  rn() { tr ' ' '\n' <<<"$CODES"; }
+  last_validation() { echo "${NEWEST-FAILED|1|1}"; }
+  wait_until() { shift 2; "$@"; }
+  FAILS=(); eval "${3:-}"; inject >/dev/null 2>&1; echo "$?${FAILS[*]:+ FAILS}"
+)
+expect "restore-validation inject: rc 1, RMAN-20207 and a FAILED row" "0" "$(rvi 'rman rc=1' 'RMAN-00571 RMAN-20207')"
+expect "restore-validation inject: an RMAN run that returned 0 fails the run" "1 FAILS" "$(rvi 'rman rc=0' 'RMAN-20207')"
+expect "restore-validation inject: a held lock (no status) fails the run" "1 FAILS" "$(rvi 'lock held' '')"
+expect "restore-validation inject: another error than RMAN-20207 fails the run" "1 FAILS" "$(rvi 'rman rc=1' 'RMAN-06023')"
+expect "restore-validation inject: no FAILED row fails the run" "1 FAILS" "$(rvi 'rman rc=1' 'RMAN-20207' 'NEWEST="COMPLETED|500|7"')"
+
+# --- the managed cron times the scenarios keep clear of: the restore validation at 02:45 is one of them ---
+near() ( load restore-validation-failed; BK_NEAR_BEFORE=8 BK_NEAR_AFTER=15; cron_near "$1"; echo $? )
+expect "cron_near: 02:37 to 03:00 is near the validation, 02:36 and 03:01 are not" "1 0 0 1" "$(near 156) $(near 157) $(near 180) $(near 181)"
+due() ( load restore-validation-failed; lib="lib-roles"; . "$T/lab/oracle/scenarios/$lib.sh"; host_minute_of_day() { echo 150; }; next_backup_due )
+expect "next_backup_due at 02:30 names the validation" 15 "$(due)"
 exit "$fail"
