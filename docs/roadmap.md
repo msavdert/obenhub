@@ -49,8 +49,8 @@ alert; the reason is in `packs/postgresql/README.md`, "Series per table".
 ## 5. Detection time and the operating system
 
 Closed on 2026-12-30. `HostClockUnsynchronised` has unit tests only and
-`HostOutOfFileDescriptors` was fired on a scratch VM, and its pgha scenario,
-which writes the two lines by hand, has no run on record;
+`HostOutOfFileDescriptors` was fired on a scratch VM; its pgha scenario writes
+the two lines by hand;
 open files have no metric (the reason is in `packs/host/README.md`).
 
 - [x] From the review of 2026-12-30: `HostCPUSaturated` weighs today's full
@@ -76,8 +76,9 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 - [ ] Statements and blockers. The receiver's `db.server.top_query` event is
       enabled in the lab, `db.server.query_sample` is not. The blocking session
       as an event, after an amendment of ADR 0009.
-- [ ] Wait samples as events. Waits for the owner: a written reading of what
-      sampling `V$SESSION` needs in licences.
+- [ ] Wait samples as events, after a written reading of what sampling
+      `V$SESSION` needs in licences (the owner agreed to the reading,
+      2026-12-30).
 - [ ] Waits for the owner's pick: account and session limits seen in real
       incidents: sessions of one
       user against the profile limit, a locked account retried in a storm,
@@ -156,12 +157,21 @@ row to sections 1 to 6 or gets a written no.
       recorded, and the owner has graded them. A grade is the owner's words
       in two parts, mechanism and origin; two planned faults a day come from
       a vetted list with a kind per scenario, Acme-side incidents included,
-      and a percentage is read from 20 graded faults on (owner, 2026-12-29;
-      the list is not written yet, today the draw takes any slice1 scenario
-      that expects an alert). In the labs the agent's
+      and a percentage is read from 20 graded faults on (owner, 2026-12-29).
+      A scenario whose session, object, slot or role names the fault is not
+      drawn. The list is not written yet: until it is, the draw takes any
+      slice1 scenario that expects an alert, and those faults are graded but
+      not counted (owner, 2026-12-30). In the labs the agent's
       tools may read raw SQL text; on the homelab the first stage has no
       tools, only the event, whose SQL literals are masked (owner,
       2026-12-26).
+- [ ] The event's usual request rate is taken from the same window yesterday
+      and a week ago, the hour before only where neither exists, and the event
+      says which. The report of 2026-12-30 called the hourly step of Acme's
+      load an unexplained fall.
+- [ ] Who starts a session over the local socket is not collected (the same
+      report asked, and the owner graded its origin as not found): connection
+      logging with the operating-system user, or a written no.
 - [ ] Later, in the order the owner set on 2026-12-21, each with the details
       written under "LLM layer" at `fa8ac37`: shadow mode with memory on
       slice1, pgha and k8s (cause right in at least 80 % of the graded
@@ -183,6 +193,9 @@ row to sections 1 to 6 or gets a written no.
       condition of 1.0. The stack and the Collectors in the cluster follow
       `main`, and the `commits` of a record are what vmalert had loaded: on
       2026-12-29 it still ran the rules of 2026-12-24.
+- [ ] The box that hosts the labs as a second target (owner, 2026-12-30): the
+      host pack on it, a weekly window as for the homelab. Done: four weeks
+      with every delivered host alert explained.
 
 ## 1.0
 
