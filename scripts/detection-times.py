@@ -56,6 +56,8 @@ NOT_FIRED = {
     "OracleMultiplePrimaries": "unit test only, no scenario waits for it (lab/oracle/README.md)",
     "OraclePrimaryArchivelogOff": "NOARCHIVELOG needs the primary closed, a failure for fast-start failover "
     "(packs/oracledb-dg/rules.yml, reasoning, not run)",
+    "OracleRecoveryAreaNearlyFull": "recovery-area-full expects it and has not run yet, archiver-stuck only allows it "
+    "(lab/oracle/scenarios/recovery-area-full.sh)",
     "OracleSharedPoolExhausted": "ORA-04031 could not be induced safely (packs/oracledb-dg/README.md)",
     "PatroniMultiplePrimaries": "split brain is never induced in a lab (docs/roadmap.md)",
     "PatroniRESTCertificateExpiring": "no lab fires it, stage3's REST API is http (lab/stage3/README.md)",

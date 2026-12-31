@@ -370,11 +370,13 @@ cluster until its first backup, or the database kind after a vanished series
 has been forgotten; the archived log kind has no such rule). A newly promoted
 primary counts the old one's backups. `OracleRecoveryAreaFull`
 fires when used minus reclaimable space is above 85% of the limit for 10
-minutes. All four rules have unit tests. The scenario
+minutes, `OracleRecoveryAreaNearlyFull` above 97% for 3 minutes. All five
+alerts have unit tests. The scenario
 `backup-failed` (below) delivered `OracleBackupFailed` in the suite;
 `backup-stale` delivered `OracleBackupStale` in a single run on 2026-11-15
-(`seconds_to_detect` 17221.6); `archiver-stuck` makes the condition of
-`OracleRecoveryAreaFull` true but ends before its 10 minute hold.
+(`seconds_to_detect` 17221.6); `recovery-area-full` expects both recovery
+area alerts and has no run on record yet; `archiver-stuck` makes both
+conditions true and ends before the 10 minute hold of the warning.
 
 Check by hand on a database VM (as `oracle`): `rman target /` then `list backup
 summary;`, `show all;`. Revert: remove the crontab lines tagged `# obenhub:` for
@@ -394,10 +396,11 @@ the Data Guard pack rules
 ([packs/oracledb-dg](../../packs/oracledb-dg/rules.yml)) and the RMAN backup
 pack rules ([packs/oracledb-backup](../../packs/oracledb-backup/rules.yml):
 `OracleBackupStale`, `OracleBackupFailed`, `OracleBackupMissing`,
-`OracleRecoveryAreaFull`); the rules are unit-tested
+`OracleRecoveryAreaFull`, `OracleRecoveryAreaNearlyFull`); the rules are unit-tested
 (`mise run lab:oracle:rules-test`). The suite waits for 12 of the 18 Data
 Guard pack alerts (20 rules: `OracleProcessesSaturation` and
-`OracleTablespaceUsageHigh` have two tiers each) and for `OracleBackupFailed`;
+`OracleTablespaceUsageHigh` have two tiers each), for `OracleBackupFailed` and
+for both recovery area alerts;
 the unit-tested-only ones are listed under Scenarios. Grafana provisions the shared host dashboard and "Oracle Data Guard"
 ([oracle-dg.json](../../packs/oracledb-dg/dashboards/oracle-dg.json)): lag and
 data age, apply state, fast-start failover, protection level and redo
@@ -458,8 +461,9 @@ script gives its expectation and why. Results are appended to
 `scripts/check-evidence.sh --strict oracle` checks that it, with any targeted suites after it, is current.
 
 Unit-tested only (no scenario waits for them): `OracleMultiplePrimaries`,
-`OracleStandbyLagUnknown`, `OracleBackupMissing` and `OracleRecoveryAreaFull`.
-`archiver-stuck` allows `OracleRecoveryAreaFull` (not delivered, see below).
+`OracleStandbyLagUnknown` and `OracleBackupMissing`. `archiver-stuck` allows
+both recovery area alerts (the warning was not delivered in its runs, see
+below).
 
 ```sh
 mise run lab:oracle:scenario control          # CONTROL_SECONDS (default 600), no fault
@@ -499,6 +503,7 @@ mise run lab:oracle:scenario processes-exhausted # holder sessions fill PROCESSE
 mise run lab:oracle:scenario tablespace-full     # a 20 MB tablespace of PDB19 filled to ORA-01653, then dropped
 mise run lab:oracle:scenario blocking-session    # one session of PDB19 waits for a row lock another holds, then both are stopped
 mise run lab:oracle:scenario archiver-stuck     # recovery area limit of the CDB19 primary lowered under its usage until ARCH fails (ORA-19809), then restored
+mise run lab:oracle:scenario recovery-area-full  # recovery area limit of the CDB19 primary lowered until 98% of it is used by what cannot be reclaimed, archiving still working (OracleRecoveryAreaNearlyFull, OracleRecoveryAreaFull), then restored
 mise run lab:oracle:scenario backup-failed      # one RMAN archived log job of the CDB19 primary fails (nonexistent backup piece directory), then one succeeds
 mise run lab:oracle:scenario fsfo-failover     # SHUTDOWN ABORT of the CDB19 primary, the observer fails over to CDB19_STBY, then reinstate and switchover back
 mise run lab:oracle:scenario planned-switchover # broker switchover to CDB19_STBY, held for 4 minutes, then back: the alerts of a clean switchover and the time without an open primary
@@ -555,6 +560,22 @@ owner-provided and not in this repository).
 `long-transaction` creates the user `LAB_LONGTX_OWNER` (no authentication) with a table in `PDB19` and runs one bequeath `sqlplus` in the transient unit `obenhub-long-transaction` on `ora-au-lab`: it inserts a row and stays idle (INACTIVE) with the transaction open. It expects `OracleLongTransaction` (the lab limits are 60 s and 180 s, `inventory.yml`; warning 143 s and critical 263 s after the transaction opened in suite `oracle-20261205T103025Z-203126e`) and requires `OracleLongActiveCall` not to fire and `oracledb.call.oldest_active_age` to stay 0. The revert stops the unit (PMON rolls the transaction back) and drops the user.
 
 `long-active-call` runs one CPU-bound PL/SQL call in `PDB19` (no transaction, `CPUQuota` 50 %) in the unit `obenhub-long-active-call`, and in a second unit one RMAN `sql` command with the same loop for 200 s as the operating system user. It expects `OracleLongActiveCall` (warning 148 s, critical 268 s after the call started in suite `oracle-20261205T103025Z-203126e`), requires `OracleLongTransaction` not to fire, and requires the RMAN session (ACTIVE in the root for more than the limit) to leave `oracledb.call.oldest_active_age` of `CDB$ROOT` at 0. RMAN `BACKUP VALIDATE` is not used: `V$RMAN_BACKUP_JOB_DETAILS` lists it as a `DB FULL` job, and a stopped one is `FAILED` and raises `OracleBackupFailed`. Evidence: suite `oracle-20261205T103025Z-203126e`. In that suite the allowed alerts fired as reasoned (VictoriaMetrics `ALERTS`): `blocking-session` both warnings, `archiver-stuck` the call warning, `temp-exhausted` the call warning and critical and no transaction alert, `undo-exhausted` both warnings; `control` neither.
+
+`recovery-area-full` lowers the same parameter, `SCOPE=MEMORY`, so that
+(used - reclaimable) / limit is about 0.98, and forces no log switch during the
+fault. The database can then delete reclaimable files and flashback logs, which
+moves the ratio: the scenario sets the limit again, at most 6 times, until 3
+readings 20 s apart lie between 0.975 and 0.992. It never sets a limit below
+used minus reclaimable, and it refuses to start when the primary has a
+guaranteed restore point. It fails when the ratio does not settle or
+destination 1 is no longer `VALID`; while the fault is held a background
+watcher then restores the original limit, again until the database reads it (for
+up to 2 hours), also when the script itself was killed. What is left free under that
+limit is about 2 % of it (169 MB for the figures read on 2026-12-31; the largest
+archived log of the day before was 87 MB and a flashback log is 200 MB), so it
+also waits until no managed backup is due within 35 minutes. The flashback logs
+the database deletes do not come back. Not run yet: the warning is expected
+about 11 to 13 minutes after the limit is set.
 
 `redo-switch-storm` runs a shell loop in the transient unit `obenhub-redo-switch-storm` on `ora-au-lab`, one short bequeath `sqlplus` per `ALTER SYSTEM SWITCH LOGFILE` (one long PL/SQL call would itself fire `OracleLongActiveCall`) with a 2 s pause, for at most 1500 s, ending early when one switch takes longer than 20 s (two thirds of the 30 s fast-start failover threshold). It creates no object and changes no group, archiver or recovery area setting; the other scenarios already force a switch every 20 to 24 s on this pair. It expects `OracleRedoLogSwitchRateHigh` (lab limit 120 an hour, `inventory.yml`) and `OracleRedoCheckpointNotComplete` for `CDB19`, and neither `OracleRedoArchivalRequired` nor `OracleRedoNoArchivedGroup` (those are `archiver-stuck`'s: the ACTIVE groups of the storm are archived); suite `oracle-20261206T011053Z-0cbe5b2`: 102 switches in 568 s (about one every 5.6 s, the slowest 4.5 s), the two alerts delivered 563 s (rate) and 345 s (checkpoint) after the start, lag 0 s throughout. The rate alert resolves about 30 minutes after the stop (the window of the series) and the log alert when its sliding 15 minute count is back to 40, so the run waits up to 45 minutes. `archiver-stuck` expects `OracleRedoNoArchivedGroup` (every non-current group unarchived: delivered 167 s after the injection in suite `oracle-20261206T011053Z-0cbe5b2`; in the 2026-12-05 trial it was stable and resolved 80 s after the revert), also `OracleRedoArchivalRequired`, and settles for 18 minutes. No other scenario allows it: `apply-stopped`, `transport-cut` and `backup-failed` kept `archived.count` above 0 in their 2026-12-05 trials and passed without unexpected alerts in suite `oracle-20261206T011053Z-0cbe5b2`, and the others either do not switch logs (`primary-restricted`, `standby-restart`: checked by grep) or leave the archiver running (`fsfo-failover`, `backup-stale`, `control`).
 `resource-manager-throttling` (ADR 0010 tier 2, group 3; suite `oracle-20261207T053106Z-2badb76`: alert 487.5 s after the injection, resolved 68.5 s after the revert; it started with no window open; suite `oracle-20261209T040415Z-b0e6972` (the suite stopped later at another scenario, this run passed) started at 08:17Z inside the `TUESDAY_WINDOW` of `PDB19` and closed it (`window_closed` `PDB19:TUESDAY_WINDOW`): alert 533.2 s after the start, resolved 71.8 s after the revert; a trial run of 2026-12-06 at 23:40Z closed a hand-opened `SUNDAY_WINDOW` in the root and PDB19: alert 493.3 s after the injection, resolved 69.7 s after the revert; suite `oracle-20261209T094632Z-0d3d95f` passed with no window open; an earlier trial's first attempt failed in its revert on ORA-29368 from `DELETE_CONSUMER_GROUP` after `DELETE_PLAN_CASCADE`) creates `LAB_RM_GROUP`, the PDB plan `LAB_RM_PLAN` (that group `mgmt_p1` 50 with `utilization_limit` 10, `OTHER_GROUPS` 50) and a mapping of the module `lab-resource-manager-throttling` to the group in `PDB19` of the `CDB19` primary through `DBMS_RESOURCE_MANAGER` and a pending area, starts the transient unit `obenhub-resource-manager-load` (three bequeath `sqlplus` sessions, each a loop of 15 s CPU-bound PL/SQL calls so that `OracleLongActiveCall` never sees a call over its 60 s lab limit, `CPUQuota` 150 percent of 4 vCPU, `RuntimeMaxSec`, and an `ExecStopPost` that sets the PDB plan back; that VM-side safety net was not exercised in the suite or in any trial, only the revert from the shell was) and then runs `ALTER SYSTEM SET resource_manager_plan = 'LAB_RM_PLAN' SCOPE = MEMORY` inside `PDB19`; no password is used (the sessions are mapped by module, not by user, because OS-authenticated SYSDBA sessions would otherwise be `SYS`). `OracleResourceManagerThrottling` is expected and its labels must name `PDB19`, `LAB_RM_PLAN` and no window. Not touched: the root's `resource_manager_plan` (empty on the lab; Oracle enables `DEFAULT_CDB_PLAN` in the root by itself while a PDB plan with CPU directives is on and no CDB plan is set, so the scenario records the root's current plan before, during and after and fails if it is not back), `CDB19B`, `CDB26`, the standby. The revert (exit trap, three attempts) stops the unit, sets the PDB's parameter back to the value read at the start, deletes mapping, plan and group, and checks both current plans and the pair. The lab's maintenance windows (`DBA_SCHEDULER_WINDOWS`, read 2026-12-06 and 2026-12-09) are `MONDAY_WINDOW` to `FRIDAY_WINDOW` at 22:00 for 4 hours and `SATURDAY_WINDOW` and `SUNDAY_WINDOW` at 06:00 for 20 hours, in each container's scheduler time zone (`DEFAULT_TIMEZONE` of `DBA_SCHEDULER_GLOBAL_ATTRIBUTE`): `Etc/UTC` in the root, `PST8PDT` in `PDB19` (read 2026-12-09). In winter the `PDB19` windows therefore open at 06:00 UTC on Tuesday to Saturday and at 14:00 UTC on Saturday and Sunday, an hour earlier in summer; that is why the run of suite `b0e6972` found only the `PDB19` window open at 08:17Z. A window that is open when the scenario starts (its plan active in the root or `PDB19`, `V$RSRC_PLAN_HISTORY`) is closed by the scenario with `DBMS_SCHEDULER.CLOSE_WINDOW` as the first step of the injection, after the read-only pre-flight, and the run records `window_closed`; the revert does not reopen it, Oracle opens it at its next scheduled start (a closed window stays closed until then) and the automatic maintenance tasks running in a closed window are stopped (Oracle behaviour, unverified: no document read). The `window_closed` field lists what was actually closed (for example `root:SUNDAY_WINDOW,PDB19:SUNDAY_WINDOW`). A window that would open within the run (the next 45 minutes, `HOLD_CAP` plus 1200 s = 2700 s, in the root or in `PDB19`, each with its own `DBA_SCHEDULER_WINDOWS`) is still refused in the pre-flight, so a suite must not reach this scenario in the 45 minutes before a window opens in either container (in winter: 22:00 and 06:00 UTC on weekdays, 06:00 and 14:00 UTC on weekends). The 10 percent cap of `utilization_limit` was not observed: in the trial of 2026-12-06 the three sessions used about 1.4 CPUs (CPU use was not measured in the suite run), close to the 1.5 CPU OS quota of the burner unit, so the OS quota rather than Resource Manager may be what held them (unverified). `cpu_count` is 4 in the `CDB19` root and in `PDB19` (both default, read 2026-12-06); `utilization_limit` is assumed to be a percentage of the CPU available to the PDB, which would be 0.4 CPU (assumption).
