@@ -369,20 +369,19 @@ description = "Markdown list of the dictionary relations and columns the Oracle 
 run = "python3 scripts/pack-catalog-diff-oracle.py"
 
 [tasks.check]
-description = "all checks CI runs (needs docker for the compose, otelcol, rules and SQL tests, which pull images on first use); CI runs its three groups as three jobs"
+description = "all checks CI runs (needs docker for the compose, otelcol, rules and SQL tests, which pull images on first use); CI runs each of its groups as a job of its own"
 depends = [
   "check:rules",
+  "check:rules-host-oracle",
   "check:tests",
   "check:rest",
 ]
 
 # The groups of check: every task of check is in exactly one of them (lint:ci-groups). They are
-# balanced by the durations of one CI run of 2026-12-31; the longest tasks are listed first.
+# balanced by the durations of CI runs of 2026-12-31; the longest tasks are listed first.
 [tasks."check:rules"]
-description = "part of check: the alert rule unit tests, the Collector, Compose and log rule checks (docker) and shellcheck"
+description = "part of check: the alert rule unit tests but those of the other rules group, the Collector, Compose and log rule checks (docker) and shellcheck"
 depends = [
-  "lab:host:rules-test",
-  "lab:oracle:rules-test",
   "lab:pack:rules-test",
   "lint:shell",
   "lab:pgha:rules-test",
@@ -398,6 +397,14 @@ depends = [
   "lint:log-rules",
   "lint:compose",
   "lint:config-files",
+]
+
+# the two longest rule tests: with the others on one runner they took 13 and 18 minutes
+[tasks."check:rules-host-oracle"]
+description = "part of check: the unit tests of the Oracle and host alert rules (docker)"
+depends = [
+  "lab:oracle:rules-test",
+  "lab:host:rules-test",
 ]
 
 [tasks."check:tests"]

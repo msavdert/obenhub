@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # mise run check in the three groups of mise.toml, one runner each (lint:ci-groups keeps this
+  # mise run check in the groups of mise.toml, one runner each (lint:ci-groups keeps this
   # matrix equal to the groups)
   check-part:
     runs-on: ubuntu-24.04
@@ -26,7 +26,7 @@ jobs:
       # one run shows every failure
       fail-fast: false
       matrix:
-        group: [rules, tests, rest]
+        group: [rules, rules-host-oracle, tests, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
