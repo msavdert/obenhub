@@ -1,6 +1,10 @@
 # Acme's own Collector, started and removed by acme.sh, because orders_prod
-# exists only while Acme is up. Two things: the requests of the order API as a
-# metric (the end of this comment) and Acme's change records.
+# exists only while Acme is up. Three things: the requests of the order API as a
+# metric (the end of this comment), Acme's change records, and the database,
+# table, index and sequence signals of orders_prod, sent as slice1's Collector
+# sends those of app (lab/slice1/otelcol/config.yaml: same receiver settings,
+# same resource attributes, the pack's query files). The instance signals are
+# slice1's alone: filter/orders-prod drops what has no database attribute.
 # The change records: its change table (ops.change_log) as log records, the
 # contract of agent/README.md ("Change records").
 # Every 30 s one statement, and so one snapshot, returns the changes applied in
@@ -118,10 +122,59 @@ receivers:
           - body_column: body
             attribute_columns: ["deployment.id", "obenhub.change.component", "obenhub.change.version", "obenhub.change.previous_version", "obenhub.change.author", "obenhub.change.link", "obenhub.change.applied_at", "obenhub.change.heartbeat", "obenhub.change.period_start", "obenhub.change.period_count", "obenhub.change.period_truncated"]
 
+  postgresql/orders-prod:
+    endpoint: pg-primary:5432
+    transport: tcp
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    databases: [orders_prod]
+    collection_interval: 15s
+    metrics:
+      postgresql.deadlocks:
+        enabled: true
+      postgresql.temp.io:
+        enabled: true
+      postgresql.temp_files:
+        enabled: true
+      postgresql.query.conflicts:
+        enabled: true
+      postgresql.blks_hit:
+        enabled: true
+      postgresql.blks_read:
+        enabled: true
+    tls:
+      insecure: true
+  sql_query/orders-prod-slow:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: orders_prod
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-slow.yaml}
+  sql_query/orders-prod-sequences:
+    driver: postgres
+    host: pg-primary
+    port: 5432
+    database: orders_prod
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: disable
+    max_open_conn: 1
+    collection_interval: 5m
+    timeout: 60s
+    queries: ${file:/etc/otelcol/packs/postgresql/queries-sequences.yaml}
+
 processors:
   memory_limiter:
     check_interval: 1s
-    limit_mib: 150
+    limit_mib: 200
   batch: {}
   # the script numbers are the order of the -f options in order-api.sh
   transform/order-api:
@@ -162,6 +215,28 @@ processors:
       - {key: server.address, action: delete}
       - {key: server.port, action: delete}
       - {key: url.scheme, action: delete}
+  # slice1 already sends the instance's signals with this identity; only the data
+  # points of a database are this Collector's. The receiver names the database on
+  # the resource, sql_query on the data point. Without the slow tier's heartbeat:
+  # acme.sh down removes the database on purpose, and PostgresSlowTierStalled
+  # would take that for a fault for up to an hour, into the next suite. The price:
+  # nothing says that the slow tier of orders_prod stopped while Acme is up.
+  filter/orders-prod:
+    error_mode: ignore
+    metrics:
+      datapoint:
+        - resource.attributes["postgresql.database.name"] == nil and datapoint.attributes["postgresql.database.name"] == nil
+        - metric.name == "postgresql.collection.slow_heartbeat"
+  # key for key those of slice1's resource/primary
+  resource/primary:
+    attributes:
+      - {key: service.namespace, value: obenhub-lab, action: upsert}
+      - {key: service.name, value: postgresql, action: upsert}
+      - {key: service.instance.id, value: pg-primary, action: upsert}
+      - {key: server.address, value: pg-primary, action: upsert}
+      - {key: server.port, value: '5432', action: upsert}
+      - {key: db.system.name, value: postgresql, action: upsert}
+      - {key: obenhub.cluster.name, value: slice1, action: upsert}
   # the attributes the event builder filters on, as slice1's Collector sets them
   resource:
     attributes:
@@ -198,13 +273,21 @@ exporters:
   otlp_http/vl:
     endpoint: http://victorialogs:9428/insert/opentelemetry
     headers:
-      VL-Stream-Fields: service.namespace,service.instance.id
+      VL-Stream-Fields: service.namespace,service.name,service.instance.id
 
 service:
   telemetry:
     metrics:
       level: none
   pipelines:
+    metrics/orders-prod:
+      receivers: [postgresql/orders-prod, sql_query/orders-prod-slow]
+      processors: [memory_limiter, filter/orders-prod, resource/primary, batch]
+      exporters: [otlp_http/vm]
+    logs/orders-prod-sequences:
+      receivers: [sql_query/orders-prod-sequences]
+      processors: [memory_limiter, resource/primary, batch]
+      exporters: [otlp_http/vl]
     logs:
       receivers: [sql_query/acme-changes]
       processors: [memory_limiter, resource, batch]

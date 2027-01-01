@@ -23,10 +23,11 @@ DIR=/tmp/acme       # in pg-primary: the script and log of the stock sync
 # request log, which the Collector below reads
 APP_C=obenhub-acme-order-api
 APP_VOL=obenhub-acme-requests
-# the Collector that sends ops.change_log as log records and the request log as a metric (otelcol.yaml), on the
-# network of slice 1
+# the Collector that sends ops.change_log as log records, the request log as a metric and the signals of the
+# database (otelcol.yaml), on the network of slice 1
 CHANGES_C=obenhub-acme-otelcol
 CHANGES_NET=${PROJECT}_mon
+PG_PACK=$(cd "$ACME_DIR/../../../packs/postgresql" && pwd)
 
 die() { echo "acme: $*" >&2; exit 1; }
 sql() { psql_quiet -d "$DB" "$@"; }
@@ -268,6 +269,12 @@ requests_arrived() {
   local n
   n=$(vm_query "count(tlast_over_time({\"http.server.request.duration_count\",\"obenhub.cluster.name\"=\"slice1\"}[2m]) > $1)") && [ "${n:-0}" -ge 1 ]
 }
+# after SINCE_EPOCH a sample of both receivers of the database: the size from postgresql, autovacuum from the slow
+# queries, whose heartbeat is not sent (otelcol.yaml). slice1's Collector sends neither for this database.
+database_arrived() {
+  local n
+  n=$(vm_query "count(tlast_over_time({__name__=~\"postgresql[.](db_size|autovacuum[.]enabled)\",\"postgresql.database.name\"=\"$DB\",\"obenhub.cluster.name\"=\"slice1\"}[2m]) > $1)") && [ "${n:-0}" -ge 2 ]
+}
 changes_interrupted() {
   trap '' INT TERM HUP
   changes_remove
@@ -286,9 +293,13 @@ changes_start() {
   # no request series is asked for while an incident holds rows: all requests may hang by then
   # -e takes the name only: the password is not on the command line
   OTEL_MONITOR_PASSWORD="$OTEL_MONITOR_PASSWORD" docker run -d --name "$CHANGES_C" --network "$CHANGES_NET" \
-    --restart unless-stopped --memory 192m -e OTEL_MONITOR_PASSWORD -v "$APP_VOL:/var/log/order-api:ro" \
-    -v "$ACME_DIR/otelcol.yaml:/etc/otelcol/config.yaml:ro" "$image" --config=/etc/otelcol/config.yaml >/dev/null \
+    --restart unless-stopped --memory 256m -e OTEL_MONITOR_PASSWORD -v "$APP_VOL:/var/log/order-api:ro" \
+    -v "$ACME_DIR/otelcol.yaml:/etc/otelcol/config.yaml:ro" \
+    -v "$PG_PACK/queries-slow.yaml:/etc/otelcol/packs/postgresql/queries-slow.yaml:ro" \
+    -v "$PG_PACK/queries-sequences.yaml:/etc/otelcol/packs/postgresql/queries-sequences.yaml:ro" \
+    "$image" --config=/etc/otelcol/config.yaml >/dev/null \
     && wait_until 90 "a heartbeat of $CHANGES_C in VictoriaLogs" changes_arrived "$since" \
+    && wait_until 90 "the series of $DB from $CHANGES_C in VictoriaMetrics" database_arrived "$sent" \
     && { holder_idle || count_idle || wait_until 90 "a request series of $CHANGES_C in VictoriaMetrics" requests_arrived "$sent"; }
   local rc=$?
   if [ "$rc" != 0 ]; then
@@ -328,8 +339,8 @@ up() {
     trap - INT TERM HUP
   fi
   load_start || return 1
-  changes_start || { log "the change records and the request metric are not collected"; return 1; }
-  log "up: database $DB, load running, change records and request metric collected"
+  changes_start || { log "the change records, the database's signals and the request metric are not collected"; return 1; }
+  log "up: database $DB, load running, change records, database signals and request metric collected"
 }
 
 down() {

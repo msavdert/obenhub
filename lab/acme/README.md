@@ -28,6 +28,13 @@ Its first system is an order database on the running slice 1 lab
   that pgbench drops as more than 2 s late is a 503 without a route (method
   `_OTHER`); these are counted only if the hang ends within the 300 s of the
   pgbench run that was active, otherwise its backlog is not logged.
+- The database: Acme's Collector sends the metrics of `orders_prod`, its tables
+  and its indexes, and the records of sequences that run out, as slice 1's
+  Collector sends those of `app`, with the same resource attributes and the
+  PostgreSQL pack's query files. The instance's own metrics stay with slice 1's
+  Collector, and the heartbeat of the slow queries is not sent, because `down`
+  would raise `PostgresSlowTierStalled`. Of the primary only: the standby has
+  the same relations, replicated.
 - Change records: Acme's Collector, `obenhub-acme-otelcol`
   ([configuration](orders/otelcol.yaml), the image of slice 1's Collector,
   which also makes the metric of pgbench's log), reads `ops.change_log` every 30 s as `otel_monitor` and sends the changes of
