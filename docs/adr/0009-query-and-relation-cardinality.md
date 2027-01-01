@@ -1,8 +1,8 @@
 # ADR 0009: Query-level and relation-scaled signals - cardinality
 
 - Status: Accepted (owner, 2026-11-24; decision 7 added 2026-12-24,
-  decision 10 on 2026-12-25, decisions 12 and 13 on 2026-12-31);
-  decision 14 on 2026-12-31, proposed; the owner picked the three signals
+  decision 10 on 2026-12-25, decisions 12, 13 and 14 on
+  2026-12-31)
 - Date: 2026-11-24
 
 ## Context
@@ -199,7 +199,7 @@ two queries (F4).
     2026-12-31). The manual does not say in words that sampling `V$SESSION` is
     free, so a site that needs certainty asks Oracle.
 
-14. (2026-12-31, proposed) The Oracle account limits are metrics that name
+14. (2026-12-31) The Oracle account limits are metrics that name
     the account (`oracledb.user.name`): refused logins, the machines they came
     from and the time since the lock (`queries-slow.yaml`), sessions and the
     profile's limit (`queries-primary.yaml`). Only accounts that exist. The
