@@ -151,10 +151,12 @@ row to sections 1 to 6 or gets a written no.
 - [ ] The standing loop. Every alert delivered in a lab where Acme runs goes
       from the Alertmanager webhook to a diagnosis event, to the agent with
       read-only access, to a report file and a notification the owner
-      reads; then the same on the homelab target. Before the seven days
-      start: one supervised investigation through the whole chain, the
-      report's own call in the recorded cost, a planned incident that the lab
-      lock does not hide, and a limit of runs per alert. Done: seven consecutive
+      reads; then the same on the homelab target. What had to be there
+      before the seven days start is there since 2027-01-01: investigations
+      through the whole chain, the last one of an Acme incident set by hand,
+      the report's own call in the recorded cost, a planned incident that the
+      lab lock does not hide, a limit of runs per alert, and the loop as a
+      unit that starts at boot (no reboot tried yet). Done: seven consecutive
       days in which every delivered alert has a report with its cost
       recorded, and the owner has graded them. A grade is in two parts,
       mechanism and origin: the assistant may propose it with its reasons,
@@ -163,9 +165,9 @@ row to sections 1 to 6 or gets a written no.
       a vetted list with a kind per scenario, Acme-side incidents included,
       and a percentage is read from 20 graded faults on (owner, 2026-12-29).
       A scenario whose session, object, slot or role names the fault is not
-      drawn. The list is not written yet: until it is, the draw takes any
-      slice1 scenario that expects an alert, and those faults are graded but
-      not counted (owner, 2026-12-30). In the labs the agent's
+      drawn. The list is `loop/planned.json` of `obenhub-sre`; faults
+      drawn before it was written (2026-12-31) are graded but not counted
+      (owner, 2026-12-30). In the labs the agent's
       tools may read raw SQL text; on the homelab the first stage has no
       tools, only the event, whose SQL literals are masked (owner,
       2026-12-26).
