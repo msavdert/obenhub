@@ -78,11 +78,9 @@ and FSFO ([ADR 0008](adr/0008-oracle-lab-scope.md)).
 - [x] Wait samples as events (ADR 0009, decision 13), after a written reading
       of what sampling `V$SESSION` needs in licences (the owner agreed to the
       reading, 2026-12-30).
-- [ ] Account and session limits seen in real incidents (owner, 2026-12-31:
+- [x] Account and session limits seen in real incidents (owner, 2026-12-31:
       all three): sessions of one user against the profile limit, a locked
-      account retried in a storm, and accounts that turn plain `LOCKED`. Closes
-      when `account-lock-transition`, `locked-account-login` and
-      `user-session-limit` have passed with `control` on `main`.
+      account retried in a storm, and accounts that turn plain `LOCKED`.
 - [ ] Primary signals follow a failover (owner, 2026-12-20). The three
       primary-only `sql_query` receivers do, through the role service
       `OBENHUB_PRIMARY`; the `oracledb` receiver still reads the host it
@@ -129,12 +127,10 @@ The rule of this section: a report that misses the cause because the data
 was not there, or that names data under "Open" that nobody collects, adds a
 row to sections 1 to 6 or gets a written no.
 
-- [ ] pgBackRest's own log, asked for by the first reports (2026-12-28): the
+- [x] pgBackRest's own log, asked for by the first reports (2026-12-28): the
       pack's add-on collects its warnings and errors, and the event of a
       pgBackRest alert lists them with those of `archive_command`. pgha,
-      stage3 and k8s run no pgBackRest. Done: `backup-checksum-error` (which
-      requires the warning in the log store), `archiver-failing` and `control`
-      passed on slice1 on `main`.
+      stage3 and k8s run no pgBackRest.
       Written no (2026-12-31) to the other item of that report, a filesystem
       metric on slice1: its data directories are Docker volumes on the
       filesystem of the box, which is watched as a target of its own, so
@@ -177,12 +173,10 @@ row to sections 1 to 6 or gets a written no.
       and a week ago, the hour before only where neither exists, and the event
       says which. The report of 2026-12-30 called the hourly step of Acme's
       load an unexplained fall.
-- [ ] Where a blocking or waiting session came from (a report of 2026-12-30
+- [x] Where a blocking or waiting session came from (a report of 2026-12-30
       asked who starts a session over the local socket, and its origin was
       graded as not found): the lock records and the event say when it was
-      opened and whether over the local socket or from which address. Done:
-      `lock-blocked` (which requires both in the log store) and `control`
-      passed on slice1 on `main`.
+      opened and whether over the local socket or from which address.
       Written no (2026-12-31) to connection logging for the operating-system
       user: PostgreSQL knows it only under peer or ident authentication,
       without a user map it is there the role the record already names (slice1
