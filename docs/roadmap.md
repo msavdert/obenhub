@@ -142,7 +142,7 @@ row to sections 1 to 6 or gets a written no.
       database is not: a fault inside it can pass without an alert. The
       agent's SQL tool reads the database the event names. Before the seven
       days of the standing loop.
-- [ ] DDL records and WAL writers outside slice1: CloudNativePG's log field
+- [x] DDL records and WAL writers outside slice1: CloudNativePG's log field
       names mapped, `log_statement = ddl` and the WAL records on pgha and k8s,
       the cut of secrets as a part of the pack with a canary in `control`.
       Before the homelab stage of the loop.
