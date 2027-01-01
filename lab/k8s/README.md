@@ -50,6 +50,11 @@ but does not wait for that restart: it checks the Pods' images. Check
 `SHOW shared_preload_libraries` on every instance before a suite; without the
 library `control` fails for want of `db.server.top_query` records.
 
+`cnpg/cluster.yaml` sets `log_statement: ddl` for the diagnosis event ([agent](../../agent/README.md#ddl-log)); `up.sh`
+applies it to a running lab (a reload), and gives the agent Collectors the cut of secrets and the WAL records later in
+the same run, after the Cluster: on a running lab, DDL logged between the two steps is stored uncut, so set no password
+by hand in that time. `control` fails while DDL logging or the cut is missing; it does not check the WAL records.
+
 ## Monitoring
 
 ```text
@@ -105,8 +110,9 @@ kind cluster                                   box (Compose project obenhub-k8s)
   the operator pod `cloudnative-pg` after its `app.kubernetes.io/name` label.
 - Container logs of CloudNativePG are JSON; the agent parses the line and, for
   `logger=postgres`, turns every field of `record` (`error_severity`,
-  `sql_state_code`, `query`, ...) into a flat attribute, as pgha does, and the
-  record message into the body. Every line of an instance's `postgres`
+  `state_code`, `statement`, ...) into a flat attribute, renamed from
+  CloudNativePG's column names to the jsonlog ones that pgha has, and the
+  record message into the body. The secret cut of the packs follows. Every line of an instance's `postgres`
   container, the instance manager's included (`logger` tells them apart),
   carries the metrics' identity (`service.instance.id` = pod). The
   Collectors' own logs are excluded.
@@ -143,7 +149,7 @@ kind cluster                                   box (Compose project obenhub-k8s)
 ## Fault scenarios
 
 ```sh
-lab/k8s/scenarios/control.sh             # no fault, CONTROL_SECONDS (default 600)
+lab/k8s/scenarios/control.sh             # no fault, CONTROL_SECONDS (default 600); a secret in DDL stays out of the log store
 lab/k8s/scenarios/switchover.sh          # planned switchover to a replica
 lab/k8s/scenarios/primary-deleted.sh     # kubectl delete pod of the primary
 lab/k8s/scenarios/fenced.sh              # fence a replica (cnpg.io/fencedInstances)

@@ -1106,11 +1106,12 @@ class AuditTest(unittest.TestCase):
 
 
 class CollectorMaskTest(unittest.TestCase):
-    """transform/cut-secrets of lab/slice1: its statements as they stand in config.yaml, applied in order. The
+    """transform/obenhub-postgresql-cut-secrets of the postgresql pack: its statements as they stand in the pack's
+    fragment, applied in order (scripts/check-otelcol-fragments.py holds the labs and the cnpg pack to them). The
     regexes use RE2 syntax that Python reads the same way but for `$`, the end of the text."""
 
     def setUp(self):
-        self.config = (build.ROOT / "lab" / "slice1" / "otelcol" / "config.yaml").read_text(encoding="utf-8")
+        self.config = (build.ROOT / "packs" / "postgresql" / "otelcol.yaml").read_text(encoding="utf-8")
         string = r'("(?:\\.|[^"\\])*")'
         statement = re.compile(
             rf'^replace_pattern\(log\.(body|attributes\["\w+"\]), {string}, {string}\)(?: where IsString\(log\.body\))?$'
@@ -1139,6 +1140,27 @@ class CollectorMaskTest(unittest.TestCase):
         for pattern, replacement in rules:
             value = re.sub(pattern, replacement, value)
         return value
+
+    def test_cnpg_error_is_cut_at_credentials_and_keeps_plain_urls(self):
+        pack = (build.ROOT / "packs" / "cnpg" / "otelcol.yaml").read_text(encoding="utf-8")
+        rule = re.search(r'replace_pattern\(log\.attributes\["error"\], ("(?:\\.|[^"\\])*"), ("[^"]*")\)', pack)
+        pattern = json.loads(rule[1])
+        replacement = json.loads(rule[2]).replace("$${1}", r"\g<1>").replace("$${2}", r"\g<2>")
+        for text, kept in [
+            ("dial postgres://u:SECRET@host/db: refused", "dial postgres://***[cut]"),
+            ("dial postgres://u@srv:SEC/RET@host/db: refused", "dial postgres://***[cut]"),
+            ("dial redis://SECRET@host/0: refused", "dial redis://***[cut]"),
+            ("record: ALTER ROLE r PASSWORD 'SECRET'", "record: ALTER ROLE r PASSWORD***[cut]"),
+            *(
+                (w, w)
+                for w in (
+                    'Get "https://10.96.0.1:443/apis/x": dial tcp 10.96.0.1:443: i/o timeout',
+                    "while archiving to s3://bucket/pg: exit status 4, permission denied",
+                )
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(re.sub(pattern, replacement, text), kept)
 
     def test_text_is_cut_after_a_secret_word_and_nothing_else(self):
         # (statement, what leaves the Collector); every secret holds SECRET
@@ -1186,7 +1208,14 @@ class CollectorMaskTest(unittest.TestCase):
             "ALTER TABLE users DROP COLUMN password",  # ends at the word: nothing to cut
             "ALTER TABLE t DROP COLUMN old_passwords",
         ]
-        heads = ("statement: ", "execute s1: ", "duration: 3.1 ms  statement: ", "execute fetch from c/p: ")
+        heads = (
+            "statement: ",
+            "execute s1: ",
+            "duration: 3.1 ms  statement: ",
+            "execute fetch from c/p: ",
+            "AUDIT: SESSION,1,1,ROLE,ALTER ROLE,,,",  # pgaudit
+            "duration: 3.1 ms  plan:\nQuery Text: ",  # auto_explain
+        )
         for statement, kept in [*((s, k + cut) for s, k in cases), *((w, w) for w in whole)]:
             for head in heads:
                 got = self.masked("body", head + statement)
@@ -1196,7 +1225,11 @@ class CollectorMaskTest(unittest.TestCase):
                 self.assertEqual(self.masked(key, statement), kept)
                 self.assertEqual(self.masked(key, kept), kept)
         # the word is looked for in the statement or the value, not in the text around it
+        audit = "AUDIT: SESSION,1,1,DDL,DROP TABLE,TABLE,public.t,DROP TABLE t,<not logged>"
+        plan = "duration: 3.1 ms  plan:\nQuery Text: SELECT 1\nResult  (cost=0.00..0.01 rows=1 width=4)"
         for text, expected in [
+            (audit, audit),
+            (plan, plan),
             ("execute reset_password: DROP TABLE orders", "execute reset_password: DROP TABLE orders"),
             (
                 "execute reset_password: ALTER ROLE r PASSWORD 'SECRET'",
@@ -1242,8 +1275,11 @@ class CollectorMaskTest(unittest.TestCase):
         self.assertIn('_msg:=\\"statement: DROP INDEX order_lines_product_id_idx\\"', dropped)
 
     def test_every_postgresql_log_pipeline_masks(self):
+        cut = "transform/obenhub-postgresql-cut-secrets"
+        self.assertIn(f"processors: [memory_limiter/obenhub, {cut}, resource/obenhub-postgresql,", self.config)
+        slice1 = (build.ROOT / "lab" / "slice1" / "otelcol" / "config.yaml").read_text(encoding="utf-8")
         for name in ("primary", "standby", "subscriber"):
-            self.assertIn(f"processors: [memory_limiter, transform/cut-secrets, resource/{name}, batch]", self.config)
+            self.assertIn(f"processors: [memory_limiter, transform/cut-secrets, resource/{name}, batch]", slice1)
 
 
 class BuildTest(unittest.TestCase):
@@ -3258,6 +3294,40 @@ class BuildTest(unittest.TestCase):
         STATE["ddl_errors"] = [ddl_error(2, "ALTER TABLE t DROP COLUMN d ", 3, code="42703")]
         got = [c["message"].split(", statement: ")[1] for c in self.ddl(self.event())]
         self.assertEqual(got, ["CREATE TABLE ext1(a int) "])
+
+    def test_ddl_of_a_cloudnativepg_record_after_the_rename(self):
+        # a record of CloudNativePG's csvlog reader (LoggingRecord field names), renamed as the cnpg pack does it
+        pack = (build.ROOT / "packs" / "cnpg" / "otelcol.yaml").read_text(encoding="utf-8")
+        renames = dict(
+            (old, new)
+            for new, old in re.findall(
+                r'- set\(attributes\["record"\]\["(\w+)"\], attributes\["record"\]\["(\w+)"\]\)', pack
+            )
+        )
+        record = {
+            "user_name": "app",
+            "database_name": "app",
+            "session_id": "6a1.2",
+            "session_line_num": "3",
+            "query": "ALTER ROLE r PASSWORD***[cut]",
+            "error_severity": "LOG",
+        }
+        row = {
+            "_time": "2026-12-11T11:30:01.000Z",
+            "_msg": "statement: ALTER ROLE r PASSWORD***[cut]",
+            "obenhub.cluster.name": "slice1",
+            "service.instance.id": "pg-primary",
+            **{renames.get(k, k): v for k, v in record.items()},
+        }
+        STATE["ddl"] = [row]
+        e = self.event()
+        [entry] = self.ddl(e)
+        self.assertEqual(entry["author"], "app")
+        self.assertTrue(entry["message"].startswith("on pg-primary, database app, user app [cut by the Collector"))
+        query = next(f["query"] for _, f in QUERIES if "line_num" in f.get("query", ""))
+        for name in ("user", "dbname", "session_id", "line_num"):
+            self.assertIn(name, row)
+            self.assertIn(name, query)
 
     def test_ddl_commands_are_those_log_statement_ddl_logs(self):
         ddl = [

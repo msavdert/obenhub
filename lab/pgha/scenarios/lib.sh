@@ -56,6 +56,9 @@ rn_in() { local n=$1; shift; ssh "${SSH_OPTS[@]}" "$n" "sudo $(printf '%q ' "$@"
 # psql as superuser over the node's local socket
 psql_n() { local n=$1; shift; rn "$n" -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -At "$@"; }
 
+# psql_n with SQL from stdin (ddl_canary_mark)
+psql_stdin() { local n=$1; rn_in "$n" -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -At; }
+
 # patronictl on the first node that answers (a stopped node cannot). The
 # timeout keeps a call from hanging when the DCS has no quorum.
 ptl() {

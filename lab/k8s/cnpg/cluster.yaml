@@ -37,6 +37,9 @@ spec:
       # off by default; the I/O latency panels of the PostgreSQL pack need it
       # (packs/postgresql/README.md, "I/O latency and cache hit ratio")
       track_io_timing: "on"
+      # every DDL statement is a log line, which the diagnosis event lists
+      # (packs/postgresql/README.md, "DDL log"); a reload, no restart
+      log_statement: ddl
       # the statement metrics and the top statements need pg_stat_statements;
       # for a pg_stat_statements.* parameter CloudNativePG loads the library
       # (a rolling restart) and creates the extension in every database

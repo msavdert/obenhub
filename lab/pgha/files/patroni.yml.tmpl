@@ -80,6 +80,9 @@ bootstrap:
         deadlock_timeout: 1s
         log_min_duration_statement: 1000
         track_io_timing: 'on'
+        # every DDL statement is a log line, which the diagnosis event lists; a
+        # running lab needs more than this line, see "DDL log" in the lab README
+        log_statement: ddl
         hot_standby_feedback: 'off'
         reserved_connections: 8
         max_slot_wal_keep_size: 1GB

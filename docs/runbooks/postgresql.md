@@ -31,7 +31,7 @@ Look first: Errors of the monitoring role in the PostgreSQL log.
 service.name:=postgresql user:=otel_monitor error_severity:in(ERROR,FATAL,PANIC) _time:>$T_START | sort by (_time desc) | limit 20 | fields _time,_msg
 ```
 
-Form from `lab/slice1/scenarios/control.sh` (the k8s lab names the field `user_name`, `lab/k8s/scenarios/control.sh`) and `lab/pgha/scenarios/leader-killed.sh` (sort, limit, fields); run through the VictoriaLogs query endpoint `/select/logsql/query`, as `vl` in `lab/scenarios/lib-core.sh`. `$T_START` is an RFC 3339 time.
+Form from `lab/slice1/scenarios/control.sh` and `lab/pgha/scenarios/leader-killed.sh` (sort, limit, fields); run through the VictoriaLogs query endpoint `/select/logsql/query`, as `vl` in `lab/scenarios/lib-core.sh`. `$T_START` is an RFC 3339 time.
 
 Named: the target that sent no heartbeat.
 When collection fails: the signal is the missing heartbeat. A silent Collector is [CollectorAbsent](../reference/collector-pack-alerts.md#collectorabsent); one that sends its own metrics less often than every 20 s switches this alert off and is [CollectorSelfMetricsIntervalTooLong](../reference/collector-pack-alerts.md#collectorselfmetricsintervaltoolong).
@@ -852,7 +852,7 @@ Look first: Errors of the monitoring role in the PostgreSQL log.
 service.name:=postgresql user:=otel_monitor error_severity:in(ERROR,FATAL,PANIC) _time:>$T_START | sort by (_time desc) | limit 20 | fields _time,_msg
 ```
 
-Form from `lab/slice1/scenarios/control.sh` (the k8s lab names the field `user_name`, `lab/k8s/scenarios/control.sh`) and `lab/pgha/scenarios/leader-killed.sh` (sort, limit, fields); run through the VictoriaLogs query endpoint `/select/logsql/query`, as `vl` in `lab/scenarios/lib-core.sh`. `$T_START` is an RFC 3339 time.
+Form from `lab/slice1/scenarios/control.sh` and `lab/pgha/scenarios/leader-killed.sh` (sort, limit, fields); run through the VictoriaLogs query endpoint `/select/logsql/query`, as `vl` in `lab/scenarios/lib-core.sh`. `$T_START` is an RFC 3339 time.
 
 Seen in the lab:
 
@@ -916,7 +916,7 @@ PostgreSQL found damaged data. Two rules share the name: a rise of `pg_stat_data
 Look first: Which relation and database.
 
 ```logsql
-_time:1h service.name:=postgresql service.instance.id:=<instance> (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | fields _time, _msg, database_name, dbname
+_time:1h service.name:=postgresql service.instance.id:=<instance> state_code:in(XX001, XX002) | fields _time, _msg, dbname
 ```
 
 Then stop writing to the relation and find the cause (disk, controller, memory) before repairing. An index can be rebuilt (REINDEX). A damaged heap page is restored from a backup or a standby that has it intact; `pg_amcheck` finds further damage. `zero_damaged_pages` and `ignore_checksum_failure` lose data and are a last resort after a copy of the files (PostgreSQL 18 docs, runtime-config-developer). Run a pgBackRest backup only when the damage is understood: it reads the files and flags the backup.
@@ -957,9 +957,9 @@ Look first: the lines the alert counts, by SQLSTATE and message, in VictoriaLogs
 _time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (state_code, _msg, user, dbname, remote_host) count() lines | sort by (lines desc) | limit 10
 ```
 
-The codes left out are normal, such as a shutdown, or have an alert of their own. On CloudNativePG the fields are `sql_state_code`, `user_name` and `database_name`; its `connection_from` holds the client's port as well, so group without it and read it from single lines.
+The codes left out are normal, such as a shutdown, or have an alert of their own. CloudNativePG's records have the same field names, except that the client is `connection_from`, which holds the port as well, so group without it and read it from single lines.
 
-- 3D000, "database ... does not exist": the client passed authentication, so its credential is right and the name is wrong. `SELECT datname FROM pg_database` lists the names that exist: look for a typing error or a new name of the same database. Whether it was renamed, dropped or never created here is in the server log only where DDL is logged (`log_statement = ddl`, set on slice1): the query below lists the DDL of the cluster. A line is written before the statement runs, so look for an ERROR of the same `session_id` before you take one as done. Give it its name back or correct the client's connection string; PgBouncer has the name in its `[databases]` section as well.
+- 3D000, "database ... does not exist": the client passed authentication, so its credential is right and the name is wrong. `SELECT datname FROM pg_database` lists the names that exist: look for a typing error or a new name of the same database. Whether it was renamed, dropped or never created here is in the server log only where DDL is logged (`log_statement = ddl`, set on slice1, pgha and k8s): the query below lists the DDL of the cluster. A line is written before the statement runs, so look for an ERROR of the same `session_id` before you take one as done. Give it its name back or correct the client's connection string; PgBouncer has the name in its `[databases]` section as well.
 - 53100 or 53200: the disk is full or memory ran out. Look at the host first.
 - 58P01, 58030 and XX000: a missing file, an I/O error or an internal error. Read the lines around it before restarting anything.
 
@@ -980,10 +980,10 @@ More than 10 failed logins on one instance in 5 minutes: FATAL server log lines 
 Look first: The failed attempts in VictoriaLogs (Grafana, Explore, the VictoriaLogs data source), per user, database and client address.
 
 ```text
-_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (user, dbname, remote_host, state_code) count() attempts
+_time:15m service.name:=postgresql service.instance.id:=<instance> error_severity:=FATAL state_code:in(28P01, 28000) | stats by (user, dbname, remote_host, state_code) count() attempts
 ```
 
-The filter of the rule in `packs/postgresql/log-rules.yml`, grouped by the jsonlog fields that name the client (`user_name`, `database_name` and `connection_from` on CloudNativePG, as a FATAL record of the k8s lab in VictoriaLogs names them, pg-1, 2026-11-27). One user from one address that keeps failing is a client with a stale password: fix the client, not the server. Many users, or one address trying many, is guessing: block the address in `pg_hba.conf` or the firewall. A 28000 for the replication user from a member's own address is a cluster manager whose replication connection `pg_hba.conf` does not allow.
+The filter of the rule in `packs/postgresql/log-rules.yml`, grouped by the jsonlog fields that name the client (on CloudNativePG the address is `connection_from`, with the port, as a FATAL record of the k8s lab in VictoriaLogs has it, pg-1, 2026-11-27). One user from one address that keeps failing is a client with a stale password: fix the client, not the server. Many users, or one address trying many, is guessing: block the address in `pg_hba.conf` or the firewall. A 28000 for the replication user from a member's own address is a cluster manager whose replication connection `pg_hba.conf` does not allow.
 
 Seen in the lab:
 

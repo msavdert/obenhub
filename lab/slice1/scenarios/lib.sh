@@ -68,6 +68,8 @@ dc() { docker compose -p "$PROJECT" -f "$LAB_DIR/compose.yaml" "$@"; }
 
 # psql as superuser over the container's local socket (trust, no password).
 psql_p() { docker exec -i "$PRIMARY" psql -U postgres -X -v ON_ERROR_STOP=1 -At "$@"; }
+# psql_p on the named container, SQL from stdin (ddl_canary_mark)
+psql_stdin() { docker exec -i "obenhub-slice1-$1" psql -U postgres -X -v ON_ERROR_STOP=1 -At; }
 psql_s() { docker exec -i "$STANDBY" psql -U postgres -X -v ON_ERROR_STOP=1 -At "$@"; }
 
 # Stage 2: the same, in database app (publisher) and on the subscriber.

@@ -52,6 +52,8 @@
 # and defines these functions (before or after, they are called at run time)
 #   ptl ARGS...        patronictl on the first node that answers
 #   psql_n NODE ARGS.. psql as superuser on the node's local socket
+#   psql_stdin NODE    the same, SQL read from stdin (ddl_canary_mark; slice1,
+#                      pgha and k8s define it)
 #   etcd_status        one line per answering member, first field the member
 #                      name, then the etcdctl `endpoint status` columns
 #                      (id, version, storage version, db size, in use, %,
@@ -513,6 +515,49 @@ top_statements_check() {
   done
   log "marker records of the top statements: $counts"
   extra_set top_statement_records "$counts"
+}
+
+# ddl_canary_mark NODE: a secret made for this run goes into DDL on the primary NODE, for ddl_canary_check (control):
+# the log path of a server that logs DDL must not store it. Two lines. A temporary table, which log_statement = ddl logs
+# and which shows the setting is on. Then CREATE ROLE ... PASSWORD, rolled back, with log_statement off for the session
+# and log_min_duration_statement = 0: its line is a duration record, which the diagnosis event does not read as DDL, so
+# that no later event lists the canary as a change (a cut statement record is always listed). pg_stat_statements is off
+# for the session, or it would keep the statement. The secret goes to psql on stdin and is printed nowhere.
+DDL_CANARY="" DDL_CANARY_NAME=""
+ddl_canary_mark() {
+  DDL_CANARY_NAME=obenhub_canary_$(date +%s)
+  DDL_CANARY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  # stderr is discarded: psql quotes the failing statement
+  if ! printf '%s\n' \
+      "SET pg_stat_statements.track = 'none';" \
+      "CREATE TEMPORARY TABLE ${DDL_CANARY_NAME}_t ();" \
+      "SET log_statement = 'none';" \
+      "SET log_min_duration_statement = 0;" \
+      "BEGIN;" \
+      "CREATE ROLE $DDL_CANARY_NAME NOLOGIN PASSWORD '$DDL_CANARY';" \
+      "ROLLBACK;" | psql_stdin "$1" >/dev/null 2>&1; then
+    FAILS+=("DDL canary: the statements failed on $1")
+    DDL_CANARY=""
+  fi
+}
+# ddl_canary_check: both lines of ddl_canary_mark arrived, the second cut before its secret, and the secret is in no
+# field of any record that the log store took since the scenario began.
+ddl_canary_check() {
+  [ -n "$DDL_CANARY" ] || { [ "${#FAILS[@]}" -gt 0 ] || FAILS+=("DDL canary was not written"); return 0; }
+  local q="_time:>$T_START" ddl cut out leaked
+  if ! ddl=$(vl_count "$q service.name:=postgresql _msg:~\"^statement: CREATE TEMPORARY TABLE ${DDL_CANARY_NAME}_t\"") \
+    || ! cut=$(vl_count "$q service.name:=postgresql _msg:~\"CREATE ROLE $DDL_CANARY_NAME \" _msg:~\"[*]{3}[[]cut[]]\"") \
+    || ! out=$(vl "$q"); then
+    FAILS+=("DDL canary: VictoriaLogs query failed or unparsable")
+    return 0
+  fi
+  # -f and a here-string keep the secret off every command line
+  leaked=$(grep -cF -f <(printf '%s\n' "$DDL_CANARY") <<<"$out" || true)
+  log "DDL canary: $ddl DDL lines, $cut cut lines, $leaked records with the secret"
+  extra_set ddl_canary "{\"ddl_lines\":$ddl,\"cut_lines\":$cut,\"records_with_secret\":$leaked}"
+  [ "$ddl" -gt 0 ] || FAILS+=("DDL canary: no record of the DDL statement: the server does not log DDL or the log path is dead")
+  [ "$cut" -gt 0 ] || FAILS+=("DDL canary: no record of the role statement with the cut mark")
+  [ "$leaked" = 0 ] || FAILS+=("DDL canary: $leaked records in the log store hold the secret")
 }
 
 # provenance: git_sha and git_dirty (guard.sh: dirty = changes outside

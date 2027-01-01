@@ -376,5 +376,5 @@ A LogsQL rule (`packs/host/log-rules.yml`): vmalert-logs evaluates it against Vi
 **warning**, no hold time
 
 ```text
-_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG (state_code:=53000 or sql_state_code:=53000) "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines
+_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG state_code:=53000 "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines
 ```

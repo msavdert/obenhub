@@ -146,7 +146,7 @@ in a logs pipeline of its own: one log record per sequence above half of its usa
 ## WAL records
 
 `queries-wal.yaml` is off in the pack ([ADR 0009](../../docs/adr/0009-query-and-relation-cardinality.md), decision 11) and on
-for slice1's primary: every 60 s one log record per statement of `pg_stat_statements` (database and query id, summed
+in slice1 (the primary), pgha and k8s: every 60 s one log record per statement of `pg_stat_statements` (database and query id, summed
 over its entries) in two groups, at most 40: the 20 with the most WAL in total and the 20 with the most per second since
 their earliest entry began (`postgresql.queryid`, `db.query.text`, `postgresql.statement.wal.written`,
 `postgresql.statement.entries`). The second group needs `stats_since`, which the view has with `pg_stat_statements` 1.11
@@ -224,11 +224,13 @@ The slow tier is collected every 5 minutes (`sql_query/obenhub-postgresql-slow`,
 With `log_statement = ddl` the server logs every query string that holds a DDL command; the fragment's log pipeline
 collects it, and the diagnosis event lists it as a change ([agent/README.md](../../agent/README.md#ddl-log)). The cost
 is one log line per such query string; a migration or an application that creates temporary tables writes many (not
-measured). The line is the raw statement, passwords included, and the fragment removes nothing: use `\password`, or
-cut in the Collector as `transform/cut-secrets` in [slice1's configuration](../../lab/slice1/otelcol/config.yaml)
-does, after a word that holds `password`, `passwd` or `secret` and after `://`. The event source was built
-on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`, `line_num`, `statement`); CloudNativePG's names
-differ, so there it finds nothing until they are mapped.
+measured). Nothing in this project turns the setting on for you: set it on the server (a reload is enough).
+
+The line is the raw statement, passwords included, so the fragment's log pipeline cuts it, on by default
+(`transform/obenhub-postgresql-cut-secrets` in `otelcol.yaml`): the text after a word that holds `password`, `passwd`
+or `secret`, or after `://`, becomes `***[cut]`. What it does not catch is listed in
+[agent/README.md](../../agent/README.md#ddl-log), and the server's own log file keeps the statement whole: prefer
+`\password`. A line that is not jsonlog has no `error_severity` and is replaced whole.
 
 ## Server certificate
 

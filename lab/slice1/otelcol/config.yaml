@@ -499,21 +499,9 @@ processors:
         statements:
           - set(metric.unit, "s") where metric.unit == "us"
   batch: {}
-  # log_statement = ddl (compose.yaml) logs CREATE and ALTER ROLE, user mapping
-  # and subscription statements with their passwords. Nothing is delimited: the
-  # text is cut after the first word that holds password, passwd or secret, or
-  # after "://", to the end (***[cut]). The word is looked for in the SQL of
-  # statement, execute and duration records (not in their prefix or statement
-  # name), in the value of "parameter ... changed to" records (all of the value
-  # for a custom setting named so, app.password) and in the attributes
-  # statement, internal_query, context, detail and hint. DDL behind the cut is
-  # not seen; the diagnosis event says that it was cut. Not caught: a secret with
-  # none of these before it, a word written with escapes (U&"p\0061ssword"), the
-  # text of an error message in the body (a syntax error that quotes a literal)
-  # and the server's own log file. A jsonlog line that file_log split (longer
-  # than its limit, 1 MiB) does not parse, and its raw text would pass: a record
-  # without error_severity is replaced whole, so such a line and its DDL are
-  # not seen.
+  # log_statement = ddl (compose.yaml): the text of transform/obenhub-postgresql-cut-secrets
+  # of packs/postgresql/otelcol.yaml, which says what is cut and what is not
+  # (scripts/check-otelcol-fragments.py compares the two).
   transform/cut-secrets:
     log_statements:
       - context: log
@@ -521,7 +509,7 @@ processors:
           - |-
             set(log.body, "unparsed log line ***[cut]") where log.attributes["error_severity"] == nil
           - |-
-            replace_pattern(log.body, "(?is)^((?:statement|execute [^:]*|duration: [0-9.]+ ms +(?:statement|parse|bind|execute)[^:]*):.*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+            replace_pattern(log.body, "(?is)^((?:statement|execute [^:]*|duration: [0-9.]+ ms +(?:statement|parse|bind|execute|plan)[^:]*|AUDIT):.*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
           - |-
             replace_pattern(log.body, "(?is)^(parameter \"(?:[^\"]*\\.[^\"]*(?:passw(?:or)?d|secret)[^\"]*|[^\"]*(?:passw(?:or)?d|secret)[^\"]*\\.[^\"]*)\" changed to \"|parameter \"[^\"]*\" changed to \".*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
           - |-
