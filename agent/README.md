@@ -260,15 +260,15 @@ first firing, also in an event built hours later, whose `last` is of another tim
 ## DDL log
 
 Source `postgresql_ddl_log`, PostgreSQL targets only: the statements the servers of the cluster logged with
-`log_statement = ddl` or more (slice1 sets `ddl`), whole query strings, so one entry can hold several statements and a
+`log_statement = ddl` or more (slice1, pgha and k8s set `ddl`), whole query strings, so one entry can hold several statements and a
 `SELECT` before the DDL one. Which commands count is `GetCommandLogLevel` in `src/backend/tcop/utility.c` (read at
 REL_19_0); `TRUNCATE`, `VACUUM`, `ANALYZE`, `REINDEX` and `DO` do not, and `EXPLAIN` only with `ANALYZE` on. Query
 strings whose DDL only creates temporary objects are left out. An entry says instance, database and user, and `author`
 is the database user; the same text again (same server, database and user) is one entry with `occurrences`, the time of
 the last one and `first_time`, counted separately up to the first firing and after it; lines that the Collector cut stay apart, because what is gone can
 differ. A name with other characters than letters, digits and `_.@-` reads `(name withheld)`. The time is
-that of the log line. The source was built on the jsonlog field names of slice1 (`user`, `dbname`, `session_id`,
-`line_num`, `statement`); CloudNativePG names them differently, so there it finds nothing until they are mapped.
+that of the log line. The source reads the jsonlog field names (`user`, `dbname`, `session_id`, `line_num`,
+`statement`); the cnpg pack [renames](../packs/cnpg/README.md#log-records) CloudNativePG's to them.
 
 The log is read twice, up to the first firing and after it, the newest 1000 lines each, so that later statements cannot
 push out the cause; lines that only create a temporary object or insert rows (no `;` before their end) are left out of
@@ -284,14 +284,16 @@ A transaction rolled back later is not detected, and neither is DDL inside a fun
 the first firing go first into the 50 places. `reports` is true only when a DDL line of the cluster is stored in the
 period searched: `log_statement` is not collected, so without one the event says that it is not known whether it is on.
 
-The line holds the statement as written. The slice1 Collector (`transform/cut-secrets`) cuts the text of PostgreSQL
+The line holds the statement as written. The Collector fragments of the postgresql and cnpg packs (and so the labs)
+cut the text of PostgreSQL
 records after the first word that holds `password`, `passwd` or `secret`, or after `://`, and writes `***[cut]`. It
-looks for the word in the SQL of `statement`, `execute` and `duration` lines (not in the statement name), in the value
+looks for the word in the SQL of `statement`, `execute` and `duration` lines (not in the statement name), in pgaudit's
+`AUDIT:` and auto_explain's `plan:` lines, in the value
 of a parameter-change line (the whole value of a custom setting such as `app.password`) and in the attributes
 `statement`, `internal_query`, `context`, `detail` and `hint`. DDL behind the cut is not seen, but the entry says that
 it was cut. Not caught: a secret in a statement with none of these words before it (an option of a foreign server with
 another name, a parameter in `detail`), a word written with escapes (`U&"p\0061ssword"`), the text of an error message
-in the body (a syntax error that quotes the literal) and the server's own log file. A log line longer than 1 MiB is split by
+in the body (a syntax error that quotes the literal) and the server's own log file. A log line longer than the Collector's limit (1 MiB; 100 KiB on CloudNativePG, `max_log_size` 102400) is split by
 the Collector, does not parse and becomes `unparsed log line ***[cut]`: it and its DDL are not seen. The cut covers the
 server log pipelines, not the statement text of the lock, activity, WAL and top-query records (the WAL records cut
 their own in SQL). The event's redaction and literal

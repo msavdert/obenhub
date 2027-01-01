@@ -84,8 +84,8 @@ groups:
       # - PostgreSQL's "out of file descriptors: <error>; release and retry"
       #   (LOG, SQLSTATE 53000, src/backend/storage/file/fd.c, REL_18_STABLE):
       #   the system-wide limit or the process's own (ulimit -n). Read in the
-      #   server log stream of the PostgreSQL pack (service.name postgresql);
-      #   CloudNativePG names the code sql_state_code. Any role can write such
+      #   server log stream of the PostgreSQL pack (service.name postgresql).
+      #   Any role can write such
       #   a line with RAISE LOG, as root can write the kernel's to /dev/kmsg.
       #   The FATAL at server start ("insufficient file descriptors available")
       #   is not matched.
@@ -102,7 +102,7 @@ groups:
       # the shortage is over. A warning: PostgreSQL retries after closing a file
       # of its own, other programs may fail without any line here.
       - alert: HostOutOfFileDescriptors
-        expr: '_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG (state_code:=53000 or sql_state_code:=53000) "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines'
+        expr: '_time:5m ((journald._TRANSPORT:=kernel syslog.identifier:=kernel "VFS: file-max limit" "reached") or (service.name:=postgresql error_severity:=LOG state_code:=53000 "out of file descriptors")) | stats by (obenhub.cluster.name, service.instance.id) count() lines'
         labels:
           severity: warning
         annotations:

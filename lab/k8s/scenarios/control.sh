@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario control: no fault, the load client keeps running; pass = no alert but Watchdog, a synthetic alert delivered as firing and resolved (the Alertmanager sink is alive), PostgreSQL server log records of every instance in the window (the log path is alive), a db.server.top_query record of a marker statement from every instance and no ERROR/FATAL from otel_monitor in the PostgreSQL logs of any instance. The log fields are those of the k8s agent (lab/k8s/README.md): service.name postgresql, user_name, error_severity.
+# Scenario control: no fault, the load client keeps running; pass = no alert but Watchdog, a synthetic alert delivered as firing and resolved (the Alertmanager sink is alive), PostgreSQL server log records of every instance in the window (the log path is alive), a db.server.top_query record of a marker statement from every instance and no ERROR/FATAL from otel_monitor in the PostgreSQL logs of any instance, and a secret in DDL that does not reach the log store (ddl_canary_check). The log fields are those of the k8s agent (lab/k8s/README.md): service.name postgresql, user, error_severity.
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -10,6 +10,7 @@ SECONDS_LOAD=${CONTROL_SECONDS:-600}
 inject() {
   sink_probe_start
   top_statements_mark "${NODES[@]}"
+  ddl_canary_mark "$(leader_name)"
   log "no fault; load runs for ${SECONDS_LOAD}s"
   sleep "$SECONDS_LOAD"
 }
@@ -19,7 +20,8 @@ extra_checks() {
   sink_probe_check
   pg_log_records_check "${NODES[@]}"
   top_statements_check "${NODES[@]}"
-  if ! out=$(vl "_time:>$T_START _time:<=$T_END service.name:=postgresql user_name:=otel_monitor error_severity:in(ERROR,FATAL,PANIC) | stats count() n"); then
+  ddl_canary_check
+  if ! out=$(vl "_time:>$T_START _time:<=$T_END service.name:=postgresql user:=otel_monitor error_severity:in(ERROR,FATAL,PANIC) | stats count() n"); then
     FAILS+=("ERROR/FATAL count: VictoriaLogs query failed")
     return 0
   fi

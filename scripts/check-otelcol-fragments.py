@@ -130,6 +130,10 @@ IDENTITY = [
 STMT = re.compile(
     r'^set\(((?:resource\.|log\.)?attributes\["(?:' + "|".join(re.escape(k) for k in IDENTITY) + r')"\]), .*\)$'
 )
+# the namespace and Cluster name of the CloudNativePG cut's condition (transform/obenhub-cnpg-cut-secrets)
+CNPG_POD = re.compile(
+    r'(resource\.attributes\["k8s\.namespace\.name"\] == |IsMatch\(resource\.attributes\["k8s\.pod\.name"\], )"[^"]*"'
+)
 ENV = re.compile(r"\$\{env:([A-Za-z0-9_]+)(?::-[^}]*)?\}")
 FILE = re.compile(r"\$\{file:[^}]*?/packs/")
 # the one fragment variable that selects a pack file (packs/postgresql/README.md, "PostgreSQL version"); the labs
@@ -165,25 +169,11 @@ ALLOW = [
         "slice1's containers write pgBackRest's log times in UTC",
     ),
     (
-        "lab/slice1/otelcol/config.yaml",
+        "lab/overhead/otelcol.yaml",
         "pipelines",
         "logs/primary",
-        "drop-processors:transform",
-        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
-    ),
-    (
-        "lab/slice1/otelcol/config.yaml",
-        "pipelines",
-        "logs/standby",
-        "drop-processors:transform",
-        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
-    ),
-    (
-        "lab/slice1/otelcol/config.yaml",
-        "pipelines",
-        "logs/subscriber",
-        "drop-processors:transform",
-        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
+        "omit-processors:transform",
+        "one-off overhead measurement (2026-11-07), which collected no DDL",
     ),
     (
         "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
@@ -358,12 +348,6 @@ ALLOW = [
 UNMAPPED_OK = [
     (
         "lab/slice1/otelcol/config.yaml",
-        "processors",
-        "transform/cut-secrets",
-        "slice1 sets log_statement = ddl and cuts statement text before a secret; the fragment does not (packs/postgresql/README.md, DDL log)",
-    ),
-    (
-        "lab/slice1/otelcol/config.yaml",
         "receivers",
         "postgresql/primary-topquery",
         "db.server.top_query events, on in the labs and off in the pack (ADR 0009 decision 3)",
@@ -402,7 +386,19 @@ UNMAPPED_OK = [
         "lab/slice1/otelcol/config.yaml",
         "receivers",
         "sql_query/primary-wal",
-        "WAL records (queries-wal.yaml), on in slice1 only and off in the pack (ADR 0009 decision 11)",
+        "WAL records (queries-wal.yaml), on in the labs and off in the pack (ADR 0009 decision 11)",
+    ),
+    (
+        "lab/k8s/otel/agent-lab-values.yaml",
+        "receivers",
+        "receiver_creator/postgresql-records > sql_query/wal",
+        "WAL records (queries-wal.yaml), on in the labs and off in the pack (ADR 0009 decision 11)",
+    ),
+    (
+        "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
+        "receivers",
+        "sql_query/wal",
+        "WAL records (queries-wal.yaml), on in the labs and off in the pack (ADR 0009 decision 11)",
     ),
     (
         "lab/slice1/otelcol/config.yaml",
@@ -562,7 +558,7 @@ def norm(x, ign=frozenset()):
         return [norm(i, ign) for i in x]
     if isinstance(x, str):
         x = FILE.sub("${file:packs/", x.replace(QUERY_FILE_VAR, "queries.yaml"))
-        return STMT.sub(r"set(\1, <identity>)", x)
+        return CNPG_POD.sub(r"\1<identity>", STMT.sub(r"set(\1, <identity>)", x))
     return x
 
 
@@ -723,6 +719,10 @@ def classify(kind, cid, cfg):
                 return [("pgbouncer", "transform/obenhub-pgbouncer-seconds")]
             if "ora_number" in s:
                 return [("oracledb-dg", "transform/obenhub-oracledb-dg-alert")]
+            if "***[cut]" in s:
+                if "cnpg" in cid:
+                    return [("cnpg", "transform/obenhub-cnpg-cut-secrets")]
+                return [("postgresql", "transform/obenhub-postgresql-cut-secrets")]
             if "record" in s:
                 return [("cnpg", "transform/obenhub-cnpg")]
             return None
@@ -887,6 +887,8 @@ def check_lab(frags, label, path, used_allow, used_unmapped):
                 for ik, ic in (cfg.get("receivers") or {}).items():
                     inner = (ic or {}).get("config", {})
                     tg = classify("receivers", ik, inner)
+                    if tg is None and unmapped_ok(label, kind, f"{cid} > {ik}", used_unmapped):
+                        continue
                     if tg is None and classify(kind, cid, cfg) is None and not top_query_receiver(ik, inner):
                         fail(f"{label}: receiver {cid} > {ik} maps to no pack component: {hint(kind, ik, inner)}")
                     if tg and tg[0][0] != "cnpg":
@@ -926,6 +928,8 @@ def check_lab(frags, label, path, used_allow, used_unmapped):
             modes,
         )
     check_pipelines(frags, label, doc, used_allow)
+    if label in CUT_LABS:
+        check_cut_pipelines(label, doc, cnpg="/k8s/" in label)
 
 
 # ---------------------------------------------------------------- fragments
@@ -990,6 +994,80 @@ def check_fragments(frags):
             if json.dumps(cfg, sort_keys=True) != first:
                 fail(f"packs/{pack}/otelcol.yaml: {cid} differs from packs/{lst[0][0]}/otelcol.yaml")
     base_vars_documented()
+
+
+def statements(processor, context="log"):
+    return [s for group in processor["log_statements"] if group["context"] == context for s in group["statements"]]
+
+
+# lab configurations whose server-log pipelines must cut secrets (overhead: see ALLOW)
+CUT_LABS = (
+    "lab/slice1/otelcol/config.yaml",
+    "lab/stage3/otelcol/config.yaml",
+    "lab/k8s/otel/agent-lab-values.yaml",
+    "lab/pgha/files/otelcol.yaml.tmpl (rendered)",
+)
+
+
+def server_log_receiver(cid, cfg):
+    """A file_log receiver that reads a PostgreSQL server log (jsonlog, its stderr file or CloudNativePG's)."""
+    text = json.dumps(cfg or {})
+    return cid.split("/")[0] == "file_log" and any(
+        x in text for x in ("postgresql-", "OBENHUB_PG_LOG_GLOB", "cnpg-json")
+    )
+
+
+def check_cut_pipelines(label, doc, cnpg=False):
+    """Every server-log pipeline runs the cut, after CloudNativePG's rename (cnpg) and before the batch. The chart's
+    logsCollection preset adds file_log to the pipeline `logs` of a values file, which the file itself does not name."""
+    processors, receivers = doc.get("processors") or {}, doc.get("receivers") or {}
+    values = label.endswith("-values.yaml")
+    found = False
+    for name, pipeline in (doc.get("service", {}).get("pipelines") or {}).items():
+        if not (
+            (values and name == "logs")
+            or any(server_log_receiver(r, receivers.get(r)) for r in pipeline.get("receivers") or [])
+        ):
+            continue
+        found = True
+        ids = pipeline.get("processors") or []
+        cut = [i for i, x in enumerate(ids) if "***[cut]" in json.dumps(processors.get(x) or {})]
+        rename = [i for i, x in enumerate(ids) if "user_name" in json.dumps(processors.get(x) or {})]
+        batch = [i for i, x in enumerate(ids) if x.split("/")[0] == "batch"]
+        if not cut:
+            fail(f"{label}: pipeline {name}: no processor cuts secrets from the server log")
+        elif cnpg and not (rename and rename[0] < cut[0]):
+            fail(f"{label}: pipeline {name}: the cut must come after CloudNativePG's field rename")
+        elif batch and cut[0] > batch[0]:
+            fail(f"{label}: pipeline {name}: the cut must come before the batch")
+    if not found:
+        fail(f"{label}: no server-log pipeline found, so the cut of secrets is not checked")
+
+
+def check_cuts(frags):
+    """The CloudNativePG cut is the postgresql pack's after its first statement (which differs: the names of the
+    records), and deploy/helm/cnpg-values.yaml, which no other check reads, holds the cnpg pack's log statements
+    (with the chart's variables for the pack's)."""
+    pg = statements(frags["postgresql"]["processors"]["transform/obenhub-postgresql-cut-secrets"])
+    cnpg = frags["cnpg"]["processors"]
+    if statements(cnpg["transform/obenhub-cnpg-cut-secrets"])[1 : len(pg)] != pg[1:]:
+        fail("packs/cnpg/otelcol.yaml: transform/obenhub-cnpg-cut-secrets differs from the postgresql pack's cut")
+    check_cut_pipelines("packs/postgresql/otelcol.yaml", frags["postgresql"])
+    check_cut_pipelines("packs/cnpg/otelcol.yaml", frags["cnpg"], cnpg=True)
+    path = "deploy/helm/cnpg-values.yaml"
+    config = yq(ROOT / path)["config"]
+    check_cut_pipelines(path, config, cnpg=True)
+    values = config["processors"]
+    for pack_id, value_id in (
+        ("transform/obenhub-cnpg", "transform/cnpg"),
+        ("transform/obenhub-cnpg-cut-secrets", "transform/cnpg-cut-secrets"),
+    ):
+        want, got = (
+            [re.sub(r"\$\{(env:)?OBENHUB_[A-Z_]+\}", "<var>", s) for s in statements(x)]
+            for x in (cnpg[pack_id], values.get(value_id) or {"log_statements": []})
+        )
+        if want != got:
+            fail(f"{path}: {value_id} differs from {pack_id} of packs/cnpg/otelcol.yaml")
 
 
 def dummy(name):
@@ -1057,6 +1135,7 @@ def main():
                     "of scripts/check-otelcol-fragments.py"
                 )
         check_fragments(frags)
+        check_cuts(frags)
     used_allow, used_unmapped = set(), set()
     for label, path in labs:
         check_lab(frags, label, path, used_allow, used_unmapped)

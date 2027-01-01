@@ -25,6 +25,33 @@ object.reason:in(ReplicaDiverged, FailoverCancelled, PromotionHeldBack) object.r
 - Logs over OTLP. From 1.31 the operator, the instance manager and the PgBouncer instance manager can send their logs to a Collector over OTLP (gRPC or HTTP), enabled by the standard `OTEL_EXPORTER_OTLP_*` variables read from the operator Deployment, the `env` and `envFrom` of a Cluster, or the Pod template of a Pooler; metrics stay Prometheus only (release notes; `docs/src/logging.md` at v1.31.0, "Exporting Logs via OpenTelemetry"). The records are the ones written to standard output, exported in the background in batches: records that do not fit in the queue are dropped when the Collector is unreachable or slow, and the standard output still has them; a process waits up to five seconds for the queue at exit, except an instance manager that fences itself because the primary Lease is about to expire, which exits at once and does not export its queue. The lab keeps collecting the container logs under `/var/log/pods` with `file_log` (the `logsCollection` preset with `storeCheckpoints` on the agent, `lab/k8s/otel/agent-lab-values.yaml`; the fragment's `file_log/obenhub-cnpg` here): it reads the whole stream with offsets that survive a Collector restart, and it does not depend on the lab Collector being reachable from the instance at the moment of a failover, which is when the logs matter. The OTLP path would need the variables in the Cluster spec (a rolling update, per the same page) and, per that page, an `https` endpoint with the Collector's CA; the lab's gateway is plain HTTP on the kind bridge. Not measured: the volume or delay of either path, and how the structured `record` attribute of the OTLP export would pass through the fragment's `transform/obenhub-cnpg`.
 - `CONNECT` on new databases. A new initdb cluster revokes `CONNECT` from `PUBLIC` on `postgres`, `template1` and the application database; `cnpg_metrics_exporter`, the owner and superusers keep it, and existing databases are never changed (release notes, "Important changes"; `pkg/management/postgres/initdb.go`, `restrictInitialDatabases`). The monitoring role of this pack (`packs/postgresql/monitoring-role.sql`) connects to `postgres` and the application database, so a new cluster needs a grant to it. Declaratively, in the Cluster: `bootstrap.initdb.postInitSQL` and `postInitApplicationSQL`, which run after the revoke, with `GRANT CONNECT ON DATABASE ... TO pg_monitor` (the roles of the lab are created later, `pg_monitor` exists); see `lab/k8s/cnpg/cluster.yaml`.
 
+## Log records
+
+CloudNativePG reads the server's csvlog and names the fields after its columns; `transform/obenhub-cnpg` renames them to
+PostgreSQL's jsonlog names, so one name serves rules, dashboards and the diagnosis event. Breaking for a reader of the
+old names (records stored before the change keep them):
+
+| Old | New | Old | New |
+| --- | --- | --- | --- |
+| `log_time` | `timestamp` | `virtual_transaction_id` | `vxid` |
+| `user_name` | `user` | `transaction_id` | `txid` |
+| `database_name` | `dbname` | `sql_state_code` | `state_code` |
+| `process_id` | `pid` | `query` | `statement` |
+| `session_line_num` | `line_num` | `query_pos` | `cursor_position` |
+| `command_tag` | `ps` | `internal_query_pos` | `internal_position` |
+| `session_start_time` | `session_start` | `message` (attribute) | dropped: the body holds it |
+
+`transform/obenhub-cnpg-cut-secrets` then cuts secrets as the
+[postgresql pack](../postgresql/README.md#ddl-log-optional) does; its comment says what is added for CloudNativePG's
+records. A record longer than `max_log_size` (102400 bytes of the JSON line, `otelcol.yaml`) is split, does not parse
+and arrives as `unparsed log line ***[cut]` without severity or SQLSTATE, so log rules do not see it. A Job pod of the operator (`initdb`, `join`) is cut the same way where it is collected, but an unparsed line of
+it is not replaced whole. CloudNativePG 1.31.0 writes no cleartext password into DDL: `ALTER ROLE ... PASSWORD` for
+the superuser and the application owner, and `CREATE`/`ALTER ROLE` of a managed role with a password, run with
+statement logging off and a SCRAM hash in place of the password (`ExecWithSuppressedLogging` and
+`EnsureEncryptedPassword`, `pkg/management/postgres/utils/roles.go` and `password.go`;
+`executeRoleStatement`, `internal/management/controller/roles/postgres.go`; a Secret annotated for passthrough is
+sent verbatim, with logging off all the same).
+
 ## Collector fragment
 
 `otelcol.yaml` is the Collector fragment of this pack: receivers, processors and the pipelines named `*/obenhub-cnpg*`, exporting to `otlp_http/obenhub`. It needs the base in [`../otelcol-base-k8s.yaml`](../otelcol-base-k8s.yaml) (exporter and extensions) and the files of this pack at `/etc/otelcol-contrib/packs/cnpg/`. The lab Collector configurations stay hand-written. `mise run lint:otelcol` validates the fragment with its base (it does not start the Collector: the pod observer and the kubelet need a cluster), and fails when a lab block differs from it, except in hosts, ports, endpoints, targets, usernames and TLS settings, identity values, and the entries of `ALLOW` in `scripts/check-otelcol-fragments.py`, each with a reason; a lab credential must stay an `${env:...}` reference ([ADR 0005](../../docs/adr/0005-lab-collection-topology-and-packs.md) decision 3).

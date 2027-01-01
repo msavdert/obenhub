@@ -215,6 +215,28 @@ processors:
       - {key: server.port, value: '2379', action: upsert}
       - {key: obenhub.cluster.name, value: stage3-etcd, action: upsert}
 #@end
+  # the text of transform/obenhub-postgresql-cut-secrets (packs/postgresql/otelcol.yaml,
+  # which says what is cut and what is not)
+  transform/cut-secrets:
+    log_statements:
+      - context: log
+        statements:
+          - |-
+            set(log.body, "unparsed log line ***[cut]") where log.attributes["error_severity"] == nil
+          - |-
+            replace_pattern(log.body, "(?is)^((?:statement|execute [^:]*|duration: [0-9.]+ ms +(?:statement|parse|bind|execute|plan)[^:]*|AUDIT):.*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.body, "(?is)^(parameter \"(?:[^\"]*\\.[^\"]*(?:passw(?:or)?d|secret)[^\"]*|[^\"]*(?:passw(?:or)?d|secret)[^\"]*\\.[^\"]*)\" changed to \"|parameter \"[^\"]*\" changed to \".*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.attributes["statement"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["internal_query"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["context"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["detail"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["hint"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
   batch: {}
 
 exporters:
@@ -254,7 +276,7 @@ service:
       exporters: [otlp_http/vm]
     logs/@NODE@:
       receivers: [file_log/@NODE@]
-      processors: [memory_limiter, resource/@NODE@, batch]
+      processors: [memory_limiter, transform/cut-secrets, resource/@NODE@, batch]
       exporters: [otlp_http/vl]
     logs/@NODE@-locks:
       receivers: [sql_query/@NODE@-locks]

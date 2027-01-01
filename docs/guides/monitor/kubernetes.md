@@ -502,7 +502,10 @@ What `cnpg-values.yaml` adds over the base: the instance manager's exporter
 pack, so the exporter's `cnpg_pg_*` default queries and the Go runtime series are
 dropped), the identity `service.name` `postgresql` and the pod as instance for
 the `postgres` container's logs, and the parsing of CloudNativePG's JSON log
-lines into the body and attributes the PostgreSQL log panel reads. The server
+lines into the body and attributes the PostgreSQL log panel reads, with
+PostgreSQL's jsonlog field names
+([the renames](https://github.com/msavdert/obenhub/blob/main/packs/cnpg/README.md#log-records)) and secrets cut from
+the text. The server
 itself logs csvlog; the instance manager writes each record as a JSON line to the
 container's standard output, which the agent tails from `/var/log/pods`, so
 `log_destination` needs no change (CloudNativePG `docs/src/logging.md` at

@@ -117,7 +117,7 @@ DDL_NOISE = (
     r"(?is)^(statement|execute [^:\n]*): \s*(create\s+(or\s+replace\s+)?((global|local)\s+)?(temp|temporary)\s"
     r"|insert\s+into\s)[^;]*;?\s*$"
 )
-CUT_SECRETS = "***[cut]"  # transform/cut-secrets (lab/slice1/otelcol/config.yaml) cut the rest of the text here
+CUT_SECRETS = "***[cut]"  # the Collector's cut of secrets (packs/postgresql/otelcol.yaml) cut the rest of the text here
 PLAIN_NAME = re.compile(r"[A-Za-z0-9_.@-]+")  # a database or user name that may stand in a message
 # The first words of the commands for which GetCommandLogLevel returns LOGSTMT_DDL (src/backend/tcop/utility.c,
 # REL_19_0; log_statement = ddl in the PostgreSQL 19 documentation, runtime-config-logging). Also from it: SELECT INTO,

@@ -76,6 +76,9 @@ cluster_json() { kc get cluster "$CLUSTER" -o json; }
 # postgres); callers pass -d app like the pgha scenarios do
 psql_n() { local n=$1; shift; kc exec "$n" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At "$@"; }
 
+# psql_n with SQL from stdin (ddl_canary_mark)
+psql_stdin() { kc exec -i "$1" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At; }
+
 # --- Cluster state, in place of Patroni's members ----------------------------
 # current primary: status.currentPrimary, the instance the operator has
 # finished promoting (targetPrimary leads it during a switchover)

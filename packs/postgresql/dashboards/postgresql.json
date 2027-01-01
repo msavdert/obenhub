@@ -4404,7 +4404,7 @@
             "type": "victoriametrics-logs-datasource",
             "uid": "vl"
           },
-          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (service.instance.id) count() failures",
+          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" error_severity:=FATAL state_code:in(28P01, 28000) | stats by (service.instance.id) count() failures",
           "refId": "A",
           "queryType": "statsRange",
           "step": "5m",
@@ -4432,7 +4432,7 @@
           "mode": "multi"
         }
       },
-      "description": "FATAL server log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry), counted per instance of the selected cluster in 5-minute buckets: the filter of PostgresAuthenticationFailures (packs/postgresql/log-rules.yml), which fires above 10 in a sliding 5 minutes. The PostgreSQL jsonlog names the code state_code, CloudNativePG sql_state_code."
+      "description": "FATAL server log lines with SQLSTATE 28P01 (wrong password or unknown role) or 28000 (no pg_hba.conf entry), counted per instance of the selected cluster in 5-minute buckets: the filter of PostgresAuthenticationFailures (packs/postgresql/log-rules.yml), which fires above 10 in a sliding 5 minutes."
     },
     {
       "id": 227,
@@ -4454,7 +4454,7 @@
             "type": "victoriametrics-logs-datasource",
             "uid": "vl"
           },
-          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" error_severity:=ERROR | stats by (_time:5m, state_code, sql_state_code) count() errors",
+          "expr": "service.name:=postgresql obenhub.cluster.name:=\"$cluster\" service.instance.id:=\"$instance\" error_severity:=ERROR | stats by (_time:5m, state_code) count() errors",
           "refId": "A",
           "queryType": "statsRange"
         }
@@ -4469,7 +4469,7 @@
         },
         "overrides": []
       },
-      "description": "ERROR lines of the selected instance by SQLSTATE (state_code, CloudNativePG sql_state_code). They are application errors: no alert (packs/postgresql/log-rules.yml)."
+      "description": "ERROR lines of the selected instance by SQLSTATE (state_code). They are application errors: no alert (packs/postgresql/log-rules.yml)."
     },
     {
       "id": 9,

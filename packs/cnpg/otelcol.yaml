@@ -120,6 +120,8 @@ receivers:
     include: ["/var/log/pods/${env:OBENHUB_CNPG_NAMESPACE}_${env:OBENHUB_CNPG_CLUSTER}-[0-9]*_*/postgres/*.log"]
     start_at: beginning
     storage: file_storage/obenhub
+    # the container operator reads the pod, namespace and container from the path
+    include_file_path: true
     operators:
       - type: container
         id: container-parser
@@ -178,6 +180,37 @@ processors:
         statements:
           - set(body, attributes["msg"]) where attributes["msg"] != nil
           - set(body, attributes["record"]["message"]) where IsMap(attributes["record"]) and attributes["record"]["message"] != nil
+          # CloudNativePG reads the server's csvlog and names the fields after its columns
+          # (LoggingRecord, pkg/management/postgres/logpipe/loggingCollector.go at v1.31.0);
+          # renamed to the jsonlog names (PostgreSQL 19 docs, runtime-config-logging, "Using
+          # JSON-Format Log Output") that the rules, dashboards and diagnosis event read.
+          # connection_from (host:port) and location have no single jsonlog field.
+          - set(attributes["record"]["timestamp"], attributes["record"]["log_time"]) where IsMap(attributes["record"]) and attributes["record"]["log_time"] != nil
+          - delete_key(attributes["record"], "log_time") where IsMap(attributes["record"])
+          - set(attributes["record"]["user"], attributes["record"]["user_name"]) where IsMap(attributes["record"]) and attributes["record"]["user_name"] != nil
+          - delete_key(attributes["record"], "user_name") where IsMap(attributes["record"])
+          - set(attributes["record"]["dbname"], attributes["record"]["database_name"]) where IsMap(attributes["record"]) and attributes["record"]["database_name"] != nil
+          - delete_key(attributes["record"], "database_name") where IsMap(attributes["record"])
+          - set(attributes["record"]["pid"], attributes["record"]["process_id"]) where IsMap(attributes["record"]) and attributes["record"]["process_id"] != nil
+          - delete_key(attributes["record"], "process_id") where IsMap(attributes["record"])
+          - set(attributes["record"]["line_num"], attributes["record"]["session_line_num"]) where IsMap(attributes["record"]) and attributes["record"]["session_line_num"] != nil
+          - delete_key(attributes["record"], "session_line_num") where IsMap(attributes["record"])
+          - set(attributes["record"]["ps"], attributes["record"]["command_tag"]) where IsMap(attributes["record"]) and attributes["record"]["command_tag"] != nil
+          - delete_key(attributes["record"], "command_tag") where IsMap(attributes["record"])
+          - set(attributes["record"]["session_start"], attributes["record"]["session_start_time"]) where IsMap(attributes["record"]) and attributes["record"]["session_start_time"] != nil
+          - delete_key(attributes["record"], "session_start_time") where IsMap(attributes["record"])
+          - set(attributes["record"]["vxid"], attributes["record"]["virtual_transaction_id"]) where IsMap(attributes["record"]) and attributes["record"]["virtual_transaction_id"] != nil
+          - delete_key(attributes["record"], "virtual_transaction_id") where IsMap(attributes["record"])
+          - set(attributes["record"]["txid"], attributes["record"]["transaction_id"]) where IsMap(attributes["record"]) and attributes["record"]["transaction_id"] != nil
+          - delete_key(attributes["record"], "transaction_id") where IsMap(attributes["record"])
+          - set(attributes["record"]["state_code"], attributes["record"]["sql_state_code"]) where IsMap(attributes["record"]) and attributes["record"]["sql_state_code"] != nil
+          - delete_key(attributes["record"], "sql_state_code") where IsMap(attributes["record"])
+          - set(attributes["record"]["statement"], attributes["record"]["query"]) where IsMap(attributes["record"]) and attributes["record"]["query"] != nil
+          - delete_key(attributes["record"], "query") where IsMap(attributes["record"])
+          - set(attributes["record"]["cursor_position"], attributes["record"]["query_pos"]) where IsMap(attributes["record"]) and attributes["record"]["query_pos"] != nil
+          - delete_key(attributes["record"], "query_pos") where IsMap(attributes["record"])
+          - set(attributes["record"]["internal_position"], attributes["record"]["internal_query_pos"]) where IsMap(attributes["record"]) and attributes["record"]["internal_query_pos"] != nil
+          - delete_key(attributes["record"], "internal_query_pos") where IsMap(attributes["record"])
           # Every jsonlog field becomes a flat attribute, as the postgresql pack keeps them.
           - merge_maps(attributes, attributes["record"], "insert") where IsMap(attributes["record"])
           - set(severity_text, attributes["error_severity"]) where attributes["error_severity"] != nil
@@ -187,7 +220,52 @@ processors:
           - set(severity_number, SEVERITY_NUMBER_ERROR) where attributes["error_severity"] == "ERROR"
           - set(severity_number, SEVERITY_NUMBER_FATAL) where IsMatch(attributes["error_severity"], "^(FATAL|PANIC)$")
           - delete_key(attributes, "msg")
+          # the body holds it; as attributes.message the text would be stored again, past the cut
+          - delete_key(attributes, "message")
           - delete_key(attributes, "record") where IsMap(attributes["record"])
+  # The cut of the postgresql pack (transform/obenhub-postgresql-cut-secrets,
+  # packs/postgresql/otelcol.yaml, which says what is cut and what is not), after
+  # the rename above; scripts/check-otelcol-fragments.py compares the two. The
+  # first statement differs: only a line of an instance pod's postgres container
+  # that did not parse as JSON (no `level`; file_log splits a long record) is
+  # replaced, not the instance manager's own lines or other pods'. The last ones
+  # are CloudNativePG's: a server stderr line the instance manager passes on as
+  # its message, pgaudit's record and the instance manager's `error`,
+  # which quotes the fields of a csvlog line it could not read. In `error` a
+  # URI is cut only when it has an "@" (user:password@), not at every "://": the
+  # manager's errors name API server and object store URLs, which a reader
+  # needs. Not caught there: a token in a URI's query, a password with a space.
+  transform/obenhub-cnpg-cut-secrets:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - |-
+            set(log.body, "unparsed log line ***[cut]") where log.attributes["level"] == nil and resource.attributes["k8s.container.name"] == "postgres" and resource.attributes["k8s.namespace.name"] == "${env:OBENHUB_CNPG_NAMESPACE}" and IsMatch(resource.attributes["k8s.pod.name"], "^${env:OBENHUB_CNPG_CLUSTER}-[0-9]+$")
+          - |-
+            replace_pattern(log.body, "(?is)^((?:statement|execute [^:]*|duration: [0-9.]+ ms +(?:statement|parse|bind|execute|plan)[^:]*|AUDIT):.*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.body, "(?is)^(parameter \"(?:[^\"]*\\.[^\"]*(?:passw(?:or)?d|secret)[^\"]*|[^\"]*(?:passw(?:or)?d|secret)[^\"]*\\.[^\"]*)\" changed to \"|parameter \"[^\"]*\" changed to \".*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.attributes["statement"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["internal_query"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["context"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["detail"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["hint"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.body, "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where log.attributes["logger"] == "postgres" and log.attributes["error_severity"] == nil and IsString(log.body)
+          - |-
+            replace_pattern(log.attributes["error"], "(?is)(?:(\\w*(?:passw(?:or)?d|secret)\\w*\\b).+|(://)\\S*@.+)", "$${1}$${2}***[cut]") where IsString(log.attributes["error"])
+          - |-
+            replace_pattern(log.attributes["audit"]["statement"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsMap(log.attributes["audit"])
+          - |-
+            set(log.attributes["audit"]["parameter"], "***[cut]") where IsMap(log.attributes["audit"]) and log.attributes["audit"]["parameter"] != nil and IsMatch(log.attributes["audit"]["statement"], "\\*\\*\\*\\[cut\\]")
+          - |-
+            replace_pattern(log.attributes["audit"]["parameter"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsMap(log.attributes["audit"])
 
 service:
   pipelines:
@@ -201,5 +279,5 @@ service:
       exporters: [otlp_http/obenhub]
     logs/obenhub-cnpg:
       receivers: [file_log/obenhub-cnpg]
-      processors: [memory_limiter/obenhub, transform/obenhub-cnpg, batch/obenhub]
+      processors: [memory_limiter/obenhub, transform/obenhub-cnpg, transform/obenhub-cnpg-cut-secrets, batch/obenhub]
       exporters: [otlp_http/obenhub]

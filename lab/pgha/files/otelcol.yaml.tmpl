@@ -132,6 +132,23 @@ receivers:
     timeout: 60s
     queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-sequences.yaml}
 
+  # WAL records (queries-wal.yaml, ADR 0009 decision 11): on here, off in the
+  # pack. A standby returns no row.
+  sql_query/wal:
+    driver: postgres
+    host: @IP@
+    port: 5432
+    database: postgres
+    username: otel_monitor
+    password: ${env:OTEL_MONITOR_PASSWORD}
+    additional_params:
+      sslmode: verify-full
+      sslrootcert: /etc/otelcol-contrib/tls/ca.crt
+    max_open_conn: 1
+    collection_interval: 60s
+    timeout: 10s
+    queries: ${file:/etc/otelcol-contrib/packs/postgresql/queries-wal.yaml}
+
   # Expiry of the server certificate (packs/postgresql/otelcol-certificate.yaml,
   # README "Server certificate"): what this member serves, by direct TLS
   # (PostgreSQL 17 and later); each check is one LOG line of the server. 60 s is
@@ -303,6 +320,28 @@ processors:
     system:
       hostname_sources: [os]
     override: false
+  # the text of transform/obenhub-postgresql-cut-secrets (packs/postgresql/otelcol.yaml,
+  # which says what is cut and what is not)
+  transform/cut-secrets:
+    log_statements:
+      - context: log
+        statements:
+          - |-
+            set(log.body, "unparsed log line ***[cut]") where log.attributes["error_severity"] == nil
+          - |-
+            replace_pattern(log.body, "(?is)^((?:statement|execute [^:]*|duration: [0-9.]+ ms +(?:statement|parse|bind|execute|plan)[^:]*|AUDIT):.*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.body, "(?is)^(parameter \"(?:[^\"]*\\.[^\"]*(?:passw(?:or)?d|secret)[^\"]*|[^\"]*(?:passw(?:or)?d|secret)[^\"]*\\.[^\"]*)\" changed to \"|parameter \"[^\"]*\" changed to \".*?(?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]") where IsString(log.body)
+          - |-
+            replace_pattern(log.attributes["statement"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["internal_query"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["context"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["detail"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
+          - |-
+            replace_pattern(log.attributes["hint"], "(?is)((?:\\w*(?:passw(?:or)?d|secret)\\w*\\b|://)).+", "$${1}***[cut]")
   batch: {}
 
 exporters:
@@ -364,7 +403,7 @@ service:
       exporters: [otlp_http/gateway]
     logs/postgresql:
       receivers: [file_log/postgresql]
-      processors: [memory_limiter, resource/postgresql, batch]
+      processors: [memory_limiter, transform/cut-secrets, resource/postgresql, batch]
       exporters: [otlp_http/gateway]
     logs/locks:
       receivers: [sql_query/locks]
@@ -372,6 +411,10 @@ service:
       exporters: [otlp_http/gateway]
     logs/sequences:
       receivers: [sql_query/sequences]
+      processors: [memory_limiter, resource/postgresql, batch]
+      exporters: [otlp_http/gateway]
+    logs/wal:
+      receivers: [sql_query/wal]
       processors: [memory_limiter, resource/postgresql, batch]
       exporters: [otlp_http/gateway]
     logs/topquery:

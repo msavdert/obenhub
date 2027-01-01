@@ -808,7 +808,7 @@ last_over_time(postgresql.checksum.failure[10m]) - first_over_time(postgresql.ch
 **critical**, no hold time
 
 ```text
-_time:10m service.name:=postgresql (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0
+_time:10m service.name:=postgresql state_code:in(XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0
 ```
 
 ## PostgresMultiplePrimaries
@@ -1000,7 +1000,7 @@ A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it agai
 **warning**, no hold time
 
 ```text
-_time:5m service.name:=postgresql error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10
+_time:5m service.name:=postgresql error_severity:=FATAL state_code:in(28P01, 28000) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10
 ```
 
 ## PostgresServerPanic
@@ -1024,5 +1024,5 @@ A LogsQL rule (`packs/postgresql/log-rules.yml`): vmalert-logs evaluates it agai
 **warning**, no hold time
 
 ```text
-_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5
+_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5
 ```

@@ -60,6 +60,20 @@ $P restart pgha --role primary --force
 on the leader: `psql -c 'CREATE EXTENSION pg_stat_statements'`, and then `mise run
 lab:pgha:provision` for the Collectors' `postgresql/topquery` receiver.
 
+### DDL log
+
+`bootstrap.dcs` sets `log_statement: ddl` for the diagnosis event ([agent](../../agent/README.md#ddl-log)); a cluster
+that is already bootstrapped gets it through the dynamic configuration (a reload, no restart), on one node as
+`postgres`, and `mise run lab:pgha:provision` gives the Collectors the cut of secrets and the WAL records:
+
+```sh
+patronictl -c /etc/patroni/config.yml edit-config --force -s postgresql.parameters.log_statement=ddl
+```
+
+The sessions that set a password keep it out of the log: `files/post-bootstrap.sh` sets `log_statement = none`, and
+so does Patroni 5.0.0 for the roles it creates (`create_or_update_role`, `patroni/postgresql/bootstrap.py`). Provision
+first, then the edit: the old Collector configuration cuts nothing.
+
 The backend services extend `lab/mon/compose.base.yaml`; the Alertmanager
 config and Grafana provisioning are the shared ones in `lab/mon/`.
 
@@ -168,7 +182,7 @@ slice 1, stage 3 and k8s; `scenarios/lib.sh` is the adapter that reaches the nod
 | `lock-blocked` | one session blocks another on a scratch table of the leader |
 | `sequence-near-exhaustion` | an identity column at 80 % of the `int` range |
 | `server-certificate-expiring` | on one replica, a server certificate of the lab CA with 5 days of validity and a reload; a `verify-full` connection still works; revert puts the original files back (`PostgresCertificateExpiring`; needs the CA of `scripts/pki.sh` on this box) |
-| `control` | no fault, 10 minutes of load |
+| `control` | no fault, 10 minutes of load; a secret in DDL must not reach the log store |
 
 In `failsafe-active` the hardware watchdog did not reset the leader (one run,
 2026-12-23): same leader and timeline, no VM rebooted. From the Patroni 5.0.0

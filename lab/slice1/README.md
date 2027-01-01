@@ -39,7 +39,8 @@ access to `apt.postgresql.org`.
   `pg_stat_subscription`, `pg_stat_subscription_stats` and `pg_stat_archiver`.
 - Every server logs DDL (`log_statement = ddl`), which the diagnosis event
   lists as changes ([agent](../../agent/README.md#ddl-log)); the Collector cuts
-  server log text after a word that holds `password`, `passwd` or `secret` and
+  server log text (the postgresql pack's cut, which `control` tries with a secret
+  of its own) after a word that holds `password`, `passwd` or `secret` and
   after `://`, which is not every secret (the same section says what it misses)
   and not the statement text of the lock, activity, WAL and top-query records.
 - The statements of the primary with the most WAL, in total and per second, as

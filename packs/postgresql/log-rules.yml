@@ -38,8 +38,8 @@ groups:
       # pg_hba.conf entry, a rejected role). Codes from the PostgreSQL 18
       # documentation, Appendix A (not re-read for this rule). The PostgreSQL
       # jsonlog names the code state_code (slice1, stage3, pgha, read in their
-      # VictoriaLogs 2026-11-28); the CloudNativePG instance manager names it
-      # sql_state_code (k8s, same day), so both are read.
+      # VictoriaLogs 2026-11-28); the cnpg pack renames CloudNativePG's
+      # sql_state_code to it.
       # More than 10 in 5 minutes on one instance: a person who mistypes a
       # password a few times stays below it, a client retrying with a stale
       # password (a connection pool retries within seconds) or a password
@@ -51,7 +51,7 @@ groups:
       # A warning: nothing is broken for other clients, but someone holds a
       # wrong credential or is guessing one.
       - alert: PostgresAuthenticationFailures
-        expr: '_time:5m service.name:=postgresql error_severity:=FATAL (state_code:in(28P01, 28000) or sql_state_code:in(28P01, 28000)) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10'
+        expr: '_time:5m service.name:=postgresql error_severity:=FATAL state_code:in(28P01, 28000) | stats by (obenhub.cluster.name, service.instance.id) count() failures | filter failures:>10'
         labels:
           severity: warning
         annotations:
@@ -89,7 +89,7 @@ groups:
       # throwaway server 2026-12-24). Stored XX001 or XX002 lines of the 7 days
       # to 2026-12-24: none.
       - alert: PostgresDataCorruption
-        expr: '_time:10m service.name:=postgresql (state_code:in(XX001, XX002) or sql_state_code:in(XX001, XX002)) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0'
+        expr: '_time:10m service.name:=postgresql state_code:in(XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() reports | filter reports:>0'
         labels:
           severity: critical
         annotations:
@@ -118,7 +118,7 @@ groups:
       # repeating internal, I/O, memory or missing-database failure passes it
       # within minutes.
       - alert: PostgresFatalErrors
-        expr: '_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) -sql_state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5'
+        expr: '_time:5m service.name:=postgresql error_severity:=FATAL -state_code:in(28P01, 28000, 53300, 57P01, 57P03, 57P05, 25P03, 25P04, 40001, 57P04, 08006, XX001, XX002) | stats by (obenhub.cluster.name, service.instance.id) count() fatals | filter fatals:>5'
         labels:
           severity: warning
         annotations:

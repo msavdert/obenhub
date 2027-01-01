@@ -136,7 +136,7 @@ row to sections 1 to 6 or gets a written no.
       filesystem of the box, which is watched as a target of its own, so
       hostmetrics there would report it a second time and no scenario could
       fill it. The event says when a cluster has no filesystem metric.
-- [ ] Acme's database `orders_prod` collected per table, index and sequence,
+- [x] Acme's database `orders_prod` collected per table, index and sequence,
       by Acme's own Collector with slice1's resource attributes, because the
       database exists only while Acme is up. The instance is monitored, the
       database is not: a fault inside it can pass without an alert. The
