@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scenario wal-spike: a job writes and empties a staging table of database postgres every second, half more WAL than five times the usual rate, at least 3.2 MB/s (usually the cluster writes 0.1). Expect PostgresWalSpike for pg-primary. after_detect runs the runbook's query (the statement with the most wal_bytes must be the job's) and requires the job's INSERT as the first entry of wal_writers in the diagnosis event of the delivered alert (needs python3 on the host).
+# Scenario wal-spike: a job writes and empties a staging table of database postgres every second, half more WAL than five times the usual rate, at least 3.2 MB/s (usually the cluster writes 0.1). Expect PostgresWalSpike for pg-primary. after_detect runs the runbook's query (read twice: the statement whose wal_bytes grew most must be the job's) and requires the job's INSERT as the first entry of wal_writers in the diagnosis event of the delivered alert (needs python3 on the host).
 # shellcheck disable=SC1091,SC2034
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -49,16 +49,31 @@ event_names_writer() {
     || { log "wal_writers of the event: $section"; return 1; }
   extra_set wal_writer_share "$(jq -c '.entries[0].share' <<<"$section")"
 }
+# the statement whose wal_bytes grew most in 20 s. The totals run since the last reset: beside Acme's load its orders
+# have written more by then than the job.
+statement_wal() {
+  psql_p -c "SELECT concat_ws('/', userid, dbid, queryid, toplevel), wal_bytes, left(regexp_replace(query, '\s+', ' ', 'g'), 80)
+    FROM pg_stat_statements WHERE queryid IS NOT NULL AND wal_bytes > 0"
+}
+top_wal_statement() {
+  local a b
+  a=$(statement_wal) && [ -n "$a" ] || return 1
+  sleep 20
+  b=$(statement_wal) && [ -n "$b" ] || return 1
+  awk -F'|' 'NR == FNR { was[$1] = $2; next }
+    { d = $2 - was[$1]; if (d > most) { most = d; top = $0 } }
+    END { sub(/^[^|]*\|[^|]*\|/, "", top); print top; exit !(most > 0) }' <(printf '%s\n' "$a") <(printf '%s\n' "$b")
+}
 after_detect() {
   local top
   extra_set wal_bytes_per_second "$WAL_RATE"
   extra_set wal_limit_bytes_per_second "$LIMIT"
   if event_names_writer; then extra_set event_names_writer true
   else FAILS+=("the diagnosis event of PostgresWalSpike does not have the job's INSERT first in wal_writers"); fi
-  top=$(psql_p -c "SELECT query FROM pg_stat_statements ORDER BY wal_bytes DESC LIMIT 1") || return 1
+  top=$(top_wal_statement) || { FAILS+=("no statement wrote WAL between two readings"); return 1; }
   case $top in
     *"INSERT INTO $TABLE"*) extra_set top_wal_statement_is_job true ;;
-    *) FAILS+=("the statement with the most wal_bytes is not the job's: $top"); return 1 ;;
+    *) FAILS+=("the statement whose wal_bytes grew most is not the job's: $top"); return 1 ;;
   esac
 }
 revert() {
