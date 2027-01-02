@@ -64,6 +64,21 @@ The PKI (`pki/`, gitignored) is created by `scripts/pki.sh`. After a rollback of
 the box, rerun `mise run target:homelab:pki` and `target:homelab:collector`: a new CA
 means a new client certificate for the cluster side.
 
+## Events of the delivered alerts
+
+The service `event-watch` (`mon/compose.yaml`) runs
+[`agent/event/watch.py`](../../agent/event/watch.py) with `--lab homelab`: one
+diagnosis event per notification with new alerts, of both targets, in its volume
+`events` (`/events/events/*.json`, one line per event in
+`/events/deliveries.jsonl`). Its inventory is `targets.json`, kept by hand and
+compared with `mon/vmalert/inventory.yml` by `target:homelab:windows-test`.
+`target:homelab:mon:up` starts it with the stack; to start only it, from the
+checkout that runs the stack:
+
+```sh
+docker compose -f targets/homelab/mon/compose.yaml up -d --no-deps event-watch
+```
+
 ## Observation window
 
 `scripts/target-window.py` builds the record of one ISO week from the stack

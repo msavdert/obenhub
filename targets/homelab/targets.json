@@ -1,0 +1,31 @@
+{
+  "namespace": "obenhub-target",
+  "groups": [
+    {
+      "name": "inventory",
+      "records": [
+        {
+          "collectors": [
+            {"id": "otelcol-gateway"},
+            {"id": "otelcol-cluster", "upstream": "otelcol-gateway"},
+            {"id": "otelcol-agent-k8s-1", "upstream": "otelcol-gateway"},
+            {"id": "otelcol-agent-k8s-2", "upstream": "otelcol-gateway"},
+            {"id": "otelcol-agent-k8s-3", "upstream": "otelcol-gateway"},
+            {"id": "otelcol-box", "upstream": "otelcol-gateway"}
+          ]
+        },
+        {
+          "blank_before": true,
+          "targets": [
+            {"service": "postgresql", "cluster": "homelab-postgres", "id": "postgres-1", "collector": "otelcol-agent-k8s-2"},
+            {"service": "postgresql", "cluster": "homelab-postgres", "id": "postgres-2", "collector": "otelcol-agent-k8s-1"},
+            {"service": "postgresql", "cluster": "homelab-postgres", "id": "postgres-3", "collector": "otelcol-agent-k8s-3"},
+            {"service": "postgresql", "cluster": "homelab-keycloak-db", "id": "keycloak-db-1", "collector": "otelcol-agent-k8s-3"},
+            {"service": "postgresql", "cluster": "homelab-keycloak-db", "id": "keycloak-db-2", "collector": "otelcol-agent-k8s-2"},
+            {"service": "host", "id": "agent-vm", "collector": "otelcol-box"}
+          ]
+        }
+      ]
+    }
+  ]
+}

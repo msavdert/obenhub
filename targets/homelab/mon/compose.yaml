@@ -95,6 +95,43 @@ services:
     ports:
       - "127.0.0.1:${ALERTMANAGER_PORT:-64093}:9093"
 
+  # Diagnosis events of the delivered alerts of both targets, without a model (../README.md, "Events of the
+  # delivered alerts"). As in lab/slice1/compose.yaml: it reads the stores over HTTP and mounts only what the builder
+  # reads. /repo/lab/homelab is where build.py looks for the inventory of --lab homelab.
+  event-watch:
+    image: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+    container_name: obenhub-homelab-event-watch
+    restart: unless-stopped
+    mem_limit: 256m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      VM: http://victoriametrics:8428
+      VL: http://victorialogs:9428
+      VMALERT: http://vmalert:8880
+      VMALERT_LOGS: http://vmalert-logs:8880
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: ["python3", "-I", "/repo/agent/event/watch.py", "--lab", "homelab", "--dir", "/events"]
+    healthcheck:
+      # the loop runs every 15 s; one event can wait a minute for each query of a store
+      test: ["CMD", "python3", "-I", "-c", "import os, time; assert time.time() - os.stat('/events/alive').st_mtime < 600"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    volumes:
+      - ../../../agent/event/watch.py:/repo/agent/event/watch.py:ro
+      - ../../../agent/event/build.py:/repo/agent/event/build.py:ro
+      - ../../../agent/event/sqlmask.py:/repo/agent/event/sqlmask.py:ro
+      - ../../../scripts/packalerts.py:/repo/scripts/packalerts.py:ro
+      - ../../../zensical.toml:/repo/zensical.toml:ro
+      - ../targets.json:/repo/lab/homelab/targets.json:ro
+      - ../../../packs:/repo/packs:ro
+      - ../../../docs:/repo/docs:ro
+      - events:/events
+    networks:
+      - mon
+
   grafana:
     extends:
       file: ../../../lab/mon/compose.base.yaml
@@ -117,3 +154,4 @@ volumes:
   vl-data: {}
   am-data: {}
   grafana-data: {}
+  events: {}
