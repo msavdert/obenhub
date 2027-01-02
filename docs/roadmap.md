@@ -312,9 +312,11 @@ a condition: a person follows a guide of `docs/guides/monitor/` end to end.
 
 Left at unit tests, with no scenario: more than one primary, transaction ID
 wraparound, slow etcd disks, shared pool exhaustion, a filesystem that fills
-within days (`HostFilesystemFullWithinDays`; to be replayed on the pgha and
-oracle hosts in the week of 2027-01-04, when their stores hold 15 days). No
-RAC or ASM in the lab.
+within days (`HostFilesystemFullWithinDays`; replayed on 2027-01-01 over the
+stored series of the pgha hosts, 1.5 days, and the oracle hosts, 3 days: silent,
+at most 3 GiB lost in 7 days with over 20 GiB left. With a constant taken off
+the free space of three of these series it matched at half the loss of 7 days
+left and was silent at twice that). No RAC or ASM in the lab.
 
 Considered and left out (2026-11-19), and reopened only by the owner: a
 composite health score, an index advisor, schema linting, continuous bloat
@@ -347,30 +349,42 @@ checked against existing upstream issues before work starts.
       recorded by the scraper at contrib v0.167.0 (`diskscraper`,
       `metadata.yaml`: reads and writes only). For it `HostDiskLatencyHigh`
       sees a slow flush only mixed into the write time, and `HostDiskStalled`
-      cannot tell a long discard from a stall. Needs a change in gopsutil and
-      then in contrib; not checked against upstream issues
+      cannot tell a long discard from a stall. Needs a change in gopsutil
+      first, where
+      [gopsutil#1269](https://github.com/shirou/gopsutil/pull/1269) adds the
+      fields and is open without activity since 2024, and then in contrib,
+      where a search on 2027-01-01 found nothing
 - [ ] `hostmetricsreceiver` network scraper: no TCP retransmissions and no
       listen overflows. It reads interface counters, TCP connection states and
-      conntrack (contrib v0.167.0, `networkscraper/network_scraper.go`); not
-      checked against upstream issues
+      conntrack (contrib v0.167.0, `networkscraper/network_scraper.go`); a
+      search of the upstream issues on 2027-01-01 found nothing
 - [ ] `chronyreceiver`: the reference time of chronyd's tracking report (the
       time of its last update) is read by the client and not recorded (contrib
       v0.167.0, `scraper.go`, `internal/chrony/util.go`). For it
       `HostClockUnsynchronised` can only infer lost sources from an unchanged
-      `ntp.time.last_offset`; not checked against upstream issues
+      `ntp.time.last_offset`; a search of the upstream issues on 2027-01-01
+      found nothing
 - [ ] `systemdreceiver`: the connection to D-Bus is opened in `start()` only,
       so after a lost connection (a restart of the bus daemon) the receiver
       gives no units until the Collector restarts (contrib v0.167.0,
       `scraper.go`; tried); and a listed unit that is not loaded gives no series, so a
-      misspelt or removed unit is silent. Not checked against upstream issues
+      misspelt or removed unit is silent. Searched on 2027-01-01: nothing on the
+      lost connection;
+      [contrib#53012](https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/53012)
+      (open) asks for the load state of a unit, which is close to the second
+      half
 - [ ] `postgresqlreceiver`: replication slot metrics from
       `pg_replication_slots`, version-gated (evidence: slice1 scenarios
       `physical-slot-inactive`, `slot-invalidated`). Issue
       [contrib#53105](https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/53105)
-      opened 2026-11-13; no code before a code owner agrees on the direction
+      opened 2026-11-13. Somebody else's
+      [contrib#53130](https://github.com/open-telemetry/opentelemetry-collector-contrib/pull/53130)
+      adds two of the metrics: a code owner approved it on 2026-11-24, and it
+      has waited for its author with merge conflicts since December (read
+      2027-01-01)
 - [ ] `tlscheckreceiver`: PostgreSQL's STARTTLS, so that the certificate a
-      15 or 16 server serves can be read and not only its file (candidate, not
-      checked against upstream issues yet)
+      15 or 16 server serves can be read and not only its file (candidate; a
+      search of the upstream issues on 2027-01-01 found nothing)
 - [ ] `oracledbreceiver`: role and open mode are read once at start
       (contrib v0.164.0, `scraper.go` `start()`), so they stay stale after a
       switchover until the Collector restarts. Shown in the lab on
@@ -382,14 +396,13 @@ checked against existing upstream issues before work starts.
       role and open mode refresh, PR2 retry of a failed start detection
       later; [lab evidence](https://github.com/msavdert/obenhub/blob/main/lab/oracle/results/role-refresh-2026-11-21/README.md).
       Next: the owner opens the issue and PR1
-- [ ] `postgresqlreceiver`: `top_query` ignores `pg_stat_statements_reset`.
-      The receiver keeps the last cumulative value per database, user,
-      query id and column and reports only positive differences
-      (`scraper.go`, read on contrib main 1ce8e57f96; v0.166.0 assumed the
-      same), so after a reset a statement emits nothing until its new
-      count passes the cached one. Seen in slice1 suite
-      `slice1-20261201T210201Z-3c0951e` (`top-query` failed; the lab works
-      around it since #237). Not yet checked against upstream issues
+- [x] `postgresqlreceiver`: `top_query` ignored `pg_stat_statements_reset`, so
+      after a reset a statement emitted nothing until its new count passed the
+      cached one (slice1 suite `slice1-20261201T210201Z-3c0951e`; the lab works
+      around it since #237). Fixed upstream by
+      [contrib#53244](https://github.com/open-telemetry/opentelemetry-collector-contrib/pull/53244),
+      merged 2026-12-21, after v0.167.0. The workaround goes when the Collector
+      here has it
 - [ ] `oracledbreceiver`: times of `V$SESSION` and `V$SQL` (`LOGON_TIME`,
       `SQL_EXEC_START`, `FIRST_LOAD_TIME`) are converted to UTC with
       `DBTIMEZONE` (templates, read at contrib v0.165.1). Assumption: the
