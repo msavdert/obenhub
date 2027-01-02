@@ -16,6 +16,8 @@ psql -h 127.0.0.1 -p 6432 -U otel_monitor -X -A -d pgbouncer -c 'SHOW LISTS'
 
 `SHOW LISTS` is the heartbeat (`packs/pgbouncer/queries.yaml`: any answer proves the console is up).
 
+Then read `service.name:=pgbouncer` in the log store, where the pack's log add-on (`packs/pgbouncer/otelcol-log.yaml`) is installed: a `got SIG...` or `SHUTDOWN ... command issued` line says PgBouncer was told to stop, a `FATAL` line that it did not start, and the `ERROR` before it why, where `logfile` is set above the refused line (`docker logs` has it in any case). No line does not rule out a SIGKILL or an out-of-memory kill.
+
 Seen in the lab:
 
 - slice1: `pgbouncer-stopped` (suite `slice1-20261118T134118Z-37e22f2`)

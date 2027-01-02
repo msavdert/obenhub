@@ -173,6 +173,12 @@ services:
     restart: unless-stopped
     volumes:
       - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      # PgBouncer's log file, read by the Collector. A new volume takes the owner (uid 998) and mode of the
+      # image's directory, and the file is 0644: no root and no shared group. Not rotated: about 0.3 MB a day,
+      # mostly the stats lines (docker logs of the running lab, 2026-12-24 to 2027-01-01); lab:down removes it.
+      # PgBouncer exits (FATAL Cannot open logfile) if it cannot write it: an image with another uid needs a new
+      # volume.
+      - pgbouncer-log:/var/log/pgbouncer
     configs:
       - source: pgbouncer-userlist
         target: /etc/pgbouncer/userlist.txt
@@ -273,6 +279,7 @@ services:
       - standby-log:/var/log/pg-standby:ro
       - subscriber-log:/var/log/pg-subscriber:ro
       - pgbackrest-log:/var/log/pgbackrest:ro
+      - pgbouncer-log:/var/log/pgbouncer:ro
     depends_on:
       otelcol-init:
         condition: service_completed_successfully
@@ -446,6 +453,7 @@ volumes:
   primary-run: {}
   pgbackrest-repo: {}
   pgbackrest-log: {}
+  pgbouncer-log: {}
   standby-log: {}
   subscriber-data: {}
   subscriber-log: {}

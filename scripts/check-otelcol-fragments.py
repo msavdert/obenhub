@@ -163,6 +163,20 @@ ALLOW = [
     ),
     (
         "lab/slice1/otelcol/config.yaml",
+        "pipelines",
+        "logs/pgbouncer",
+        "omit-processors:resource_detection",
+        "slice1's Collector does not run on PgBouncer's host: host.name would name the Collector",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
+        "receivers",
+        "file_log/pgbouncer",
+        "param:location",
+        "slice1's PgBouncer writes its log times in UTC",
+    ),
+    (
+        "lab/slice1/otelcol/config.yaml",
         "receivers",
         "file_log/pgbackrest",
         "param:location",
@@ -659,6 +673,8 @@ def classify(kind, cid, cfg):
                 return None
             if "postgresql-" in inc:
                 return [("postgresql", "file_log/obenhub-postgresql")]
+            if "/pgbouncer/" in inc or "PGBOUNCER" in inc:
+                return [("pgbouncer", "file_log/obenhub-pgbouncer")]
             if "/pgbackrest/" in inc:
                 return [("pgbackrest", "file_log/obenhub-pgbackrest")]
             if "ALERT_LOG" in inc:
@@ -715,6 +731,8 @@ def classify(kind, cid, cfg):
             return [("pgbouncer", "attributes/obenhub-pgbouncer")]
         if t == "transform":
             s = json.dumps(cfg)
+            if "pgbouncer" in cid and "***[cut]" in s:
+                return [("pgbouncer", "transform/obenhub-pgbouncer-cut-secrets")]
             if "pgbouncer" in cid or "datapoint.value_double" in s:
                 return [("pgbouncer", "transform/obenhub-pgbouncer-seconds")]
             if "ora_number" in s:
@@ -1087,6 +1105,7 @@ def dummy(name):
         "OBENHUB_HOST_UNITS": "[otelcol-contrib.service]",
         "OBENHUB_PATRONI_SCHEME": "https",
         "OBENHUB_PGBACKREST_LOG_TIMEZONE": "UTC",
+        "OBENHUB_PGBOUNCER_LOG_TIMEZONE": "UTC",
         # nothing listens here: the startup test must not need a backend
         "OBENHUB_GATEWAY_ENDPOINT": "http://127.0.0.1:4318",
         "OBENHUB_ETCD_METRICS_ENDPOINT": "127.0.0.1:2381",

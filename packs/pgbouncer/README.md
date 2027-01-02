@@ -7,6 +7,9 @@ no metrics endpoint (pgbouncer#1354). The metric list is generated:
 Names follow [ADR 0006](../../docs/adr/0006-naming-contract.md); there is no
 upstream PgBouncer receiver, so `scripts/check-pack-names.py` checks only the
 form of the names.
+`otelcol-log.yaml` is an add-on: PgBouncer's warnings, errors, start and
+shutdown lines from its log file, on the host that writes it, with secrets cut. A SIGKILL or an
+out-of-memory kill leaves no line, and nothing here rotates the file.
 
 ## Prerequisites
 
@@ -54,6 +57,8 @@ Variables:
 | `OBENHUB_CLUSTER_NAME` | obenhub.cluster.name, unique within the backend (ADR 0006 decision 7) | `pgha` |
 | `OBENHUB_PGBOUNCER_HOST` | PgBouncer host; also server.address | `pgbouncer` |
 | `OBENHUB_PGBOUNCER_INSTANCE_ID` | service.instance.id | `pgbouncer` |
+| `OBENHUB_PGBOUNCER_LOG_GLOB` | add-on `otelcol-log.yaml`: PgBouncer's `logfile` | `/var/log/pgbouncer/pgbouncer.log` |
+| `OBENHUB_PGBOUNCER_LOG_TIMEZONE` | add-on: zone of the times in the file, `UTC` when unset | `UTC` |
 | `OBENHUB_PGBOUNCER_PASSWORD` | its password |  |
 | `OBENHUB_PGBOUNCER_PORT` | PgBouncer port; also server.port | `6432` |
 | `OBENHUB_PGBOUNCER_SSLMODE` | sslmode of the console connection | `disable` |

@@ -167,7 +167,14 @@ CHANGE = re.compile(
 ORACLE_SERVICE = "oracledb"
 # services of the packs for which this builder searches no log. host, patroni and cnpg-instance-manager are not listed:
 # their instance can be that of a PostgreSQL server (lab/pgha, a host alert), whose log is the one to search
-NO_LOG_SOURCE = frozenset({"pgbouncer", "etcd"})
+NO_LOG_SOURCE = frozenset({"etcd"})
+# the records of packs/pgbouncer/otelcol-log.yaml: warnings, errors and the LOG lines of start and shutdown. Their LOG
+# lines are kept as they are stored, and they are no evidence that a PostgreSQL log arrives
+PGBOUNCER_SERVICE = "pgbouncer"
+PGBOUNCER_KEPT_LOG = 10  # places of the newest lines of a start or a stop among the MAX_LINES
+# those lines (packs/pgbouncer/otelcol-log.yaml keeps them); the other LOG lines compete with the warnings
+PGBOUNCER_RUN = r"^(process up: |got SIG(INT|TERM|QUIT)|SHUTDOWN |(server|client) connections dropped, exiting)"
+NOT_PGBOUNCER = f'-service.name:="{PGBOUNCER_SERVICE}"'
 # the records of packs/pgbackrest/otelcol-log.yaml, next to what archive_command (archive-push) writes to
 # PostgreSQL's standard error file (lab/slice1/otelcol/config.yaml, file_log/primary-stderr)
 PGBACKREST_SERVICE = "pgbackrest"
@@ -801,7 +808,7 @@ def logs_coverage(ep, target, first_firing, end):
     since = first_firing - dt.timedelta(seconds=LOGGED_BEFORE)
     oracle = is_oracle(target)
     kind = "Oracle alert log" if oracle else "PostgreSQL server log"
-    only = ORACLE_ALERT_LOG if oracle else "error_severity:*"
+    only = ORACLE_ALERT_LOG if oracle else f"{NOT_PGBOUNCER} error_severity:*"
     query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} {only} | stats max(_time) v"
     if oracle:
         query = query.replace("| stats", "| stats by (service.instance.id)")
@@ -958,9 +965,15 @@ def build_logs(ep, target, first_firing, start, end, cuts):
         severity, state, diagnostic, info = "severity_text", "db.response.status_code", ORACLE_DIAGNOSTIC, "INFO"
         keep = f"(severity_text:in({', '.join(ORACLE_SEVERITIES)}) or _msg:~{q(diagnostic.pattern)})"
         keep = f"{ORACLE_ALERT_LOG} {keep}"
+    elif service == PGBOUNCER_SERVICE:
+        severity, state, diagnostic, info = "error_severity", "state_code", re.compile(""), "LOG"
+        keep = f"service.name:={q(service)} error_severity:in(LOG, {', '.join(SEVERITIES)})"
     else:
         severity, state, diagnostic, info = "error_severity", "state_code", DIAGNOSTIC_LOG, "LOG"
         keep = f"(error_severity:in({', '.join(SEVERITIES)}) or (error_severity:=LOG _msg:~{q(diagnostic.pattern)}))"
+        # a cluster's PgBouncer is no PostgreSQL server
+        if not target["service.instance.id"]:
+            keep += f" {NOT_PGBOUNCER}"
     base = f"_time:[{fmt_time(start)}, {fmt_time(end)}] {tf} {keep}"
     query = f"{base} | sort by (_time desc)"
     oracle = is_oracle(target)
@@ -972,6 +985,12 @@ def build_logs(ep, target, first_firing, start, end, cuts):
         errors = f"{base} severity_text:in({', '.join(ORACLE_SEVERITIES)}) | sort by (_time desc)"
         first = ep.vl_rows(errors + fields, limit=MAX_LINES)
         rest = [r for r in rows if r.get(severity) == info][: MAX_LINES - len(first)]
+        rows = sorted(first + rest, key=lambda r: parse_time(r["_time"]), reverse=True)
+    if truncated and service == PGBOUNCER_SERVICE:
+        # later warnings must not push out the line that says why it stopped or started
+        told = f"{base} error_severity:=LOG _msg:~{q(PGBOUNCER_RUN)} | sort by (_time desc)"
+        first = ep.vl_rows(told + fields, limit=PGBOUNCER_KEPT_LOG)
+        rest = [r for r in rows if r not in first][: MAX_LINES - len(first)]
         rows = sorted(first + rest, key=lambda r: parse_time(r["_time"]), reverse=True)
     lines = [
         {
@@ -992,7 +1011,15 @@ def build_logs(ep, target, first_firing, start, end, cuts):
         "counts": {"error_severity": counts(by_sev, severity), "state_code": counts(by_state, state)},
         "truncated": truncated,
     }
-    logs["reports"], logs["statement"] = logs_coverage(ep, target, first_firing, end)
+    if service == PGBOUNCER_SERVICE:
+        scope = f"{tf} service.name:={q(service)}"
+        logs["reports"], said = source_statement(ep, "PgBouncer's own log", scope, rows, start, end)
+        logs["statement"] = (
+            f"{said} Only warnings, errors and the lines of start and shutdown are collected, so a quiet PgBouncer "
+            "stores nothing; a SIGKILL or an out-of-memory kill leaves no line."
+        )
+    else:
+        logs["reports"], logs["statement"] = logs_coverage(ep, target, first_firing, end)
     return logs, None
 
 
@@ -1478,7 +1505,7 @@ def deployment_coverage(ep, cf, first_firing, searched_from, end):
 def configuration_coverage(ep, tf, first_firing, searched_from, end):
     """(reports, statement) of the configuration changes: they are seen only while the target's log arrives."""
     since = max(first_firing - dt.timedelta(seconds=LOGGED_BEFORE), searched_from)
-    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} error_severity:* | stats max(_time) v"
+    query = f"_time:[{fmt_time(since)}, {fmt_time(end)}] {tf} {NOT_PGBOUNCER} error_severity:* | stats max(_time) v"
     rows = ep.vl_rows(query)
     last = rows[0].get("v") if rows else None
     if last:
@@ -2632,6 +2659,9 @@ def target_service(lab, target, rule):
         pack = Path(rule["file"]).name if rule else ""
         found = {ORACLE_SERVICE} if pack.startswith(ORACLE_SERVICE) else set()
         how = f"the rule file {pack}"
+        # the group of the pgbouncer pack's rules: its log is not a PostgreSQL server log
+        if rule and rule.get("group") == PGBOUNCER_SERVICE:
+            found, how = {PGBOUNCER_SERVICE}, f"the rule group {PGBOUNCER_SERVICE}"
     service = found.pop() if len(found) == 1 else None
     return service, how if service else None
 
