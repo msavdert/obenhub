@@ -5,14 +5,18 @@
 
 target-window.py runs against a local HTTP server that answers like
 VictoriaMetrics (query_range) and VictoriaLogs (logsql/query) from fixtures;
-check-target-windows.py reads fixture windows.jsonl files. No docker, no
-network beyond 127.0.0.1, no cluster.
+check-target-windows.py reads fixture windows.jsonl files. The event watcher of
+that stack is checked in its files: targets.json against the vmalert inventory,
+its service against the one of slice1, and the builder on a tree of exactly what
+the service mounts. No docker, no network beyond 127.0.0.1, no cluster.
 """
 
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -475,6 +479,86 @@ class CheckTest(unittest.TestCase):
     def test_out_of_order_fails(self):
         write(self.file, self.weeks("2026-12-14", 1) + self.weeks("2026-12-07", 1))
         self.assertEqual(self.check().returncode, 1)
+
+
+def event_watch(compose):
+    """(settings, name, command, {container path: (source in the repository, mode)}) of the event-watch service of a
+    compose file, read by its fixed shape (no YAML library); comments are left out."""
+    lines = (ROOT / compose).read_text(encoding="utf-8").split("\n")
+    block = []
+    for line in lines[lines.index("  event-watch:") + 1 :]:
+        if line and not line.startswith("    "):
+            break
+        if line and not line.lstrip().startswith("#"):
+            block.append(line)
+    at = block.index("    volumes:")
+    end = block.index("    networks:")
+    mounts = {}
+    for line in block[at + 1 : end]:
+        source, target, *mode = line.removeprefix("      - ").split(":")
+        if source.startswith("."):
+            source = os.path.normpath(Path(compose).parent / source)
+        mounts[target] = (source, mode)
+    rest = block[:at] + block[end:]
+    own = ("    container_name:", "    command:")
+    name, command = (next(x for x in rest if x.startswith(key)).split(":", 1)[1].strip() for key in own)
+    return [line for line in rest if not line.startswith(own)], name, json.loads(command), mounts
+
+
+class EventWatchTest(unittest.TestCase):
+    SERVICE = "targets/homelab/mon/compose.yaml"
+
+    def test_targets_json_equals_the_inventory(self):
+        spec = importlib.util.spec_from_file_location("gen_inventory", ROOT / "scripts/gen-inventory.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        data = json.loads((ROOT / "targets/homelab/targets.json").read_text(encoding="utf-8"))
+        inventory = (ROOT / "targets/homelab/mon/vmalert/inventory.yml").read_text(encoding="utf-8")
+        # the generator's renderer without its validation, which demands a cluster: the box host has none
+        self.assertEqual(gen.render_groups(data), inventory.split("\ngroups:\n", 1)[1])
+
+    def test_service_is_the_one_of_slice1(self):
+        settings, name, command, mounts = event_watch(self.SERVICE)
+        lab_settings, _, lab_command, lab_mounts = event_watch("lab/slice1/compose.yaml")
+        self.assertEqual(settings, lab_settings)
+        self.assertEqual(name, "obenhub-homelab-event-watch")
+        self.assertEqual(command, [a if a != "slice1" else "homelab" for a in lab_command])
+        # slice1's vmalert directory has no counterpart: the packs hold every dotted name the inventory here uses
+        expected = {t: s for t, s in lab_mounts.items() if not t.startswith("/repo/lab/slice1/")}
+        expected["/repo/lab/homelab/targets.json"] = ("targets/homelab/targets.json", ["ro"])
+        self.assertEqual(mounts, expected)
+
+    def test_builder_reads_the_mounted_inventory(self):
+        *_, mounts = event_watch(self.SERVICE)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for target, (source, _) in mounts.items():
+                if not target.startswith("/repo/"):
+                    continue
+                path = repo / target.removeprefix("/repo/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                copy = shutil.copytree if (ROOT / source).is_dir() else shutil.copyfile
+                copy(ROOT / source, path)
+            code = (
+                "import json, sys; sys.path.insert(0, sys.argv[1]); import build; "
+                "host = {'service.instance.id': 'agent-vm', 'service.name': None, 'obenhub.cluster.name': None}; "
+                "pg = {'service.instance.id': 'postgres-1', 'service.name': None, "
+                "'obenhub.cluster.name': 'homelab-postgres'}; "
+                "print(json.dumps([[build.build_inventory('homelab', t), "
+                "build.target_service('homelab', t, None)[0]] for t in (host, pg)] "
+                "+ [build.underscored_names().get('obenhub_upstream')]))"
+            )
+            done = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code, str(repo / "agent/event")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        host, pg, upstream = json.loads(done.stdout)
+        self.assertEqual((host[0]["id"], host[1]), ("agent-vm", "host"))
+        self.assertEqual((pg[0]["id"], pg[1]), ("postgres-1", "postgresql"))
+        self.assertEqual(upstream, "obenhub.upstream")
 
 
 if __name__ == "__main__":
