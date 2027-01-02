@@ -337,6 +337,23 @@ class Fake(BaseHTTPRequestHandler):
             rows = [r for r in selected(STATE["ddl_errors"], query) if r["session_id"] in wanted]
         elif 'service.name:="pgbackrest"' in query or "backend_type:=archive_command" in query:
             rows = pgbackrest_answer(query, int(form.get("limit", "100000")))
+        elif re.search(r'(?<!-)service\.name:="pgbouncer"', query):
+            rows = selected(STATE["pgbouncer"], query)
+            wanted = re.search(r"error_severity:in\(([^)]*)\)", query)
+            rows = [r for r in rows if not wanted or r["error_severity"] in wanted.group(1).split(", ")]
+            only = re.search(r"error_severity:=(\w+)", query)
+            rows = [r for r in rows if not only or r["error_severity"] == only.group(1)]
+            said = re.search(r'_msg:~("(?:\\.|[^"\\])*")', query)
+            rows = [r for r in rows if not said or re.search(json.loads(said.group(1)), r["_msg"])]
+            if "stats max(_time) v" in query:
+                rows = [{"v": max((r["_time"] for r in rows), default="")}]
+            elif "stats by (error_severity)" in query:
+                found = [r["error_severity"] for r in rows]
+                rows = [{"error_severity": v, "n": str(found.count(v))} for v in sorted(set(found))]
+            elif "stats by (state_code)" in query:
+                rows = []
+            else:
+                rows = sorted(rows, key=lambda r: r["_time"], reverse=True)[: int(form.get("limit", "100000"))]
         elif "/filelogreceiver$" in query:
             rows = oracle_rows(query, int(form.get("limit", "100000")))
         elif "stats max(_time) v" in query:
@@ -1330,6 +1347,7 @@ class BuildTest(unittest.TestCase):
             ddl=[],
             ddl_errors=[],
             pgbackrest=[],
+            pgbouncer=[],
         )
 
     def event(self, **kw):
@@ -3003,10 +3021,76 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(logs["lines"])
         self.assertTrue(logs["reports"])
 
-    def test_pgbouncer_alert_searches_no_log_source(self):
+    def test_pgbouncer_alert_lists_the_lines_of_its_log(self):
+        row = {"service.name": "pgbouncer", "service.instance.id": "pgbouncer", "obenhub.cluster.name": "slice1"}
+        shutdown = "got SIGTERM, shutting down, waiting for all clients disconnect"
         STATE.update(service="pgbouncer", instance="pgbouncer", logged=False)
-        e = self.event(instance="pgbouncer")
-        self.no_log_source(e, "pgbouncer")
+        STATE["pgbouncer"] = [
+            {**row, "_time": "2026-12-11T11:31:00Z", "error_severity": "LOG", "_msg": shutdown},
+            {**row, "_time": "2026-12-11T11:20:00Z", "error_severity": "WARNING", "_msg": "DNS lookup failed: x"},
+        ]
+        logs = self.event(instance="pgbouncer")["logs"]
+        self.assertEqual(
+            [(x["severity"], x["message"]) for x in logs["lines"]],
+            [("LOG", shutdown), ("WARNING", "DNS lookup failed: x")],
+        )
+        self.assertIn('service.instance.id:="pgbouncer"', logs["query"])
+        self.assertIn('service.name:="pgbouncer"', logs["query"])
+        self.assertEqual(logs["counts"]["error_severity"], {"LOG": 1, "WARNING": 1})
+        self.assertTrue(logs["reports"])
+        self.assertIn("PgBouncer's own log", logs["statement"])
+
+        STATE["pgbouncer"] = []
+        logs = self.event(instance="pgbouncer")["logs"]
+        self.assertEqual((logs["lines"], logs["reports"]), ([], False))
+        self.assertIn("it is not known whether it is collected", logs["statement"])
+        self.assertIn("SIGKILL", logs["statement"])
+
+    def test_pgbouncer_start_and_stop_lines_keep_their_places_among_later_lines(self):
+        row = {"service.name": "pgbouncer", "service.instance.id": "pgbouncer", "obenhub.cluster.name": "slice1"}
+        shutdown = "got SIGTERM, shutting down, waiting for all clients disconnect"
+        started = "process up: PgBouncer 1.26.2"
+        newest = "got SIGINT, shutting down, waiting for all servers connections to be released"
+
+        def line(time_, message, severity="LOG"):
+            return {**row, "_time": f"2026-12-11T{time_}Z", "error_severity": severity, "_msg": message}
+
+        STATE.update(service="pgbouncer", instance="pgbouncer")
+        STATE["pgbouncer"] = [
+            line("11:31:00", shutdown),
+            line("11:31:30", started),
+            *(line(f"11:31:{40 + i}", "got SIGHUP, re-reading config") for i in range(6)),
+            *(line(f"11:31:{50 + i}", "RELOAD command issued") for i in range(6)),
+            *(line(f"11:32:{i:02d}", f"later {i}", "WARNING") for i in range(60)),
+            line("11:33:00", newest),
+        ]
+        logs = self.event(instance="pgbouncer")["logs"]
+        messages = [x["message"] for x in logs["lines"]]
+        self.assertEqual(len(messages), build.MAX_LINES)
+        self.assertEqual((messages[:2], messages[-2:]), ([newest, "later 59"], [started, shutdown]))
+        self.assertEqual(messages.count(newest), 1)  # in both reads, listed once
+        self.assertTrue(logs["truncated"])
+
+    def test_cluster_only_alert_lists_no_pgbouncer_line_as_postgresql(self):
+        STATE["instance"] = ""
+        self.event(instance="")
+        searched = [f["query"] for _, f in QUERIES if "(error_severity:in(WARNING" in f.get("query", "")]
+        self.assertTrue(searched)
+        for query in searched:
+            self.assertNotIn("service.instance.id:=", query)
+            self.assertIn('-service.name:="pgbouncer"', query)
+
+    def test_rule_group_of_the_pgbouncer_pack_names_the_service(self):
+        target = {"service.name": "", "service.instance.id": "elsewhere", "obenhub.cluster.name": "c"}
+        service, how = build.target_service("slice1", target, {"file": "/x/rules.yml", "group": "pgbouncer"})
+        self.assertEqual((service, how), ("pgbouncer", "the rule group pgbouncer"))
+
+    def test_pgbouncer_records_are_no_postgresql_log(self):
+        self.event()
+        searched = [f["query"] for _, f in QUERIES if "error_severity:* " in f.get("query", "")]
+        self.assertTrue(searched)
+        for query in searched:
+            self.assertIn('-service.name:="pgbouncer"', query)
 
     def backrest_logs(self, *rows):
         STATE.update(service="pgbackrest", instance="pgbackrest", pgbackrest=list(rows))
