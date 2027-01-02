@@ -1,5 +1,106 @@
 # Changelog
 
+## [0.33.0](https://github.com/msavdert/obenhub/compare/v0.32.0...v0.33.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **packs:** the cnpg pack renames CloudNativePG's log fields to the jsonlog names (sql_state_code is now state_code, user_name is user, database_name is dbname; the table is in packs/cnpg/README.md) and drops `message`, which is the record's body. Own queries on the old names need the change; records stored before it keep the old names, and the packs' rules no longer match those.
+
+### Features
+
+* **acme:** the database orders_prod is collected per table, index and sequence ([#532](https://github.com/msavdert/obenhub/issues/532)) ([1372e2d](https://github.com/msavdert/obenhub/commit/1372e2dbc93ddf16c6d75938449267e267699dc8))
+* **agent:** change records carry the previous version ([#450](https://github.com/msavdert/obenhub/issues/450)) ([af81c6d](https://github.com/msavdert/obenhub/commit/af81c6d0238583d99865afbe283353de2449b61e))
+* **agent:** DDL statements are change records of the diagnosis event ([#460](https://github.com/msavdert/obenhub/issues/460)) ([677b2d5](https://github.com/msavdert/obenhub/commit/677b2d596ebe975db9b7c9ec41257d66f46193a3))
+* **agent:** diagnosis events of the alerts delivered on slice1 ([#453](https://github.com/msavdert/obenhub/issues/453)) ([658ec48](https://github.com/msavdert/obenhub/commit/658ec488e931c3fb052da226f318473b10ccf442))
+* **agent:** name the WAL writers in the event of PostgresWalSpike ([#462](https://github.com/msavdert/obenhub/issues/462)) ([0883bfd](https://github.com/msavdert/obenhub/commit/0883bfd627c120f1de2dfb9b2a4c42e1d0149437))
+* **agent:** pgBackRest's own log in the event, and where a blocking session comes from ([#529](https://github.com/msavdert/obenhub/issues/529)) ([757a076](https://github.com/msavdert/obenhub/commit/757a076a1e6eaa8c99a8d7daa116fcfc77bffcd9))
+* **agent:** the diagnosis event compares the request rate with the same time yesterday and a week ago ([#526](https://github.com/msavdert/obenhub/issues/526)) ([20fcaa1](https://github.com/msavdert/obenhub/commit/20fcaa134791ff346951620045220adb04713edd))
+* **agent:** the diagnosis event names the blocking sessions of an Oracle database ([#522](https://github.com/msavdert/obenhub/issues/522)) ([9a0e98e](https://github.com/msavdert/obenhub/commit/9a0e98e66412bb543307cf5c3941cae5c8549d11))
+* **agent:** the diagnosis event says what users notice, from the applications' request metric ([#465](https://github.com/msavdert/obenhub/issues/465)) ([e3f50ce](https://github.com/msavdert/obenhub/commit/e3f50cee6c687337c504586fc504a6a26576ab52))
+* **agent:** the diagnosis event says when a related alert was last notified ([#483](https://github.com/msavdert/obenhub/issues/483)) ([64dd814](https://github.com/msavdert/obenhub/commit/64dd81420eb6a99ae410afdd58a68e68899a8006))
+* **alerting:** alerts that describe a state repeat once a day, end of life is one per cluster ([#497](https://github.com/msavdert/obenhub/issues/497)) ([206801d](https://github.com/msavdert/obenhub/commit/206801d841f38f0f5299719413ab83a3050fc30b))
+* **homelab:** an event watcher in the stack of the long-running targets ([#540](https://github.com/msavdert/obenhub/issues/540)) ([a1918f5](https://github.com/msavdert/obenhub/commit/a1918f51c26097c93522fb488b9bafb9c8541299))
+* **host:** alert when a disk will be full within 4 hours ([#455](https://github.com/msavdert/obenhub/issues/455)) ([85b776a](https://github.com/msavdert/obenhub/commit/85b776a902fa1787dc9ea39e1909a4c5a238cbd4))
+* **host:** alert when another week like the last one fills a filesystem, growth panels ([#471](https://github.com/msavdert/obenhub/issues/471)) ([dd24260](https://github.com/msavdert/obenhub/commit/dd24260e77fb0a19715264a7f395dbbb5e4279d1))
+* **host:** alerts for a disk that became slow and for one that stopped ([#504](https://github.com/msavdert/obenhub/issues/504)) ([2ef0d3a](https://github.com/msavdert/obenhub/commit/2ef0d3acd5847e47b251aa1fa85e49b94d7c0f18))
+* **host:** alerts for a host without CPU left and for swap that is read back ([#501](https://github.com/msavdert/obenhub/issues/501)) ([f4a40b9](https://github.com/msavdert/obenhub/commit/f4a40b9eca34568c9349647067c5f8959ea909c9))
+* **host:** alerts for a systemd unit that does not stay up and for missing file descriptors ([#508](https://github.com/msavdert/obenhub/issues/508)) ([d4086b4](https://github.com/msavdert/obenhub/commit/d4086b4eff7c78d6cb0638e4b9ada1717bc4d927))
+* **host:** alerts for exhausted inodes, a read-only filesystem and one the kernel stopped ([#500](https://github.com/msavdert/obenhub/issues/500)) ([e4ef57b](https://github.com/msavdert/obenhub/commit/e4ef57b31abe351ac0d5fa632f591dc61e0d7cf8))
+* **host:** alerts for network errors and for a clock that is wrong or not synchronised ([#505](https://github.com/msavdert/obenhub/issues/505)) ([29ae0bd](https://github.com/msavdert/obenhub/commit/29ae0bd278ab305a99ee5049ec7b5a4ec8c631e1))
+* **host:** an alert for network errors that stay under 1 % or pause, and a scenario for file descriptors ([#514](https://github.com/msavdert/obenhub/issues/514)) ([8f95641](https://github.com/msavdert/obenhub/commit/8f95641fb9032c0e5932f741d11212abeed7117f))
+* **lab:** a prepared transaction nobody finishes fires PostgresSnapshotHeldTooLong ([#475](https://github.com/msavdert/obenhub/issues/475)) ([8f2b4fa](https://github.com/msavdert/obenhub/commit/8f2b4fae90ddaeacffdfc6f8ef880f8b525e924a))
+* **lab:** a scenario can run as a planned incident beside Acme's load ([#478](https://github.com/msavdert/obenhub/issues/478)) ([cf7d0a3](https://github.com/msavdert/obenhub/commit/cf7d0a3d0441b847c19f4623f08d89f0878d7f01))
+* **lab:** lock and sequence records in stage3, pgha and k8s ([#440](https://github.com/msavdert/obenhub/issues/440)) ([f75d571](https://github.com/msavdert/obenhub/commit/f75d5714f39faed8412cc995a3789702e663f10b))
+* **lab:** top statements in stage3, pgha and k8s ([#438](https://github.com/msavdert/obenhub/issues/438)) ([9c46438](https://github.com/msavdert/obenhub/commit/9c4643827a6aeaf4ec125f7bb9eeac817b3ad744))
+* **lab:** variants of Acme's incident and an event without earlier changes ([#464](https://github.com/msavdert/obenhub/issues/464)) ([1593b00](https://github.com/msavdert/obenhub/commit/1593b0019152e66d03b5457beb9c58915cc72d9c))
+* **oracle:** a critical alert for a recovery area that is nearly full, and a scenario for both levels ([#516](https://github.com/msavdert/obenhub/issues/516)) ([5d3066c](https://github.com/msavdert/obenhub/commit/5d3066c325f1134ff6d6ea14039533a4d2ac688f))
+* **oracle:** an alert for a pluggable database that is not open, and evidence for the recovery area ([#517](https://github.com/msavdert/obenhub/issues/517)) ([f2f5a5c](https://github.com/msavdert/obenhub/commit/f2f5a5cdd7c570ccaa080eec8cbb5a35dd6d0e89))
+* **oracle:** an alert for an old level 0 backup, and evidence for the closed pluggable database ([#518](https://github.com/msavdert/obenhub/issues/518)) ([e243b62](https://github.com/msavdert/obenhub/commit/e243b62eceed1f1415460013b74131b133bb6def))
+* **oracle:** backups taken on a physical standby are seen ([#519](https://github.com/msavdert/obenhub/issues/519)) ([af2b834](https://github.com/msavdert/obenhub/commit/af2b8342baf55555b9b2d9359a2cbbb5f4031533))
+* **oracle:** locked accounts that are still tried, accounts that become locked, sessions near the profile limit ([#528](https://github.com/msavdert/obenhub/issues/528)) ([b5772e4](https://github.com/msavdert/obenhub/commit/b5772e42680e7e937c8a179360379bfba9ff377b))
+* **oracle:** restore validations are watched, and BACKUP VALIDATE is no backup ([#520](https://github.com/msavdert/obenhub/issues/520)) ([d98d232](https://github.com/msavdert/obenhub/commit/d98d232a2e1600b1b184e064c50ab6e6cad09479))
+* **oracle:** who blocks whom and what the active sessions wait for, as log records ([#521](https://github.com/msavdert/obenhub/issues/521)) ([0bd2779](https://github.com/msavdert/obenhub/commit/0bd277994fc696145a64087df5da8c4346d8e99b))
+* **packs:** secrets in server logs are cut by default, CloudNativePG's log fields take the jsonlog names ([#533](https://github.com/msavdert/obenhub/issues/533)) ([d805148](https://github.com/msavdert/obenhub/commit/d805148b1595b97662b3152da980869260779598))
+* **pgbouncer:** PgBouncer's own log reaches the log store and the event ([#541](https://github.com/msavdert/obenhub/issues/541)) ([1ec4716](https://github.com/msavdert/obenhub/commit/1ec4716ab6e7b9936f9b6d1e860b9a5895d5e5ef))
+* **postgresql:** a server certificate that runs out fires PostgresCertificateExpiring ([#486](https://github.com/msavdert/obenhub/issues/486)) ([2b3368f](https://github.com/msavdert/obenhub/commit/2b3368f35b1dc1752ebf52b38454084e99bb3dde))
+* **postgresql:** a server that is down and a cluster without a primary are reported within two minutes ([#480](https://github.com/msavdert/obenhub/issues/480)) ([c8c95e0](https://github.com/msavdert/obenhub/commit/c8c95e0ad514bf5fa42d2e6039d8a72b9c5b7642))
+* **postgresql:** a standby on another minor release or with other extension files is reported ([#488](https://github.com/msavdert/obenhub/issues/488)) ([1764fdc](https://github.com/msavdert/obenhub/commit/1764fdc89f0e83fa9cba748e0e75e7c4ac1ce4fa))
+* **postgresql:** a statistics reset and a major version near its end of life are reported ([#490](https://github.com/msavdert/obenhub/issues/490)) ([1b95b5c](https://github.com/msavdert/obenhub/commit/1b95b5c775b04488cb26babcfcd118b0a497bc3c))
+* **postgresql:** activity samples by statement and wait event ([#433](https://github.com/msavdert/obenhub/issues/433)) ([47f3e3b](https://github.com/msavdert/obenhub/commit/47f3e3b2175df95722ad47508c1006bc53b1525a))
+* **postgresql:** alert on a restart and on a crash the postmaster survives ([#454](https://github.com/msavdert/obenhub/issues/454)) ([515af38](https://github.com/msavdert/obenhub/commit/515af38b1cd8d1f99635dc43dd6e77516c303274))
+* **postgresql:** alert on replication lag in time ([#432](https://github.com/msavdert/obenhub/issues/432)) ([847f988](https://github.com/msavdert/obenhub/commit/847f988f185c0df440c539db147e88ad2f8c5364))
+* **postgresql:** alert on WAL spikes ([#448](https://github.com/msavdert/obenhub/issues/448)) ([18baa2f](https://github.com/msavdert/obenhub/commit/18baa2f74a53dd3adeebc79fc80b77a91582fdd1))
+* **postgresql:** alerts for a parameter that waits for a restart and a standby set differently ([#476](https://github.com/msavdert/obenhub/issues/476)) ([c7fc9c2](https://github.com/msavdert/obenhub/commit/c7fc9c2442eb73866e3365fc5ba71d67697663f8))
+* **postgresql:** alerts name the right object, and a check that stops is reported ([#499](https://github.com/msavdert/obenhub/issues/499)) ([0c0b6df](https://github.com/msavdert/obenhub/commit/0c0b6dfd78d5e9637c82c10e4660e2493a7ebb74))
+* **postgresql:** an application that opens a new session for everything fires PostgresConnectionStorm ([#482](https://github.com/msavdert/obenhub/issues/482)) ([f9b6dbb](https://github.com/msavdert/obenhub/commit/f9b6dbb1ba22a3ccaf99851e01f86ec46a6dabbc))
+* **postgresql:** an idle session that keeps an advisory lock fires PostgresAdvisoryLockHeld ([#485](https://github.com/msavdert/obenhub/issues/485)) ([9e9cf32](https://github.com/msavdert/obenhub/commit/9e9cf327d9e40767d4a5ad692461319dc005b447))
+* **postgresql:** latency baseline against the same hour a day ago ([#427](https://github.com/msavdert/obenhub/issues/427)) ([aa66a5e](https://github.com/msavdert/obenhub/commit/aa66a5ee49c4785ba8e965efcb3332f1b44fc295))
+* **postgresql:** lock records keep the lock clause ([#446](https://github.com/msavdert/obenhub/issues/446)) ([806af55](https://github.com/msavdert/obenhub/commit/806af55797b44f972f53eed179473d889b18dcb7))
+* **postgresql:** recovery conflicts on standbys ([#447](https://github.com/msavdert/obenhub/issues/447)) ([f2cb1d0](https://github.com/msavdert/obenhub/commit/f2cb1d0ddcae626f7348a37183ca72195c3dec8c))
+* **postgresql:** the dashboard shows how often the largest indexes were scanned ([#491](https://github.com/msavdert/obenhub/issues/491)) ([a903a53](https://github.com/msavdert/obenhub/commit/a903a5300655149be3f12d2534adafd3352f405c))
+* **targets:** the box that hosts the labs is a second long-running target ([#525](https://github.com/msavdert/obenhub/issues/525)) ([f8d42c9](https://github.com/msavdert/obenhub/commit/f8d42c989c41ce4818cf29b404b2c69b531a6b99))
+
+
+### Bug fixes
+
+* **acme:** the daily report reads one index range per hour and does not spill ([#536](https://github.com/msavdert/obenhub/issues/536)) ([7f5335f](https://github.com/msavdert/obenhub/commit/7f5335f7605cb998f12e48a75054c1daf81a7624))
+* **agent:** repeated DDL is one entry of the event, builder changes name their scenarios ([#474](https://github.com/msavdert/obenhub/issues/474)) ([b070ba8](https://github.com/msavdert/obenhub/commit/b070ba804a0700739d56df560f2db2ded9e88f08))
+* **agent:** the diagnosis event knows the cluster of its alert; detection times judged over three runs ([#498](https://github.com/msavdert/obenhub/issues/498)) ([351bf78](https://github.com/msavdert/obenhub/commit/351bf782e73dcce2a5404381f04b4bea68e2be21))
+* **dashboards:** one panel per id, and an idle hour on k8s is no failure ([#430](https://github.com/msavdert/obenhub/issues/430)) ([fd74c0e](https://github.com/msavdert/obenhub/commit/fd74c0ee6e9995a5cf73426e8a93e2383ee01542))
+* **host:** HostCPUSaturated weighs today's load against yesterday's before it stays silent ([#511](https://github.com/msavdert/obenhub/issues/511)) ([ca57310](https://github.com/msavdert/obenhub/commit/ca57310aa0c0bbb4c019f30c481e4bbc7816d260))
+* **host:** HostDiskStalled also reads the requests in flight, for kernels before 5.18 ([#510](https://github.com/msavdert/obenhub/issues/510)) ([a175137](https://github.com/msavdert/obenhub/commit/a17513731ec4654ef1de683aa021984048b4a03c))
+* **host:** the four-hour disk forecast knows the nightly and the weekly backup ([#473](https://github.com/msavdert/obenhub/issues/473)) ([6138b0d](https://github.com/msavdert/obenhub/commit/6138b0d8aff93906c7ef1ba281c6bbfd2c0eca23))
+* **lab:** permission-revoked expects the server version among the vanished metrics ([#496](https://github.com/msavdert/obenhub/issues/496)) ([8378691](https://github.com/msavdert/obenhub/commit/8378691b47933afe6dbce44cefde2b5e28975e07))
+* **lab:** PostgreSQL dashboard in stage3 and a log check per instance ([#443](https://github.com/msavdert/obenhub/issues/443)) ([c54a557](https://github.com/msavdert/obenhub/commit/c54a5572f32650fb53f98414792bac81b54d0c13))
+* **lab:** slice1 bundles small files in its backups, so a full one no longer fires PgBackRestBackupStale ([#479](https://github.com/msavdert/obenhub/issues/479)) ([14da6b7](https://github.com/msavdert/obenhub/commit/14da6b7813767ab0f6619df4595a484cb7a674dd))
+* **lab:** stage3's image keeps its id between builds ([#444](https://github.com/msavdert/obenhub/issues/444)) ([cd31742](https://github.com/msavdert/obenhub/commit/cd3174275b70bf7f1934260f2056edcef5c82103))
+* **patroni:** a handover with a stopped PostgreSQL does not page as a lost primary ([#523](https://github.com/msavdert/obenhub/issues/523)) ([98d81ab](https://github.com/msavdert/obenhub/commit/98d81ab34aeedcdaf72194851b6b24e5bc5f185e))
+* **patroni:** the no-primary alert waits longer while a member is missing ([#507](https://github.com/msavdert/obenhub/issues/507)) ([03299b3](https://github.com/msavdert/obenhub/commit/03299b305810b81ba389f20909037126983075ca))
+* **postgresql:** a standby left without replication slots no longer fires PostgresSeriesVanished ([#494](https://github.com/msavdert/obenhub/issues/494)) ([21dd2d9](https://github.com/msavdert/obenhub/commit/21dd2d9e0d3f8c4823ffa8254d6663a2af6ffb9e))
+* **postgresql:** baselines survive a pod recreation ([#445](https://github.com/msavdert/obenhub/issues/445)) ([200efce](https://github.com/msavdert/obenhub/commit/200efceb4ed47f61e25bf888ae896f4f69dd5db8))
+* **postgresql:** office hours are usual on Mondays too ([#451](https://github.com/msavdert/obenhub/issues/451)) ([a33dc01](https://github.com/msavdert/obenhub/commit/a33dc0188a2ca0dafbabedfd655218d84af4089c))
+* **postgresql:** PostgresConnectionStorm knows a nightly job, a daily restart and the working week ([#495](https://github.com/msavdert/obenhub/issues/495)) ([5c99489](https://github.com/msavdert/obenhub/commit/5c994894fa50ba07b7fbc8a08a4ea9cd4ced9023))
+* **postgresql:** show every standby's replay age on the delay panel ([#434](https://github.com/msavdert/obenhub/issues/434)) ([5db8f5d](https://github.com/msavdert/obenhub/commit/5db8f5d863f1b83776b61208b727ed4902dcc9d9))
+
+
+### Documentation
+
+* evidence and corrections from the review of 2026-12-26 ([#442](https://github.com/msavdert/obenhub/issues/442)) ([bffa110](https://github.com/msavdert/obenhub/commit/bffa110d3e84d6fe56885e164c2689d13067a2cd))
+* **lab:** evidence for the top statements in every PostgreSQL lab ([#439](https://github.com/msavdert/obenhub/issues/439)) ([140cc87](https://github.com/msavdert/obenhub/commit/140cc87bfdf01bb6d4d598407d4d17808fb4612d))
+* **postgresql:** evidence for PostgresFatalErrors ([#437](https://github.com/msavdert/obenhub/issues/437)) ([d1992fc](https://github.com/msavdert/obenhub/commit/d1992fcb07f087673cff81f2b12c093c59c8c272))
+* **postgresql:** evidence for the activity samples ([#435](https://github.com/msavdert/obenhub/issues/435)) ([699ce13](https://github.com/msavdert/obenhub/commit/699ce13928afe2c380d77895de8478acb75342c9))
+* **postgresql:** evidence for the latency baseline of the day before ([#431](https://github.com/msavdert/obenhub/issues/431)) ([27044b8](https://github.com/msavdert/obenhub/commit/27044b89b06cadbc294b732e803f88b82e90b59c))
+* **postgresql:** evidence for the lock and sequence records in every lab ([#441](https://github.com/msavdert/obenhub/issues/441)) ([e19fcf5](https://github.com/msavdert/obenhub/commit/e19fcf54d3e4deaa920112a895f1052f91de8b43))
+* **roadmap:** incident variants, request metric and data marker are done ([#466](https://github.com/msavdert/obenhub/issues/466)) ([7a334fe](https://github.com/msavdert/obenhub/commit/7a334fe2be8c2645e27777f0123c8df8a0b997f2))
+* **roadmap:** settings drift is proven, the two slow alerts come next ([#477](https://github.com/msavdert/obenhub/issues/477)) ([b40e1bb](https://github.com/msavdert/obenhub/commit/b40e1bb4d00d4577edce0941773b950c5af28b18))
+* **roadmap:** the disk forecast replayed, upstream candidates searched ([#539](https://github.com/msavdert/obenhub/issues/539)) ([80a98ce](https://github.com/msavdert/obenhub/commit/80a98ce09cb95317d7c527677fdc1f1383ba6aa2))
+* **roadmap:** the drafted skills are graded with and without ([#470](https://github.com/msavdert/obenhub/issues/470)) ([cbbc0be](https://github.com/msavdert/obenhub/commit/cbbc0bec9d391ac50797df404deea1768d1bde16))
+* **roadmap:** what the review round of 2026-12-29 changes ([#493](https://github.com/msavdert/obenhub/issues/493)) ([86ec7ee](https://github.com/msavdert/obenhub/commit/86ec7eebbc17fb74a2e7d82f76adac2da2618cba))
+* **roadmap:** what the seven days of the standing loop waited for is there ([#535](https://github.com/msavdert/obenhub/issues/535)) ([e83ec91](https://github.com/msavdert/obenhub/commit/e83ec9176a4a79f6d46e83b7d978d03c9b6f81a3))
+* the full check runs in CI only ([#452](https://github.com/msavdert/obenhub/issues/452)) ([8aa31b3](https://github.com/msavdert/obenhub/commit/8aa31b350890c1fa78a510953743193023ce37c1))
+* the owner's answers to the review round of 2026-12-26 ([#449](https://github.com/msavdert/obenhub/issues/449)) ([112e5ff](https://github.com/msavdert/obenhub/commit/112e5ffdd677091e749c34c08f3833ab3c1a3c02))
+
 ## [0.32.0](https://github.com/msavdert/obenhub/compare/v0.31.0...v0.32.0) (2026-12-25)
 
 
